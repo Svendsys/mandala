@@ -1286,6 +1286,52 @@ fn test_projection_held_clear_leaves_no_end_on_a_wall_beside_a_free_place_in_any
     );
 }
 
+/// **The visits end however wide the ends are**: five ends, some 1e30
+/// times as wide in all as the outline is long, round eight walls. A sum
+/// of widths is then rounded by more than any part of the perimeter, and
+/// two stretches could pass an end to each other for that rounding, over
+/// and over. No more ends are shed than the doc's bound, `2 / TOUCH`. Held
+/// on a thread of its own, so that a loop with no end fails here rather
+/// than hanging the run.
+///
+/// Control: the least a shed must spare taken of the perimeter alone, as
+/// first written, is red.
+#[test]
+fn test_projection_held_clear_ends_with_ends_far_wider_than_the_outline() {
+    use crate::projection::geometry::{ENDS_SHED, TOUCH};
+    let ends = [
+        (24.343_f32, 3.9573333e31_f32),
+        (56.6446, 8.0968856e31),
+        (61.065205, 2.3190652e31),
+        (88.8222, 5.480267e31),
+        (169.21739, 1.4645007e30),
+    ];
+    let walls = [
+        (194.5534_f32, 3.448742_f32),
+        (16.5106, 4.274684),
+        (46.9594, 4.80452),
+        (136.379, 2.9932818),
+        (52.5946, 4.605308),
+        (26.8918, 2.144663),
+        (123.19321, 4.772663),
+        (169.9944, 4.568744),
+    ];
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let held = held_clear(&ends, &walls, 200.0);
+        // The receiver is gone only once this test has failed.
+        let _ = done.send((held, ENDS_SHED.with(std::cell::Cell::get)));
+    });
+    let (held, shed) = wait
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the visits end");
+    assert!(shed as f32 <= 2.0 / TOUCH, "{shed} ends shed");
+    assert!(
+        held.len() == ends.len() && held.iter().all(|at| (0.0..=200.0).contains(at)),
+        "each end has a place on the outline: {held:?}"
+    );
+}
+
 /// A rectangle 50 by 20 at the origin, its corners square.
 fn box_50_20() -> crate::flow::Outline {
     crate::flow::outline(

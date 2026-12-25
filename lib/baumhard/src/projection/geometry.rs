@@ -1183,6 +1183,9 @@ thread_local! {
     /// Test counter: the times a bound has been put in a [`Block`] on this
     /// thread, its own end's or another's it joined.
     pub(crate) static BOUNDS_HANDLED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test counter: the ends [`held_clear`]'s stretches have shed on this
+    /// thread.
+    pub(crate) static ENDS_SHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// `size` in points, for shaping: a relative size — a fraction of the
@@ -1522,7 +1525,7 @@ fn portal_arc(outline: &Outline) -> ArcPath {
 /// this much over a wall is clear of it ([`held_clear`]). A thousandth
 /// of a canvas unit on an outline 100 long: far below what is seen, and
 /// above what summing `f32`s that long rounds off.
-const TOUCH: f32 = 1e-5;
+pub(crate) const TOUCH: f32 = 1e-5;
 
 /// Where each of `ends` — `(along, width)`: its place along one closed
 /// outline `perimeter` long and how wide its marker and label are,
@@ -2056,13 +2059,14 @@ pub(crate) const WALL_STEP: f32 = 1.0;
 /// its nearest free place itself, the others staying where they are, until
 /// no end has one.
 ///
-/// It ends. Every shed takes more than `TOUCH × perimeter` off the
-/// overflow of all the stretches summed, which only an end joining a
-/// stretch adds to: each once, and no more than its width. So with `W` the
-/// ends' widths summed, at most `2 W / (TOUCH × perimeter)` ends are shed
-/// in all, and there are at most as many rounds, and one more for each end
-/// and one. An end put at a free place itself is clear for good, as no
-/// other is then put on it: at most one an end.
+/// It ends. Every shed takes more than [`TOUCH`] of the ends' widths
+/// summed, or of the perimeter where that is longer, off the overflow of
+/// all the stretches summed ([`Shared::least`]). That overflow is no more
+/// than the widths summed at first, and only an end joining a stretch adds
+/// to it: each once, and no more than its width. So at most `2 / TOUCH`
+/// ends are shed in all, whatever their widths, in at most as many rounds,
+/// one more for each end and one. An end put at a free place itself is
+/// clear for good, as no other is then put on it: at most one an end.
 ///
 /// With no walls, or none that leave the outline any room, or a
 /// `perimeter` that is not a positive number, it is [`held_apart`]
@@ -2101,7 +2105,7 @@ pub(crate) fn held_clear(ends: &[(f32, f32)], walls: &[(f32, f32)], perimeter: f
 struct Stretches {
     perimeter: f32,
     /// [`TOUCH`] of the perimeter: how far an end may be over a wall and
-    /// be clear of it, and ends over their stretch and fit it.
+    /// be clear of it.
     touch: f32,
     /// The walls: each from its start, in `0..perimeter` and ascending,
     /// to its end, past the perimeter for one across the seam.
@@ -2231,6 +2235,12 @@ struct Shared<'a> {
     /// Each stretch's ends, in their order along it, each with the place
     /// it faces from the stretch's start; and their widths summed.
     held: Vec<(VecDeque<(f32, usize)>, f32)>,
+    /// The overflow read as none, and that no shed is made for less than:
+    /// [`TOUCH`] of the perimeter, or of all the ends' widths summed where
+    /// they are longer. Rounding a sum of widths leaves far less, however
+    /// many times the perimeter they are, so no two sheds undo each other
+    /// for a rounding.
+    least: f32,
 }
 
 /// An end over a wall, and a whole free place for it ([`Shared::strays`]).
@@ -2265,7 +2275,14 @@ impl<'a> Shared<'a> {
                 .make_contiguous()
                 .sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         }
-        Shared { free, ends, held }
+        let widths: f32 = held.iter().map(|h| h.1).sum();
+        let least = TOUCH * widths.max(free.perimeter);
+        Shared {
+            free,
+            ends,
+            held,
+            least,
+        }
     }
 
     /// How far ends whose widths sum to `sum` overflow stretch `j`. O(1).
@@ -2286,9 +2303,9 @@ impl<'a> Shared<'a> {
     }
 
     /// Whether stretch `j`'s ends overflow it, by more than
-    /// [`Stretches::touch`]. O(1).
+    /// [`Shared::least`]. O(1).
     fn overflows(&self, j: usize) -> bool {
-        self.held[j].1 > self.free.len[j] + self.free.touch
+        self.over(self.held[j].1, j) > self.least
     }
 
     /// Visit the stretches in rounds, each shedding ends while it
@@ -2311,9 +2328,12 @@ impl<'a> Shared<'a> {
                     } else {
                         self.held[to].0.push_back((place, k));
                     }
-                    self.held[j].1 -= self.ends[k].1;
-                    self.held[to].1 += self.ends[k].1;
+                    let width = self.ends[k].1;
+                    self.held[j].1 -= width;
+                    self.held[to].1 += width;
                     shed = true;
+                    #[cfg(test)]
+                    ENDS_SHED.with(|n| n.set(n.get() + 1));
                 }
             }
             if !shed {
@@ -2324,8 +2344,8 @@ impl<'a> Shared<'a> {
 
     /// The end stretch `j` sheds next: whether that is its last, clockwise,
     /// the stretch it goes to, and the place it faces from that one's
-    /// start. `None` when no end's going takes more than
-    /// [`Stretches::touch`] off the overflow of all of them. O(stretches).
+    /// start. `None` when no end's going takes more than [`Shared::least`]
+    /// off the overflow of all of them. O(stretches).
     fn sheds(&self, j: usize) -> Option<(bool, usize, f32)> {
         let (free, m) = (self.free, self.held.len());
         let (&front, &back) = (self.held[j].0.front()?, self.held[j].0.back()?);
@@ -2339,7 +2359,7 @@ impl<'a> Shared<'a> {
             let (mut place, k) = if cw { back } else { front };
             let w = self.ends[k].1;
             let spares = self.spares(j, w);
-            if spares <= free.touch {
+            if spares <= self.least {
                 return (None, None);
             }
             let (mut to, mut least) = (j, None::<(f32, usize, f32)>);
@@ -2352,7 +2372,7 @@ impl<'a> Shared<'a> {
                     place += free.step[to];
                 }
                 if to == j {
-                    return (None, least.filter(|l| l.0 + free.touch < spares));
+                    return (None, least.filter(|l| l.0 + self.least < spares));
                 }
                 let l = free.len[to];
                 if self.held[to].1 + w <= l {
