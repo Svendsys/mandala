@@ -187,7 +187,7 @@ declared explicitly with `harness = false` to exist at all.
   all handle them uniformly. A map in `lib/baumhard/src/document/format/fixtures/`
   is a format fixture: it must save back byte for byte.
 
-- **A test shapes text the compiled faces hold.** The font system holds
+- **A test shapes text that draws alike on every host.** The font system holds
   the faces compiled into the binary and then the host's, so a glyph no
   compiled face holds is drawn by whichever installed face has it, and
   its size, its advance and its work are that machine's. Two machines
@@ -195,9 +195,16 @@ declared explicitly with `harness = false` to exist at all.
   the order they were loaded (`format/fonts.md` §Fallback): a test that
   reads such a glyph passes on one and fails on the other (#401). Where
   no host face has it either, it is a compiled face's `.notdef`, which is
-  a third answer. So every buffer a test shapes is held to the compiled
-  faces where it is shaped (`baumhard::util::test_faces`), and one that is
-  not fails the test, naming the text, the cluster and the face.
+  a third answer. A compiled face is enough only where nothing comes
+  before it: one of the fallback list's
+  (`baumhard::font::fallback::fallback_families`), or the face the span
+  asks for by name. A character only another compiled face holds, as `♠`
+  or an italic `█`, may be drawn by an installed face first. So every
+  buffer a test shapes is held to those faces where it is shaped
+  (`baumhard::util::test_faces`), and one that is not fails the test,
+  naming the text, the cluster and the face. Text shaped under the font
+  system's lock is refused once the lock is given back, so the failure
+  poisons no other test.
   - For combining marks, take them from `MARKS`
     (`lib/baumhard/src/flow/tests/support.rs`). The one emoji a compiled
     face holds is `🌸`.
@@ -213,9 +220,14 @@ declared explicitly with `harness = false` to exist at all.
     finding keeps its input; where one of its assertions needs a face to
     draw a glyph no compiled face holds, move that assertion to text the
     compiled faces hold.
-  - A new shaping of text in the app crate's tests goes through
-    `test_faces::hold_buffer`, `hold_layers` or `hold_changes`: `baumhard`
-    is built without `cfg(test)` there, so its own checks are not in it.
+  - A new `shape_until_scroll`, and in the app crate a new call that has
+    `baumhard` shape or measure text, is followed by
+    `test_faces::hold_buffer`, `hold_text`, `hold_layers` or
+    `hold_changes`: `baumhard` is built without `cfg(test)` for the app's
+    tests, so its own checks are not in it.
+    `test_every_shaping_site_is_held_or_listed`
+    (`lib/baumhard/src/util/shaping_sites.rs`) reads the sources and fails
+    on a site with no hook that is not listed there with its reason.
   - To see what a host with no fonts sees, run the test binary with
     `FONTCONFIG_FILE` naming a fontconfig file whose one `<dir>` is empty.
 

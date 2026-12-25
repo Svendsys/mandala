@@ -129,6 +129,12 @@ pub(crate) mod serde_coverage;
 /// native-only only because every caller is.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod serde_probe;
+/// Every call that shapes text is held to the faces that draw alike on
+/// every host, or is listed with the reason it need not be. Test-only and
+/// native-only, for the same reasons `source_scan`, whose walker it reads
+/// through, is.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) mod shaping_sites;
 /// An `f32` as the shortest decimal that names it, for JSON written
 /// inline and streamed alike.
 pub mod shortest_float;

@@ -60,6 +60,8 @@ pub fn measure_max_glyph_advance(
     let mut max_w: f32 = 0.0;
     for g in glyphs {
         let w = glyph_advance_with(font_system, face, font_size, g);
+        #[cfg(test)]
+        baumhard::util::test_faces::hold_text(g, face, font_system);
         if w > max_w {
             max_w = w;
         }
