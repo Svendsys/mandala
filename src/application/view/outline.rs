@@ -491,9 +491,9 @@ const TOUCH: f32 = 1e-3;
 /// having its corners beside them; a corner is not dropped so, nor is an
 /// end cell of a line with no corners, which has one neighbor.
 ///
-/// Cost: O(the cells × the inks); O(the cells) with no inks.
+/// Cost: O(the inks), and O(the cells × the inks within a cell's length of
+/// a stroke).
 pub(crate) fn lay(strokes: &Strokes, model: &StrokeModel, style: &OutlineStyle, inks: &[Rect]) -> [Line; 4] {
-    let clear = |segment: Rect| !inks.iter().any(|ink| overlaps(segment, *ink));
     // A stroke's box, of glyphs laid at `size`.
     let level = |y: f32, from: f32, to: f32, size: f32| {
         let half = model.h_half * size;
@@ -531,6 +531,22 @@ pub(crate) fn lay(strokes: &Strokes, model: &StrokeModel, style: &OutlineStyle, 
     };
     let (width, height) = (right - left, bottom - top);
     let row = model.pitch * scale;
+    // The inks a cell can touch: each cell lies within a cell's length of
+    // its own stroke, so one wholly further inside or outside than that is
+    // tested once, here, and not against every cell.
+    let reach = Vec2::splat(row.max(model.advance * scale));
+    let (min, max) = (Vec2::new(left, top), Vec2::new(right, bottom));
+    let near: Vec<Rect> = inks
+        .iter()
+        .copied()
+        .filter(|ink| {
+            let (lo, hi) = (ink.origin, ink.max());
+            let outside = hi.cmplt(min - reach).any() || lo.cmpgt(max + reach).any();
+            let inside = lo.cmpgt(min + reach).all() && hi.cmplt(max - reach).all();
+            !(outside || inside)
+        })
+        .collect();
+    let clear = |segment: Rect| !near.iter().any(|ink| overlaps(segment, *ink));
     // How far a top corner's arm runs down from its stroke, and a bottom
     // corner's up: together one row.
     let (down, up) = ((model.pitch - model.h_center) * scale, model.h_center * scale);

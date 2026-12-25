@@ -2394,21 +2394,23 @@ focus moved, or a sync pass touched the edited element or moved its
 geometry, so a pan writes none. **Node editing's section frames**
 (`view/frames.rs`) are a pool of chrome outlines, one per section of the
 edited node, the picked one heavy, each stroke placed between the
-section's box and its rings' ink (`Projector::ring_inks`) — halfway, at
+section's box and the nearest ink of its node's rings
+(`Projector::ring_inks`) or of another section's letters — halfway, at
 most where the outline stood, hugging the box where there is no room but
 never on the section's own letters — with its corners where its strokes
 meet, all of it laid at one size, taken from its height, so it is as
 heavy all round — past some 16,000 units of height, or 7,900 of width at
 14 pt and less at a smaller size, larger glyphs, no more than
 `outline::MAX_CELLS` along a stroke; a side, or part of one, that would
-still cross ring ink is left undrawn, and so is a cell that would be
-left alone between two undrawn ones; **its dim** (`view::overlay::Dim`)
-fades the glyphs of every other node — except one another overlay tints,
-so no two overlays share a run — to half their alpha through the glyph
-layers' `fade` override channel (`RunOverrideOp::Fade`, neutral at
-`1.0`, multiplied into alpha at emit; ruling K2 on #249). While an
-editor is open, the selection tint stands down on the element it edits
-and its host, so what is typed is drawn in its own color.
+still cross a letter, a ring's or any section's, is left undrawn, and so
+is a cell that would be left alone between two undrawn ones; **its dim**
+(`view::overlay::Dim`) fades the glyphs of every other node — except one
+another overlay tints, so no two overlays share a run — to half their
+alpha through the glyph layers' `fade` override channel
+(`RunOverrideOp::Fade`, neutral at `1.0`, multiplied into alpha at emit;
+ruling K2 on #249). While an editor is open, the selection tint stands
+down on the element it edits and its host, so what is typed is drawn in
+its own color.
 
 ### `MutationFrequencyThrottle` (and `frame_throttle`)
 

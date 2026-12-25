@@ -403,17 +403,17 @@ impl MapView {
         let mut any = false;
         let node = self.node_edit.filter(|&node| doc.doc().get(node).is_some());
         let focus = self.focused_section(doc, node);
-        // The node, its sections and its frame, and its rings: what a frame
-        // is placed by (`frames::place`).
-        let follow_frames = changes.is_some()
-            && node.is_some_and(|node| {
-                let d = doc.doc();
-                self.projector.geometry_moved(node)
-                    || d.children(node).any(|child| {
-                        self.projector.geometry_moved(child)
-                            || d.children(child).any(|ring| self.projector.geometry_moved(ring))
-                    })
-            });
+        // The node, its sections and its frame, and its rings, and the
+        // sections' letters: what a frame is placed by (`frames::place`).
+        let follow_frames = changes.zip(node).is_some_and(|(changes, node)| {
+            let d = doc.doc();
+            self.projector.geometry_moved(node)
+                || frames::letters_written(changes, d, &self.projector, node)
+                || d.children(node).any(|child| {
+                    self.projector.geometry_moved(child)
+                        || d.children(child).any(|ring| self.projector.geometry_moved(ring))
+                })
+        });
         if self.frames.due(node, focus, follow_frames) {
             let want = self.frames.wanted(doc.doc(), &self.projector, node, focus);
             let grow = self.frames.grow(want.len());

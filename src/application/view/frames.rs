@@ -14,36 +14,44 @@
 //! needs is hidden, never removed. Each slot is four runs, replaced
 //! (`RunSet`) only when what it outlines moves or faces were added.
 //!
-//! **Updated only when what it is built from changes**: the active node
-//! or the focused section; a sync pass that may have moved the node's
-//! geometry, its sections' or its rings' (`Projector::geometry_moved`); or
-//! faces added, in which every frame is measured, laid and shaped again
-//! ([`SectionFrames::remeasure`]). A pan or a zoom changes none of them and
-//! writes nothing.
+//! **Updated only when what it is built from changes**: the active node or
+//! the focused section; a sync pass that may have moved the node's geometry,
+//! its sections' or its rings' (`Projector::geometry_moved`), or wrote a
+//! section's letters ([`letters_written`]); or faces added, in which every
+//! frame is measured, laid and shaped again ([`SectionFrames::remeasure`]). A
+//! pan or a zoom changes none of them and writes nothing.
 //!
-//! **Never across the rings' inks** (rulings on #249): a frame never
-//! crosses the text of its node's rings, read as the projector inked it
-//! ([`ring_inks`]). Each side's stroke goes halfway between the section's
-//! box and the nearest ring ink beyond that side, never further out than
-//! the outline stood before ([`StrokeModel::standing`]); with no room it
-//! hugs the box ([`place`]). Corners sit where the strokes meet
-//! ([`outline::lay`]). It keeps clear of the rings as projected: a
+//! **Never across a letter** (rulings on #249): a frame never crosses the
+//! text of its node's rings, read as the projector inked it ([`ring_inks`]),
+//! nor the letters of any of its node's sections, its own or another's
+//! ([`letter_inks`]). Each side's stroke goes halfway between the section's
+//! box and the nearest ring's or other section's ink beyond that side, never
+//! further out than the outline stood before ([`StrokeModel::standing`]);
+//! with no room it hugs the box ([`place`]). Corners sit where the strokes
+//! meet ([`outline::lay`]). It keeps clear of the rings as projected: a
 //! glyph-layer presentation that moves a ring's letters (`target: "rings"`)
-//! moves no ink of the projector's, and no frame follows it.
+//! moves no ink of the projector's, and no frame follows it. Between the
+//! lines of two sections stacked with no gap there is room for a stroke; two
+//! frames' own strokes may overlap there, one color, and read as a shared
+//! edge.
 //!
 //! **A side, or part of one, with no room is left undrawn**: where hugging
-//! the box would cross ring ink, or come within a stroke's width of the
-//! section's own letters, never crossing ring ink takes precedence, and the
-//! cells of the side that would touch the ink are not drawn, nor one left
-//! alone between two of them. On a sharp outline laid outward with
-//! `inset 0` and `gap 0` this should be rare: every ink of the ring clears
-//! the outline (`format/schema.md`, "A frame's text sits on one curve"), the
-//! outline is the node's rectangle, and that holds every section's box, so
-//! ring ink should not enter one; where it does it is a defect of the
-//! projection (#400). On a rounded rectangle and on an ellipse it can be
-//! legitimate, and the check is needed whatever becomes of #400: the
-//! outline cuts inside the node's rectangle at its corners, so a section's
-//! corners can stick out past it, into the ring.
+//! the box would cross an ink, or come within a stroke's width of the
+//! section's own letters, never crossing the ink takes precedence, and the
+//! cells of the side that would touch it are not drawn, nor one left alone
+//! between two of them: beside a section that touches this one side by side
+//! or overlaps it, and where a long outline's strokes have grown thicker than
+//! the space between two sections' lines ([`outline::MAX_CELLS`]).
+//!
+//! For a ring's ink, on a sharp outline laid outward with `inset 0` and
+//! `gap 0`, this should be rare: every ink of the ring clears the outline
+//! (`format/schema.md`, "A frame's text sits on one curve"), the outline is
+//! the node's rectangle, and that holds every section's box, so ring ink
+//! should not enter one; where it does it is a defect of the projection
+//! (#400). On a rounded rectangle and on an ellipse it can be legitimate, and
+//! the check is needed whatever becomes of #400: the outline cuts inside the
+//! node's rectangle at its corners, so a section's corners can stick out past
+//! it, into the ring.
 
 use baumhard::arena::NodeId;
 use baumhard::document::element::DocKind;
@@ -56,10 +64,11 @@ use baumhard::font::fonts::FontSystemLease;
 use baumhard::gfx_structs::element::GfxElement;
 use baumhard::gfx_structs::mutator::GfxMutator;
 use baumhard::gfx_structs::tree::{GfxMutatorTree, GfxTree};
-use baumhard::projection::{Projector, RUN_CHANNEL};
+use baumhard::projection::{Layer, LayerChanges, Projector, RUN_CHANNEL};
 use glam::Vec2;
 
 use super::outline::{self, Line, OutlineStyle, Sizing, StrokeModel, Strokes};
+use super::overlay::owner_of;
 use crate::application::document::selection::kind_of;
 
 /// The channel of the frames' group under the chrome's root: after the
@@ -94,13 +103,14 @@ pub(crate) struct Frame {
     pub(crate) focused: bool,
 }
 
-/// Where the strokes of a frame of `rect` run among `inks` — the boxes its
-/// node's rings' glyphs ink — around `text`, the box its own letters ink,
-/// for an outline drawn as `model` says. The inks, the letters and the
-/// strokes are all measured from `rect`'s top left ([`Strokes`]).
+/// Where the strokes of a frame of `rect` run among `inks` — the boxes the
+/// glyphs of its node's rings and of its other sections ink — around `text`,
+/// the box its own letters ink, for an outline drawn as `model` says. The
+/// inks, the letters and the strokes are all measured from `rect`'s top left
+/// ([`Strokes`]).
 ///
 /// Each side's clearance is the distance from the box's edge to the
-/// nearest ring ink beyond that edge — the side a box whose center lies
+/// nearest of the inks beyond that edge — the side a box whose center lies
 /// outside the box lies furthest beyond, which is less than nothing where
 /// the ink reaches into the box — among the boxes within the outline's
 /// reach along it. Its stroke stands at half of it, at most where the
@@ -112,7 +122,7 @@ pub(crate) struct Frame {
 ///
 /// Each stroke is placed on its own: the cells are laid to meet the
 /// strokes ([`outline::lay`]), not the strokes to fit the cells. Where one
-/// then still crosses ring ink — ink reaching into the box past its
+/// then still crosses an ink — one reaching into the box past its
 /// letters, or a box lying over it — `lay` leaves the cells that would
 /// touch it undrawn. The distances are for strokes of `model`'s thickness;
 /// one grown thicker ([`outline::MAX_CELLS`]) is kept clear so too.
@@ -175,22 +185,24 @@ pub(crate) fn place(rect: Rect, text: Option<Rect>, inks: &[Rect], model: &Strok
     }
 }
 
-/// The box the ink of `section`'s own letters covers, from its box's top
-/// left: its laid glyphs' inks as the renderer draws them, by the rule the
-/// projector inks a ring's by (`baumhard::flow::laid_ink`), together — a
-/// letter's outline, and a bitmap emoji's box, which has none. `None` for
-/// a section that is not drawn or draws no ink.
+/// The boxes `section`'s letters ink, from its box's top left: its laid
+/// glyphs' as the renderer draws them, by the rule the projector inks a
+/// ring's by (`baumhard::flow::laid_ink`) — a letter's outline, and a
+/// bitmap emoji's box, which has none. None for a section that is not drawn
+/// or draws no ink.
 ///
 /// Cost: O(its glyphs) lookups in the caches of what glyphs ink, under
 /// `fonts`.
-pub(crate) fn text_ink(
+pub(crate) fn letter_inks(
     projector: &Projector,
     section: NodeId,
     fonts: &mut FontSystemLease,
     swash: &mut glyphon::SwashCache,
-) -> Option<Rect> {
-    let (_, shaped) = projector.section_box(section)?;
-    let mut ink: Option<(Vec2, Vec2)> = None;
+) -> Vec<Rect> {
+    let Some((_, shaped)) = projector.section_box(section) else {
+        return Vec::new();
+    };
+    let mut inks = Vec::new();
     for line in shaped.buffer.layout_runs() {
         let cell = (line.line_y - line.line_top, line.line_height);
         for glyph in line.glyphs {
@@ -198,11 +210,28 @@ pub(crate) fn text_ink(
                 continue;
             };
             let at = Vec2::new(glyph.x, line.line_y);
-            let (lo, hi) = (at + drawn.min, at + drawn.max);
-            ink = Some(ink.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
+            inks.push(Rect::new(at + drawn.min, drawn.max - drawn.min));
         }
     }
-    ink.map(|(lo, hi)| Rect::new(lo, hi - lo))
+    inks
+}
+
+/// Whether a pass's `changes` wrote the run of one of `node`'s sections,
+/// whose letters its frames keep clear of. A letter typed over another as
+/// wide moves no box, so `Projector::geometry_moved` does not tell of it, and
+/// its ink can still reach where the other's did not: a `g` for an `a` in a
+/// fixed-width face. A section that left, and any ink of a ring's that moved,
+/// it does tell of.
+///
+/// Cost: O(the section runs the pass wrote).
+pub(crate) fn letters_written(
+    changes: &LayerChanges,
+    doc: &Document,
+    projector: &Projector,
+    node: NodeId,
+) -> bool {
+    let mut written = changes.journal(Layer::Sections).touched();
+    written.any(|(glyph, _)| owner_of(doc, projector, Layer::Sections, glyph) == Some(node))
 }
 
 /// The boxes the glyphs of `node`'s rings ink, on the canvas, as the
@@ -294,12 +323,15 @@ impl SectionFrames {
     /// The frames `node` wants, focused on `focus`: one per drawn section,
     /// in sibling order, when it has more than one — a node of one section
     /// has nothing to pick, and its frame would only repeat its own, as on
-    /// `main` — each [placed](place) inside the node's rings' inks.
+    /// `main` — each [placed](place) among the inks of the node's rings and
+    /// of its other sections' letters, and [laid](outline::lay) among those
+    /// and its own letters'.
     ///
-    /// Cost: O(its sections × its ring glyphs), and its sections' glyphs'
-    /// outline-cache lookups; asked only when
+    /// Cost: O(its sections × its rings' and its sections' glyphs), and the
+    /// sections' glyphs' outline-cache lookups, once each; asked only when
     /// [`Self::due`]: on entering NodeEdit, on a change of focus, and on a
-    /// pass that may have moved the node, its sections or its rings.
+    /// pass that may have moved the node, its sections or its rings, or
+    /// wrote its sections' letters.
     pub(crate) fn wanted(
         &mut self,
         doc: &Document,
@@ -318,39 +350,57 @@ impl SectionFrames {
             return Vec::new();
         }
         let models = self.models();
-        let inks = ring_inks(doc, projector, node);
+        let rings = ring_inks(doc, projector, node);
         let mut fonts = FontSystemLease::new("view::frames::wanted");
         let mut swash = glyphon::SwashCache::new();
-        let mut near = Vec::with_capacity(inks.len());
-        sections
+        // Each drawn section, its box on the canvas, and its letters' inks
+        // from that box's top left.
+        let drawn: Vec<(NodeId, Rect, Vec<Rect>)> = sections
             .into_iter()
             .filter_map(|section| {
                 let rect = projector
                     .section_rect(section)
                     .filter(|r| r.size.x > 0.0 && r.size.y > 0.0 && r.size.is_finite())?;
-                let focused = focus == Some(section);
-                let text = text_ink(projector, section, &mut fonts, &mut swash);
+                let letters = letter_inks(projector, section, &mut fonts, &mut swash);
+                Some((section, rect, letters))
+            })
+            .collect();
+        drop(fonts);
+        let mut near: Vec<Rect> = Vec::new();
+        drawn
+            .iter()
+            .map(|(section, rect, letters)| {
+                let focused = focus == Some(*section);
                 let model = &models[usize::from(focused)];
                 near.clear();
                 near.extend(
-                    inks.iter()
+                    rings
+                        .iter()
                         .map(|ink| Rect::new(ink.origin - rect.origin, ink.size)),
                 );
-                let strokes = place(rect, text, &near, model);
+                for (other, at, inks) in &drawn {
+                    if other != section {
+                        let from = at.origin - rect.origin;
+                        near.extend(inks.iter().map(|ink| Rect::new(from + ink.origin, ink.size)));
+                    }
+                }
+                let text = letters.iter().copied().reduce(|a, b| a.union(&b));
+                let strokes = place(*rect, text, &near, model);
                 // Placed clear of the section's own letters, a stroke grown
                 // thick past `outline::MAX_CELLS` can still reach them.
-                near.extend(text);
-                Some(Frame {
+                near.extend(letters);
+                Frame {
                     lines: outline::lay(&strokes, model, style_of(focused), &near),
                     focused,
-                })
+                }
             })
             .collect()
     }
 
     /// Whether a pass must look at the frames again: the node or the focus
-    /// changed, `follow` says the node's geometry may have moved, or faces
-    /// were added ([`Self::remeasure`]). O(1).
+    /// changed, `follow` says the node's geometry may have moved or its
+    /// letters were written ([`letters_written`]), or faces were added
+    /// ([`Self::remeasure`]). O(1).
     pub(crate) fn due(&self, node: Option<NodeId>, focus: Option<NodeId>, follow: bool) -> bool {
         node != self.node || focus != self.focus || self.stale || (follow && node.is_some())
     }

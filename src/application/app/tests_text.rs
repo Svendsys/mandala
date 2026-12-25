@@ -776,9 +776,20 @@ fn test_a_cell_alone_between_undrawn_ones_is_not_drawn() {
     assert_eq!(drawn, [0], "with no corners, of {} cells", edge.cells.len());
 }
 
+/// The box round all that `section`'s letters ink, from its box's top left.
+fn text_ink(
+    projector: &baumhard::projection::Projector,
+    section: NodeId,
+    fonts: &mut baumhard::font::fonts::FontSystemLease,
+    swash: &mut glyphon::SwashCache,
+) -> Option<Rect> {
+    crate::application::view::frames::letter_inks(projector, section, fonts, swash)
+        .into_iter()
+        .reduce(|a, b| a.union(&b))
+}
+
 /// The box the letters of node 1's `k`th section ink, on the canvas.
 fn letters_of(view: &MapView, doc: &MindMapDocument, k: usize) -> Rect {
-    use crate::application::view::frames::text_ink;
     let section = children_of_kind(doc.doc(), node(doc, 1), DocKind::Section)
         .nth(k)
         .expect("the section");
@@ -858,15 +869,123 @@ fn strokes_of(glyphs: &[Inked], edge: Option<usize>, thick: f32) -> Vec<(Rect, b
     out
 }
 
+/// Hold every frame of `at` — the node edited, whose frames `view` shows —
+/// to what it keeps clear of: `inks`, the boxes its rings' and all its
+/// sections' letters ink. Of every glyph the chrome holds for a frame,
+/// inked here from the font:
+///
+/// - one that is drawn touches none of them, corners by their arms;
+/// - one that is not would have — its ink, or a corner's arm, comes within
+///   about half a stroke's width of one, as far as a cell's stroke is taken
+///   to reach past its ends — or stands alone between two such.
+///
+/// Returns how many are not drawn.
+fn hold_frames_clear(view: &MapView, inks: &[Rect], at: &str) -> usize {
+    use crate::application::view::frames::{HEAVY, THIN};
+    // Inked under the lease and asserted once it is given back.
+    let frames: Vec<([Vec<Inked>; 4], bool)> = {
+        let mut fonts = baumhard::font::fonts::FontSystemLease::new("test");
+        let shown = view.frames().shown().iter();
+        let slots = view.frames().runs().iter().zip(shown);
+        slots
+            .filter_map(|(slot, shown)| Some((slot, shown.as_ref()?)))
+            .map(|(slot, shown)| {
+                let glyphs = slot.map(|id| {
+                    let run = view.chrome().arena()[id].get().glyph_run().expect("a run");
+                    let over = run.overrides();
+                    inked(run, over.offset(), over.fade(), &mut fonts)
+                });
+                let first = shown.lines[0].cells[0].glyph;
+                (glyphs, ![THIN.horizontal, HEAVY.horizontal].contains(&first))
+            })
+            .collect()
+    };
+    let mut undrawn = 0;
+    for (k, (all, cornered)) in frames.iter().enumerate() {
+        let at = format!("{at}, frame {k}");
+        // An edge's stroke's thickness, which no upright's exceeds.
+        let thick = all[0][1].ink.size.y;
+        let crowded = |stroke: Rect| {
+            let (lo, hi, by) = (stroke.origin, stroke.max(), thick * 0.6);
+            let near = rect(lo.x - by, lo.y - by, hi.x + by, hi.y + by);
+            inks.iter().any(|ink| crosses(near, *ink))
+        };
+        for (side, glyphs) in all.iter().enumerate() {
+            let edge = (side < 2 && *cornered).then_some(side);
+            for (stroke, drawn) in strokes_of(glyphs, edge, thick) {
+                let ink = inks.iter().find(|ink| crosses(stroke, **ink));
+                assert!(
+                    !drawn || ink.is_none(),
+                    "{at}: side {side} crosses a letter: {stroke:?}, {ink:?}"
+                );
+            }
+            // Whether the glyph beside `k`, or the corner beside a side's
+            // end row, is drawn; past a line with no corners there is none
+            // to miss.
+            let corner = |edge: usize| {
+                let ends = &all[edge];
+                ends[if side == 2 { 0 } else { ends.len() - 1 }].drawn
+            };
+            let beside = |k: Option<usize>, edge: usize| match k.and_then(|k| glyphs.get(k)) {
+                Some(glyph) => glyph.drawn,
+                None => !cornered || (side >= 2 && corner(edge)),
+            };
+            for (k, glyph) in glyphs.iter().enumerate() {
+                let alone = !beside(k.checked_sub(1), 0) && !beside(Some(k + 1), 1);
+                let is_corner = edge.is_some() && (k == 0 || k + 1 == glyphs.len());
+                if glyph.drawn {
+                    assert!(!alone || is_corner, "{at}: glyph {k} of side {side} is alone");
+                    continue;
+                }
+                undrawn += 1;
+                let over = if is_corner {
+                    let arms = strokes_of(glyphs, edge, thick);
+                    let first = if k == 0 { 0 } else { arms.len() - 2 };
+                    arms[first..first + 2].iter().any(|arm| crowded(arm.0))
+                } else {
+                    crowded(glyph.ink)
+                };
+                let between = || {
+                    let mut beside = [k.checked_sub(1), Some(k + 1)]
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|k| glyphs.get(k));
+                    alone && !is_corner && beside.all(|glyph| crowded(glyph.ink))
+                };
+                assert!(
+                    over || between(),
+                    "{at}: glyph {k} of side {side} is undrawn though there was room: {:?}",
+                    glyph.ink
+                );
+            }
+        }
+    }
+    undrawn
+}
+
+/// The boxes the letters of every section of `at` ink, on the canvas.
+fn sections_inks(view: &MapView, doc: &MindMapDocument, at: NodeId) -> Vec<Rect> {
+    let mut fonts = baumhard::font::fonts::FontSystemLease::new("test");
+    let mut swash = glyphon::SwashCache::new();
+    let mut inks = Vec::new();
+    for section in children_of_kind(doc.doc(), at, DocKind::Section) {
+        let Some(place) = view.projector().section_rect(section) else { continue };
+        let letters =
+            crate::application::view::frames::letter_inks(view.projector(), section, &mut fonts, &mut swash);
+        inks.extend(
+            letters
+                .iter()
+                .map(|ink| Rect::new(place.origin + ink.origin, ink.size)),
+        );
+    }
+    inks
+}
+
 /// **A NodeEdit frame never crosses its node's ring, and draws all it has
 /// room for** (rulings on #249), on a sharp rectangle, a rounded one and an
-/// ellipse ([`frames_fixture`]), thin and with each section focused. Of
-/// every glyph the chrome holds for a frame, inked here from the font:
-///
-/// - one that is drawn touches no ink of the ring, corners by their arms;
-/// - one that is not would have — its ink, or a corner's arm, comes within
-///   a stroke's width of the ring's — or stands alone between two such;
-/// - none of them, drawn, crosses the section's own letters.
+/// ellipse ([`frames_fixture`]), thin and with each section focused: every
+/// glyph of every frame [clear](hold_frames_clear) of the ring's ink and of
+/// all the sections' letters, or undrawn for one of them.
 ///
 /// Precondition: on the rounded rectangle or the ellipse some glyph is not
 /// drawn, so the rule has something to hold: there a section's corners
@@ -876,7 +995,7 @@ fn strokes_of(glyphs: &[Inked], edge: Option<usize>, thick: f32) -> Vec<(Rect, b
 /// arm along their edge alone.
 #[test]
 fn test_section_frames_never_cross_their_rings_ink() {
-    use crate::application::view::frames::{ring_inks, text_ink};
+    use crate::application::view::frames::ring_inks;
     let mut doc = frames_fixture();
     let mut view = MapView::for_test(&doc);
     let mut undrawn = [0; 3];
@@ -890,81 +1009,12 @@ fn test_section_frames_never_cross_their_rings_ink() {
                 doc.selection.select_only(sections[k]);
             }
             view.sync_for_test(&mut doc).expect("the frames are drawn");
-            let inks = ring_inks(doc.doc(), view.projector(), a);
+            let mut inks = ring_inks(doc.doc(), view.projector(), a);
             assert!(!inks.is_empty(), "precondition: the ring inks");
-            let slots = view.frames().runs();
-            assert_eq!(slots.len(), 3, "one per section");
-            // Inked under the lease and asserted once it is given back.
-            let frames: Vec<([Vec<Inked>; 4], Rect)> = {
-                let mut fonts = baumhard::font::fonts::FontSystemLease::new("test");
-                let mut swash = glyphon::SwashCache::new();
-                let mut frames = Vec::new();
-                for (slot, &section) in slots.iter().zip(&sections) {
-                    let glyphs = slot.map(|id| {
-                        let run = view.chrome().arena()[id].get().glyph_run().expect("a run");
-                        let over = run.overrides();
-                        inked(run, over.offset(), over.fade(), &mut fonts)
-                    });
-                    let text = text_ink(view.projector(), section, &mut fonts, &mut swash).expect("letters");
-                    let at = view.projector().section_rect(section).expect("drawn").origin;
-                    let text = Rect::new(at + text.origin, text.size);
-                    frames.push((glyphs, text));
-                }
-                frames
-            };
-            for (k, (all, text)) in frames.iter().enumerate() {
-                let at = format!("node {ident}, section {k}, focus {focus:?}");
-                // An edge's stroke's thickness, which no upright's exceeds.
-                let thick = all[0][1].ink.size.y;
-                for (side, glyphs) in all.iter().enumerate() {
-                    for (stroke, drawn) in strokes_of(glyphs, (side < 2).then_some(side), thick) {
-                        assert!(
-                            !drawn || !inks.iter().any(|ink| crosses(stroke, *ink)),
-                            "{at}: side {side} crosses the ring: {stroke:?}"
-                        );
-                        assert!(
-                            !drawn || !crosses(stroke, *text),
-                            "{at}: side {side} crosses its own letters: {stroke:?}"
-                        );
-                    }
-                    // Whether the glyph beside `k`, or the corner beside a
-                    // side's end row, is drawn.
-                    let corner = |edge: usize| {
-                        let ends = &all[edge];
-                        ends[if side == 2 { 0 } else { ends.len() - 1 }].drawn
-                    };
-                    let beside = |k: Option<usize>, edge: usize| match k.and_then(|k| glyphs.get(k)) {
-                        Some(glyph) => glyph.drawn,
-                        None => side >= 2 && corner(edge),
-                    };
-                    for (k, glyph) in glyphs.iter().enumerate() {
-                        let alone = !beside(k.checked_sub(1), 0) && !beside(Some(k + 1), 1);
-                        let is_corner = side < 2 && (k == 0 || k + 1 == glyphs.len());
-                        if glyph.drawn {
-                            assert!(!alone || is_corner, "{at}: glyph {k} of side {side} is alone");
-                            continue;
-                        }
-                        undrawn[ident as usize - 1] += 1;
-                        let crowded = |glyph: &Inked| {
-                            let (lo, hi) = (glyph.ink.origin, glyph.ink.max());
-                            let near = rect(lo.x - thick, lo.y - thick, hi.x + thick, hi.y + thick);
-                            inks.iter().any(|ink| crosses(near, *ink))
-                        };
-                        let between = || {
-                            let mut beside = [k.checked_sub(1), Some(k + 1)]
-                                .into_iter()
-                                .flatten()
-                                .filter_map(|k| glyphs.get(k));
-                            alone && !is_corner && beside.all(crowded)
-                        };
-                        assert!(
-                            crowded(glyph) || between(),
-                            "{at}: a glyph of side {side} is undrawn though there was room: {:?}",
-                            glyph.ink
-                        );
-                    }
-                }
-            }
+            assert_eq!(view.frames().runs().len(), 3, "one per section");
+            inks.extend(sections_inks(&view, &doc, a));
+            let at = format!("node {ident}, focus {focus:?}");
+            undrawn[ident as usize - 1] += hold_frames_clear(&view, &inks, &at);
         }
     }
     assert_eq!(undrawn[0], 0, "a sharp outline leaves room for every side");
@@ -972,6 +1022,206 @@ fn test_section_frames_never_cross_their_rings_ink() {
         undrawn[1] + undrawn[2] > 0,
         "precondition: a section's corner sticks out past a rounded outline"
     );
+}
+
+/// A map of one node whose sections are `sections`: each its text, its
+/// size, its offset and its least width.
+fn sections_map(sections: &[(&str, f32, [f32; 2], f32)]) -> MindMapDocument {
+    let sections: Vec<serde_json::Value> = sections
+        .iter()
+        .map(|(text, size, offset, width)| {
+            serde_json::json!({
+                "offset": offset,
+                "min_size": [width, 0.0],
+                "spans": [{"text": text, "size": size}],
+            })
+        })
+        .collect();
+    let node = serde_json::json!({"id": 1, "position": [0.0, 0.0], "sections": sections});
+    let map = serde_json::json!({"format": 1, "name": "sections", "nodes": [node]}).to_string();
+    MindMapDocument::from_json_str(&map, None, baumhard::document::writer::DEFAULT_HISTORY_LIMIT)
+        .expect("the map loads")
+}
+
+/// **A frame crosses no letter of any of its node's sections**
+/// (seventh-round ruling on #249), whichever is focused, or none: every
+/// glyph of every frame [clear](hold_frames_clear) of all their letters, or
+/// undrawn for one of them, on
+///
+/// - **stacked**: two sections with no gap between their boxes, descenders
+///   above capitals, at 14 and at 24 pt, and three — there is room between
+///   the letters, so every glyph is drawn;
+/// - **beside**: two whose boxes touch side by side, at 14 and at 24 pt;
+/// - **across**: two that overlap in part — letters win, and some glyph is
+///   not drawn;
+/// - **grown**: two stacked, 100,000 units wide, whose strokes are thicker
+///   than the space between the letters — only what lies over a letter is
+///   not drawn, of the wide edges' thousand cells no more than a few, and
+///   the cells over the wide gap in a line are drawn.
+///
+/// Controls, seen red: the other sections' letters not among the inks (the
+/// code this replaced), on the first row, or among those a frame is placed
+/// by and not those it is laid among, on the fourth; the section's own not
+/// among the latter, on the seventh; and one box round a section's letters
+/// in their place, another's or its own, which left the cells over the wide
+/// gap undrawn.
+#[test]
+fn test_section_frames_cross_no_letter_of_another_section() {
+    let wide = 100_000.0;
+    let gap = format!("gypsy{}gypsy", " ".repeat(400));
+    let gap = gap.as_str();
+    let rows: [(&str, MindMapDocument, Option<bool>); 9] = [
+        (
+            "stacked, 14 pt",
+            sections_map(&[("gypsy", 14.0, [0.0, 0.0], 0.0), ("HEAD", 14.0, [0.0, 16.8], 0.0)]),
+            Some(true),
+        ),
+        (
+            "stacked, 24 pt",
+            sections_map(&[("gypsy", 24.0, [0.0, 0.0], 0.0), ("HEAD", 24.0, [0.0, 28.8], 0.0)]),
+            Some(true),
+        ),
+        (
+            "three stacked",
+            sections_map(&[
+                ("gypsy", 14.0, [0.0, 0.0], 0.0),
+                ("HEAD", 14.0, [0.0, 16.8], 0.0),
+                ("gypsy", 14.0, [0.0, 33.6], 0.0),
+            ]),
+            Some(true),
+        ),
+        (
+            "beside, 14 pt",
+            sections_map(&[
+                ("HEAD", 14.0, [0.0, 0.0], 40.0),
+                ("gypsy", 14.0, [40.0, 0.0], 0.0),
+            ]),
+            None,
+        ),
+        (
+            "beside, 24 pt",
+            sections_map(&[
+                ("HEAD", 24.0, [0.0, 0.0], 68.0),
+                ("gypsy", 24.0, [68.0, 0.0], 0.0),
+            ]),
+            None,
+        ),
+        (
+            "across, 14 pt",
+            sections_map(&[
+                ("gypsy gypsy", 14.0, [0.0, 0.0], 0.0),
+                ("HEAD HEAD", 14.0, [30.0, 9.0], 0.0),
+            ]),
+            Some(false),
+        ),
+        (
+            "grown, 14 pt",
+            sections_map(&[
+                ("gypsy", 14.0, [0.0, 0.0], wide),
+                ("HEAD", 14.0, [0.0, 16.8], wide),
+            ]),
+            Some(false),
+        ),
+        (
+            "grown, 24 pt",
+            sections_map(&[
+                ("gypsy", 24.0, [0.0, 0.0], wide),
+                ("HEAD", 24.0, [0.0, 28.8], wide),
+            ]),
+            Some(false),
+        ),
+        (
+            "grown, a gap",
+            sections_map(&[(gap, 14.0, [0.0, 0.0], wide), ("HEAD", 14.0, [0.0, 16.8], wide)]),
+            Some(false),
+        ),
+    ];
+    for (row, mut doc, whole) in rows {
+        let mut view = MapView::for_test(&doc);
+        let a = node(&doc, 1);
+        view.follow_node_edit(&InteractionMode::NodeEdit { node: a });
+        let sections: Vec<NodeId> = children_of_kind(doc.doc(), a, DocKind::Section).collect();
+        for focus in std::iter::once(None).chain((0..sections.len()).map(Some)) {
+            if let Some(k) = focus {
+                doc.selection.select_only(sections[k]);
+            }
+            view.sync_for_test(&mut doc).expect("the frames are drawn");
+            let inks = sections_inks(&view, &doc, a);
+            let undrawn = hold_frames_clear(&view, &inks, &format!("{row}, focus {focus:?}"));
+            if let Some(whole) = whole {
+                assert_eq!(undrawn == 0, whole, "{row}, focus {focus:?}: {undrawn} undrawn");
+            }
+            assert!(
+                !row.starts_with("grown") || undrawn < 40,
+                "{row}, focus {focus:?}: {undrawn} undrawn"
+            );
+        }
+    }
+}
+
+/// **A frame follows the letters it keeps clear of** (seventh-round ruling
+/// 3 on #249): in a fixed-width face, X Typewriter's, a `g` typed over an
+/// `a` leaves the text's box as it was and inks a descender. Typed into the
+/// upper of two sections it moves a frame to where a view that never showed
+/// the `a` has it: its neighbor's, whose top stroke stands between the two
+/// lines, and, with the lines so near that its bottom stroke hugs its own
+/// letters, its own.
+///
+/// Control, seen red: the frames looked at again only where the projector
+/// says geometry moved (the code this replaced), which left both as they
+/// stood round the `a`.
+#[test]
+fn test_section_frames_follow_a_letter_typed_over_one_as_wide() {
+    for (whose, k, below) in [("its own", 0, 9.0), ("its neighbor's", 1, 13.0)] {
+        let map = format!(
+            r#"{{"format":1,"name":"g","nodes":[{{"id":1,"position":[0.0,0.0],"sections":[{{"spans":[{{"text":"aa","font":"X Typewriter","size":14.0}}]}},{{"offset":[0.0,{below:.1}],"spans":[{{"text":"aa","font":"X Typewriter","size":14.0}}]}}]}}]}}"#
+        );
+        let mut doc =
+            MindMapDocument::from_json_str(&map, None, baumhard::document::writer::DEFAULT_HISTORY_LIMIT)
+                .expect("the map loads");
+        let mut view = MapView::for_test(&doc);
+        let a = node(&doc, 1);
+        let upper = child(&doc, a, DocKind::Section);
+        let mode = InteractionMode::NodeEdit { node: a };
+        let mut editor = TextEditor::Open(Box::new(
+            TextSession::open(&mut doc, upper, false, false).expect("opens"),
+        ));
+        view.follow_node_edit(&mode);
+        view.follow_editor(text_focus(&editor));
+        view.sync_for_test(&mut doc).expect("the frames are drawn");
+        let text_box = |view: &MapView| {
+            let (_, shaped) = view.projector().section_box(upper).expect("drawn");
+            shaped.text_box()
+        };
+        let shown = |view: &MapView| view.frames().shown().to_vec();
+        let (boxed, stood) = (text_box(&view), shown(&view));
+        let inked = letters_of(&view, &doc, 0);
+
+        let session = editor.session_mut().expect("open");
+        session.apply_action(&crate::application::keybinds::Action::TextEditDeleteBack);
+        session.type_key(None, &Key::Character(SmolStr::new("g")));
+        assert!(session.stage(&mut doc));
+        view.follow_editor(text_focus(&editor));
+        view.sync_for_test(&mut doc).expect("typed");
+        assert_eq!(
+            text_box(&view),
+            boxed,
+            "precondition: the text's box is as it was"
+        );
+        let typed = letters_of(&view, &doc, 0);
+        assert!(
+            typed.max().y > inked.max().y + 1.0,
+            "precondition: a descender: {inked:?}, {typed:?}"
+        );
+
+        let mut fresh = MapView::for_test(&doc);
+        fresh.follow_node_edit(&mode);
+        fresh.follow_editor(text_focus(&editor));
+        fresh.sync_for_test(&mut doc);
+        let (now, want) = (shown(&view), shown(&fresh));
+        assert_ne!(stood[k], want[k], "precondition: the `g` moves {whose} frame");
+        assert_eq!(now[k], want[k], "{whose} frame follows the `g`");
+    }
 }
 
 /// **A section's emoji are its own letters** (third-round ruling 4 on
@@ -986,7 +1236,7 @@ fn test_section_frames_never_cross_their_rings_ink() {
 /// no ink at all for the first section, and the second's from its `r` on.
 #[test]
 fn test_a_sections_emoji_are_its_letters() {
-    use crate::application::view::frames::{place, text_ink};
+    use crate::application::view::frames::place;
     let doc = MindMapDocument::from_json_str(
         r#"{"format":1,"name":"e","nodes":[{"id":1,"position":[0.0,0.0],"sections":[{"spans":[{"text":"🌸🌸"}]},{"offset":[0.0,60.0],"spans":[{"text":"🌸 rose"}]}]}]}"#,
         None,
