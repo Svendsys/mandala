@@ -1,0 +1,7 @@
+{"id":1,"cmd":"query.document"}
+{"id":2,"cmd":"scene.node_geometry","node_id":1}
+{"id":3,"cmd":"input.click_node","node_id":1}
+{"id":4,"cmd":"capture.screenshot"}
+{"id":5,"cmd":"clock.step","frames":1}
+{"id":6,"cmd":"clock.wait","until":"settled"}
+{"id":7,"cmd":"nope"}

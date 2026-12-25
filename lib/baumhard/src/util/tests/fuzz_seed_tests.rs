@@ -102,6 +102,24 @@ const TARGETS: [(&str, &str, Check); 14] = [
     ),
 ];
 
+/// The targets whose properties are the app's, which baumhard cannot
+/// call: each with the call its file makes. The app's own tests replay
+/// their seeds (`src/application/app/ipc_fuzz/tests.rs`).
+const APP_TARGETS: [(&str, &str); 2] = [
+    ("ipc_frames", "ipc_fuzz::check_frames"),
+    ("ipc_dispatch", "ipc_fuzz::check_dispatch"),
+];
+
+/// Every target's name.
+fn target_names() -> BTreeSet<String> {
+    TARGETS
+        .iter()
+        .map(|(name, _, _)| *name)
+        .chain(APP_TARGETS.iter().map(|(name, _)| *name))
+        .map(str::to_string)
+        .collect()
+}
+
 /// The files directly in `dir`, by name, sorted.
 fn files(dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
     let mut out: Vec<(String, Vec<u8>)> = std::fs::read_dir(dir)
@@ -124,10 +142,10 @@ fn test_every_fuzz_seed_holds_its_targets_properties() {
         .into_iter()
         .filter_map(|(name, _)| name.strip_suffix(".rs").map(str::to_string))
         .collect();
-    let rows: BTreeSet<String> = TARGETS.iter().map(|(name, _, _)| name.to_string()).collect();
     assert_eq!(
-        declared, rows,
-        "the targets in fuzz/fuzz_targets/ and this table name the same set"
+        declared,
+        target_names(),
+        "the targets in fuzz/fuzz_targets/ and these tables name the same set"
     );
     let manifest = std::fs::read_to_string(fuzz.join("Cargo.toml")).unwrap();
     for (name, call, check) in TARGETS {
@@ -142,6 +160,18 @@ fn test_every_fuzz_seed_holds_its_targets_properties() {
         for (seed, bytes) in &seeds {
             check(bytes).unwrap_or_else(|why| panic!("{name}/{seed}: {why}"));
         }
+    }
+    for (name, call) in APP_TARGETS {
+        let source = std::fs::read_to_string(fuzz.join("fuzz_targets").join(format!("{name}.rs"))).unwrap();
+        assert!(source.contains(call), "{name}.rs calls {call}");
+        assert!(
+            manifest.contains(&format!("name = \"{name}\"")),
+            "fuzz/Cargo.toml declares {name}"
+        );
+        assert!(
+            !files(&fuzz.join("seeds").join(name)).is_empty(),
+            "{name} has seeds"
+        );
     }
 }
 
@@ -1005,14 +1035,14 @@ fn script_corpora(script: &str, target: &str) -> (Vec<String>, bool) {
 fn test_every_fuzz_input_fits_its_targets_max_len() {
     let script = std::fs::read_to_string(repo_path("scripts/fuzz.sh")).unwrap();
     let lengths = max_lens(&script);
-    let names: BTreeSet<String> = TARGETS.iter().map(|(name, _, _)| name.to_string()).collect();
     assert_eq!(
         lengths.keys().cloned().collect::<BTreeSet<String>>(),
-        names,
+        target_names(),
         "scripts/fuzz.sh sets a -max_len for exactly the targets"
     );
     let mut longest = 0;
-    for (name, _, _) in TARGETS {
+    for name in &target_names() {
+        let name = name.as_str();
         let ceiling = lengths[name];
         let (dirs, maps) = script_corpora(&script, name);
         if name.starts_with("load_") {

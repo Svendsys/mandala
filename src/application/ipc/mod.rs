@@ -44,6 +44,8 @@ mod transport;
 mod wait;
 
 pub(crate) use envelope::PROTOCOL_VERSION;
+#[cfg(any(test, fuzzing))]
+pub(crate) use envelope::{decode_line, Decoded, INBOUND_LINE_CAP};
 pub(crate) use registry::execute;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use target::Screenshot;

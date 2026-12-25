@@ -260,6 +260,11 @@ autobenches = false
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+[lints.rust]
+# `cargo fuzz` builds with `--cfg fuzzing`, which compiles the IPC fuzz
+# properties (`src/application/app/ipc_fuzz.rs`).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
 [dependencies]
 rustc-hash.workspace = true
 # NOTE: `unicode-segmentation` is deliberately NOT a dependency of the

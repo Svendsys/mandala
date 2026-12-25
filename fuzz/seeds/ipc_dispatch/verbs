@@ -1,0 +1,4 @@
+{"id":1,"cmd":"act.verb","verb":"glow","node":1}
+{"id":2,"cmd":"query.animations"}
+{"id":3,"cmd":"act.verb","verb":"reveal","node":1}
+{"id":4,"cmd":"query.selection"}

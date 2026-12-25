@@ -731,6 +731,11 @@ mod tests_edits;
 
 // Presentations on the app clock (V1-D2).
 #[cfg(test)]
+/// The IPC fuzz properties, which `fuzz/` compiles this crate's modules
+/// to reach, and `./test.sh` replays.
+#[cfg(all(any(test, fuzzing), not(target_arch = "wasm32")))]
+pub(crate) mod ipc_fuzz;
+
 #[cfg(test)]
 mod tests_ipc_events;
 
