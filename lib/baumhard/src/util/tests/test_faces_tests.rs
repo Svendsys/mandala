@@ -6,18 +6,24 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping};
+use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style};
 
 use crate::document::element::DocKind;
 use crate::document::format::load;
 use crate::document::mutation::ops::{DocMutation, SpanOp};
 use crate::document::tests::writer_support::{request, single};
 use crate::document::writer::ChangeSource;
-use crate::font::fonts::{compiled_font_system, FontSystemLease};
+use crate::flow::tests::support::{real_run, style, with_fonts};
+use crate::font::fonts::{
+    compiled_font_system, face_family_name_for_pin, font_system_poisoned, AppFont, FontSystemLease,
+};
+use crate::font::metric_cache::{glyph_advance, glyph_ink};
 use crate::projection::tests::maps::{ident, kid};
 use crate::projection::tests::support::Projected;
 use crate::projection::{GlyphLayers, LayerChanges};
-use crate::util::test_faces::{any_face, drawn_by_no_face, hold_buffer, hold_changes, hold_layers};
+use crate::util::test_faces::{
+    any_face, drawn_by_no_face, hold_buffer, hold_changes, hold_layers, hold_text, keep_refusal, RaiseRefusal,
+};
 
 /// The name of the face [`planted`] adds: its family, and its PostScript
 /// name, which the guard reports.
@@ -42,8 +48,13 @@ fn planted() -> FontSystem {
 
 /// `text` shaped in `fs`, in `family`.
 fn shaped(text: &str, family: Family<'_>, fs: &mut FontSystem) -> Buffer {
+    shaped_as(text, &Attrs::new().family(family), fs)
+}
+
+/// `text` shaped in `fs`, as `attrs` ask.
+fn shaped_as(text: &str, attrs: &Attrs<'_>, fs: &mut FontSystem) -> Buffer {
     let mut buffer = Buffer::new(fs, Metrics::new(16.0, 20.0));
-    buffer.set_text(text, &Attrs::new().family(family), Shaping::Advanced, None);
+    buffer.set_text(text, attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(fs, false);
     buffer
 }
@@ -55,12 +66,12 @@ fn refusal(check: impl FnOnce()) -> Option<String> {
         .map(|why| *why.downcast::<String>().expect("a formatted message"))
 }
 
-/// **Text an installed face draws is refused, by the text, the cluster and
-/// the face; text no face here draws, by the text and the cluster; and
+/// **Text an installed face draws is refused, though its span asks for that
+/// face, by the text, the cluster and the face; text no face here draws, by the text and the cluster; and
 /// text the compiled faces draw is let by**, a mark, the one compiled emoji
 /// and the `.notdef` of a code point no font maps included.
 ///
-/// Controls: the guard not comparing a glyph's face with the compiled ones
+/// Controls: the guard letting by whatever face a span asks for by name
 /// turns the first red; not reading a `.notdef`, the second; not asking
 /// whether a font can map the code point, the last.
 #[test]
@@ -81,12 +92,52 @@ fn test_text_an_installed_face_draws_is_refused_by_name() {
     }
 }
 
+/// **A character only a compiled face outside the fallback list holds is
+/// refused on every host**, whether that face draws it there or an
+/// installed one does first: `♠`, and an italic `█`. Asked for by name, such
+/// a face's text is let by, and an installed face's still is not.
+///
+/// Controls: the guard letting any compiled face by turns the compiled
+/// faces' arms red, and the shared font system's where no installed face
+/// draws these; not reading the family a span asks for, the pinned arm; and
+/// letting by whatever face a span asks for,
+/// `test_text_an_installed_face_draws_is_refused_by_name`.
+#[test]
+fn test_text_only_an_unlisted_compiled_face_draws_is_refused_on_every_host() {
+    let italic = Attrs::new().style(Style::Italic);
+    let mut fs = compiled_font_system();
+    for (text, attrs) in [("♠", Attrs::new()), ("█", italic)] {
+        let buffer = shaped_as(text, &attrs, &mut fs);
+        let why = refusal(|| hold_buffer(&buffer, &fs)).expect("refused on the compiled faces alone");
+        assert!(why.contains("is drawn by the compiled face African"), "{why}");
+        let here = refusal(|| {
+            with_fonts(|lease| {
+                let buffer = shaped_as(text, &attrs, lease.fonts());
+                hold_buffer(&buffer, lease.fonts());
+            })
+        });
+        assert!(
+            here.is_some_and(|why| why.contains(&format!("in {text:?}"))),
+            "{text:?} is refused on this host too"
+        );
+    }
+    let family = face_family_name_for_pin(&fs, AppFont::African).expect("a compiled family");
+    let pinned = shaped("♠", Family::Name(&family), &mut fs);
+    assert_eq!(refusal(|| hold_buffer(&pinned, &fs)), None, "the face asked for");
+    let asked = refusal(|| hold_text("♠", Some(AppFont::African), &mut fs));
+    assert_eq!(asked, None, "the face asked for, of a text measured");
+    let unasked = refusal(|| hold_text("♠", None, &mut fs)).expect("a text measured in no face asked for");
+    assert!(unasked.contains("African"), "{unasked}");
+}
+
 /// **A test that takes any face is let by until it gives that up, and one
-/// inside another gives up only its own.**
+/// inside another gives up only its own**; a test that panics while it
+/// holds one gives it up too, so the next on its thread is held.
 ///
 /// Controls: `any_face` not marking the thread turns the arms that hold one
 /// red; its drop clearing the mark outright, the outer one's after the
-/// inner's; its drop doing nothing, the last.
+/// inner's; its drop doing nothing, the two after it; its drop doing
+/// nothing while a panic unwinds, the last.
 #[test]
 fn test_any_face_lets_text_by_until_it_is_dropped() {
     let mut fs = planted();
@@ -99,6 +150,75 @@ fn test_any_face_lets_text_by_until_it_is_dropped() {
     assert!(!refused(), "let by while the outer one is still held");
     drop(outer);
     assert!(refused(), "refused again once it is dropped");
+    let why = refusal(|| {
+        let _any = any_face();
+        panic!("{}", "a test's own");
+    });
+    assert_eq!(why.as_deref(), Some("a test's own"));
+    assert!(refused(), "refused again once the test that held it has panicked");
+}
+
+/// **A refusal inside a shaping fails its own test and no other**: the font
+/// system's lock is held there, and a panic under it would poison it. So
+/// the refusal is raised once the lock is given back, by the text's name,
+/// and the next shaping on the thread is as any other. Where the test is
+/// panicking already, the refusal is not raised on top, which would abort
+/// the process, nor left for the next test on the thread.
+///
+/// Controls: a refusal raised where it is made, under the lock, turns the
+/// next shaping red, and every later test of the process; one never raised,
+/// the first arm; one raised while another panic unwinds aborts the
+/// process; one left on the thread then turns the last shaping red.
+#[test]
+fn test_a_refusal_inside_a_shaping_poisons_no_lock() {
+    let shape = |text: &str| with_fonts(|fs| real_run(text, &style(16.0), fs).glyphs.len());
+    let why = refusal(|| {
+        shape(UNASSIGNED);
+    })
+    .expect("the shaping is refused");
+    assert!(why.contains("(\\u{378})"), "by name: {why}");
+    assert!(!font_system_poisoned(), "the lock was given back first");
+    assert_eq!(shape("next"), 4);
+
+    let why = refusal(|| {
+        let _raise = RaiseRefusal;
+        keep_refusal("a refusal".to_string());
+        panic!("{}", "a test's own");
+    });
+    assert_eq!(
+        why.as_deref(),
+        Some("a test's own"),
+        "the panic under way fails the test"
+    );
+    assert_eq!(shape("next"), 4, "and no refusal is left behind it");
+}
+
+/// **What is measured under [`any_face`], and what is refused, is not
+/// stored in the process-wide metric cache**, where a held test would read
+/// it back with no shaping to refuse.
+///
+/// Controls: the cache storing whatever is held turns the first reads red;
+/// storing under a waiting refusal, the second.
+#[test]
+fn test_the_metric_cache_keeps_nothing_measured_unheld() {
+    /// A size no other test measures at, so no measurement is cached yet.
+    const SIZE: f32 = 401.25;
+    let advance: fn() = || {
+        glyph_advance(None, SIZE, UNASSIGNED);
+    };
+    let ink: fn() = || {
+        glyph_ink(None, SIZE, UNASSIGNED);
+    };
+    for (what, measure) in [("advance", advance), ("ink", ink)] {
+        {
+            let _any = any_face();
+            measure();
+        }
+        for read in ["first", "second"] {
+            let why = refusal(measure).unwrap_or_else(|| panic!("{what}: the {read} held read is refused"));
+            assert!(why.contains("(\\u{378})"), "{what}: {why}");
+        }
+    }
 }
 
 /// **The code points a test may lay for a `.notdef` are drawn by no face of
