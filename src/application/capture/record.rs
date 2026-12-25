@@ -1139,7 +1139,7 @@ mod tests {
         assert_eq!(summary.bytes, on_disk, "the bytes are the directory's");
 
         let manifest = read_manifest(&dir);
-        assert_eq!(manifest["protocol"], 1);
+        assert_eq!(manifest["protocol"], 2);
         assert_eq!(manifest["fps"], 10);
         assert_eq!(manifest["pacing"], "realtime");
         assert_eq!(

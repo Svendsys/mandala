@@ -31,7 +31,6 @@ use crate::document::deps::{inputs_changed, InputKind};
 use crate::document::element::{DocElement, DocKind};
 use crate::document::ids::{owning_node, NodeIdent};
 use crate::document::writer::{ChangeSource, Revision};
-use crate::engine::element::TreeElement;
 use crate::engine::journal::{Journal, Touch};
 use crate::engine::tree::Tree;
 use rustc_hash::FxHashMap;
@@ -134,10 +133,13 @@ pub(in crate::document) fn field_inputs(
     inputs.extend(inputs_changed(from, to).map(|kind| (id, kind)));
 }
 
-/// Where an element was when it was taken out of the tree, in the terms
-/// someone outside the document can name it by: the node it belonged to,
-/// and its place among that node's elements.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+/// The most steps lie between a node and an element of it: a link, one
+/// of its portal ends, that end's label, a span of it.
+pub const ADDRESS_STEPS: usize = 4;
+
+/// Where an element was before it left the tree, as its names go: the
+/// node it belonged to, and the way down from that node to it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RemovedAddress {
     /// The id of the node it belonged to — for a node, its own id;
     /// `None` for an element of the map's own row (the theme, a palette,
@@ -145,14 +147,14 @@ pub struct RemovedAddress {
     pub node: Option<NodeIdent>,
     /// What it was.
     pub kind: DocKind,
-    /// Its channel ([`DocElement::channel`]): a node's, a section's, a
-    /// ring's, a portal end's; `0` for every other kind.
-    pub channel: usize,
-    /// Its place among the siblings of its kind and channel under the
-    /// element it hung from, counted from `0`: which span of a section,
-    /// which link of a node. `None` for a node, which its id names
-    /// (ruling R36 on #238).
-    pub index: Option<usize>,
+    /// The elements on the way down from the node to it, itself last:
+    /// each one's kind and its place among the siblings of that kind
+    /// under its parent, counted from `0`. Filled from the front; empty
+    /// for a node and for an element of the map's own row (ruling E2.1
+    /// on #254).
+    pub path: [Option<(DocKind, u32)>; ADDRESS_STEPS],
+    /// A removed palette's name; `None` for every other kind.
+    pub palette: Option<String>,
 }
 
 /// Where the rows that removed elements are read from.
@@ -167,19 +169,21 @@ pub(super) enum Arrangement<'j> {
 
 /// The address of each of `leaving` — elements in `tree` in the
 /// arrangement `rows` names, in pre-order, as a journal's touches name
-/// them — in that arrangement.
+/// them — in that arrangement, the ranks of the element's ancestors
+/// within its node read there too.
 ///
 /// Cost: per element, the node it belongs to is carried down from its
 /// parent — read for the parent of each subtree's top by one climb
 /// within that parent's node ([`owning_node`]), never per level of the
-/// tree (§20 rule 11) — and, for an element other than a node, its rank
-/// is found by walking back through the siblings of its own key alone,
-/// each walked through once per call however many leave together (a
-/// memo of the ranks found)
+/// tree (§20 rule 11) — and, for an element other than a node, it and
+/// each ancestor below its node are ranked by walking back through the
+/// siblings of their own kind alone, each walked through once per call
+/// however many leave together (a memo of the ranks found)
 /// ([`RowsBefore::prev`](crate::engine::journal::RowsBefore::prev) in the arrangement before a journal, the arena
-/// otherwise). No row is read whole: the work is the journal's, and the
-/// same-key run of each removed element that is not a node (ruling R36).
-/// Allocates the result and the owner of each element.
+/// otherwise). No row is read whole, and a walk never steps over a
+/// node's child nodes, which come after everything else in its row: the
+/// work is the journal's, and the same-kind run of each element ranked.
+/// Allocates the result, the owner of each element and each rank.
 pub(super) fn addresses(
     tree: &Tree<DocElement>,
     leaving: impl IntoIterator<Item = NodeId>,
@@ -225,47 +229,45 @@ pub(super) fn addresses(
     };
     // The rank of every sibling this call has walked through, and the
     // siblings of the walk under way.
-    let mut ranks: FxHashMap<NodeId, usize> = FxHashMap::default();
+    let mut ranks: FxHashMap<NodeId, u32> = FxHashMap::default();
     let mut passed: Vec<NodeId> = Vec::new();
+    // A row is sorted by key, kind first, so the siblings of one kind
+    // are a run, and a rank is the distance back to the run's start.
+    // Walk back to it, or to a sibling this call has ranked already,
+    // then rank every sibling passed.
+    let mut rank = |parent: NodeId, id: NodeId, kind: DocKind| -> u32 {
+        if let Some(&rank) = ranks.get(&id) {
+            return rank;
+        }
+        passed.clear();
+        let mut at = id;
+        let mut base = 0;
+        loop {
+            passed.push(at);
+            match prev(parent, at).filter(|&b| state(b).map(DocElement::kind) == Some(kind)) {
+                Some(before) => match ranks.get(&before) {
+                    Some(&rank) => {
+                        base = rank + 1;
+                        break;
+                    }
+                    None => at = before,
+                },
+                None => break,
+            }
+        }
+        let mut found = base;
+        for &sibling in passed.iter().rev() {
+            ranks.insert(sibling, found);
+            found += 1;
+        }
+        found - 1
+    };
     let mut out = Vec::new();
     for id in leaving {
         let Some(element) = state(id) else {
             continue;
         };
         let parent = parent_of(id);
-        // A row is sorted by key, so the siblings of one key are a run,
-        // and a rank is the distance back to the run's start.
-        let index = match (element, parent) {
-            (DocElement::Node(_), _) => None,
-            (_, None) => Some(0),
-            (_, Some(parent)) => {
-                // Walk back to the run's start, or to a sibling this call
-                // has ranked already, then rank every sibling passed: each
-                // sibling is walked through once per call, however many of
-                // its run leave together.
-                let key = element.key();
-                passed.clear();
-                let mut at = id;
-                let mut base = 0;
-                loop {
-                    passed.push(at);
-                    match prev(parent, at).filter(|&b| state(b).map(TreeElement::key) == Some(key)) {
-                        Some(before) => match ranks.get(&before) {
-                            Some(&rank) => {
-                                base = rank + 1;
-                                break;
-                            }
-                            None => at = before,
-                        },
-                        None => break,
-                    }
-                }
-                for (offset, &sibling) in passed.iter().rev().enumerate() {
-                    ranks.insert(sibling, base + offset);
-                }
-                ranks.get(&id).copied()
-            }
-        };
         let node = match (element, parent) {
             (DocElement::Node(node), _) => Some(node.ident),
             (_, None) => None,
@@ -275,13 +277,37 @@ pub(super) fn addresses(
             },
         };
         owners.insert(id, node);
+        // The way down from the node, climbed from the element up and
+        // stopped at the node or at the map's own row.
+        let mut path = [None; ADDRESS_STEPS];
+        let mut up = [None; ADDRESS_STEPS];
+        let mut depth = 0;
+        let mut at = (node.is_some() && element.kind() != DocKind::Node).then_some(id);
+        while let Some(here) = at {
+            let (Some(state_here), Some(parent)) = (state(here), parent_of(here)) else {
+                break;
+            };
+            let kind = state_here.kind();
+            if kind == DocKind::Node || depth == ADDRESS_STEPS {
+                break;
+            }
+            up[depth] = Some((kind, rank(parent, here, kind)));
+            depth += 1;
+            at = Some(parent);
+        }
+        for (slot, step) in path.iter_mut().zip(up[..depth].iter().rev()) {
+            *slot = *step;
+        }
         out.push((
             id,
             RemovedAddress {
                 node,
                 kind: element.kind(),
-                channel: element.channel(),
-                index,
+                path,
+                palette: match element {
+                    DocElement::Palette(palette) => Some(palette.name.to_string()),
+                    _ => None,
+                },
             },
         ));
     }

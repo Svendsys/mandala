@@ -30,7 +30,13 @@ const REVISION: ResultSpec = ResultSpec::new(
 const DOCUMENT_REVISION: ResultSpec = ResultSpec::new(
     "document_revision",
     ParamType::Integer,
-    "The document's revision: committed model changes, monotonic across open and new.",
+    "The document's revision: committed model changes, untouched by presentations. A replaced document starts its own.",
+);
+const PRESENTATION_EPOCH: ResultSpec = ResultSpec::new(
+    "presentation_epoch",
+    ParamType::Integer,
+    "The presentation layer's counter: advances on every start, stop and move of an instance. A replaced document \
+     starts its own.",
 );
 
 pub(super) const FAMILY: Family = Family {
@@ -59,6 +65,7 @@ pub(super) const FAMILY: Family = Family {
                 ResultSpec::new("verbose", ParamType::Boolean, "Whether the verbose level is on."),
                 REVISION,
                 DOCUMENT_REVISION,
+                PRESENTATION_EPOCH,
             ],
             support: Support::Everywhere,
             run: subscribe,
@@ -80,7 +87,7 @@ pub(super) const FAMILY: Family = Family {
             name: "events.revision",
             summary: "Read the revision counters without subscribing to anything.",
             params: &[],
-            result: &[REVISION, DOCUMENT_REVISION],
+            result: &[REVISION, DOCUMENT_REVISION, PRESENTATION_EPOCH],
             support: Support::Everywhere,
             run: revision,
         },
@@ -126,6 +133,7 @@ fn revision(call: &mut Call<'_>) -> Reply {
         Some(revisions) => call.ok(json!({
             "revision": revisions.revision,
             "document_revision": revisions.document_revision,
+            "presentation_epoch": revisions.presentation_epoch,
         })),
         None => call.no_document(),
     }
@@ -153,6 +161,7 @@ fn subscribe(call: &mut Call<'_>) -> Reply {
         "verbose": verbose,
         "revision": revisions.revision,
         "document_revision": revisions.document_revision,
+            "presentation_epoch": revisions.presentation_epoch,
     }))
 }
 

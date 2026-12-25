@@ -619,7 +619,7 @@ On accept, before reading anything, the server greets:
 
 ```jsonc
 {"event": "hello", "data": {
-  "protocol": 1,
+  "protocol": 2,
   "app": "mandala",
   "version": "0.1.0",        // Cargo package version
   "pid": 31337,
@@ -640,7 +640,7 @@ changes), which
 the acceptor reads when composing the greeting, preserving the "I/O
 threads never touch app state" invariant (§D2).
 
-- `protocol` is a single integer, currently **1**. Pre-V1 there is
+- `protocol` is a single integer, currently **2**. Pre-V1 there is
   no compatibility machinery beyond it (CODE_CONVENTIONS §10: break
   freely, delete rather than deprecate): **any** breaking change to
   framing, envelope, or a shipped command bumps the integer, in the
@@ -1006,7 +1006,7 @@ classes and every subscribable class, in name order.
 
 ```jsonc
 {"id": 1, "ok": true, "result": {
-  "protocol": 1,
+  "protocol": 2,
   "app": "mandala",
   "version": "0.1.0",
   "commands": [
@@ -2158,7 +2158,7 @@ at what it sees:
 
 ```jsonc
 {
-  "protocol": 1,
+  "protocol": 2,
   "document_revision": 17,                 // the model state these rects were derived from
   "surface": {"width": 1920, "height": 1080, "scale": 1.0},
   "camera": {"center_x": 12.0, "center_y": -340.5, "zoom": 0.75},
@@ -2320,7 +2320,7 @@ Frames are `frame_%05d.png`, numbered by frame *taken* (a gap leaves no
 hole in the numbering), plus `manifest.json`:
 
 ```jsonc
-{"protocol": 1, "fps": 30, "pacing": "realtime",
+{"protocol": 2, "fps": 30, "pacing": "realtime",
  "width": 1280, "height": 720, "scale": 1.0,
  "complete": true, "stopped": "client", "duration_ms": 3012.5,
  "frames": [{"index": 0, "t_ms": 0.0, "file": "frame_00000.png",

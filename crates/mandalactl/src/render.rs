@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn test_describe_marks_a_command_the_target_does_not_serve() {
         let result = json!({
-            "protocol": 1, "app": "mandala", "version": "0.1.0",
+            "protocol": 2, "app": "mandala", "version": "0.1.0",
             "commands": [
                 {"name": "act.console", "family": "act", "summary": "Run a line.",
                  "params": [{"name": "line", "type": "string", "required": true, "doc": "The line."}],
@@ -294,7 +294,7 @@ mod tests {
         });
         assert_eq!(
             result_text(Render::Describe, &result),
-            "mandala 0.1.0 (protocol 1), 3 command(s)\n\
+            "mandala 0.1.0 (protocol 2), 3 command(s)\n\
              act.console - Run a line.\n\
              \x20 unsupported on this target - no console runtime\n\
              \x20 param line string required - The line.\n\
@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn test_describe_prints_a_table_with_params_results_and_events() {
         let result = json!({
-            "protocol": 1, "app": "mandala", "version": "0.1.0",
+            "protocol": 2, "app": "mandala", "version": "0.1.0",
             "commands": [{
                 "name": "scene.hit_test", "family": "scene", "summary": "What a click would hit.",
                 "params": [{"name": "x", "type": "number", "required": true, "doc": "The x."}],
@@ -316,7 +316,7 @@ mod tests {
         });
         assert_eq!(
             result_text(Render::Describe, &result),
-            "mandala 0.1.0 (protocol 1), 1 command(s)\n\
+            "mandala 0.1.0 (protocol 2), 1 command(s)\n\
              scene.hit_test - What a click would hit.\n\
              \x20 param x number required - The x.\n\
              \x20 returns node object - The node rung.\n\

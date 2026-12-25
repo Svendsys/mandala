@@ -82,7 +82,7 @@ pub use crate::words::split;
 
 /// The greeting a real app sends first.
 pub fn hello() -> Value {
-    json!({"event": "hello", "data": {"protocol": 1, "app": "mandala", "version": "0.1.0", "pid": 4242, "map": null}})
+    json!({"event": "hello", "data": {"protocol": 2, "app": "mandala", "version": "0.1.0", "pid": 4242, "map": null}})
 }
 
 /// A reply the way the server shapes one.

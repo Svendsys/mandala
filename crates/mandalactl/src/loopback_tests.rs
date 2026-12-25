@@ -163,7 +163,7 @@ fn test_console_output_prints_as_bare_lines() {
 #[test]
 fn test_describe_prints_the_command_table() {
     let server = FakeServer::always(json!({
-        "protocol": 1, "app": "mandala", "version": "0.1.0",
+        "protocol": 2, "app": "mandala", "version": "0.1.0",
         "commands": [{"name": "ping", "family": "bootstrap", "summary": "Liveness.", "params": [],
                       "result": [{"name": "now_ms", "type": "number", "doc": "The clock."}]}],
         "events": []
@@ -309,7 +309,7 @@ fn describing_future() -> FakeServer {
     FakeServer::answering(|request| match request["cmd"].as_str() {
         Some("describe") if request["command"] == "future.cmd" => vec![ok(
             &request["id"],
-            json!({"protocol": 1, "app": "mandala", "version": "9", "events": [], "commands": [{
+            json!({"protocol": 2, "app": "mandala", "version": "9", "events": [], "commands": [{
             "name": "future.cmd", "family": "future", "summary": "s", "result": [],
             "params": [
                 {"name": "ms", "type": "integer", "required": false, "doc": "d"},
@@ -878,7 +878,7 @@ fn test_a_slot_that_stays_busy_is_reported_as_another_client_holding_it() {
 #[test]
 fn test_a_protocol_the_client_does_not_speak_is_refused_unless_forced() {
     let server = FakeServer::start(|_, peer, seen| {
-        peer.send(&json!({"event": "hello", "data": {"protocol": 2, "app": "mandala", "version": "9.0.0"}}));
+        peer.send(&json!({"event": "hello", "data": {"protocol": 1, "app": "mandala", "version": "9.0.0"}}));
         while let Some(request) = peer.read_request() {
             seen.lock().expect("log").push(request.clone());
             peer.send(&ok(&request["id"], json!({"now_ms": 1})));
@@ -886,7 +886,10 @@ fn test_a_protocol_the_client_does_not_speak_is_refused_unless_forced() {
     });
     let outcome = against(&server, "ping");
     let err = transport_failure(&outcome);
-    assert!(err.contains("protocol 2") && err.contains("--force"), "{err}");
+    assert!(
+        err.contains("protocol 1") && err.contains("speaks 2") && err.contains("--force"),
+        "{err}"
+    );
     assert!(
         server.requests().is_empty(),
         "nothing is sent to a server we do not understand"
@@ -1058,7 +1061,7 @@ fn test_help_needs_no_socket_and_exits_zero() {
         assert_eq!(outcome.err, "", "`{line}`");
     }
     assert!(invoke("--help", None, "").out.contains("EXIT CODES"));
-    assert!(invoke("--version", None, "").out.contains("protocol 1"));
+    assert!(invoke("--version", None, "").out.contains("protocol 2"));
 }
 
 #[test]

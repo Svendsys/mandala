@@ -318,7 +318,7 @@ impl Client {
 fn test_ipc_loopback_greets_with_hello_then_answers_ping() {
     let harness = Harness::running("ipc-hello");
     let (mut client, hello) = Client::attach(&harness.path);
-    assert_eq!(hello["data"]["protocol"], json!(1));
+    assert_eq!(hello["data"]["protocol"], json!(2));
     assert_eq!(hello["data"]["app"], json!("mandala"));
     assert_eq!(hello["data"]["pid"], json!(std::process::id()));
     assert_eq!(hello["data"]["map"], json!(MAP));

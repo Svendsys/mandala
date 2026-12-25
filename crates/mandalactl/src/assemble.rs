@@ -1030,7 +1030,7 @@ mod tests {
     /// The manifest `format/ipc.md` shows, with `frames` filled in.
     fn manifest_text(frames: &str) -> String {
         format!(
-            r#"{{"protocol":1,"fps":30,"pacing":"realtime","width":8,"height":6,"scale":1.0,
+            r#"{{"protocol":2,"fps":30,"pacing":"realtime","width":8,"height":6,"scale":1.0,
                 "complete":true,"stopped":"client","duration_ms":400.0,"frames":[{frames}],
                 "dropped_frames":2,"gaps":[{{"t_ms":50.0,"frames":2,"reason":"overrun"}}]}}"#
         )
@@ -1083,7 +1083,7 @@ mod tests {
         );
         // One the app never finished has no `duration_ms` or `complete`.
         let unfinished = parse_manifest(
-            r#"{"protocol":1,"fps":10,"width":2,"height":2,"frames":[{"t_ms":0,"file":"a.png"}]}"#,
+            r#"{"protocol":2,"fps":10,"width":2,"height":2,"frames":[{"t_ms":0,"file":"a.png"}]}"#,
         )
         .expect("readable");
         assert_eq!((unfinished.complete, unfinished.duration_ms), (false, None));
@@ -1099,11 +1099,11 @@ mod tests {
             ("not json".to_string(), "not JSON"),
             ("[]".to_string(), "not a JSON object"),
             (
-                manifest_text(&ok).replace("\"protocol\":1", "\"protocol\":2"),
+                manifest_text(&ok).replace("\"protocol\":2", "\"protocol\":1"),
                 "protocol 2",
             ),
             (
-                manifest_text(&ok).replace("\"protocol\":1,", ""),
+                manifest_text(&ok).replace("\"protocol\":2,", ""),
                 "protocol missing",
             ),
             (manifest_text(&ok).replace("\"fps\":30", "\"fps\":0"), "`fps`"),

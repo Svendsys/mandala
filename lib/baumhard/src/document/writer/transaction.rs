@@ -329,7 +329,7 @@ impl Document {
         let removed = addresses(&self.tree, removed_by(&journal), Arrangement::Before(&journal));
         self.account(&journal, Direction::Forward);
         done.wrote(&journal, false);
-        done.removed.extend(removed.iter().copied());
+        done.removed.extend(removed.iter().cloned());
         if let Some(open) = self.open_mut() {
             open.label = label;
             if into_base {

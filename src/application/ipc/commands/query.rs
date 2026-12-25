@@ -249,21 +249,23 @@ pub(super) const FAMILY: Family = Family {
         },
         CommandSpec {
             name: "query.undo",
-            summary: "The undo history: its depth each way and its newest entries, newest first.",
+            summary: "The undo history: its newest applied entries, the newest last, and how many there are each way.",
             params: &[ParamSpec::new(
                 "limit",
                 ParamType::Integer,
                 false,
-                "How many entries to return, newest first. Default 20, at most 1000.",
+                "How many of the newest applied entries to return. Default 20, at most 1000.",
             )],
             result: &[
-                ResultSpec::new("depth", ParamType::Integer, "How many entries Undo can take."),
-                ResultSpec::new("redo_depth", ParamType::Integer, "How many entries Redo can take."),
                 ResultSpec::new(
                     "entries",
                     ParamType::Array,
-                    "Newest first, the order Undo takes them: {label, source, revision}.",
+                    "Oldest first, so the newest is last: {label, source, revision}. source is the one the \
+                     change was recorded with, which an event of the same change may report as ipc.",
                 ),
+                ResultSpec::new("cursor", ParamType::Integer, "How many entries Undo can take."),
+                ResultSpec::new("redo", ParamType::Integer, "How many entries Redo can take."),
+                ResultSpec::new("limit", ParamType::Integer, "The most entries the history holds."),
             ],
             support: Support::Everywhere,
             run: undo,
@@ -850,7 +852,7 @@ mod tests {
         assert_eq!(reply["error"]["code"], json!("not_found"));
 
         let (reply, _) = run_attached(r#"{"id":1,"cmd":"query.undo"}"#, &mut app);
-        assert_eq!(reply["result"]["depth"], json!(1));
+        assert_eq!(reply["result"]["cursor"], json!(1));
         assert_eq!(reply["result"]["entries"][0]["label"], json!("test: create root"));
         let (reply, _) = run_attached(r#"{"id":1,"cmd":"query.selection"}"#, &mut app);
         assert_eq!(

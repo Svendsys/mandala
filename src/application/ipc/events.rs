@@ -191,6 +191,9 @@ pub(crate) struct Revisions {
     pub(crate) revision: u64,
     /// The document's counter (`MindMapDocument::revision`).
     pub(crate) document_revision: u64,
+    /// The presentation layer's counter
+    /// (`Document::presentation_epoch`).
+    pub(crate) presentation_epoch: u64,
 }
 
 /// Who is driving the app at an observation. Decides the `source` a
@@ -252,6 +255,7 @@ impl Tracker {
         Revisions {
             revision: self.revision,
             document_revision: now.document.map_or(0, |doc| doc.revision().0),
+            presentation_epoch: now.document.map_or(0, |doc| doc.doc().presentation_epoch()),
         }
     }
 

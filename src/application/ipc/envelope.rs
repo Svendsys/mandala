@@ -19,7 +19,7 @@ use serde_json::{Map, Value};
 /// The one live protocol integer (`format/ipc.md` §Handshake and
 /// versioning). Bumped, in the same commit as the document, by any
 /// breaking change to framing, envelope or a shipped command.
-pub(crate) const PROTOCOL_VERSION: u32 = 1;
+pub(crate) const PROTOCOL_VERSION: u32 = 2;
 
 /// Inbound line cap: a longer line is consumed through its newline
 /// and answered with a `parse_error`, and the stream stays usable.
@@ -695,6 +695,7 @@ mod tests {
             Reply::error(json!(2), code::NOT_FOUND, "no", None).with_revisions(Revisions {
                 revision: 12,
                 document_revision: 7,
+                presentation_epoch: 0,
             }),
         ));
         assert_eq!(stamped["revision"], json!(12));

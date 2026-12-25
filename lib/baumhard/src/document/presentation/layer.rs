@@ -51,7 +51,7 @@ use crate::document::edit::reach::elements;
 use crate::document::edit::resolve;
 use crate::document::edit::Reach;
 use crate::document::element::DocElement;
-use crate::document::ids::Document;
+use crate::document::ids::{Document, NodeIdent};
 use crate::document::mutation::error::MutationError;
 use crate::document::mutation::inherited::inherited_seed;
 use crate::document::mutation::ops::DocMutatorTree;
@@ -118,6 +118,26 @@ pub struct InstanceInfo<'a> {
     pub refusal: Option<&'a ApplyError>,
 }
 
+/// One end of an instance's life, as [`Document::take_instance_log`]
+/// hands it out: that it began, or that it has fully ended. An instance
+/// has one of each, under one [`InstanceId`]: a restart of one still
+/// playing, on its way out included, is neither, and one that is over as
+/// it starts has both, in that order. An instance of a document that is
+/// replaced gets no end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstanceNote {
+    /// Whether the instance has ended; `false` when it began.
+    pub ended: bool,
+    /// Which instance.
+    pub instance: InstanceId,
+    /// The presentation's id.
+    pub presentation: String,
+    /// The node it was started on, by the id the node had then.
+    pub node: NodeIdent,
+    /// How it lives.
+    pub play: Play,
+}
+
 /// What a start made of a definition, shared by the instances of that
 /// start: the body with its names resolved against the map.
 #[derive(Debug)]
@@ -168,6 +188,7 @@ struct Instance {
     id: InstanceId,
     started: Arc<Started>,
     node: NodeId,
+    ident: NodeIdent,
     elements: Vec<NodeId>,
     life: Lifecycle,
     applied: Option<Applied>,
@@ -177,6 +198,17 @@ struct Instance {
 impl Instance {
     fn on_document(&self) -> bool {
         matches!(self.started.body, Body::Document(_))
+    }
+
+    /// The note of this instance beginning, or `ended`.
+    fn note(&self, ended: bool) -> InstanceNote {
+        InstanceNote {
+            ended,
+            instance: self.id,
+            presentation: self.started.id.clone(),
+            node: self.ident,
+            play: self.started.play,
+        }
     }
 }
 
@@ -210,6 +242,23 @@ pub(in crate::document) struct Presentations {
     /// How many suspensions are open.
     suspensions: u32,
     aside: Option<Aside>,
+    /// The instances that began or ended since the log was last taken,
+    /// in that order.
+    log: Vec<InstanceNote>,
+}
+
+impl Presentations {
+    /// Drop the instances that are over, noting each one's end.
+    fn drop_ended(&mut self) {
+        let Presentations { instances, log, .. } = self;
+        instances.retain(|instance| {
+            let ended = instance.life.ended();
+            if ended {
+                log.push(instance.note(true));
+            }
+            !ended
+        });
+    }
 }
 
 impl Document {
@@ -270,7 +319,7 @@ impl Document {
         let lifted = (self.presentations.suspensions == 0).then(|| self.lift_layer(0));
         let result = self.start_on_the_map(def, nodes, now_ms, lifted.is_none());
         let Some(lifted) = lifted else {
-            return self.started(result.map(|plan| plan.ids));
+            return self.started(result);
         };
         let change = self.restore_layer(0, lifted);
         self.push_change(ChangeSource::Presentation, change);
@@ -284,7 +333,7 @@ impl Document {
             .filter(|instance| instance.id >= plan.first_new)
             .find_map(|instance| instance.refusal.clone());
         let Some(refusal) = refused else {
-            return self.started(Ok(plan.ids));
+            return self.started(Ok(plan));
         };
         self.take_back_start(&plan, feed);
         Err(PresentError::Refused {
@@ -293,16 +342,23 @@ impl Document {
         })
     }
 
-    /// `result`, after advancing the epoch when it started or restarted
-    /// an instance.
-    fn started(
-        &mut self,
-        result: Result<Vec<InstanceId>, PresentError>,
-    ) -> Result<Vec<InstanceId>, PresentError> {
-        if result.as_ref().is_ok_and(|started| !started.is_empty()) {
+    /// The instances `result` started or restarted, after advancing the
+    /// epoch when there are any and noting each it added: a refused start
+    /// notes nothing.
+    fn started(&mut self, result: Result<StartPlan, PresentError>) -> Result<Vec<InstanceId>, PresentError> {
+        let plan = result?;
+        if !plan.ids.is_empty() {
             self.presentations.epoch += 1;
         }
-        result
+        for (note, over) in plan.added {
+            let ended = over.then(|| InstanceNote {
+                ended: true,
+                ..note.clone()
+            });
+            self.presentations.log.push(note);
+            self.presentations.log.extend(ended);
+        }
+        Ok(plan.ids)
     }
 
     /// Take a refused start back off the layer: the instances it added
@@ -403,7 +459,7 @@ impl Document {
         // instance is touched.
         enum Planned {
             Restart(usize),
-            Fresh(NodeId, Vec<NodeId>),
+            Fresh(NodeId, NodeIdent, Vec<NodeId>),
         }
         let mut plan: Vec<Planned> = Vec::new();
         for &given in nodes {
@@ -438,12 +494,17 @@ impl Document {
                     }
                 })?;
             }
-            plan.push(Planned::Fresh(node, reached));
+            // `owning_node` returned it, so it is a node.
+            let Some(DocElement::Node(data)) = self.get(node) else {
+                continue;
+            };
+            plan.push(Planned::Fresh(node, data.ident, reached));
         }
         let layer = &mut self.presentations;
         let mut ids = Vec::with_capacity(plan.len());
         let first_new = InstanceId(layer.next_id);
         let mut restarted = Vec::new();
+        let mut added = Vec::new();
         for planned in plan {
             match planned {
                 Planned::Restart(index) => {
@@ -452,18 +513,21 @@ impl Document {
                     instance.life.restart(now_ms);
                     ids.push(instance.id);
                 }
-                Planned::Fresh(node, reached) => {
+                Planned::Fresh(node, ident, reached) => {
                     let id = InstanceId(layer.next_id);
                     layer.next_id += 1;
-                    layer.instances.push(Instance {
+                    let instance = Instance {
                         id,
                         started: Arc::clone(&started),
                         node,
+                        ident,
                         elements: reached,
                         life: Lifecycle::start(def.play, def.animate, out, now_ms),
                         applied: None,
                         refusal: None,
-                    });
+                    };
+                    added.push((instance.note(false), instance.life.ended()));
+                    layer.instances.push(instance);
                     ids.push(id);
                 }
             }
@@ -475,6 +539,7 @@ impl Document {
             ids,
             first_new,
             restarted,
+            added,
         })
     }
 
@@ -595,18 +660,17 @@ impl Document {
         }
         layer.epoch += 1;
         let Some(first) = first_written else {
-            layer.instances.retain(|instance| !instance.life.ended());
+            layer.drop_ended();
             return owes_draw;
         };
         let lifted = self.lift_layer(first);
         // The ended ones before `first` hold no application: dropping
         // them moves `first` down by as many.
-        let instances = &mut self.presentations.instances;
-        let dropped_before = instances[..first]
+        let dropped_before = self.presentations.instances[..first]
             .iter()
             .filter(|instance| instance.life.ended())
             .count();
-        instances.retain(|instance| !instance.life.ended());
+        self.presentations.drop_ended();
         let change = self.restore_layer(first - dropped_before, lifted);
         self.push_change(ChangeSource::Presentation, change);
         owes_draw
@@ -636,6 +700,14 @@ impl Document {
             },
             refusal: instance.refusal.as_ref(),
         })
+    }
+
+    /// Drain the notes of the instances that began and ended since the
+    /// last call, in order ([`InstanceNote`]). Whoever drains the change
+    /// feed drains this with it, so it never outgrows what happened
+    /// between two drains. O(1); the notes are moved out.
+    pub fn take_instance_log(&mut self) -> Vec<InstanceNote> {
+        std::mem::take(&mut self.presentations.log)
     }
 
     /// How often the instances themselves have changed: advanced by
@@ -1190,9 +1262,14 @@ impl Document {
             tree, presentations, ..
         } = self;
         let before = presentations.instances.len();
-        presentations
-            .instances
-            .retain(|instance| tree.get(instance.node).is_some());
+        let Presentations { instances, log, .. } = presentations;
+        instances.retain(|instance| {
+            let kept = tree.get(instance.node).is_some();
+            if !kept {
+                log.push(instance.note(true));
+            }
+            kept
+        });
         if presentations.instances.len() != before {
             presentations.epoch += 1;
         }
@@ -1207,6 +1284,9 @@ struct StartPlan {
     ids: Vec<InstanceId>,
     first_new: InstanceId,
     restarted: Vec<(InstanceId, Lifecycle)>,
+    /// The note of each instance it added, and whether that one was over
+    /// as it started.
+    added: Vec<(InstanceNote, bool)>,
 }
 
 /// The whole layer, written back out by the writer's funnel.

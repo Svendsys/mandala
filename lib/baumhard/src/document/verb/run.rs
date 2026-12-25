@@ -38,8 +38,9 @@
 //! at most a minute.
 
 use crate::arena::NodeId;
+use crate::document::element::DocElement;
 use crate::document::format::context::shown;
-use crate::document::ids::Document;
+use crate::document::ids::{Document, NodeIdent};
 use crate::document::presentation::{InstanceId, Play, PresentError};
 use crate::document::values::{EditId, PresentationId, VerbId};
 use crate::document::verb::{On, Step, MAX_VERB_DEPTH};
@@ -140,6 +141,9 @@ struct Run {
     verb: VerbId,
     /// The node it was invoked on.
     self_node: Option<NodeId>,
+    /// That node's id when the run was invoked: what its notes name it
+    /// by.
+    self_ident: Option<NodeIdent>,
     /// Whether a release ends it (a hover's).
     held: bool,
     /// The verbs it is inside, outermost first, each with the index of
@@ -152,6 +156,20 @@ struct Run {
     waiting: bool,
     /// The `while` instances it started, which a release stops.
     held_instances: Vec<InstanceId>,
+}
+
+impl Run {
+    /// The note of this run beginning, or `finished`.
+    fn note(&self, finished: bool, cancelled: bool) -> RunNote {
+        RunNote {
+            finished,
+            run: self.id,
+            verb: self.verb,
+            self_node: self.self_ident,
+            held: self.held,
+            cancelled,
+        }
+    }
 }
 
 /// A run, as [`Runs::runs`] reports it.
@@ -169,12 +187,37 @@ pub struct RunInfo {
     pub resumes_at_ms: Option<f64>,
 }
 
+/// One end of a run's life, as [`Runs::take_log`] hands it out: that a
+/// verb was invoked, or that its run is over — after its last step, or,
+/// for a held one, when it is released. A run has one of each, a run
+/// that is over as it is invoked both, in that order. A refused
+/// invocation has neither.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct RunNote {
+    /// Whether the run is over; `false` when it began.
+    pub finished: bool,
+    /// Which run.
+    pub run: RunId,
+    /// The verb invoked.
+    pub verb: VerbId,
+    /// The node it was invoked on, by the id the node had then.
+    pub self_node: Option<NodeIdent>,
+    /// Whether a release ends it (a hover's).
+    pub held: bool,
+    /// Whether it was released with steps it had not run; `false` when
+    /// it began.
+    pub cancelled: bool,
+}
+
 /// The runs active on one document. See the [module docs](self).
 #[derive(Clone, Debug, Default)]
 pub struct Runs {
     /// In the order they were invoked.
     runs: Vec<Run>,
     next: u64,
+    /// The runs that began or finished since the log was last taken, in
+    /// that order.
+    log: Vec<RunNote>,
 }
 
 /// What one step resolved to, owned, so that the document can be lent
@@ -240,11 +283,18 @@ impl Runs {
             frames: vec![(verb, 0)],
             at_ms: now_ms,
             waiting: false,
+            self_ident: self_node.and_then(|node| match doc.get(node) {
+                Some(DocElement::Node(data)) => Some(data.ident),
+                _ => None,
+            }),
             held_instances: Vec::new(),
         };
+        self.log.push(run.note(false, false));
         advance(&mut run, now_ms, performer);
         if held || run.waiting {
             self.runs.push(run);
+        } else {
+            self.log.push(run.note(true, false));
         }
         Ok(id)
     }
@@ -263,7 +313,14 @@ impl Runs {
                 ran = true;
             }
         }
-        self.runs.retain(|run| run.held || run.waiting);
+        let log = &mut self.log;
+        self.runs.retain(|run| {
+            let kept = run.held || run.waiting;
+            if !kept {
+                log.push(run.note(true, false));
+            }
+            kept
+        });
         ran
     }
 
@@ -279,10 +336,26 @@ impl Runs {
             return false;
         };
         let run = self.runs.remove(at);
+        let definitions = performer.document().definitions();
+        let unrun = run.frames.iter().any(|&(verb, next)| {
+            definitions
+                .verbs
+                .get(usize::from(verb.0))
+                .is_some_and(|def| next < def.steps.len())
+        });
+        self.log.push(run.note(true, unrun));
         if !run.held_instances.is_empty() {
             performer.stop_instances(&run.held_instances, now_ms);
         }
         true
+    }
+
+    /// Drain the notes of the runs that began and finished since the
+    /// last call, in order ([`RunNote`]). Drained with the document's
+    /// change feed, so it never outgrows what happened between two
+    /// drains. O(1); the notes are moved out.
+    pub fn take_log(&mut self) -> Vec<RunNote> {
+        std::mem::take(&mut self.log)
     }
 
     /// Whether a run is suspended by a `wait`: one that a frame will

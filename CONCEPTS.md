@@ -1500,8 +1500,9 @@ and a request cannot declare them). Nothing outside `document` holds a
 - **The change feed** (`take_changes`) is one `ChangeRecord` per change
   — its source, the revision, every element it touched with how
   (`Touch`), and the address (`RemovedAddress`: the owning node's
-  ident, the kind, the channel, the index among its siblings) of each
-  element it took out of the tree. Beside them, read from the journals
+  ident, the kind, the way down from that node as each step's kind and
+  its rank among the siblings of that kind, and a palette's name) of
+  each element it took out of the tree. Beside them, read from the journals
   the change wrote and never from the document (ruling B7.2 on #241):
   the resolution input kinds each element it changed touched
   (`ChangeRecord::inputs`, `inputs_changed` of the element's two

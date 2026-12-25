@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 /// The one protocol integer this client speaks; the server's `hello`
 /// must carry it (`--force` overrides). A test in the app crate holds
 /// it equal to the server's own constant.
-pub const PROTOCOL: u64 = 1;
+pub const PROTOCOL: u64 = 2;
 
 /// The server's inbound line cap: a longer request is answered with a
 /// `parse_error`, so the client refuses it first, by name.
@@ -491,7 +491,7 @@ mod tests {
     #[test]
     fn test_hello_is_read_and_a_matching_protocol_is_accepted() {
         let hello =
-            Hello::of(&json!({"protocol": 1, "app": "mandala", "version": "0.1.0", "pid": 9, "map": null}));
+            Hello::of(&json!({"protocol": 2, "app": "mandala", "version": "0.1.0", "pid": 9, "map": null}));
         assert_eq!(hello.pid, Some(9));
         assert_eq!(hello.map, None);
         assert_eq!(hello.accept(false), Ok(None));
@@ -499,12 +499,12 @@ mod tests {
 
     #[test]
     fn test_hello_with_another_protocol_is_refused_unless_forced() {
-        let hello = Hello::of(&json!({"protocol": 2, "app": "mandala", "version": "9.9.9"}));
+        let hello = Hello::of(&json!({"protocol": 1, "app": "mandala", "version": "9.9.9"}));
         let refused = hello
             .accept(false)
             .expect_err("a protocol this client does not speak");
         assert!(
-            refused.contains("protocol 2") && refused.contains("--force"),
+            refused.contains("protocol 1") && refused.contains("speaks 2") && refused.contains("--force"),
             "{refused}"
         );
         let forced = hello.accept(true).expect("forced").expect("with a note");
@@ -513,7 +513,7 @@ mod tests {
 
     #[test]
     fn test_hello_from_something_else_is_refused() {
-        let other = Hello::of(&json!({"protocol": 1, "app": "nginx"}));
+        let other = Hello::of(&json!({"protocol": 2, "app": "nginx"}));
         assert!(other.accept(false).is_err());
         let silent = Hello::of(&json!({}));
         assert!(silent

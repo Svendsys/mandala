@@ -106,16 +106,18 @@ impl MindMapDocument {
         json!({ "count": elements.len(), "elements": elements })
     }
 
-    /// The undo history as `query.undo` reports it: how many entries it
-    /// holds each way, and the newest `limit` applied ones, newest first
-    /// — the order Undo takes them — each with its label, its source and
-    /// the revision it made.
+    /// The undo history as `query.undo` reports it: the newest `limit`
+    /// applied entries, oldest first, so the newest is last — each with
+    /// its label, the source the writer recorded and the revision it
+    /// made — then how many are applied (`cursor`), how many a redo can
+    /// reach (`redo`) and the history's limit (D18). O(the applied
+    /// entries, which the limit bounds).
     pub(crate) fn ipc_undo_json(&self, limit: usize) -> Value {
-        let applied: Vec<_> = self.doc.history().collect();
-        let entries: Vec<Value> = applied
-            .iter()
-            .rev()
-            .take(limit)
+        let cursor = self.doc.history().count();
+        let entries: Vec<Value> = self
+            .doc
+            .history()
+            .skip(cursor.saturating_sub(limit))
             .map(|entry| {
                 json!({
                     "label": entry.label,
@@ -125,9 +127,10 @@ impl MindMapDocument {
             })
             .collect();
         json!({
-            "depth": applied.len(),
-            "redo_depth": self.doc.redo_len(),
             "entries": entries,
+            "cursor": cursor,
+            "redo": self.doc.redo_len(),
+            "limit": self.doc.history_limit(),
         })
     }
 
@@ -339,20 +342,28 @@ mod tests {
         assert_eq!(DocumentField::parse("mindmap"), None);
     }
 
-    /// The undo history is newest first, labeled, and bounded by `limit`.
+    /// Three edits and one undo leave two entries applied and one a redo
+    /// can reach; the entries are labeled, oldest first so the newest is
+    /// last, and `limit` keeps the newest of them.
     #[test]
-    fn test_the_undo_history_is_newest_first_and_bounded() {
+    fn test_the_undo_history_reports_its_cursor_and_redo_with_the_newest_last() {
         let mut doc = MindMapDocument::new_blank(None, 50);
-        doc.create_root_for_test();
-        doc.create_root_for_test();
+        for _ in 0..3 {
+            doc.create_root_for_test();
+        }
+        doc.undo();
         let all = doc.ipc_undo_json(10);
-        assert_eq!(all["depth"], json!(2));
-        assert_eq!(all["entries"].as_array().unwrap().len(), 2);
-        let newest = &all["entries"][0];
-        assert_eq!(newest["label"], json!("test: create root"));
-        assert_eq!(newest["source"], json!("action"));
-        assert!(newest["revision"].as_u64() > all["entries"][1]["revision"].as_u64());
-        assert_eq!(doc.ipc_undo_json(1)["entries"].as_array().unwrap().len(), 1);
+        assert_eq!((&all["cursor"], &all["redo"]), (&json!(2), &json!(1)));
+        assert_eq!(all["limit"], json!(50), "the history's limit, not the request's");
+        let entries = all["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[1]["label"], json!("test: create root"));
+        assert_eq!(entries[1]["source"], json!("action"));
+        assert!(entries[1]["revision"].as_u64() > entries[0]["revision"].as_u64());
+        let newest = doc.ipc_undo_json(1);
+        assert_eq!(newest["entries"], json!([entries[1].clone()]), "the newest");
+        assert_eq!(newest["cursor"], json!(2), "not bounded by the limit asked");
+        assert_eq!(doc.ipc_undo_json(0)["entries"], json!([]));
     }
 
     /// The selection names each element by its integer node id, the
