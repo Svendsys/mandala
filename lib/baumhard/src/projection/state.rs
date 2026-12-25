@@ -314,7 +314,7 @@ impl Default for Fanned {
 }
 
 /// A junction (#296): the paths that leave one side of a node, or with no
-/// side the portal ends with no `border_t` at a node.
+/// side the portal ends at a node.
 pub(crate) type JunctionKey = (NodeId, Option<crate::document::values::Anchor>);
 
 /// Where one end of a connector or a line link leaves its node (#296):
@@ -366,18 +366,18 @@ pub(crate) struct PortalState {
     /// End 0, beside its own node, and end 1, beside the node it leads
     /// to.
     pub(crate) end: [EndState; 2],
-    /// Where each end with no `border_t` faces, as its geometry stage
-    /// found it: what the ends that face one way at a node are held apart
-    /// by (#296).
+    /// Where each end is along its node's outline, as its geometry stage
+    /// found it: what the ends with no `border_t` that face one way at a
+    /// node are held apart by (#296), and clear of those with one (#394).
     pub(crate) at: [Option<PortalAt>; 2],
     /// Where along its outline each end with no `border_t` sits, held
     /// apart from the others there as its junction was last fanned.
     pub(crate) held: [f32; 2],
 }
 
-/// Where a portal end with no `border_t` faces along its node's outline,
-/// how wide its marker and label are (#296), and how far out they reach
-/// (#394).
+/// Where a portal end is along its node's outline — where its `border_t`
+/// says, or with none where it faces —, how wide its marker and label are
+/// (#296), and how far out they reach (#394).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PortalAt {
     /// The node.
@@ -389,13 +389,18 @@ pub(crate) struct PortalAt {
     pub(crate) perimeter: f32,
     /// The larger side of its marker's box and its label's.
     pub(crate) width: f32,
+    /// Whether its `border_t` is set: it is drawn at `along`, no other end
+    /// moves it, and it is a wall to those with none.
+    pub(crate) set: bool,
     /// How far past the outline, along its normal, its marker and label
-    /// reach at most, at any place along it, and how far inside it at
-    /// most, as a distance past it (zero, or less for an end drawn
-    /// inward): the band the paths leaving the node are walled off in
+    /// reach at most, at any place along it: with the farthest end at its
+    /// node, the outer edge of the band the ends there keep clear in
     /// (`geometry::portal_walls`).
     pub(crate) depth: f32,
-    /// The band's inner edge: see [`depth`](Self::depth).
+    /// How near the outline they come, as a distance past it: less than
+    /// zero for an end drawn inward, and then how far inside it they reach
+    /// at most. With the most inward end at its node, the band's inner
+    /// edge, or the outline itself where none is drawn inward.
     pub(crate) inner: f32,
 }
 

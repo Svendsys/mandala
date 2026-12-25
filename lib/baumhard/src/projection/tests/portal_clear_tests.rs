@@ -2,12 +2,12 @@
 
 //! Portal ends kept clear of the paths leaving their node (#394): an end
 //! whose `border_t` is unset takes the nearest place along its node's
-//! outline that the node's connectors and line links leave free, as far
-//! out as the end reaches (`geometry::portal_walls`,
-//! `geometry::held_clear`), and an end
-//! whose `border_t` is set sits where it says. Read from what the
-//! projector placed — glyph inks from the placed runs' metrics — and
-//! every projector test ends on the oracle.
+//! outline that the node's connectors, its line links and its ends whose
+//! `border_t` is set leave free, as far out as the end reaches
+//! (`geometry::portal_walls`, `geometry::held_clear`), and an end whose
+//! `border_t` is set sits where it says. Read from what the projector
+//! placed — glyph inks from the placed runs' metrics — and every
+//! projector test ends on the oracle.
 
 use glam::Vec2;
 use serde_json::{json, Value};
@@ -312,6 +312,143 @@ fn test_projection_a_portal_end_is_held_again_when_a_path_is_fanned_at_its_far_e
     p.check().unwrap();
     let (_, after) = faced_and_held(&p, portal);
     assert_ne!(after, before, "precondition: the move holds the end elsewhere");
+}
+
+/// Node 1 with two portals to node 3 at (600, 0), so that their ends at
+/// node 1 face one place: the first's end there is `end`, the second's has
+/// no `border_t`. And both portals, in that order.
+fn two_portals(end: Value) -> (Projected, [NodeId; 2]) {
+    let p = Projected::new(load_map(json!({"nodes": [
+        node(1, None, json!({"sections": [text_section("One")], "links": [
+            {"to": 3, "kind": "portal", "ends": [end, {}]}, {"to": 3, "kind": "portal"}
+        ]})),
+        node(3, None, json!({"position": [600.0, 0.0], "sections": [text_section("Three")]})),
+    ]})));
+    let links = kids(&p.doc, ident(&p.doc, 1), DocKind::Link);
+    let portals = [links[0], links[1]];
+    (p, portals)
+}
+
+/// Where both ends of [`two_portals`] face, as a fraction of node 1's
+/// outline.
+fn faced_border_t() -> f32 {
+    let (p, portals) = two_portals(json!({}));
+    let outline = p.projector.nodes[&ident(&p.doc, 1)].outline;
+    let (_, perimeter) = portal_along(&outline, BorderPoint::Auto, Vec2::ZERO);
+    faced_and_held(&p, portals[1]).0 / perimeter
+}
+
+/// **An end with no `border_t` keeps clear of one whose `border_t` is
+/// set** (#394, second review of #398): the first end set where both face
+/// is drawn there, and the second is held off it, its marker's ink clear
+/// of the first's.
+///
+/// Precondition: where the second faces, its marker's ink would touch the
+/// first's.
+///
+/// Controls: the set end not walled off is red at the last assertion; the
+/// set end held with the others, as one with no `border_t` is, is red at
+/// its place.
+#[test]
+fn test_projection_a_portal_end_keeps_clear_of_one_whose_border_t_is_set() {
+    let border_t = faced_border_t();
+    let (mut p, [set, unset]) = two_portals(json!({"border_t": border_t}));
+    let (_, perimeter) = portal_along(
+        &p.projector.nodes[&ident(&p.doc, 1)].outline,
+        BorderPoint::Auto,
+        Vec2::ZERO,
+    );
+    let (fixed, fixed_center) = marker(&p, set);
+    let want = center_at(&p, set, border_t * perimeter);
+    assert!(
+        fixed_center.distance(want) < 1e-3,
+        "the end set at {border_t} centers at {fixed_center}, not {want}"
+    );
+    let (own, center) = marker(&p, unset);
+    let (faced, held) = faced_and_held(&p, unset);
+    let shift = center_at(&p, unset, faced) - center;
+    let there: Vec<Rect> = own.iter().map(|r| Rect::new(r.origin + shift, r.size)).collect();
+    assert!(
+        touch(&there, &fixed),
+        "precondition: where it faces, {faced}, its ink would touch the set end's"
+    );
+    assert!(
+        !touch(&own, &fixed),
+        "the end held at {held} from {faced} touches the one set at {}",
+        border_t * perimeter
+    );
+    p.check().unwrap();
+}
+
+/// **The end is held again when another at its node is set, moved or
+/// unset**, and each update equals a fresh projection: the first end set
+/// where the second faces, moved round to node 1's far corner, and unset.
+///
+/// Preconditions, that each edit moves the second end: held off where it
+/// faces by the first end's whole width once it is set there, where it
+/// faces with the first moved away, and half as far off with the two held
+/// apart alike.
+///
+/// Controls: an end with a `border_t` left out of its node's junction is
+/// red at the first precondition; its junction not marked when it is set
+/// where it already faces is red at the first `check`.
+#[test]
+fn test_projection_a_portal_end_is_held_again_when_another_is_set_or_unset() {
+    use crate::document::mutation::ops::{DocMutation, PortalEndOp};
+    use crate::document::tests::writer_support::{request, single};
+    let border_t = faced_border_t();
+    let (mut p, [first, second]) = two_portals(json!({}));
+    let end = |p: &Projected| {
+        let UnitBody::Portal(state) = &p.projector.units[&first].body else {
+            panic!("a portal");
+        };
+        state.end[0].marker.id.expect("its marker element")
+    };
+    let mut off = Vec::new();
+    for to in [Some(border_t), Some(0.99), None] {
+        let mutation = single(
+            DocKind::PortalEnd,
+            DocMutation::PortalEnd(PortalEndOp::SetBorderT(to)),
+        );
+        let id = end(&p);
+        p.apply(request(mutation, vec![id], "set the first end's border_t"))
+            .unwrap();
+        p.check().unwrap();
+        let (faced, held) = faced_and_held(&p, second);
+        off.push((held - faced).abs());
+    }
+    let UnitBody::Portal(state) = &p.projector.units[&first].body else {
+        panic!("a portal");
+    };
+    let width = state.at[0].expect("its end is on node 1's outline").width;
+    for (off, want) in off.iter().zip([width, 0.0, 0.5 * width]) {
+        assert!(
+            (off - want).abs() < 1e-2,
+            "precondition: the second end is {off} off where it faces, not {want}"
+        );
+    }
+}
+
+/// **A set end drawn past where the others reach, or further in, is no
+/// wall to them**: with the first end set where both face and moved 200
+/// out, or 200 in, nothing of it is where the second is drawn, which sits
+/// where it faces. Moved out by less than the second end reaches, it is
+/// one.
+///
+/// Control: a set end walled off however far out it is drawn is red.
+#[test]
+fn test_projection_a_set_portal_end_drawn_out_of_reach_is_no_wall() {
+    let border_t = faced_border_t();
+    for (offset, clear) in [(200.0_f32, false), (-200.0, false), (4.0, true)] {
+        let (mut p, [_, unset]) = two_portals(json!({"border_t": border_t, "offset": offset}));
+        let (faced, held) = faced_and_held(&p, unset);
+        assert_eq!(
+            (held - faced).abs() > 1.0,
+            clear,
+            "the set end moved {offset} out: the other is held at {held}, facing {faced}"
+        );
+        p.check().unwrap();
+    }
 }
 
 /// The distance between two places round an outline `perimeter` long,

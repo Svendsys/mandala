@@ -1873,8 +1873,8 @@ pub(crate) const WALL_STEP: f32 = 1.0;
 /// has room for it, and no two ends nearer, center to center, than half
 /// their widths summed whenever those widths fit the perimeter; each wall
 /// `(along, width)` is a stretch of the outline a path leaving the node
-/// covers ([`portal_walls`]). An end may sit on a path, never on another
-/// end.
+/// covers ([`portal_walls`]), or an end whose `border_t` is set. An end
+/// may sit on a wall, never on another of `ends`.
 ///
 /// The walls, merged where they meet, cut the outline into free
 /// stretches. Each end goes to the stretch it faces into, or, facing
