@@ -63,25 +63,21 @@ pub(super) fn plant(chrome: &mut GfxTree) -> BandRuns {
     })
 }
 
-thread_local! {
-    /// Where the band's glyphs draw their strokes: measured once, at the
-    /// band's first draw, not at every move.
-    static BAND_MODEL: std::cell::OnceCell<StrokeModel> = const { std::cell::OnceCell::new() };
-}
-
 /// What sets the band's four runs, in [`BandRuns`] order, to a band over
 /// `rect`, or hides them with `None`: its strokes at the distances the
 /// band always stood at ([`StrokeModel::standing`]), its corners meeting
-/// its edges and sides.
+/// its edges and sides. `model` is where its glyphs draw them, measured
+/// here when it is `None`: at the band's first draw and after faces were
+/// added, not at every move.
 ///
 /// Cost: four box shapings, of at most [`outline::MAX_CELLS`] glyphs and
 /// one more each.
-pub(super) fn mutations(rect: Option<Rect>) -> [Vec<GfxMutation>; 4] {
+pub(super) fn mutations(rect: Option<Rect>, model: &mut Option<StrokeModel>) -> [Vec<GfxMutation>; 4] {
     let mut fonts = FontSystemLease::new("view::band");
     let Some(rect) = rect else {
         return std::array::from_fn(|_| outline::hidden(&BAND, &mut fonts));
     };
-    let model = BAND_MODEL.with(|model| *model.get_or_init(|| StrokeModel::of(&BAND, &mut fonts)));
+    let model = *model.get_or_insert_with(|| StrokeModel::of(&BAND, &mut fonts));
     let strokes = Strokes::around(rect, model.standing());
     outline::lay(&strokes, &model, &BAND, &[]).map(|line| line.mutations(&BAND, &mut fonts))
 }

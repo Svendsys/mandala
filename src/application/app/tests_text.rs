@@ -1224,8 +1224,9 @@ fn test_the_node_edit_status_line_counts_the_section_being_edited() {
         .expect("two sections");
     view.follow_node_edit(&InteractionMode::NodeEdit { node: a });
     doc.selection.select_only(node(&doc, 3));
+    view.sync_for_test(&mut doc).expect("the mode is entered");
     assert_eq!(
-        view.status(&doc).as_deref(),
+        view.status(&doc),
         Some("editing: 1 \u{2014} section [- of 2]"),
         "control: nothing of the node focused"
     );
@@ -1234,6 +1235,7 @@ fn test_the_node_edit_status_line_counts_the_section_being_edited() {
     ));
     view.follow_editor(text_focus(&editor));
     doc.selection.select_only(node(&doc, 3));
+    view.sync_for_test(&mut doc).expect("the editor is followed");
     let line = view.status(&doc).expect("a line");
     assert_eq!(line, "editing: 1 \u{2014} section [2 of 2]");
     assert!(!line.contains("pick") && !line.contains("Enter"), "{line}");

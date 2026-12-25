@@ -422,3 +422,177 @@ fn test_a_rescan_that_found_a_font_keeps_the_feed_and_the_mode() {
     assert_eq!(view.sources(), [a], "the mode's sources survive");
     assert!(view.mode_line.is_some(), "and its status line");
 }
+
+/// `src/application/app/dispatch/families/fixtures/<name>.mandala.json`.
+fn families_fixture(name: &str) -> MindMapDocument {
+    let path = format!(
+        "{}/src/application/app/dispatch/families/fixtures/{name}.mandala.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    MindMapDocument::load(&path, baumhard::document::writer::DEFAULT_HISTORY_LIMIT)
+        .expect("the fixture loads")
+}
+
+/// **NodeEdit's status line is built again only when the node, the focus
+/// or its sections change** (second-round ruling 6 on #249): not by a pass
+/// that changes nothing — a pan's, a frame with nothing to do — nor by one
+/// that changes the document elsewhere or the text of a section, nor by a
+/// focus that moves between two things that are no section of the node;
+/// but by each of a section picked, a section added and another node
+/// edited. The status itself is borrowed (`MapView::status`), so reading
+/// it allocates nothing.
+///
+/// Control, seen red: the line built on every pass (the code this
+/// replaced), which built one for the first pass that changed nothing; and
+/// the sections never counted again, which missed the one added.
+#[test]
+fn test_the_node_edit_line_is_built_only_when_what_it_says_changes() {
+    use crate::application::app::InteractionMode;
+    use baumhard::document::ids::NodeIdent;
+    let mut doc = families_fixture("text");
+    let mut view = MapView::for_test(&doc);
+    let node =
+        |doc: &MindMapDocument, ident| doc.doc().node_by_ident(NodeIdent(ident)).expect("in the fixture");
+    let (a, b, c) = (node(&doc, 1), node(&doc, 2), node(&doc, 3));
+    let sections: Vec<NodeId> = children_of_kind(doc.doc(), a, DocKind::Section).collect();
+    view.sync_for_test(&mut doc);
+    assert_eq!(view.place_lines, 0, "none outside the mode");
+    assert_eq!(view.status(&doc), None);
+
+    view.follow_node_edit(&InteractionMode::NodeEdit { node: a });
+    // What each step does, and whether the line is built again for it.
+    type Step<'a> = (
+        &'a str,
+        &'a dyn Fn(&mut MindMapDocument, &mut MapView),
+        bool,
+        &'a str,
+    );
+    let steps: [Step; 9] = [
+        ("the mode entered", &|_, _| {}, true, "[- of 2]"),
+        ("nothing", &|_, _| {}, false, "[- of 2]"),
+        (
+            "another node typed into",
+            &|doc, _| type_into(doc, c),
+            false,
+            "[- of 2]",
+        ),
+        (
+            "its own section typed into",
+            &|doc, _| type_into(doc, a),
+            false,
+            "[- of 2]",
+        ),
+        (
+            "a node selected",
+            &|doc, _| {
+                doc.selection.select_only(c);
+            },
+            false,
+            "[- of 2]",
+        ),
+        (
+            "a section picked",
+            &|doc, _| {
+                doc.selection.select_only(sections[1]);
+            },
+            true,
+            "[2 of 2]",
+        ),
+        ("nothing again", &|_, _| {}, false, "[2 of 2]"),
+        (
+            "a section added before them",
+            &|doc, _| {
+                let steps = compose::add_section(doc.doc(), a, None, &[]).expect("composes");
+                doc.apply_for_test(EditRequest {
+                    steps,
+                    label: "section".into(),
+                })
+                .expect("applies");
+            },
+            true,
+            "[3 of 3]",
+        ),
+        (
+            "another node edited",
+            &|_, view| view.follow_node_edit(&InteractionMode::NodeEdit { node: b }),
+            true,
+            "editing: 2",
+        ),
+    ];
+    for (what, step, builds, says) in steps {
+        let before = view.place_lines;
+        step(&mut doc, &mut view);
+        view.sync_for_test(&mut doc);
+        assert_eq!(view.place_lines - before, u64::from(builds), "{what}");
+        let line = view.status(&doc).expect("a line");
+        assert!(line.ends_with(says), "{what}: {line:?}");
+    }
+    view.follow_node_edit(&InteractionMode::Default);
+    view.sync_for_test(&mut doc);
+    assert_eq!(view.status(&doc), None, "gone with the mode");
+}
+
+/// **Faces added measure and lay the outlines again** (second-round ruling
+/// 7 on #249): with NodeEdit's frames and a rubber band out, both placed by
+/// strokes measured wrong — what a face replaced by another would have left
+/// — a rescan that found a font leaves each as a fresh view lays it, its
+/// runs written again; and without one a pass leaves them alone.
+///
+/// Control, seen red: the models kept when faces are added, the frames'
+/// and then the band's.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_faces_added_measure_the_outlines_again() {
+    use super::outline::StrokeModel;
+    use crate::application::app::InteractionMode;
+    use baumhard::document::ids::NodeIdent;
+    let mut doc = families_fixture("frames");
+    let a = doc.doc().node_by_ident(NodeIdent(1)).expect("in the fixture");
+    let wrong = StrokeModel {
+        advance: 5.0,
+        pitch: 11.0,
+        h_center: 3.0,
+        h_half: 1.0,
+        v_center: 1.0,
+        v_half: 1.0,
+    };
+    let band = baumhard::flow::Rect::new(glam::Vec2::new(-300.0, -200.0), glam::Vec2::new(150.0, 90.0));
+    // The view of the map with its frames and its band drawn, its outlines
+    // measured as `model` says.
+    let drawn = |doc: &mut MindMapDocument, model: Option<StrokeModel>| {
+        let mut view = MapView::for_test(doc);
+        view.frames.models = model.map(|model| [model; 2]);
+        view.band_model = model;
+        view.follow_node_edit(&InteractionMode::NodeEdit { node: a });
+        view.sync_for_test(doc).expect("the frames are drawn");
+        let mutators = view.band_mutators(Some(band));
+        let journal = view.journal_chrome(&mutators).expect("the band is drawn");
+        journal.discard(&mut view.chrome);
+        view.band_rect = Some(band);
+        view
+    };
+    let origins = |view: &MapView| {
+        view.band
+            .map(|id| view.chrome.arena()[id].get().glyph_run().expect("a run").origin())
+    };
+    let right = drawn(&mut doc, None);
+    let mut view = drawn(&mut doc, Some(wrong));
+    assert!(
+        view.frames.shown() != right.frames.shown() && origins(&view) != origins(&right),
+        "precondition: strokes measured wrong are laid elsewhere"
+    );
+    assert!(view.sync_for_test(&mut doc).is_none(), "a pass leaves them alone");
+
+    let report = view
+        .faces_added_for_test(&mut doc, &["Nope Sans".to_string()])
+        .expect("the outlines are laid again");
+    assert!(
+        view.frames.shown() == right.frames.shown(),
+        "the frames are laid again"
+    );
+    assert_eq!(origins(&view), origins(&right), "and the band");
+    for run in view.frames.runs().iter().flatten().chain(&view.band) {
+        assert!(report.chrome.contains(run), "each run is shaped again");
+    }
+    assert!(view.sync_for_test(&mut doc).is_none(), "once");
+}

@@ -133,7 +133,7 @@ impl InteractionMode {
     /// `main`: `reparent: 2 sources — click a target node`, `resize:
     /// node — drag a corner or edge`. `None` for the default mode, and
     /// for NodeEdit, whose line reads the document
-    /// ([`Self::node_edit_line`]). Derived from the mode, so nothing else
+    /// ([`Self::node_edit_place`]). Derived from the mode, so nothing else
     /// that writes the status line can erase it while the mode lasts.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn status_line(&self) -> Option<String> {
@@ -154,40 +154,67 @@ impl InteractionMode {
         Some(format!("{verb}: {n} source{plural} \u{2014} click a target node"))
     }
 
-    /// What the status line says while NodeEdit edits `node`, as on
-    /// `main` (`scene_rebuild::mode_status_line`), with the node's integer
-    /// id: `editing: <id>` on a node of one section, which has nothing to
-    /// pick; on a node of more, `editing: <id> — section [N of M]`, `N`
-    /// the place of `focus` — the section an editor has open, or else the
-    /// one selected — among its `M` sections counted from one, and `-`
-    /// while no section of the node is focused. `None` for a node the
+    /// What the status line says of `node` while NodeEdit edits it with
+    /// `focus` — the section an editor has open, or else the one selected —
+    /// focused ([`NodeEditPlace::line`] spells it). `None` for a node the
     /// document no longer holds.
     ///
-    /// Cost: O(the node's children).
-    pub fn node_edit_line(
+    /// Cost: O(the node's children); no allocation.
+    pub fn node_edit_place(
         doc: &baumhard::document::ids::Document,
         node: NodeId,
         focus: Option<NodeId>,
-    ) -> Option<String> {
+    ) -> Option<NodeEditPlace> {
         use baumhard::document::element::DocKind;
         let ident = crate::application::view::inspect::ident_of(doc, node)?;
-        let sections: Vec<NodeId> = doc
-            .children(node)
-            .filter(|&child| {
-                crate::application::document::selection::kind_of(doc, child) == Some(DocKind::Section)
-            })
-            .collect();
-        if sections.len() <= 1 {
-            return Some(format!("editing: {}", ident.0));
+        let mut place = NodeEditPlace {
+            node: ident,
+            section: None,
+            sections: 0,
+        };
+        for child in doc.children(node) {
+            if crate::application::document::selection::kind_of(doc, child) != Some(DocKind::Section) {
+                continue;
+            }
+            place.sections += 1;
+            if focus == Some(child) {
+                place.section = Some(place.sections);
+            }
         }
-        let place = focus
-            .and_then(|focus| sections.iter().position(|&section| section == focus))
-            .map_or_else(|| "-".to_string(), |index| (index + 1).to_string());
-        Some(format!(
-            "editing: {} \u{2014} section [{place} of {}]",
-            ident.0,
-            sections.len()
-        ))
+        Some(place)
+    }
+}
+
+/// Where NodeEdit stands: the node it edits, and the section focused among
+/// the node's own. What its status line is spelled from, so two equal ones
+/// are one line (`MapView::status`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodeEditPlace {
+    /// The node's integer id.
+    node: baumhard::document::ids::NodeIdent,
+    /// The focused section's place among the node's, counted from one.
+    section: Option<usize>,
+    /// How many sections the node has.
+    sections: usize,
+}
+
+impl NodeEditPlace {
+    /// The status line, as on `main` (`scene_rebuild::mode_status_line`),
+    /// with the node's integer id: `editing: <id>` on a node of one
+    /// section, which has nothing to pick; on a node of more, `editing:
+    /// <id> — section [N of M]`, and `-` for `N` while no section of the
+    /// node is focused.
+    pub fn line(&self) -> String {
+        let NodeEditPlace {
+            node,
+            section,
+            sections,
+        } = *self;
+        if sections <= 1 {
+            return format!("editing: {}", node.0);
+        }
+        let place = section.map_or_else(|| "-".to_string(), |place| place.to_string());
+        format!("editing: {} \u{2014} section [{place} of {sections}]", node.0)
     }
 }
 
@@ -218,6 +245,15 @@ mod tests {
         )
     }
 
+    /// The status line of NodeEdit on `node` with `focus` focused.
+    fn line(
+        doc: &baumhard::document::ids::Document,
+        node: baumhard::arena::NodeId,
+        focus: Option<baumhard::arena::NodeId>,
+    ) -> Option<String> {
+        InteractionMode::node_edit_place(doc, node, focus).map(|place| place.line())
+    }
+
     /// `main`'s `test_mode_status_line_default_is_none` (gone): the
     /// default mode has no line, and neither does NodeEdit from the mode
     /// alone, whose line reads the document. Control: a mode that has one
@@ -246,13 +282,10 @@ mod tests {
         let doc = text_fixture();
         let (node, sections) = node_and_sections(&doc, 2);
         for focus in [None, sections.first().copied()] {
-            assert_eq!(
-                InteractionMode::node_edit_line(doc.doc(), node, focus).as_deref(),
-                Some("editing: 2")
-            );
+            assert_eq!(line(doc.doc(), node, focus).as_deref(), Some("editing: 2"));
         }
         let (two, _) = node_and_sections(&doc, 1);
-        let long = InteractionMode::node_edit_line(doc.doc(), two, None).expect("held");
+        let long = line(doc.doc(), two, None).expect("held");
         assert!(long.contains("section ["), "control: {long:?}");
     }
 
@@ -266,11 +299,11 @@ mod tests {
         let doc = text_fixture();
         let (node, sections) = node_and_sections(&doc, 1);
         assert_eq!(
-            InteractionMode::node_edit_line(doc.doc(), node, Some(sections[1])).as_deref(),
+            line(doc.doc(), node, Some(sections[1])).as_deref(),
             Some("editing: 1 \u{2014} section [2 of 2]")
         );
         assert_eq!(
-            InteractionMode::node_edit_line(doc.doc(), node, Some(sections[0])).as_deref(),
+            line(doc.doc(), node, Some(sections[0])).as_deref(),
             Some("editing: 1 \u{2014} section [1 of 2]"),
             "control"
         );
@@ -289,14 +322,13 @@ mod tests {
         let (other, others) = node_and_sections(&doc, 2);
         for focus in [None, Some(node), Some(other), others.first().copied()] {
             assert_eq!(
-                InteractionMode::node_edit_line(doc.doc(), node, focus).as_deref(),
+                line(doc.doc(), node, focus).as_deref(),
                 Some("editing: 1 \u{2014} section [- of 2]"),
                 "{focus:?}"
             );
         }
         assert!(
-            InteractionMode::node_edit_line(doc.doc(), node, Some(sections[0]))
-                .is_some_and(|line| line.contains("[1 of 2]")),
+            line(doc.doc(), node, Some(sections[0])).is_some_and(|line| line.contains("[1 of 2]")),
             "control"
         );
     }

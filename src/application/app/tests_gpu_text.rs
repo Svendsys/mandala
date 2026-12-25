@@ -346,17 +346,39 @@ fn test_a_double_click_at_a_labels_center_edits_it_through_input() {
     assert_eq!(entries(init), 0);
 }
 
+/// The center of the box of the run `element` draws among the runs of
+/// `unit`, the path it is on.
+fn drawn_center(init: &InitState, unit: NodeId, element: NodeId) -> Vec2 {
+    let view = init.view.as_ref().expect("a view");
+    let (layer, glyph) = view
+        .projector()
+        .glyphs_of(unit)
+        .into_iter()
+        .find(|&(layer, glyph)| view.projector().element_of(layer, glyph) == Some(element))
+        .expect("drawn");
+    let run = view
+        .layers()
+        .tree(layer)
+        .get(glyph)
+        .and_then(|node| node.get().glyph_run())
+        .expect("a run");
+    let (at, size) = run.bounds();
+    at + size * 0.5
+}
+
 /// **A path's handles stand down while text on it is edited** (ruling on
 /// #249, as the tint stands down on the picker's targets, #248): with the
 /// connector selected its handles are shown; while the single-line editor
 /// edits its label (`LabelEditOnSelection`) none is shown — none drawn
 /// over what is typed, none to grab — and they return on commit; while it
 /// edits the connector's content (`path edit`) the same, and they return
-/// on cancel.
+/// on cancel; and while it edits its end cap, opened by a double-click on
+/// it, the same.
 ///
-/// Control, seen red: the handle targets taken from the selection alone
+/// Controls, seen red: the handle targets taken from the selection alone
 /// (the code this replaced) — the handles stay shown while the label is
-/// edited.
+/// edited; and the path stood down for its own text and its label's only,
+/// which leaves them shown while the cap is edited.
 #[test]
 fn test_a_paths_handles_stand_down_while_its_text_is_edited() {
     let Some(mut app) = headless_app(&fixture()) else { return };
@@ -391,6 +413,26 @@ fn test_a_paths_handles_stand_down_while_its_text_is_edited() {
     assert!(!any_handle(init), "no handle while its content is edited");
     tap(init, "Escape");
     assert!(any_handle(init), "the handles return on cancel");
+
+    let cap = child(init, connector, DocKind::CapEnd, 0);
+    let at = drawn_center(init, connector, cap);
+    click(init, EMPTY);
+    assert!(!any_handle(init), "precondition: nothing is selected");
+    double_click(init, at);
+    assert!(
+        init.single_line_edit.session().is_some_and(|s| s.owner() == cap),
+        "a double-click on the cap edits it"
+    );
+    assert_eq!(
+        document(init).selection.items(),
+        [connector],
+        "precondition: its connector is selected, whose handles would be shown"
+    );
+    assert!(!any_handle(init), "no handle while its cap is edited");
+    type_text(init, ">");
+    assert!(!any_handle(init), "nor after typing");
+    tap(init, "Enter");
+    assert!(any_handle(init), "the handles return on commit");
 }
 
 /// **A ring's poem through the console** (`frame ring 0 edit`): the

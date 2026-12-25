@@ -231,8 +231,11 @@ pub(crate) struct SectionFrames {
     /// The focused section.
     focus: Option<NodeId>,
     /// Where the thin and the heavy outlines draw their strokes: measured
-    /// at the first frame, once.
-    models: Option<[StrokeModel; 2]>,
+    /// at the first frame, and again after [`Self::remeasure`].
+    pub(super) models: Option<[StrokeModel; 2]>,
+    /// Whether faces were added since the frames were last laid, so what
+    /// they show was measured and shaped in the ones before.
+    stale: bool,
 }
 
 impl SectionFrames {
@@ -253,11 +256,21 @@ impl SectionFrames {
             node: None,
             focus: None,
             models: None,
+            stale: false,
         }
     }
 
+    /// Measure the outlines again, and lay and shape every frame again, at
+    /// the next pass: faces were added (`MapView::faces_added`), and one
+    /// may draw the box-drawing glyphs from now on. O(1).
+    pub(super) fn remeasure(&mut self) {
+        self.models = None;
+        self.stale = true;
+    }
+
     /// Where the thin and the heavy outlines draw their strokes, measured
-    /// the first time they are asked for. O(1) after that.
+    /// the first time they are asked for since the view was built or faces
+    /// were added. O(1) after that.
     fn models(&mut self) -> [StrokeModel; 2] {
         *self.models.get_or_insert_with(|| {
             let mut fonts = FontSystemLease::new("view::frames::models");
@@ -317,9 +330,10 @@ impl SectionFrames {
     }
 
     /// Whether a pass must look at the frames again: the node or the focus
-    /// changed, or `follow` says the node's geometry may have moved. O(1).
+    /// changed, `follow` says the node's geometry may have moved, or faces
+    /// were added ([`Self::remeasure`]). O(1).
     pub(crate) fn due(&self, node: Option<NodeId>, focus: Option<NodeId>, follow: bool) -> bool {
-        node != self.node || focus != self.focus || (follow && node.is_some())
+        node != self.node || focus != self.focus || self.stale || (follow && node.is_some())
     }
 
     /// The structural inserts that give the pool `count` slots, each four
@@ -357,8 +371,8 @@ impl SectionFrames {
     }
 
     /// The chrome mutators that show `want` — slot by slot, replacing the
-    /// four runs of every slot whose frame changed and hiding the slots no
-    /// frame needs — and take `node` and `focus` as what it shows. The
+    /// four runs of every slot whose frame changed, or of every frame after
+    /// faces were added, and hiding the slots no frame needs — and take `node` and `focus` as what it shows. The
     /// pool must hold a slot per frame ([`Self::grow`]); a frame past it is
     /// left out.
     ///
@@ -371,11 +385,13 @@ impl SectionFrames {
     ) -> Vec<(GfxMutatorTree, Anchors)> {
         self.node = node;
         self.focus = focus;
+        let stale = std::mem::take(&mut self.stale);
         let mut fonts = FontSystemLease::new("view::frames");
         let mut out = Vec::new();
         for (slot, runs) in self.slots.iter().enumerate() {
             let next = want.get(slot);
-            if self.shown[slot].as_ref() == next {
+            let same = self.shown[slot].as_ref() == next;
+            if same && !(stale && next.is_some()) {
                 continue;
             }
             let style = style_of(next.is_some_and(|frame| frame.focused));

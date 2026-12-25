@@ -137,6 +137,11 @@ pub(crate) struct MapView {
     /// with the rubber band.
     #[cfg(not(target_arch = "wasm32"))]
     band_rect: Option<Rect>,
+    /// Where the band's glyphs draw their strokes: measured at its first
+    /// draw, and again after faces were added. Native, with the rubber
+    /// band.
+    #[cfg(not(target_arch = "wasm32"))]
+    band_model: Option<outline::StrokeModel>,
     /// The handle chrome ([`handles`]): the resize mode's handles and a
     /// selected path's, in the chrome layer, and where they center.
     handles: handles::Handles,
@@ -164,6 +169,14 @@ pub(crate) struct MapView {
     mode: crate::application::app::InteractionMode,
     /// The active mode's status line, drawn over the document's.
     mode_line: Option<String>,
+    /// NodeEdit's status line, and what it was built from
+    /// ([`Self::follow_place`]); `None` outside the mode.
+    place_line: Option<PlaceLine>,
+    /// How many times [`Self::place_line`] was built: what the test that
+    /// holds a pass that changes nothing to building nothing counts. Test
+    /// builds only.
+    #[cfg(test)]
+    place_lines: u64,
     /// The contextual color picker's axis and targets while one is open
     /// (`MapView::follow_picker`): on those targets the selection tint
     /// stands down on what the axis colors, so the color the picker
@@ -205,7 +218,7 @@ impl MapView {
         stamps.discard(&mut view.layers);
         // The status line the map opens with: its missing-font notice,
         // when it names a font this machine lacks (#329).
-        view.show_status(doc, renderer);
+        view.show_status(doc, true, renderer);
         view
     }
 
@@ -239,6 +252,8 @@ impl MapView {
             band,
             #[cfg(not(target_arch = "wasm32"))]
             band_rect: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            band_model: None,
             handles,
             highlight: Overlay::tint(SELECTION_HIGHLIGHT),
             hover: Overlay::tint(TARGET_HIGHLIGHT),
@@ -249,6 +264,9 @@ impl MapView {
             #[cfg(not(target_arch = "wasm32"))]
             mode: Default::default(),
             mode_line: None,
+            place_line: None,
+            #[cfg(test)]
+            place_lines: 0,
             picking: None,
             band_targets: None,
             feed: Vec::new(),
@@ -298,6 +316,8 @@ impl MapView {
     /// new faces (`Projector::update_faces`), though its key did not
     /// change. Proportional to those units, as any pass is to what it
     /// reaches (design §20 rules 4–5): nothing is projected whole. The
+    /// chrome's outlines, a section's frame and a band that is out, are
+    /// measured and laid again: a new face may draw their glyphs. The
     /// change records the document held are drained into the feed as any
     /// pass drains them, so none is lost, and the view's mode and status
     /// line are its own and stay. Returns whether it did anything.
@@ -320,8 +340,8 @@ impl MapView {
         renderer: &mut Renderer,
         families: &[String],
     ) -> bool {
-        let status_changed = self.show_status(doc, renderer);
         let pass = self.advance(doc, families);
+        let status_changed = self.show_status(doc, pass.as_ref().is_some_and(Pass::projected), renderer);
         let Some(pass) = pass else {
             let drew = self.write_chrome(doc, None, renderer);
             return status_changed || drew;
@@ -411,6 +431,12 @@ impl MapView {
             }
         }
         let mut mutators = self.follow_handles(doc, changes);
+        // A band that is out when faces were added is drawn again in them:
+        // it has its model but for that ([`Self::advance`]).
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.band_model.is_none() && self.band_rect.is_some() {
+            mutators.extend(self.band_mutators(self.band_rect));
+        }
         mutators.extend(self.follow_caret(doc, changes));
         for (mutator, anchors) in &mutators {
             mutator.apply_at_journaled(&mut self.chrome, anchors, |_, _| (), &mut journal)?;
@@ -609,31 +635,67 @@ impl MapView {
         Ok(journal.close(&self.chrome))
     }
 
-    /// The status line the view shows now: NodeEdit's, read from the
-    /// document and the focused section
-    /// (`InteractionMode::node_edit_line`), or the active mode's
+    /// The status line the view shows now: NodeEdit's, as the last pass
+    /// left it ([`Self::follow_place`]), or the active mode's
     /// (`follow_mode`), or else the document's refusal, or else its
-    /// missing-font notice (#329). O(the edited node's children).
-    pub(crate) fn status(&self, doc: &MindMapDocument) -> Option<String> {
-        let node_edit = self.node_edit.and_then(|node| {
-            let focus = self.focused_section(doc, Some(node));
-            crate::application::app::InteractionMode::node_edit_line(doc.doc(), node, focus)
-        });
-        node_edit
-            .or_else(|| self.mode_line.clone())
-            .or_else(|| doc.status().map(str::to_string))
-            .or_else(|| doc.font_notice().map(str::to_string))
+    /// missing-font notice (#329). O(1), borrowed: nothing is allocated to
+    /// read it.
+    pub(crate) fn status<'a>(&'a self, doc: &'a MindMapDocument) -> Option<&'a str> {
+        self.place_line
+            .as_ref()
+            .map(|line| line.text.as_str())
+            .or(self.mode_line.as_deref())
+            .or_else(|| doc.status())
+            .or_else(|| doc.font_notice())
     }
 
-    /// Hand the status line to the renderer when it is not the one last
-    /// shown: the active mode's (`follow_mode`), or else the document's
-    /// refusal, or else its missing-font notice (#329). Returns whether
-    /// it changed.
-    fn show_status(&mut self, doc: &MindMapDocument, renderer: &mut Renderer) -> bool {
+    /// Keep NodeEdit's status line ([`Self::status`]) in step: built again
+    /// only when the node it edits, the focused section or the node's
+    /// sections changed (`InteractionMode::node_edit_place`), which are
+    /// counted only on a pass whose projection the document `changed`.
+    ///
+    /// Cost: O(1) on a pass that changed nothing; O(the node's children) to
+    /// count on one that did or that moved the focus, with no allocation
+    /// unless the line is another one.
+    fn follow_place(&mut self, doc: &MindMapDocument, changed: bool) {
+        let Some(node) = self.node_edit else {
+            self.place_line = None;
+            return;
+        };
+        let focus = self.focused_section(doc, Some(node));
+        let of = (node, focus);
+        if !changed && self.place_line.as_ref().is_some_and(|line| line.of == of) {
+            return;
+        }
+        let place = crate::application::app::InteractionMode::node_edit_place(doc.doc(), node, focus);
+        match (&mut self.place_line, place) {
+            (Some(line), Some(place)) if line.place == place => line.of = of,
+            (line, None) => *line = None,
+            (line, Some(place)) => {
+                *line = Some(PlaceLine {
+                    of,
+                    place,
+                    text: place.line(),
+                });
+                #[cfg(test)]
+                {
+                    self.place_lines += 1;
+                }
+            }
+        }
+    }
+
+    /// Hand the status line ([`Self::status`]) to the renderer when it is
+    /// not the one last shown. `changed` is whether the document changed in
+    /// this pass. Returns whether the line did. Allocates nothing when it
+    /// did not.
+    fn show_status(&mut self, doc: &MindMapDocument, changed: bool, renderer: &mut Renderer) -> bool {
+        self.follow_place(doc, changed);
         let status = self.status(doc);
-        if status == self.shown_status {
+        if status == self.shown_status.as_deref() {
             return false;
         }
+        let status = status.map(str::to_string);
         renderer.set_mode_status_text(status.clone());
         self.shown_status = status;
         true
@@ -643,8 +705,16 @@ impl MapView {
     /// update the projection — with the units that drew in `families`
     /// reshaped, after a rescan found them (`MapView::faces_added`, native) —
     /// re-stamp the overlay, keep the records for the event stream. `None`
-    /// when there is nothing to do.
+    /// when there is nothing to do. With `families` the chrome's outlines
+    /// forget where their glyphs draw their strokes, to be measured again.
     fn advance(&mut self, doc: &mut MindMapDocument, families: &[String]) -> Option<Pass> {
+        if !families.is_empty() {
+            self.frames.remeasure();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.band_model = None;
+            }
+        }
         let records = doc.take_changes();
         let changes: Option<LayerChanges> = (!records.is_empty() || !families.is_empty()).then(|| {
             doc.retain_live_selection();
@@ -922,6 +992,7 @@ impl MapView {
         families: &[String],
     ) -> Option<SyncReport> {
         let pass = self.advance(doc, families);
+        self.follow_place(doc, pass.as_ref().is_some_and(Pass::projected));
         // The chrome half, as `sync` writes it, under one journal.
         let changes = pass.as_ref().and_then(|pass| pass.changes.as_ref());
         let chrome: Vec<NodeId> = match self.chrome_pass(doc, changes) {
@@ -1052,6 +1123,24 @@ impl MapView {
         Ok(())
     }
 
+    /// The chrome mutators that draw the rubber band over `rect`, or hide
+    /// it with `None`. Native, with the rubber band's gesture.
+    ///
+    /// Cost: four box shapings, under one font lease.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn band_mutators(&mut self, rect: Option<Rect>) -> Vec<(GfxMutatorTree, Anchors)> {
+        band::mutations(rect, &mut self.band_model)
+            .into_iter()
+            .zip(self.band)
+            .map(|(mutations, id)| {
+                (
+                    GfxMutatorTree::new_with(GfxMutator::new_macro(mutations, RUN_CHANNEL)),
+                    Anchors::Nodes(vec![id]),
+                )
+            })
+            .collect()
+    }
+
     /// Draw the rubber band over `rect`, or hide it with `None`, through
     /// [`Self::apply_chrome`]: the band's four runs get new payloads, and
     /// nothing else is touched. Nothing at all when the band is already
@@ -1066,16 +1155,7 @@ impl MapView {
         if self.band_rect == rect {
             return false;
         }
-        let mutators: Vec<(GfxMutatorTree, Anchors)> = band::mutations(rect)
-            .into_iter()
-            .zip(self.band)
-            .map(|(mutations, id)| {
-                (
-                    GfxMutatorTree::new_with(GfxMutator::new_macro(mutations, RUN_CHANNEL)),
-                    Anchors::Nodes(vec![id]),
-                )
-            })
-            .collect();
+        let mutators = self.band_mutators(rect);
         match self.apply_chrome(&mutators, renderer) {
             Ok(()) => {
                 self.band_rect = rect;
@@ -1126,6 +1206,16 @@ impl MapView {
     }
 }
 
+/// NodeEdit's status line as last built ([`MapView::follow_place`]).
+struct PlaceLine {
+    /// The node edited and the section focused when it was last looked at.
+    of: (NodeId, Option<NodeId>),
+    /// What it was built from.
+    place: crate::application::app::NodeEditPlace,
+    /// The line.
+    text: String,
+}
+
 /// One pass of the pipeline, between its update and its discard.
 struct Pass {
     /// What the projector wrote, when the document changed.
@@ -1135,6 +1225,13 @@ struct Pass {
     /// What the glyph-layer presentations put back, then what they
     /// wrote.
     presented: present::StageJournals,
+}
+
+impl Pass {
+    /// Whether the document changed in it. O(1).
+    fn projected(&self) -> bool {
+        self.changes.is_some()
+    }
 }
 
 /// What [`MapView::sync_for_test`] saw a pass write.
