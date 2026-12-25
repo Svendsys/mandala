@@ -2398,10 +2398,10 @@ section's box and its rings' ink (`Projector::ring_inks`) — halfway, at
 most where the outline stood, hugging the box where there is no room but
 never on the section's own letters — with its corners where its strokes
 meet, all of it laid at one size, taken from its height, so it is as
-heavy all round — on a section some 8,600 units long or more, larger
-glyphs, no more than `outline::MAX_CELLS` along a stroke; a side, or
-part of one, that would still cross ring ink is left undrawn, and so is
-a cell that would be left alone between two undrawn ones; **its dim**
+heavy all round — on a section some 8,600 units wide or 17,200 tall and
+more, larger glyphs, no more than `outline::MAX_CELLS` along a stroke; a
+side, or part of one, that would still cross ring ink is left undrawn,
+and so is a cell that would be left alone between two undrawn ones; **its dim**
 (`view::overlay::Dim`) fades the glyphs of every other node — except one
 another overlay tints, so no two overlays share a run — to half their
 alpha through the glyph layers' `fade` override channel

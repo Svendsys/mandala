@@ -1768,6 +1768,69 @@ fn test_an_outline_has_one_weight_and_its_joints_are_alike() {
     }
 }
 
+/// **No cell leaves an outline's strokes, wherever its glyphs draw them**
+/// (fourth-round ruling 3 on #249): the compiled faces draw a box-drawing
+/// stroke through the middle of its cell, and there a side's rows, spread
+/// over its corners' arms, end short of the strokes across it; a face that
+/// draws it off the middle leaves one arm so short that a lone row over
+/// both would run past it. On two such models, the strokes high and left
+/// in their cells and low and right, every row and every cell between the
+/// corners of small bands and frames lies between the strokes it runs
+/// between.
+///
+/// Controls, seen red: a row not moved in from past the stroke after it,
+/// which laid the one row of the band 14.2 by 18.7 from 4.3 to 21.1; and
+/// one not moved in from past the stroke before it.
+#[test]
+fn test_no_cell_leaves_the_strokes_of_an_off_center_face() {
+    use crate::application::view::band::BAND;
+    use crate::application::view::frames::THIN;
+    use crate::application::view::outline::{lay, StrokeModel, Strokes, OUTLINE_SIZE_PT};
+    let models = [(5.0, 2.5), (11.8, 5.9)].map(|(h_center, v_center)| StrokeModel {
+        advance: 8.4,
+        pitch: 16.8,
+        h_center,
+        h_half: 0.5,
+        v_center,
+        v_half: 0.5,
+    });
+    let sizes = (0..80).map(|k| 14.2 + k as f32 * 0.7);
+    for (w, h) in sizes.flat_map(|long| [(14.2, long), (long, 14.2), (14.2, 18.7)]) {
+        for ((name, style), model) in [("band", &BAND), ("thin", &THIN)]
+            .into_iter()
+            .flat_map(|style| models.map(|model| (style, model)))
+        {
+            let strokes = Strokes {
+                origin: glam::Vec2::ZERO,
+                top: 0.0,
+                bottom: h,
+                left: 0.0,
+                right: w,
+            };
+            for (side, line) in lay(&strokes, &model, style, &[]).iter().enumerate() {
+                let scale = line.size / OUTLINE_SIZE_PT;
+                let (from, step, span) = if line.upright {
+                    (line.origin.y, model.pitch * scale, h)
+                } else {
+                    (line.origin.x, model.advance * scale, w)
+                };
+                for (k, cell) in line.cells.iter().enumerate() {
+                    if style.corners.contains(&cell.glyph) {
+                        continue;
+                    }
+                    let at = from + k as f32 * step + cell.offset.x + cell.offset.y;
+                    assert!(
+                        at >= -0.01 && at + step <= span + 0.01,
+                        "{name} {w}x{h}, strokes at {}: side {side}'s cell {k} lies at {at} to {}",
+                        model.h_center,
+                        at + step
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// **A node's frames are laid alike wherever it is** (fourth-round ruling
 /// 2 on #249): three sections of 12 pt text, 40 units apart, on a node at
 /// the origin and at 300,000 units out — each side of each frame holds the
