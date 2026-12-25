@@ -70,6 +70,34 @@ fn test_nearest_ties_go_to_the_lowest_place() {
     assert!((s - 20.0).abs() < 1e-3, "the center is nearest {s} along, not 20");
 }
 
+/// **Of a table's places found as near, the lowest is taken**: seen from
+/// 100 000 above it, every place along the middle of the top of an ellipse
+/// 40 by 20 is as far as an `f32` tells. The nearest is the lowest place
+/// the search finds there, 14.005 along, not 14.8133, the first it finds.
+///
+/// Precondition: the two are equally far, bit for bit.
+///
+/// Control: a tie kept to the place found first, `|| (d == near && s <
+/// at)` always false, is red.
+#[test]
+fn test_nearest_ties_on_a_table_go_to_the_lowest_place() {
+    let arc = walked(&Outline::Ellipse {
+        rect: Rect::new(Vec2::ZERO, Vec2::new(40.0, 20.0)),
+    });
+    let p = Vec2::new(20.0, -100_000.0);
+    let far = |s: f32| (arc.at(s).0 - p).length();
+    let s = arc.nearest(p);
+    assert_eq!(
+        far(s).to_bits(),
+        far(14.8133).to_bits(),
+        "precondition: {s} and 14.8133 are equally far"
+    );
+    assert!(
+        (s - 14.005).abs() < 1e-3,
+        "the point is nearest {s} along, not 14.005"
+    );
+}
+
 /// **A point on the outline is nearest its own place**, on each kind of
 /// piece: the sides of a square-cornered box, the arcs of a rounded one,
 /// and the tables of an ellipse — every place a twentieth of the way
