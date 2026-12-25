@@ -139,6 +139,10 @@ pub mod shortest_float;
 /// `serde_coverage` is.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod source_scan;
+/// The guard that fails a test whose text the compiled faces do not
+/// draw, so no test reads the host's fonts by accident. Not
+/// `cfg(test)`-gated, for the reason `test_skip` is not.
+pub mod test_faces;
 /// A recording `log::Log` sink, so a test can assert that a degrade
 /// path emitted the `warn!` CODE_CONVENTIONS §9 promises.
 /// Native-only — the browser build installs `console_log`; not

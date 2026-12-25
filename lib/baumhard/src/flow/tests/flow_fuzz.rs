@@ -75,6 +75,7 @@ use crate::flow::{
     MAX_TABLE_SAMPLES,
 };
 use crate::font::fonts::{self, AppFont, FontSystemLease, COMPILED_FONT_ID_MAP};
+use crate::util::test_faces::any_face;
 use crate::util::tests::choices::Choices;
 
 /// The most characters a structured span holds: enough for a cut, a
@@ -835,6 +836,8 @@ pub(crate) fn check_raw(
     line: Option<&RawLine>,
     bounded: bool,
 ) -> Result<(), String> {
+    // Any text: the properties hold whatever faces the host has.
+    let _any = any_face();
     let text = String::from_utf8_lossy(bytes);
     let style = plain_style();
     let spans = [FlowSpan {
@@ -2147,6 +2150,8 @@ fn check_generated_pinning(
     faces: &[AppFont],
     pinned: &mut Vec<AppFont>,
 ) -> Result<(), String> {
+    // Any text: the properties hold whatever faces the host has.
+    let _any = any_face();
     fonts::init();
     let count = choices.below(4) as usize;
     let texts: Vec<String> = (0..count).map(|_| text(choices)).collect();
@@ -2890,9 +2895,10 @@ pub fn sides_in_time(
 
 /// The glyphs a long side ornament is drawn from (ruling R50.3): widths
 /// from a hairline to an em dash, an underscore with no side bearings
-/// and an Egyptian hieroglyph, each held and inked by a compiled face, so that it shapes alike on
-/// every host — and one, U+FFFE, a noncharacter no face holds on any
-/// host, as a map's ornament may hold glyphs no face does: each distinct
+/// and an Egyptian hieroglyph, each held and inked by a compiled face, so
+/// that it shapes alike on every host — and one, U+FFFE, a noncharacter
+/// no face holds on any host, as a map's ornament may hold glyphs no face
+/// does: each distinct
 /// `.notdef` weighs 2,200 glyph steps a shaping (`SHAPE_NOTDEF_STEPS`),
 /// which [`sides_in_time`] cuts the ornament for.
 /// (At e402949d it drew `❧`, `⸻` and `﷽`, which no compiled face holds:
@@ -2932,8 +2938,9 @@ pub const LONG_ORNAMENT_BYTES: usize = 200;
 /// budget is the 400,000-step floor: 413,653. A text of one glyph beside
 /// the heaviest long ornament the compiled faces hold, 200 `|`s, takes
 /// 409,532, with host faces or without; a frame of no text beside fifty
-/// U+FFFE, one code point no face holds, 408,098, and beside fifty
-/// distinct noncharacters 484,150, so that ornament is cut first.
+/// U+FFFE, one code point no face holds, 408,187, and beside the 32 code
+/// points no face draws on any host 543,969, so that ornament is cut
+/// first.
 pub fn long_ornament(choices: &mut Choices<'_>, layout: RingLayout) -> RingLayout {
     if !choices.one_in(4) {
         return layout;

@@ -32,9 +32,10 @@ use crate::util::tests::choices::Choices;
 use serde_json::{json, Value};
 
 /// The words texts are made of: short, so frames lay quickly, with a
-/// mark and a wide character among them.
+/// mark and two wide characters among them, every one drawn by a compiled
+/// face.
 const WORDS: &[&str] = &[
-    "the", "earth", "was", "without", "form", "and", "void", "light", "café", "東京", "—", "x",
+    "the", "earth", "was", "without", "form", "and", "void", "light", "café", "𓀀𓁐", "—", "x",
 ];
 
 /// Some words, one to `max`.
@@ -612,7 +613,7 @@ pub fn edit_named(
                 "PortalEnd::SetOffset" => PortalEndOp::SetOffset(Some(c.below(10) as f32)),
                 "PortalEnd::SetColor" => PortalEndOp::SetColor(Some(color(c))),
                 "PortalEnd::SetSize" => PortalEndOp::SetSize(Some(10.0 + c.below(10) as f32)),
-                _ => PortalEndOp::SetContent(Some("◉".into())),
+                _ => PortalEndOp::SetContent(Some("◈".into())),
             };
             single(K::PortalEnd, DocMutation::PortalEnd(op), vec![end])
         }

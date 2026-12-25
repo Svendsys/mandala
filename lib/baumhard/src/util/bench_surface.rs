@@ -393,6 +393,11 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
             CannotCompileIntoTheLibrary,
         ),
         (
+            "flow/tests/pitch_tests.rs",
+            "test_flow_pitched_stops_at_a_round_the_lay_does_not_answer_where_floats_cannot_resolve_its_gaps",
+            CannotCompileIntoTheLibrary,
+        ),
+        (
             "flow/tests/halves_tests.rs",
             "test_flow_halves_an_ordinary_frame_lays_each_line_a_few_times",
             CannotCompileIntoTheLibrary,

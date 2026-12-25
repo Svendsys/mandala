@@ -258,7 +258,7 @@ fn test_flow_open_a_reshape_that_leaves_no_cap_is_cut_and_counted() {
     use crate::util::tests::compiled_faces::{on_compiled_faces, report_hosts, this_test, CHILD};
     let name = this_test!();
     if std::env::var(CHILD).as_deref() == Ok("cut") {
-        report_hosts();
+        let _any = report_hosts();
         cut_counted();
         println!("REPORT CUT counted");
         return;

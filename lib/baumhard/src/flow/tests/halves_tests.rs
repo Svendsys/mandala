@@ -2693,16 +2693,16 @@ fn test_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance() {
     do_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance();
 }
 
-/// A frame's glyph that the rasterizer draws nothing for — U+10FFFD, the
-/// last private-use code point, which no compiled face maps, at Galatia
-/// SIL's `.notdef`, whose outline is empty — has no ink (#333), and its
+/// A frame's glyph that the rasterizer draws nothing for — U+10FFFE, a
+/// noncharacter, which no face maps on any host, at Galatia SIL's
+/// `.notdef`, whose outline is empty — has no ink (#333), and its
 /// line lays it by its advance alone: nothing is cut, and every glyph
 /// that draws is laid; the band curve lies as near the outline as lets
 /// every drawn ink clear it, the most any of them reaches toward the
 /// outline its offset to within `REACH_TOLERANCE` (`band_residual`),
 /// and every anchor lies on it. In a line of words, and beside a line of
 /// nothing else, which has no letter to lay and draws nothing. And it
-/// opens no gap of the line's tracking: in `aaaa`, U+10FFFD, `aaaa`, laid
+/// opens no gap of the line's tracking: in `aaaa`, U+10FFFE, `aaaa`, laid
 /// `Spread`, the letters either side of it are as far apart, ink to ink,
 /// as two neighbors are, and its advance more. And at either end of a
 /// line, once or three times, it takes no room: the inks of `a time to
@@ -2712,7 +2712,7 @@ fn test_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance() {
 /// reshaped there.
 ///
 /// Precondition: the text holds glyphs that are no space and that the
-/// rasterizer draws nothing for — where no host face maps U+10FFFD.
+/// rasterizer draws nothing for.
 /// Control: such a glyph inked as its box, its advance by the line
 /// height, as a glyph with no outline was before #333, red: the box
 /// reaches further toward the outline than any letter and the band curve
@@ -2737,8 +2737,8 @@ pub fn do_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance() {
     };
     let path = ArcPath::closed(&shape, top, Direction::Clockwise, MIN_TABLE_SPACING);
     for text in [
-        "a time \u{10FFFD} to every purpose \u{10FFFD}\u{10FFFD} under the heaven",
-        "a time to every purpose under the heaven\n\u{10FFFD}\u{10FFFD}\u{10FFFD}",
+        "a time \u{10FFFE} to every purpose \u{10FFFE}\u{10FFFE} under the heaven",
+        "a time to every purpose under the heaven\n\u{10FFFE}\u{10FFFE}\u{10FFFE}",
     ] {
         let (run, placed, trace) = frame_with(
             text,
@@ -2783,13 +2783,13 @@ pub fn do_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance() {
     // Its advance alone, no gap of the line's tracking: two letters either
     // side of it are as far apart, ink to ink, as two neighbors are, and
     // its advance more.
-    let text = "aaaa\u{10FFFD}aaaa";
+    let text = "aaaa\u{10FFFE}aaaa";
     let (run, placed, _) = frame_with(text, 30.0, &shape, &FitMode::Spread, &RingLayout::whole(), true);
     let undrawn = run
         .glyphs
         .iter()
         .position(|g| g.bytes.start == 4)
-        .expect("U+10FFFD is shaped");
+        .expect("U+10FFFE is shaped");
     let advance = run.glyphs[undrawn].advance;
     let boxes = inks(&run, &placed);
     let lettered: Vec<(u32, (Vec2, Vec2))> = placed
@@ -2817,11 +2817,11 @@ pub fn do_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance() {
     let tracked = neighbors.iter().sum::<f32>() / neighbors.len() as f32;
     assert!(
         advance > 0.0 && across.len() == 1 && tracked > 1.0,
-        "precondition: {text:?}: U+10FFFD has an advance ({advance}) and lies between two letters, tracked {tracked} apart ({gaps:?})"
+        "precondition: {text:?}: U+10FFFE has an advance ({advance}) and lies between two letters, tracked {tracked} apart ({gaps:?})"
     );
     assert!(
         (across[0] - tracked - advance).abs() <= 0.1,
-        "{text:?}: the letters either side of U+10FFFD are {} apart, their neighbors {tracked}: {} more, not its advance {advance}",
+        "{text:?}: the letters either side of U+10FFFE are {} apart, their neighbors {tracked}: {} more, not its advance {advance}",
         across[0],
         across[0] - tracked
     );
@@ -2859,10 +2859,10 @@ pub fn do_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance() {
             "precondition: {plain_text:?} round {size:?} ({fit:?}) is cut only where it overflows"
         );
         for (end, text) in [
-            ("before", format!("\u{10FFFD}{plain_text}")),
-            ("before", format!("\u{10FFFD}\u{10FFFD}\u{10FFFD}{plain_text}")),
-            ("past", format!("{plain_text}\u{10FFFD}")),
-            ("past", format!("{plain_text}\u{10FFFD}\u{10FFFD}\u{10FFFD}")),
+            ("before", format!("\u{10FFFE}{plain_text}")),
+            ("before", format!("\u{10FFFE}\u{10FFFE}\u{10FFFE}{plain_text}")),
+            ("past", format!("{plain_text}\u{10FFFE}")),
+            ("past", format!("{plain_text}\u{10FFFE}\u{10FFFE}\u{10FFFE}")),
         ] {
             let (ended, _) = lay(&text);
             assert_eq!(
@@ -3362,7 +3362,7 @@ fn test_flow_halves_an_outline_whose_halves_are_not_numbers_lays_no_undrawn_glyp
 
 /// A frame that keeps R27's placement, round an outline whose halves
 /// cannot be measured, parts its lines as every frame does (#333): a
-/// glyph the rasterizer draws nothing for — U+10FFFD, at Galatia SIL's
+/// glyph the rasterizer draws nothing for — U+10FFFE, at Galatia SIL's
 /// `.notdef` — takes no room at a line's end, as a space there takes
 /// none. Before `a time to every purpose under the heaven` and past it,
 /// once and three times, `Spread` and `Fit` round a box whose height is
@@ -3374,7 +3374,7 @@ fn test_flow_halves_an_outline_whose_halves_are_not_numbers_lays_no_undrawn_glyp
 /// before the line are laid ("lays 1 glyph that draws nothing").
 pub fn do_flow_halves_an_outline_whose_halves_are_not_numbers_lays_no_undrawn_glyph_at_a_line_end() {
     const PLAIN: &str = "a time to every purpose under the heaven";
-    const UNDRAWN: char = '\u{10FFFD}';
+    const UNDRAWN: char = '\u{10FFFE}';
     let shape = unmeasured_outline();
     let (junctions, _, length) = halves_seam(&shape);
     assert!(

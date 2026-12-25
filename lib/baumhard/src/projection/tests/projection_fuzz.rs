@@ -240,6 +240,7 @@ use crate::projection::geometry;
 use crate::projection::tests::corpus::{edit, edit_named, generated, EDITS};
 use crate::projection::tests::support::Projected;
 use crate::projection::Layer;
+use crate::util::test_faces::any_face;
 use crate::util::tests::choices::Choices;
 use cosmic_text::fontdb::ID;
 
@@ -256,7 +257,9 @@ pub const MAX_UNITS: usize = 2048;
 /// the map counted as cut short (see the module docs). Chosen from
 /// counts: the two seeds this bound was made for, each a line link beside
 /// a connector (`line_link_beside_connector_*`), take 769,760 and 461,832
-/// in a check and are projected; the input that timed the target out took
+/// in a check and are projected where a face draws the first's keycap a
+/// color emoji wide (its node is narrower where none does, and its check
+/// is cut short); the input that timed the target out took
 /// 9,326,695 (#346).
 pub const MAX_UNTANGLE_SAMPLES: usize = 2_000_000;
 
@@ -1866,6 +1869,8 @@ fn check_within_ceiling(doc: &Document) -> Result<(), String> {
 /// steps drawn from `bytes`, each through the oracle (see the module
 /// docs).
 pub fn check_projection_edits(bytes: &[u8]) -> Result<(), String> {
+    // Any text: the properties hold whatever faces the host has.
+    let _any = any_face();
     let mut c = Choices::new(bytes);
     let doc = generated(&mut c);
     let steps = 1 + c.below(16) as usize;
