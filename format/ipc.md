@@ -501,7 +501,9 @@ mandala --headless --screenshot out.png maps/testament.mandala.json     # load, 
 - **Outbound frame cap: 8 MiB.** A reply that would serialize larger
   is replaced by a `reply_too_large` error naming the file-sidecar
   alternative for that command (see
-  [Large payloads](#large-payloads)).
+  [Large payloads](#large-payloads)). An event that would serialize
+  larger is sent with its long list left out
+  ([Long lists](#long-lists)).
 - Malformed JSON, non-object frames, or missing/invalid envelope
   keys are answered with `parse_error` / `invalid_params` and never
   terminate the process — hostile input degrades, it does not crash
@@ -580,7 +582,7 @@ exist to save; the rule is the cheaper trade.)
 | `error` | object | `{"code", "message", "data"?}`. Present iff `ok:false`. See [Errors](#errors). |
 | `warnings` | array | Optional; omitted when empty. See [Warnings](#warnings--per-command-diagnostics). |
 | `revision` | integer | The event revision observed after the command executed (see [`events`](#events--event-stream--revision-ipc-14)), so an agent can order a reply against change events without an extra round-trip. Present on every reply from a command that ran with the app up; absent on `parse_error`, `overloaded`, `reply_too_large` and the like, which the reader answers itself, and on a command that ran before the window existed. |
-| `document_revision` | integer | The document's revision after the command executed: committed model changes, monotonic for the process. Present exactly when `revision` is. A polling agent compares it between replies to learn whether the document changed, without diffing it. |
+| `document_revision` | integer | The document's revision after the command executed: committed model changes, counted per document: it starts again at zero when the document is replaced. Present exactly when `revision` is. A polling agent compares it between replies to learn whether the document changed, without diffing it. |
 | `presentation_epoch` | integer | The presentation layer's counter after the command executed: it advances on every change to what is presented, and never for a change of the map alone. Present exactly when `revision` is. |
 
 Replies are **not guaranteed to arrive in request order**. Most
@@ -600,7 +602,7 @@ race the wait exists to prevent.
 
 ```jsonc
 {"event": "document_changed", "data": {"revision": 42, "document_revision": 17, "source": "console",
-  "touched": [{"node": 6}, {"node": 6, "section": 0}], "structural": false}}
+  "touched": [{"node": 6}, {"node": 6, "section": 0}], "structural": false, "truncated": false}}
 ```
 
 | key | type | notes |
@@ -1027,7 +1029,7 @@ classes and every subscribable class, in name order.
      ]}
   ],
   "events": [
-    {"name": "document_changed", "doc": "A committed document change: data carries revision, document_revision, the source (action, console, ipc, input, edit, verb, undo or redo), touched (the elements changed) and structural."}
+    {"name": "document_changed", "doc": "A committed document change: data carries revision, document_revision, the source (action, console, ipc, input, edit, verb, undo or redo), touched (the elements changed), structural and truncated."}
     // … the full event catalog; abbreviated here
   ]
 }}
@@ -2714,14 +2716,14 @@ observation that produced it.
 
 | class | `data` besides `revision` | fires when |
 |---|---|---|
-| `document_changed` | `document_revision`, `source`, `touched`, `structural` | the document's revision advanced |
+| `document_changed` | `document_revision`, `source`, `touched`, `structural`, `truncated` | the document's revision advanced |
 | `document_replaced` | `document_revision`, `generation`, `path` | an `open` or `new` replaced the document; `path` is the new file path, `null` when unbound |
-| `selection_changed` | `selection` (as `query.selection` reports it) | the selection differs |
+| `selection_changed` | `selection` (as `query.selection` reports it, except that a long element list is left out, [below](#long-lists)), `truncated` | the selection differs |
 | `camera_changed` | `camera` (as `query.camera` reports it) | the camera's center, zoom or surface size differs |
-| `mode_changed` | `mode` (the interaction mode, as `query.mode` reports it under `interaction_mode`) | the interaction mode differs |
-| `presentation_started` | `presentation_epoch`, `instances`: `[{instance, presentation, nodes, play}]` | presentation instances began; `instance` is the number `query.animations` calls `id`, `presentation` the presentation's id, `nodes` the integer ids of the nodes it plays on (one per instance) and `play` its lifecycle. Starting a presentation that is already playing on a node begins nothing |
+| `mode_changed` | `mode` (the interaction mode, as `query.mode` reports it under `interaction_mode`, with the same exception for its `sources`), `truncated` | the interaction mode differs |
+| `presentation_started` | `presentation_epoch`, `instances`: `[{instance, presentation, nodes, play}]`, `truncated` | presentation instances began; `instance` is the number `query.animations` calls `id`, `presentation` the presentation's id, `nodes` the integer ids of the nodes it plays on (one per instance) and `play` its lifecycle. Starting a presentation that is already playing on a node begins nothing |
 | `presentation_stopped` | the same as `presentation_started` | instances have fully ended: after their way out, or at once when an edit takes their node away |
-| `edit_animation_started` | `edit` (its id), `anchors` (the integer ids of the nodes it runs at) | an animated edit began |
+| `edit_animation_started` | `edit` (its id), `anchors` (the integer ids of the nodes it runs at), `truncated` | an animated edit began |
 | `edit_animation_completed` | the same as `edit_animation_started` | it was committed: run to its end, or finished early by whatever came next |
 | `verb_started` | `run`, `verb` (its id), `self` (a node id, or `null`), `held`, `cancelled` (`false`) | a map verb was run |
 | `verb_finished` | the same as `verb_started` | the run is over; `cancelled` is `true` when a held run was released with steps still to run |
@@ -2738,7 +2740,8 @@ element was inserted, removed or moved to another parent. The list comes
 from the document writer's record of each change, never from comparing
 two documents, and holds committed changes only: the stages of a drag
 and a cancelled drag add nothing, the drag's commit names what it
-changed. A presentation adds nothing.
+changed. A presentation adds nothing. `structural` and `source` are
+read from the same committed records.
 
 `source` says who declared the newest change the observation saw: the
 `ChangeSource` the document's writer recorded with it — `action` (a key
@@ -2750,8 +2753,8 @@ agent's command was executing. An undo reached through `Action::Undo`
 reports `undo`; an agent's `act.action` reports `ipc`. An `open` or
 `new` typed at the console is `console`.
 
-`document_changed` and `document_replaced` both fire for a swap, and
-the swap's `document_revision` is the same in both. A replaced document
+A swap fires `document_replaced`, and `selection_changed`, not
+`document_changed`. A replaced document
 takes its presentations, its animated edit and its verb runs with it:
 `document_replaced` is all that says so, and no `presentation_stopped`,
 `edit_animation_completed` or `verb_finished` follows for them.
@@ -2760,6 +2763,24 @@ The six presentation, edit-animation and verb classes report what began
 and what ended. Each family's events leave in the order those things
 happened; two families in one observation leave verbs first, then edit
 animations, then presentations.
+
+### Long lists
+
+An event names at most **4,096** things: elements in `touched` or in a
+`selection_changed`'s `selection.elements`, or node ids in all of its
+`instances`, `anchors` or `mode.sources` together. Past that the list
+is `null` and **`truncated`** is `true`; every other field stays exact,
+a selection's `count` included. The classes with such a list carry
+`truncated` always: `document_changed`, `selection_changed`,
+`mode_changed`, `presentation_started`, `presentation_stopped`,
+`edit_animation_started` and `edit_animation_completed`. A client that
+receives a truncated event reads the current state with the `query`
+commands, whose replies are never shortened this way.
+
+An event that still serializes above the 8 MiB outbound cap, because
+the names in it are long, is sent in the same truncated form. It is not
+dropped for its size. (One whose fields outside the list alone pass the
+cap, an id of megabytes, cannot be sent; the app logs it.)
 
 ### Delivery discipline
 
@@ -2773,9 +2794,12 @@ animations, then presentations.
   step's was. A queued `presentation_started` or `presentation_stopped`
   takes the newer one's `instances` onto its own, unless an event of the
   other of the two was queued after it, so a restart never reaches the
-  client ahead of the stop it follows. The `edit_animation_*` and
-  `verb_*` events each name one thing and are never folded together:
-  none is lost. With `verbose`, every observation is its own event and
+  client ahead of the stop it follows. A fold whose list passes the
+  limit of [Long lists](#long-lists), or that takes in a truncated
+  event, is truncated. No two events of different documents are ever
+  folded, whatever is subscribed. The `edit_animation_*` and `verb_*`
+  events each report one start or end and are never folded together.
+  With `verbose`, every observation is its own event and
   a macro **an agent runs** (`act.macro`) is observed **between its
   steps** as well, so the same macro yields an event per step that
   changed something. A macro a person triggers from the keyboard is
@@ -2793,10 +2817,11 @@ animations, then presentations.
   folded with a newer event of its class as above (a state class's newer
   event replaces it), so a client that is slow to read loses *stale*
   events, never its session; the outbound thread wakes the loop when there is
-  room. (A queue is capped at 4096 events and
-  drops the oldest, which only a `verbose` subscription, or a client
-  that stops reading while edit animations and verbs keep running, can
-  reach.)
+  room.
+- **The waiting events are bounded** at 4,096 of them, and at 65,536
+  things [named](#long-lists) among them. Past either the oldest is
+  dropped, so a client that does not keep up can lose an event of any
+  class.
   Events already in the queue are not recalled.
 - No subscription, no observation between commands: the event loop's
   tap is a branch on the empty subscription set.

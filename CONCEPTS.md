@@ -2495,9 +2495,11 @@ the polling ([IPC server](#ipc-server-ipcserver)), need a number. The
 revision is the writer's (`Document::revision`). It restarts with each
 loaded document, and the event stream reports a `generation` beside it
 so a client can tell documents apart (`format/ipc.md`). A selection and
-the camera advance nothing. The change records say what a
+the camera advance nothing. The committed change records say what a
 `document_changed` event lists (`touched`, `structural`) and, from the
-newest, its `source`.
+newest, its `source`; each record says itself whether it committed. A
+list too long for one event is left out and the event says so
+(`truncated`, `format/ipc.md` §"Long lists").
 
 ### FPS overlay
 
