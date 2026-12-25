@@ -1508,68 +1508,186 @@ fn portal_arc(outline: &Outline) -> ArcPath {
 /// Where each of `ends` — `(along, width)`: its place along one closed
 /// outline `perimeter` long and how wide its marker and label are,
 /// sorted by place — is held apart from the others (#296; portal ends
-/// that face one way piled up on one point): no two neighbors, round the
-/// outline and across its seam, nearer center to center than half their
-/// widths summed, every end as near where it faced as that allows — the
-/// least squares of the moves, by pool-adjacent-violators: the ends are
-/// read from the widest free stretch of the outline on, each block of
-/// ends that would overlap the one before it merged with it and centered
-/// on where its ends faced, until none does. An end clear of the others
-/// stays where it faces. A `perimeter` that is not a positive number is
-/// read as an open line, with no seam. O(ends) amortized; two allocations.
+/// that face one way piled up on one point): [`held_round`], none of them
+/// bounded.
 pub(crate) fn held_apart(ends: &[(f32, f32)], perimeter: f32) -> Vec<f32> {
+    let ends: Vec<RoundEnd> = ends
+        .iter()
+        .map(|&(at, width)| RoundEnd {
+            at,
+            width,
+            bounds: None,
+        })
+        .collect();
+    held_round(&ends, perimeter)
+}
+
+/// One end held apart from the others round an outline ([`held_round`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RoundEnd {
+    /// The place it is kept as near to as the others allow.
+    pub(crate) at: f32,
+    /// How wide its marker and label are.
+    pub(crate) width: f32,
+    /// The least and the greatest place it takes, on `at`'s own turn of
+    /// the outline: the first and last at which it is clear of the walls
+    /// of its stretch ([`held_clear`]). `None` where it may be anywhere.
+    pub(crate) bounds: Option<(f32, f32)>,
+}
+
+/// Where each of `ends`, in their order round one closed outline
+/// `perimeter` long, is held: no two neighbors, round the outline and
+/// across its seam, nearer center to center than half their widths
+/// summed, whenever the widths fit the perimeter; each bounded one within
+/// its bounds, whenever all of them can be at once; and every end as near
+/// its place as that allows — the least squares of the moves. An end no
+/// other reaches stays at its place, or at the nearer of its bounds.
+///
+/// It is an isotonic fit: a place less the width of the ends before it
+/// only grows from one end to the next, solved on a line by
+/// pool-adjacent-violators ([`held_on_line`]). The outline is cut into
+/// that line at its widest free stretch. A fit on the line knows nothing
+/// of the cut, and may push the last end over the first across it; the
+/// next cut round is then tried, until the fit does not. Some cut's does
+/// not, whenever the widths fit the perimeter: two neighbors held without
+/// pushing each other are held so whether the outline is cut between them
+/// or not, so the fit cut there is the outline's own, and only ends that
+/// fill the outline exactly could all push each other, where the pair
+/// that pushes least may be cut as well. Where the widths do not fit, the
+/// cut whose ends overlap least across it is kept.
+///
+/// **Bounds that cannot all be met yield; the ends stay apart.** Of the
+/// places that hold the ends apart, the fit takes those that leave the
+/// bounds by the least in all, and the least squares among them.
+///
+/// A `perimeter` that is not a positive number is read as an open line,
+/// with no seam. Cost: [`held_on_line`]'s for each cut tried, of which the
+/// first is the last unless the ends there meet round the outline: at
+/// most one an end.
+pub(crate) fn held_round(ends: &[RoundEnd], perimeter: f32) -> Vec<f32> {
     let n = ends.len();
     let closed = perimeter.is_finite() && perimeter > 0.0;
+    if !closed {
+        return held_on_line(ends).0;
+    }
     // Read from just past the widest free stretch, round the seam.
-    let cut = if closed && n > 1 {
-        let free = |k: usize| {
-            let before = if k == 0 {
-                ends[n - 1].0 - perimeter
-            } else {
-                ends[k - 1].0
-            };
-            ends[k].0 - before
+    let free = |k: usize| {
+        let before = if k == 0 {
+            ends[n - 1].at - perimeter
+        } else {
+            ends[k - 1].at
         };
-        (0..n).max_by(|&a, &b| free(a).total_cmp(&free(b))).unwrap_or(0)
-    } else {
-        0
+        ends[k].at - before
     };
-    let order: Vec<usize> = (0..n).map(|i| (cut + i) % n).collect();
-    let faced = |i: usize| ends[order[i]].0 + if closed && order[i] < cut { perimeter } else { 0.0 };
+    let first = (0..n).max_by(|&a, &b| free(a).total_cmp(&free(b))).unwrap_or(0);
+    let slack = (perimeter - ends.iter().map(|e| e.width).sum::<f32>()).max(0.0);
+    // The least any cut tried so far overlaps its ends across it, and the
+    // places it holds the ends at.
+    let mut least = f32::INFINITY;
+    let mut held = vec![0.0_f32; n];
+    for turn in 0..n {
+        let cut = (first + turn) % n;
+        let line: Vec<RoundEnd> = (0..n)
+            .map(|i| {
+                let k = (cut + i) % n;
+                let turned = if k < cut { perimeter } else { 0.0 };
+                RoundEnd {
+                    at: ends[k].at + turned,
+                    width: ends[k].width,
+                    bounds: ends[k].bounds.map(|(low, high)| (low + turned, high + turned)),
+                }
+            })
+            .collect();
+        let (places, spread) = held_on_line(&line);
+        let over = (spread - slack).max(0.0);
+        if turn == 0 || over < least {
+            least = over;
+            for (i, place) in places.into_iter().enumerate() {
+                held[(cut + i) % n] = place.rem_euclid(perimeter);
+            }
+        }
+        if over <= 0.0 {
+            break;
+        }
+    }
+    held
+}
+
+/// Ends pushed together on a line, held just apart ([`held_on_line`]):
+/// they move as one.
+struct Block {
+    /// The places its ends were given, each less the ends' widths before
+    /// it, summed.
+    sum: f32,
+    /// How many ends it holds.
+    count: usize,
+    /// The bounds of its bounded ends, less the same, in ascending order.
+    bounds: Vec<f32>,
+}
+
+impl Block {
+    /// Where the block is, as its ends' places less the widths before
+    /// them, which is one place for all of them: the mean of where they
+    /// were given, within the middle two of their bounds. A place's
+    /// distances outside each of a set of intervals sum to the least
+    /// between the middle two of the intervals' ends; when some place is
+    /// in every interval those two are the greatest lower bound and the
+    /// least upper one, and the sum is none. O(1).
+    fn place(&self) -> f32 {
+        let mean = self.sum / self.count as f32;
+        match self.bounds.len() / 2 {
+            0 => mean,
+            half => mean.max(self.bounds[half - 1]).min(self.bounds[half]),
+        }
+    }
+}
+
+/// [`held_round`]'s fit on an open line, by pool-adjacent-violators: the
+/// ends are read in order, each block of ends that would overlap the one
+/// before it merged with it and placed anew ([`Block::place`]), until none
+/// does. The places, and how much further the last end is from the first
+/// than the ends between them, just touching, would hold it. Cost:
+/// O(ends) amortized with none bounded; each merge of bounded ends sorts
+/// the two blocks' bounds together, two sorted runs; two allocations, and
+/// more for the bounds of the bounded ends.
+fn held_on_line(ends: &[RoundEnd]) -> (Vec<f32>, f32) {
     // Each end's least offset from the first, the ends packed tight: what
     // its place less its offset is held in order by.
-    let mut offset = vec![0.0_f32; n];
-    for i in 1..n {
-        offset[i] = offset[i - 1] + 0.5 * (ends[order[i - 1]].1 + ends[order[i]].1);
+    let mut offset = vec![0.0_f32; ends.len()];
+    for i in 1..ends.len() {
+        offset[i] = offset[i - 1] + 0.5 * (ends[i - 1].width + ends[i].width);
     }
-    let mut blocks: Vec<(f32, usize)> = Vec::with_capacity(n);
-    for (i, &off) in offset.iter().enumerate() {
-        let mut block = (faced(i) - off, 1usize);
-        while let Some(&(sum, count)) = blocks.last() {
-            if sum / count as f32 > block.0 / block.1 as f32 {
-                blocks.pop();
-                block = (block.0 + sum, block.1 + count);
-            } else {
-                break;
-            }
+    let mut blocks: Vec<Block> = Vec::with_capacity(ends.len());
+    for (end, &off) in ends.iter().zip(&offset) {
+        let mut block = Block {
+            sum: end.at - off,
+            count: 1,
+            bounds: end
+                .bounds
+                .map_or_else(Vec::new, |(low, high)| vec![low - off, high - off]),
+        };
+        while let Some(mut before) = blocks.pop_if(|before| before.place() > block.place()) {
+            block.sum += before.sum;
+            block.count += before.count;
+            block.bounds.append(&mut before.bounds);
+            block.bounds.sort_by(f32::total_cmp);
         }
         blocks.push(block);
     }
-    let mut at = vec![0.0_f32; n];
-    let mut i = 0;
-    for (sum, count) in blocks {
-        let mean = sum / count as f32;
-        for _ in 0..count {
-            let place = mean + offset[i];
-            at[order[i]] = if closed {
-                place.rem_euclid(perimeter)
-            } else {
-                place
-            };
-            i += 1;
+    let spread = match (blocks.first(), blocks.last()) {
+        (Some(first), Some(last)) => last.place() - first.place(),
+        _ => 0.0,
+    };
+    let mut places = offset;
+    let mut from = 0;
+    for block in &blocks {
+        let place = block.place();
+        for at in &mut places[from..from + block.count] {
+            *at += place;
         }
+        from += block.count;
     }
-    at
+    (places, spread)
 }
 
 /// A path that leaves a node, as the portal ends there keep clear of it
@@ -1754,7 +1872,7 @@ pub(crate) const WALL_STEP: f32 = 1.0;
 /// end nearer a wall's edge than half its own width where the outline
 /// has room for it, and no two ends nearer, center to center, than half
 /// their widths summed whenever those widths fit the perimeter; each wall
-/// `(along, width)` is the stretch of the outline a path leaving the node
+/// `(along, width)` is a stretch of the outline a path leaving the node
 /// covers ([`portal_walls`]). An end may sit on a path, never on another
 /// end.
 ///
@@ -1781,17 +1899,21 @@ pub(crate) const WALL_STEP: f32 = 1.0;
 /// (an isotonic fit bounded alike at every end is the unbounded one,
 /// clamped). A stretch left overflowing has its ends packed tight,
 /// centered on it and over both its walls by as much — which may reach
-/// the ends past a wall. So whenever a stretch is left overflowing, the
-/// ends so placed are then held apart round the whole outline as
-/// [`held_apart`] holds ends facing those places: the walls yield, the
-/// ends do not overlap.
+/// the ends past a wall. So whenever a stretch is left overflowing, all
+/// the ends, from the places so found, are then held apart round the
+/// whole outline ([`held_round`]): those of a stretch that overflows go
+/// where the others push them, over its walls, and those of any other
+/// stretch keep within its walls, moving only as far as it has room. Only
+/// where the ends cannot all be apart so do the other stretches' walls
+/// yield too, by the least in all.
 ///
 /// With no walls, or none that leave the outline any room, or a
 /// `perimeter` that is not a positive number, it is [`held_apart`]
 /// itself, the walls set aside. Cost: each shed walks the stretches
 /// round both ways, and an end is shed at most once a stretch, so
-/// O(ends × stretches²) at worst; O(ends log ends + walls log walls)
-/// when no stretch overflows; a few allocations.
+/// O(ends × stretches²) at worst, and [`held_round`]'s when a stretch is
+/// left overflowing; O(ends log ends + walls log walls) when no stretch
+/// overflows; a few allocations.
 pub(crate) fn held_clear(ends: &[(f32, f32)], walls: &[(f32, f32)], perimeter: f32) -> Vec<f32> {
     let closed = perimeter.is_finite() && perimeter > 0.0;
     let mut arcs: Vec<(f32, f32)> = walls
@@ -1947,7 +2069,10 @@ pub(crate) fn held_clear(ends: &[(f32, f32)], walls: &[(f32, f32)], perimeter: f
         }
     }
     let mut at = vec![0.0_f32; ends.len()];
-    for (j, (members, _)) in held.iter().enumerate() {
+    // Every end in order round the outline, as its stretch places it, and
+    // within the stretch's walls where the stretch does not overflow.
+    let mut round: Vec<(usize, RoundEnd)> = Vec::with_capacity(ends.len());
+    for (j, (members, sum)) in held.iter().enumerate() {
         let Some(&(_, last)) = members.back() else {
             continue;
         };
@@ -1969,17 +2094,23 @@ pub(crate) fn held_clear(ends: &[(f32, f32)], walls: &[(f32, f32)], perimeter: f
             } else {
                 0.5 * (low + high)
             };
-            at[k] = (lo[j] + from + offsets[i]).rem_euclid(perimeter);
+            let place = lo[j] + from + offsets[i];
+            at[k] = place.rem_euclid(perimeter);
+            let half = 0.5 * width(k);
+            let end = RoundEnd {
+                at: place,
+                width: width(k),
+                bounds: (*sum <= len[j]).then(|| (lo[j] + half, lo[j] + len[j] - half)),
+            };
+            round.push((k, end));
         }
     }
     // A stretch left overflowing reaches over its walls, perhaps onto the
-    // ends past them: the walls yield to the ends, held apart from where
-    // the stretches put them.
-    if (0..m).any(|j| held[j].1 > len[j]) {
-        let mut order: Vec<usize> = (0..ends.len()).collect();
-        order.sort_by(|&a, &b| at[a].total_cmp(&at[b]).then(a.cmp(&b)));
-        let placed: Vec<(f32, f32)> = order.iter().map(|&k| (at[k], width(k))).collect();
-        for (&k, place) in order.iter().zip(held_apart(&placed, perimeter)) {
+    // ends past them: its walls yield to the ends, and the other
+    // stretches' only where the ends would overlap otherwise.
+    if round.iter().any(|(_, end)| end.bounds.is_none()) {
+        let ring: Vec<RoundEnd> = round.iter().map(|&(_, end)| end).collect();
+        for (&(k, _), place) in round.iter().zip(held_round(&ring, perimeter)) {
             at[k] = place;
         }
     }

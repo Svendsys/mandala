@@ -17,7 +17,8 @@ use crate::document::element::DocKind;
 use crate::document::resolve::{resolve_portal_end, BorderPoint};
 use crate::flow::{Curve, Rect};
 use crate::projection::geometry::{
-    held_apart, held_clear, marker_size, portal_along, portal_point, portal_walls, reach, Leaving,
+    held_apart, held_clear, held_round, marker_size, portal_along, portal_point, portal_walls, reach,
+    Leaving, RoundEnd,
 };
 use crate::projection::state::{Placed, UnitBody};
 use crate::projection::tests::maps::{ident, kid, kids, load_map, node, text_section};
@@ -560,6 +561,235 @@ fn test_projection_held_clear_keeps_ends_off_each_other_when_a_stretch_overflows
             assert!(
                 apart >= 30.0 - 1e-3,
                 "ends {k} and {j} are {apart} apart, need 30: {held:?}"
+            );
+        }
+    }
+}
+
+/// By how much each of `held` is over the walls, summed: for each end and
+/// wall, half their widths summed less the distance between them.
+fn over_walls(ends: &[(f32, f32)], held: &[f32], walls: &[(f32, f32)], perimeter: f32) -> f32 {
+    ends.iter()
+        .zip(held)
+        .flat_map(|(&(_, width), &at)| {
+            walls
+                .iter()
+                .map(move |&(center, wall)| (0.5 * (width + wall) - round(at, center, perimeter)).max(0.0))
+        })
+        .sum()
+}
+
+/// **An overflowing stretch pushes no end of another onto a wall while
+/// that end's stretch has room**: the second review's probe, six ends 30
+/// wide round an outline 200 long whose walls, 2 wide, leave stretches
+/// 48, 32, 64 and 48 long. Three face the first, which holds one: one
+/// goes to the last, two stay and overflow. The end in the 32-long
+/// stretch between them and two that fill the next has 2 to move in: it
+/// takes those, clear of both its walls, the end past the seam gives way
+/// too, and the two that overflow take the rest.
+///
+/// Controls: the ends of every stretch unbounded in the fallback, as
+/// plain `held_apart` holds them, is red at end 3, held at 70, over the
+/// wall at 84 by 2; the fallback's ends left as the stretches pack them is
+/// red at the ends apart.
+#[test]
+fn test_projection_held_clear_keeps_a_clear_end_clear_beside_an_overflowing_stretch() {
+    let walls = [(0.0, 2.0), (50.0, 2.0), (84.0, 2.0), (150.0, 2.0)];
+    let ends = [
+        (25.0, 30.0),
+        (25.0, 30.0),
+        (25.0, 30.0),
+        (60.0, 30.0),
+        (117.0, 30.0),
+        (117.0, 30.0),
+    ];
+    let held = held_clear(&ends, &walls, 200.0);
+    all_clear(&ends[3..4], &held[3..4], &walls, 200.0)
+        .unwrap_or_else(|e| panic!("end 3 has room in its stretch: {e}: {held:?}"));
+    all_clear(&ends, &held, &[], 200.0).unwrap_or_else(|e| panic!("{e}: {held:?}"));
+    let over = over_walls(&ends, &held, &walls, 200.0);
+    assert!(over <= 12.0 + 1e-3, "over the walls by {over} in all: {held:?}");
+    for (k, want) in [178.0_f32, 8.0, 38.0, 68.0, 102.0, 132.0].into_iter().enumerate() {
+        assert!(
+            round(held[k], want, 200.0) < 1e-3,
+            "end {k} held at {} not {want}: {held:?}",
+            held[k]
+        );
+    }
+}
+
+/// **Where the ends cannot all be apart within their stretches' walls,
+/// the walls yield, by the least in all, and the ends stay apart**: four
+/// walls 2 wide leave four stretches 48 long round an outline 200 long;
+/// two ends 45 wide face the first, of which one goes to the second, over
+/// it with the end 36 wide there, and one more end 36 wide is in each of
+/// the other two. The two sharing a stretch need 81, and what is free
+/// between the ends either side, moved as far off as their walls allow,
+/// is 48, the two walls' 4, and 3 and 12 of their stretches: 67. So those
+/// two go over their walls by the 14 more, not by less, and not onto the
+/// two between them.
+///
+/// Control: each end put back within its bounds after the fit is red at
+/// the ends apart.
+#[test]
+fn test_projection_held_clear_lets_walls_yield_before_ends_overlap() {
+    let walls = [(0.0, 2.0), (50.0, 2.0), (100.0, 2.0), (150.0, 2.0)];
+    let ends = [
+        (25.0, 45.0),
+        (25.0, 45.0),
+        (75.0, 36.0),
+        (125.0, 36.0),
+        (175.0, 36.0),
+    ];
+    let held = held_clear(&ends, &walls, 200.0);
+    all_clear(&ends, &held, &[], 200.0).unwrap_or_else(|e| panic!("{e}: {held:?}"));
+    // The two that share the second stretch, and the two either side.
+    let alone: Vec<usize> = (0..5)
+        .filter(|&k| k == 3 || (k < 2 && held[k] < 50.0) || k == 4)
+        .collect();
+    assert_eq!(
+        alone.len(),
+        3,
+        "precondition: one end in each other stretch: {held:?}"
+    );
+    let over: f32 = alone
+        .iter()
+        .map(|&k| over_walls(&ends[k..=k], &held[k..=k], &walls, 200.0))
+        .sum();
+    assert!(
+        (over - 14.0).abs() < 1e-2,
+        "the ends either side are over their walls by {over} in all, not 14: {held:?}"
+    );
+}
+
+/// **Bounds that cannot all be met are left by the least in all, not by
+/// the least squares**: two unbounded ends 40 wide between an end 20 wide
+/// held to 0 or more and one held to 99 or less, whose centers must be 100
+/// apart. One of the bounds is left by 1, wherever else the four would
+/// rather be: their moves alone would put them 3.75 on, the last over its
+/// bound by 4.75.
+///
+/// Control: a block whose bounds cannot all be met placed at its mean
+/// alone is red.
+#[test]
+fn test_projection_held_round_leaves_its_bounds_by_the_least_in_all() {
+    let end = |at: f32, width: f32, bounds| RoundEnd { at, width, bounds };
+    let ends = [
+        end(0.0, 20.0, Some((0.0, 30.0))),
+        end(40.0, 40.0, None),
+        end(80.0, 40.0, None),
+        end(95.0, 20.0, Some((94.0, 99.0))),
+    ];
+    let held = held_round(&ends, 1000.0);
+    for (k, want) in [0.0_f32, 30.0, 70.0, 100.0].into_iter().enumerate() {
+        assert!(
+            round(held[k], want, 1000.0) < 1e-3,
+            "end {k} held at {} not {want}: {held:?}",
+            held[k]
+        );
+    }
+}
+
+/// **Ends that fill the outline are held apart across its seam too**:
+/// four ends 25 wide round an outline 100 long, the widest free stretch
+/// before the first of them, by a hair. Held on the line cut there, the
+/// first three push the first back past the cut, over the last by 3.2;
+/// the line cut elsewhere pushes no end over another.
+///
+/// Control: the first cut's line kept, whatever it pushes across the cut,
+/// is red.
+#[test]
+fn test_projection_held_apart_holds_ends_that_fill_the_outline_across_the_seam() {
+    let ends = [(0.0, 25.0), (10.0, 25.0), (40.0, 25.0), (69.9, 25.0)];
+    let held = held_apart(&ends, 100.0);
+    all_clear(&ends, &held, &[], 100.0).unwrap_or_else(|e| panic!("{e}: {held:?}"));
+}
+
+/// The ends' places nearest `ends`' in all — the least squares — that
+/// keep each its bounds and each two neighbors round an outline
+/// `perimeter` long half their widths summed apart, by Dykstra's
+/// alternating projections: `x` is projected onto each constraint in turn,
+/// each time with what that constraint last moved it by put back. It
+/// shares nothing with the isotonic fit but the problem.
+fn projected(ends: &[RoundEnd], perimeter: f64) -> Vec<f64> {
+    let n = ends.len();
+    let mut x: Vec<f64> = ends.iter().map(|e| f64::from(e.at)).collect();
+    let mut apart = vec![(0.0_f64, 0.0_f64); n];
+    let mut within = vec![0.0_f64; n];
+    for _ in 0..3000 {
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let seam = if j == 0 { perimeter } else { 0.0 };
+            let need = 0.5 * f64::from(ends[i].width + ends[j].width);
+            let (a, b) = (x[i] + apart[i].0, x[j] + apart[i].1);
+            let push = (0.5 * (need - (b + seam - a))).max(0.0);
+            apart[i] = (push, -push);
+            (x[i], x[j]) = (a - push, b + push);
+        }
+        for i in 0..n {
+            if let Some((low, high)) = ends[i].bounds {
+                let a = x[i] + within[i];
+                x[i] = a.clamp(f64::from(low), f64::from(high));
+                within[i] = a - x[i];
+            }
+        }
+    }
+    x
+}
+
+/// **`held_round` finds the least squares of the moves**: 200 rings of
+/// three to six ends of random widths, filling from half of the outline to
+/// all of it but a thousandth, about half of them bounded round a
+/// placement that holds them all apart, are held where Dykstra's
+/// alternating projections put them.
+///
+/// Controls: the first cut's line kept whatever it pushes across the cut,
+/// and a block placed at its mean whatever its bounds, are each red.
+#[test]
+fn test_projection_held_round_is_the_least_squares_of_the_moves() {
+    let mut seed = 398_u32;
+    let mut unit = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed % 1_000_000) as f32 / 1_000_000.0
+    };
+    let perimeter = 100.0_f32;
+    for ring in 0..200 {
+        let n = 3 + (unit() * 4.0) as usize;
+        let fill = [50.0, 80.0, 95.0, 99.9][ring % 4];
+        let raw: Vec<f32> = (0..n).map(|_| 5.0 + 35.0 * unit()).collect();
+        let sum: f32 = raw.iter().sum();
+        let widths: Vec<f32> = raw.iter().map(|w| w * fill / sum).collect();
+        // A placement that holds them all apart, from a random turn on:
+        // each just past the one before, by an even share of what is free.
+        let mut from = 20.0 * unit();
+        let mut ends: Vec<RoundEnd> = widths
+            .iter()
+            .map(|&width| {
+                let there = from + 0.5 * width;
+                from += width + (perimeter - fill) / n as f32;
+                let bounds = (unit() < 0.5).then(|| (there - 6.0 * unit(), there + 6.0 * unit()));
+                RoundEnd {
+                    at: 0.0,
+                    width,
+                    bounds,
+                }
+            })
+            .collect();
+        let mut places: Vec<f32> = (0..n).map(|_| perimeter * unit()).collect();
+        places.sort_by(f32::total_cmp);
+        for (end, at) in ends.iter_mut().zip(places) {
+            end.at = at;
+        }
+        let held = held_round(&ends, perimeter);
+        let want = projected(&ends, f64::from(perimeter));
+        for k in 0..n {
+            assert!(
+                round(held[k], want[k].rem_euclid(100.0) as f32, perimeter) < 1e-2,
+                "ring {ring}: end {k} held at {}, the least squares are at {:?}: {ends:?} at {held:?}",
+                held[k],
+                want
             );
         }
     }
