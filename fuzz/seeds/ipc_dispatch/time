@@ -1,0 +1,5 @@
+{"id":1,"cmd":"act.console","line":"present start lift 1"}
+
+{"id":2,"cmd":"clock.wait","until":"animations_complete"}
+{"id":3,"cmd":"clock.step","frames":20}
+{"id":4,"cmd":"query.animations"}

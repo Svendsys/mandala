@@ -774,8 +774,8 @@ decoders and every regression test compile and run on stable, in every
 | `presentations_structured` | the same, presentations and the edits under them built from choices | `document::tests::presentation_fuzz::check_presentations_structured` |
 | `verbs_raw` | a map's verbs (D3), any bytes as its `verbs` value, each verb that loads invoked, framed through its waits and released | `document::tests::verb_fuzz::check_verbs_json` |
 | `verbs_structured` | the same, verbs built from choices and held to a reference model's verdict, and span links of drawn schemes at load and at apply | `document::tests::verb_fuzz::check_verbs_structured` |
-| `ipc_frames` | the IPC protocol-2 frame decoder, any bytes as a connection's lines | `application::app::ipc_fuzz::check_frames` |
-| `ipc_dispatch` | those frames run against a loaded document, every event class subscribed | `application::app::ipc_fuzz::check_dispatch` |
+| `ipc_frames` | the IPC line reader and protocol-2 frame decoder, any bytes as a connection's lines | `application::app::ipc_fuzz::check_frames` |
+| `ipc_dispatch` | those frames run against a loaded document, with slow-reading subscribers to every event class, virtual time and console effects | `application::app::ipc_fuzz::check_dispatch` |
 
 The two `ipc_*` targets are the app's, not baumhard's: their properties
 are in `src/application/app/ipc_fuzz.rs`, their seeds are replayed by

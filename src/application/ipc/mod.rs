@@ -59,6 +59,8 @@ pub(crate) use target::{CanvasCapture, CanvasOutcome};
 pub(crate) use registry::tests::run_attached;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use transport::IpcServer;
+#[cfg(all(any(test, fuzzing), not(target_arch = "wasm32")))]
+pub(crate) use transport::{read_capped_line, LineRead};
 pub(crate) use wait::Settling;
 // Read by the one-shot capture's settle wait (`app/capture_flow.rs`),
 // a native launch; the browser's waits name their `Until` inside `wait`.

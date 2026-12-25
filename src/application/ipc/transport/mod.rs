@@ -57,6 +57,9 @@ mod socket;
 #[cfg(unix)]
 mod unix;
 
+#[cfg(any(test, fuzzing))]
+pub(crate) use connection::{read_capped_line, LineRead};
+
 #[cfg(windows)]
 use pipe::{bind, BoundPipe as Endpoint};
 #[cfg(unix)]

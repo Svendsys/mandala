@@ -540,6 +540,38 @@ pub(crate) struct Session {
     /// The things `pending` names, all told.
     named: usize,
     wait: Option<PendingWait>,
+    /// The queue's bounds, `(events, names)`, where a harness narrows
+    /// them to reach them.
+    #[cfg(any(test, fuzzing))]
+    narrowed: Option<(usize, usize)>,
+    /// What the queue has done, for a harness to ask after.
+    #[cfg(any(test, fuzzing))]
+    pub(crate) tally: Tally,
+}
+
+/// Counts of what a [`Session`]'s queue did with what waited in it.
+#[cfg(any(test, fuzzing))]
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Tally {
+    /// Events folded into one.
+    pub(crate) folded: usize,
+    /// Events dropped past a bound.
+    pub(crate) dropped: usize,
+}
+
+#[cfg(any(test, fuzzing))]
+impl Session {
+    /// Hold the queue to `events` events naming `names` things.
+    pub(crate) fn narrow(&mut self, events: usize, names: usize) {
+        self.narrowed = Some((events, names));
+    }
+
+    /// How many events wait, the things they are counted as naming, and
+    /// that count taken over them.
+    pub(crate) fn held(&self) -> (usize, usize, usize) {
+        let each = self.pending.iter().map(|queued| queued.tag.named).sum();
+        (self.pending.len(), self.named, each)
+    }
 }
 
 impl Session {
@@ -657,6 +689,10 @@ impl Session {
                             .any(|since| Some(since.tag.class) == class.barrier());
                     if let Some(older) = (!barred).then(|| self.take(at)).flatten() {
                         queued = payloads::fold(older, queued);
+                        #[cfg(any(test, fuzzing))]
+                        {
+                            self.tally.folded += 1;
+                        }
                     }
                 }
             }
@@ -676,11 +712,25 @@ impl Session {
     /// Drop the oldest events past [`PENDING_CAP`] of them, or past
     /// [`PENDING_NAMES`] things named.
     fn trim(&mut self) {
-        while self.pending.len() > PENDING_CAP || self.named > PENDING_NAMES {
+        let (events, names) = self.bounds();
+        while self.pending.len() > events || self.named > names {
             if self.pop_pending().is_none() {
                 return;
             }
+            #[cfg(any(test, fuzzing))]
+            {
+                self.tally.dropped += 1;
+            }
         }
+    }
+
+    /// The most events the queue holds, and the most things they name.
+    fn bounds(&self) -> (usize, usize) {
+        #[cfg(any(test, fuzzing))]
+        if let Some(narrowed) = self.narrowed {
+            return narrowed;
+        }
+        (PENDING_CAP, PENDING_NAMES)
     }
 
     /// The oldest waiting event, for the transport to offer.
@@ -709,6 +759,10 @@ impl Session {
         match newer.and_then(|at| self.take(at).map(|newer| (at, newer))) {
             Some((at, newer)) => {
                 let folded = payloads::fold(queued, newer);
+                #[cfg(any(test, fuzzing))]
+                {
+                    self.tally.folded += 1;
+                }
                 self.named += folded.tag.named;
                 self.pending.insert(at, folded);
             }

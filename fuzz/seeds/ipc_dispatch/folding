@@ -1,0 +1,6 @@
+{"id":1,"cmd":"act.console","line":"node shape=ellipse"}
+ 
+{"id":2,"cmd":"act.console","line":"color text=#ff0000"}
+{"id":3,"cmd":"act.console","line":"node shape=rectangle"}
+
+{"id":4,"cmd":"events.revision"}

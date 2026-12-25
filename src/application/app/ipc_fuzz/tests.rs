@@ -5,7 +5,7 @@
 
 use baumhard::util::doc_fixtures::repo_path;
 
-use super::{check_dispatch, check_frames};
+use super::{check_dispatch, check_frames, Reached};
 
 /// Every file of `directory`, by name.
 fn files(directory: &str) -> Vec<(String, Vec<u8>)> {
@@ -34,4 +34,32 @@ fn test_the_dispatch_seeds_hold_the_dispatch_properties() {
     for (name, bytes) in files("fuzz/seeds/ipc_dispatch") {
         check_dispatch(&bytes).unwrap_or_else(|why| panic!("{name}: {why}"));
     }
+}
+
+/// What the seed `name` of the dispatch target gets to.
+fn reached(name: &str) -> Reached {
+    let bytes = std::fs::read(repo_path("fuzz/seeds/ipc_dispatch").join(name)).expect(name);
+    check_dispatch(&bytes).unwrap_or_else(|why| panic!("{name}: {why}"))
+}
+
+/// The target reaches what a controller that reads slowly, time and a
+/// console line's effect lead to (ruling E2.2 on #254); a seed for each.
+///
+/// Controls, seen red: the queue drained after every request, the bounds
+/// left at the session's own, a step that runs no heartbeat, no wait
+/// asked for, and the effect dropped.
+#[test]
+fn test_the_dispatch_seeds_reach_folding_the_bounds_time_and_effects() {
+    let folding = reached("folding");
+    assert!(folding.folded > 0 && folding.put_back > 0, "{folding:?}");
+    let bounds = reached("queue_bounds");
+    assert!(bounds.dropped > 0, "{bounds:?}");
+    let time = reached("time");
+    assert!(time.moved > 0 && time.resumed == 1, "{time:?}");
+    let effects = reached("console_effects");
+    assert_eq!(
+        effects.effects,
+        ["edit", "present", "stop", "verb", "mode", "replace"],
+        "{effects:?}"
+    );
 }
