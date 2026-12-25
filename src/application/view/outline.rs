@@ -10,26 +10,19 @@
 //! [`Strokes`]): where each glyph draws its line in its cell is read
 //! from the glyph, so a stroke goes exactly where it is placed. The
 //! edges hold a whole number of cells and the sides a whole number of
-//! rows, counted by the run's line height.
+//! rows, counted by the length each inks ([`LAP`]), which can be less than
+//! its cell.
 //!
 //! **One size, so one weight.** An outline's edges, corners and sides are
 //! laid at one size ([`Sizing`]), since a stroke is as thick as its
 //! glyphs are large; but in one too long and thin for corners, whose short
-//! lines are smaller glyphs than its long ones ([`MAX_CELLS`]). What whole
-//! cells run past a stroke's length is spread evenly over the joints
-//! between them, each cell drawn a little over the one before it, so that
-//! no cell stands off the next and every corner meets its edge and its
-//! side. (The compiled face's upright line is a hundredth shorter than its
-//! row, which leaves a hairline between two rows that do not overlap.)
+//! lines are smaller glyphs than its long ones ([`MAX_CELLS`]).
 //!
-//! **Where glyphs overlap** a translucent color is drawn twice, and so
-//! brighter. The rubber band is opaque, so no overlap shows, though a small
-//! band's are large: its one row a side lies over both corners' arms. So is
-//! the focused section's frame. The other frames are translucent: their
-//! rows do not overlap, and their edges' cells share less than one cell
-//! between all their joints, a fraction of a unit at each round a word.
-//! Round a section one letter wide it is up to some three units at each of
-//! one to three joints, which does show as a lighter patch, zoomed in.
+//! **No joint shows.** What whole cells run past a stroke's length is
+//! spread evenly over the joints between them, so that each cell inks over
+//! the next one's end, or a dash stands no further off it than its own gap,
+//! and every corner runs into its edge and its side. Where glyphs overlap,
+//! the color drawn twice is the one drawn once: it is opaque.
 //!
 //! **Laid, then shaped.** [`lay`] decides every cell — where, how large,
 //! and whether it is drawn — with no font; [`Line::mutations`] shapes a
@@ -57,14 +50,15 @@ pub(crate) const OUTLINE_SIZE_PT: f32 = 14.0;
 /// The most rows a side of an outline holds, its corners' arms counted as
 /// one, and the most cells one of its edges holds with one of its two
 /// corners: past it, the outline's glyphs grow instead. An edge of this
-/// many cells is some 8,600 canvas units, more than an 8K screen shows at
-/// a zoom of 1, so the glyphs grow only where a zoom out draws them smaller
-/// than their size, and a rubber band swept over the whole canvas shapes a
+/// many cells is some 8,600 canvas units in the band and 7,900 in a frame,
+/// whose cells overlap ([`LAP`]), more than an 8K screen shows at a zoom of
+/// 1, so the glyphs grow only where a zoom out draws them smaller than
+/// their size, and a rubber band swept over the whole canvas shapes a
 /// bounded number of them at every move, as does a frame round a section
 /// whose `min_size` is as large as a canvas. They grow to the largest font
-/// size there is ([`MAX_FONT_SIZE_PT`]), at which this many span 2.5
-/// million units, some twenty 8K screens at the smallest zoom; a longer
-/// stroke is this many cells spread along it.
+/// size there is ([`MAX_FONT_SIZE_PT`]), at which this many span some 2.3
+/// million units and more, fifteen 8K screens at the smallest zoom; a
+/// longer stroke is this many cells spread along it.
 ///
 /// An outline this long and a few units short keeps its corners until the
 /// grown glyphs' arms have no room on its short side: the flattest band
@@ -74,16 +68,15 @@ pub(crate) const MAX_CELLS: usize = 1024;
 /// What size an outline's glyphs are laid at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Sizing {
-    /// The largest, at most [`OUTLINE_SIZE_PT`], that whole rows span the
-    /// outline's height at, its two corners' arms making one of them:
-    /// what a section's frame does, whose cells stand among a ring's
-    /// letters. More rows, and so smaller ones, in an outline narrower
-    /// than a corner's arm, so that the arm fits. One that would take
-    /// glyphs smaller than a run is laid at
-    /// ([`MIN_FONT_SIZE_PT`]) is not drawn: at the
-    /// size the clamp gives them, they would overrun it. Larger past
-    /// [`MAX_CELLS`], as the band is: a section's `min_size` can make its
-    /// box as large as the canvas.
+    /// The largest, at most [`OUTLINE_SIZE_PT`], that whole rows, each
+    /// counted by what it inks, span the outline's height at, its two
+    /// corners' arms making one of them: what a section's frame does, whose
+    /// cells stand among a ring's letters. More rows, and so smaller ones,
+    /// in an outline narrower than a corner's arm, so that the arm fits.
+    /// One that would take glyphs smaller than a run is laid at
+    /// ([`MIN_FONT_SIZE_PT`]) is not drawn: at the size the clamp gives
+    /// them, they would overrun it. Larger past [`MAX_CELLS`], as the band
+    /// is: a section's `min_size` can make its box as large as the canvas.
     Fitted,
     /// [`OUTLINE_SIZE_PT`]: what the rubber band does, whose glyphs stay
     /// one size as it is dragged; larger past [`MAX_CELLS`].
@@ -94,7 +87,7 @@ pub(crate) enum Sizing {
     Fixed,
 }
 
-/// The glyphs and the alpha one outline is drawn in.
+/// The glyphs one outline is drawn in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OutlineStyle {
     /// Its corners: top-left, top-right, bottom-left, bottom-right.
@@ -103,11 +96,18 @@ pub(crate) struct OutlineStyle {
     pub(crate) horizontal: char,
     /// Its sides, one per row.
     pub(crate) vertical: char,
-    /// The alpha its cyan is drawn at.
-    pub(crate) alpha: u8,
+    /// Whether its lines are dashes, whose own gaps stand between two cells
+    /// too; solid ones meet.
+    pub(crate) dashed: bool,
     /// What size its glyphs are laid at.
     pub(crate) sizing: Sizing,
 }
+
+/// How far each cell of a solid line inks over the next at least, in canvas
+/// units at [`OUTLINE_SIZE_PT`]: a pixel at a zoom of 1. The end of a
+/// glyph's ink falls within a pixel, which it covers in part, so two that
+/// only met would leave a darker line between them.
+pub(crate) const LAP: f32 = 1.0;
 
 /// Where an outline's glyphs draw their strokes in their cells, read
 /// from the glyphs themselves as a box run shapes them: what lets the
@@ -128,6 +128,14 @@ pub(crate) struct StrokeModel {
     pub(crate) v_center: f32,
     /// Half the vertical stroke's thickness.
     pub(crate) v_half: f32,
+    /// How far apart two cells of an edge may begin and still ink a line
+    /// with no joint: the length the horizontal glyph inks, less [`LAP`];
+    /// or its cell's length, if that is less or the glyph is a dash.
+    pub(crate) h_stride: f32,
+    /// How far apart two rows of a side may begin and still ink a line with
+    /// no joint: the same of the vertical glyph and its row. The compiled
+    /// face's glyph inks less than its row, by a hundredth.
+    pub(crate) v_stride: f32,
 }
 
 impl StrokeModel {
@@ -135,14 +143,16 @@ impl StrokeModel {
     /// its vertical glyph, shaped as the outline's runs are, and each
     /// glyph's ink as the renderer draws it
     /// (`baumhard::font::fonts::glyph_outline_ink`). A glyph whose ink
-    /// is not read falls back to its cell's middle and a hairline.
+    /// is not read falls back to its cell's middle and a hairline as long
+    /// as the cell. A corner's arms are taken to end in their cells where
+    /// the solid lines do.
     ///
     /// Cost: two box shapings and two outline-cache lookups, under
     /// `fonts`; done once per style and view, never per frame.
     pub(crate) fn of(style: &OutlineStyle, fonts: &mut FontSystemLease) -> StrokeModel {
         let mut swash = glyphon::SwashCache::new();
         let mut measure = |text: &str| {
-            let run = run_of(text, Vec2::ZERO, 1.0, style.alpha, fonts);
+            let run = run_of(text, Vec2::ZERO, 1.0, fonts);
             let RunShape::Box(shaped) = run.shaped() else { unreachable!("an outline run is a box run") };
             let shaped = Arc::clone(shaped);
             let line = shaped.buffer.layout_runs().next().map(|line| {
@@ -172,6 +182,10 @@ impl StrokeModel {
         let (v_center, v_half) = v_ink.map_or((v_advance * 0.5, 0.5), |(min, max)| {
             (vx + (min.x + max.x) * 0.5, ((max.x - min.x) * 0.5).max(0.5))
         });
+        let stride = |cell: f32, length: Option<f32>| {
+            let length = length.filter(|&length| length > LAP && !style.dashed);
+            length.map_or(cell, |length| (length - LAP).min(cell))
+        };
         StrokeModel {
             advance,
             pitch,
@@ -179,6 +193,8 @@ impl StrokeModel {
             h_half,
             v_center,
             v_half,
+            h_stride: stride(advance, ink.map(|(min, max)| max.x - min.x)),
+            v_stride: stride(pitch, v_ink.map(|(min, max)| max.y - min.y)),
         }
     }
 
@@ -274,14 +290,14 @@ fn scale_of(strokes: &Strokes, model: &StrokeModel, sizing: Sizing) -> Option<Sc
     }
     let own = match sizing {
         Sizing::Fitted => {
-            let rows = height / model.pitch;
+            let rows = height / model.v_stride;
             let rows = whole(rows.max(rows * model.arm() / width));
-            (height / (rows * model.pitch)).min(1.0)
+            (height / (rows * model.v_stride)).min(1.0)
         }
         Sizing::Fixed => 1.0,
     };
     let most = MAX_CELLS as f32;
-    let capped = (width / (most * model.advance)).max(height / (most * model.pitch));
+    let capped = (width / (most * model.h_stride)).max(height / (most * model.v_stride));
     let scale = own.max(capped).min(MAX_FONT_SIZE_PT / OUTLINE_SIZE_PT);
     let fits = |arm: f32, span: f32| arm * scale <= span * (1.0 + WHOLE);
     let cornered = fits(model.h_center.max(model.pitch - model.h_center), height) && fits(model.arm(), width);
@@ -292,15 +308,16 @@ fn scale_of(strokes: &Strokes, model: &StrokeModel, sizing: Sizing) -> Option<Sc
     };
     (smallest * OUTLINE_SIZE_PT >= MIN_FONT_SIZE_PT).then(|| Scale {
         of: scale,
-        rows: cells_in(height, model.pitch * scale),
+        rows: cells_in(height, model.v_stride * scale),
         cornered,
     })
 }
 
-/// How many cells `step` long cover `span`: whole ones, at least one, and
-/// no more than [`MAX_CELLS`]. O(1).
-fn cells_in(span: f32, step: f32) -> usize {
-    (whole(span / step) as usize).min(MAX_CELLS)
+/// How many cells, each beginning no more than `stride` after the one
+/// before it, cover `span`: whole ones, at least one, and no more than
+/// [`MAX_CELLS`]. O(1).
+fn cells_in(span: f32, stride: f32) -> usize {
+    (whole(span / stride) as usize).min(MAX_CELLS)
 }
 
 /// The whole number of cells that covers `cells`, at least one, which a
@@ -387,13 +404,13 @@ pub(crate) struct Line {
 }
 
 impl Line {
-    /// What sets the line's run to it, in `style`: the run whole, then the
-    /// offsets of the cells drawn off their place and a zero fade on those
-    /// not drawn. Its overrides name glyphs by cell: each cell's
+    /// What sets the line's run to it: the run whole, then the offsets of
+    /// the cells drawn off their place and a zero fade on those not drawn.
+    /// Its overrides name glyphs by cell: each cell's
     /// box-drawing character is shaped as one glyph.
     ///
     /// Cost: one box shaping, under `fonts`.
-    pub(crate) fn mutations(&self, style: &OutlineStyle, fonts: &mut FontSystemLease) -> Vec<GfxMutation> {
+    pub(crate) fn mutations(&self, fonts: &mut FontSystemLease) -> Vec<GfxMutation> {
         let mut text = String::new();
         for (k, cell) in self.cells.iter().enumerate() {
             if self.upright && k > 0 {
@@ -401,7 +418,7 @@ impl Line {
             }
             text.push(cell.glyph);
         }
-        let run = run_sized(&text, self.origin, self.size, 1.0, style.alpha, fonts);
+        let run = run_sized(&text, self.origin, self.size, 1.0, fonts);
         let mut out = vec![GfxMutation::RunSet(Box::new(run))];
         for (k, cell) in self.cells.iter().enumerate() {
             let range = k..k + 1;
@@ -423,8 +440,8 @@ impl Line {
 }
 
 /// What hides a slot's run: an empty one, transparent.
-pub(crate) fn hidden(style: &OutlineStyle, fonts: &mut FontSystemLease) -> Vec<GfxMutation> {
-    let run = run_of("", Vec2::ZERO, 0.0, style.alpha, fonts);
+pub(crate) fn hidden(fonts: &mut FontSystemLease) -> Vec<GfxMutation> {
+    let run = run_of("", Vec2::ZERO, 0.0, fonts);
     vec![GfxMutation::RunSet(Box::new(run))]
 }
 
@@ -449,8 +466,8 @@ const TOUCH: f32 = 1e-3;
 /// corners' strokes fall on the left and the right strokes; each side is
 /// the rows between the top corner's arm and the bottom corner's, spread
 /// over both arms and each other alike. No cell runs past a stroke, and
-/// none leaves a gap to the next, but where [`MAX_CELLS`] of the largest
-/// size do not span the stroke. Between strokes too near for the
+/// each inks over the next one's end, or leaves a dash's gap, but where
+/// [`MAX_CELLS`] of the largest size do not span the stroke. Between strokes too near for the
 /// corners' arms — a long outline whose glyphs [`MAX_CELLS`] has grown
 /// past the room its short side leaves them — there are no corners: the
 /// edges and the sides run from stroke to stroke, and one shorter than a
@@ -509,22 +526,30 @@ pub(crate) fn lay(strokes: &Strokes, model: &StrokeModel, style: &OutlineStyle, 
     // corner's up: together one row.
     let (down, up) = ((model.pitch - model.h_center) * scale, model.h_center * scale);
 
+    // The size and the cells of a line with no corners, from `from` to
+    // `to`, its cell and its stride as `model` has them: one cell, smaller,
+    // where the line is shorter than one.
+    let bare = |(from, to): (f32, f32), cell: f32, stride: f32| {
+        let size = scale.min((to - from) / cell);
+        let count = if size < scale {
+            1
+        } else {
+            cells_in(to - from, stride * size)
+        };
+        (size, Row::spread(from, to, cell * size, count))
+    };
+
     let edge_line = |y: f32, [first, last]: [char; 2], arm: (f32, f32)| {
-        // Shorter than one cell, an edge with no corners is one smaller.
-        let size = if cornered {
-            scale
+        let (size, row) = if cornered {
+            let count = cells_in(width, model.h_stride * scale);
+            let cell = model.advance * scale;
+            let start = left - model.v_center * scale;
+            (scale, Row::spread(start, start + width + cell, cell, count + 1))
         } else {
-            scale.min(width / model.advance)
+            bare((left, right), model.advance, model.h_stride)
         };
-        let cell = model.advance * size;
-        let count = cells_in(width, cell);
-        let row = if cornered {
-            let start = left - model.v_center * size;
-            Row::spread(start, start + width + cell, cell, count + 1)
-        } else {
-            Row::spread(left, right, cell, count)
-        };
-        let inner = if cornered { 1..count } else { 0..count };
+        let cell = row.step;
+        let inner = if cornered { 1..row.count - 1 } else { 0..row.count };
         let cells = (0..row.count).map(|k| {
             if inner.contains(&k) {
                 let (from, moved) = row.place(k, (left, right));
@@ -557,16 +582,14 @@ pub(crate) fn lay(strokes: &Strokes, model: &StrokeModel, style: &OutlineStyle, 
         let (size, laid) = if cornered {
             // The rows the arms leave, and what they all run past the
             // height, shared by the joints between them and the two with
-            // the arms.
+            // the arms: no less than its stride is short of a row.
             let lap = (rows as f32 * row - height) / rows as f32;
             (
                 scale,
                 Row::spread(top + down - lap, bottom - up + lap, row, rows - 1),
             )
         } else {
-            let size = scale.min(height / model.pitch);
-            let row = model.pitch * size;
-            (size, Row::spread(top, bottom, row, rows))
+            bare((top, bottom), model.pitch, model.v_stride)
         };
         let cells = (0..laid.count).map(|k| {
             let (at, moved) = laid.place(k, (top, bottom));
@@ -622,31 +645,18 @@ fn drop_lone(cells: &mut [Cell], ends: [bool; 2]) {
     }
 }
 
-/// One box run of `text` at `origin`, in the selection's cyan at `alpha`.
-pub(crate) fn run_of(
-    text: &str,
-    origin: Vec2,
-    opacity: f32,
-    alpha: u8,
-    fonts: &mut FontSystemLease,
-) -> GlyphRunData {
-    run_sized(text, origin, OUTLINE_SIZE_PT, opacity, alpha, fonts)
+/// One box run of `text` at `origin`, in the selection's cyan, which is
+/// opaque: where an outline's glyphs overlap, no brighter patch shows.
+pub(crate) fn run_of(text: &str, origin: Vec2, opacity: f32, fonts: &mut FontSystemLease) -> GlyphRunData {
+    run_sized(text, origin, OUTLINE_SIZE_PT, opacity, fonts)
 }
 
 /// [`run_of`] at `size` points.
-fn run_sized(
-    text: &str,
-    origin: Vec2,
-    size: f32,
-    opacity: f32,
-    alpha: u8,
-    fonts: &mut FontSystemLease,
-) -> GlyphRunData {
-    let [r, g, b, _] = SELECTION_HIGHLIGHT.0;
+fn run_sized(text: &str, origin: Vec2, size: f32, opacity: f32, fonts: &mut FontSystemLease) -> GlyphRunData {
     let style = ResolvedText {
         font: baumhard::document::values::FontRef::DEFAULT,
         size: FontSize::Pt(clamp_font_size_pt(size)),
-        color: baumhard::document::values::Rgba::new(r, g, b, alpha),
+        color: SELECTION_HIGHLIGHT,
         weight: Weight::NORMAL,
         italic: false,
     };

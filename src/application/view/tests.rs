@@ -532,41 +532,63 @@ fn test_the_node_edit_line_is_built_only_when_what_it_says_changes() {
     assert_eq!(view.status(&doc), None, "gone with the mode");
 }
 
-/// **The rubber band is drawn opaque** (fourth-round ruling on #249): on a
-/// band a row tall, whose side's one row lies over both its corners' arms,
-/// and on a larger one, every glyph of its four runs is in a color of full
-/// alpha, at full opacity — so that where two overlap shows no brighter
-/// patch.
+/// **Every outline is drawn opaque** (rulings after the fourth round on
+/// #249): every glyph of the rubber band — on one a row tall, whose side's
+/// one row lies over both its corners' arms, and on a larger one — and of
+/// NodeEdit's section frames, thin and heavy, is in a color of full alpha,
+/// at full opacity, so that where two overlap shows no brighter patch.
 ///
-/// Control, seen red: the alpha it had before, 200.
+/// Control, seen red: a translucent alpha, as the band had (200) and the
+/// thin frame (150).
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn test_the_rubber_band_is_opaque() {
+fn test_every_outline_is_opaque() {
+    use crate::application::app::InteractionMode;
+    use baumhard::document::ids::NodeIdent;
     use baumhard::gfx_structs::run::RunShape;
-    let doc = families_fixture("frames");
+    let mut doc = families_fixture("frames");
+    let node = doc.doc().node_by_ident(NodeIdent(1)).expect("in the fixture");
+    let section = children_of_kind(doc.doc(), node, DocKind::Section)
+        .next()
+        .expect("a section");
+    doc.selection.select_only(section);
     let mut view = MapView::for_test(&doc);
+    view.follow_node_edit(&InteractionMode::NodeEdit { node });
+    view.sync_for_test(&mut doc).expect("the frames are drawn");
+    let heavy = view.frames.shown().iter().flatten().filter(|frame| frame.focused);
+    assert_eq!(heavy.count(), 1, "precondition: one frame is heavy");
+    assert!(view.frames.shown().iter().flatten().count() > 1, "and one thin");
+    let opaque = |view: &MapView, id: NodeId, row: &str| {
+        let run = view.chrome.arena()[id].get().glyph_run().expect("a run");
+        assert_eq!(run.opacity(), 1.0, "{row}");
+        let RunShape::Box(shaped) = run.shaped() else { panic!("a box run") };
+        let alphas: Vec<Option<u8>> = shaped
+            .buffer
+            .layout_runs()
+            .flat_map(|line| {
+                line.glyphs
+                    .iter()
+                    .map(|glyph| glyph.color_opt.map(|color| color.a()))
+            })
+            .collect();
+        assert!(
+            alphas.iter().all(|&alpha| alpha == Some(255)),
+            "{row}: {alphas:?}"
+        );
+        alphas.len()
+    };
+    let runs: Vec<NodeId> = view.frames.runs().iter().flatten().copied().collect();
+    let drawn: usize = runs.iter().map(|&id| opaque(&view, id, "a frame's line")).sum();
+    assert!(drawn > runs.len(), "precondition: the frames have glyphs");
     for size in [glam::Vec2::new(150.0, 6.0), glam::Vec2::new(150.0, 90.0)] {
         let band = baumhard::flow::Rect::new(glam::Vec2::new(-300.0, -200.0), size);
         let mutators = view.band_mutators(Some(band));
         let journal = view.journal_chrome(&mutators).expect("the band is drawn");
         journal.discard(&mut view.chrome);
-        for (side, &id) in view.band.iter().enumerate() {
-            let run = view.chrome.arena()[id].get().glyph_run().expect("a run");
-            assert_eq!(run.opacity(), 1.0, "{size}: side {side}");
-            let RunShape::Box(shaped) = run.shaped() else { panic!("a box run") };
-            let alphas: Vec<Option<u8>> = shaped
-                .buffer
-                .layout_runs()
-                .flat_map(|line| {
-                    line.glyphs
-                        .iter()
-                        .map(|glyph| glyph.color_opt.map(|color| color.a()))
-                })
-                .collect();
-            assert!(!alphas.is_empty(), "precondition: {size}: side {side} has glyphs");
+        for id in view.band {
             assert!(
-                alphas.iter().all(|&alpha| alpha == Some(255)),
-                "{size}: side {side}: {alphas:?}"
+                opaque(&view, id, "the band's line") > 0,
+                "precondition: it has glyphs"
             );
         }
     }
@@ -600,6 +622,8 @@ fn test_faces_added_measure_the_outlines_again() {
         h_half: 1.0,
         v_center: 1.0,
         v_half: 1.0,
+        h_stride: 5.0,
+        v_stride: 11.0,
     };
     let band = baumhard::flow::Rect::new(glam::Vec2::new(-300.0, -200.0), glam::Vec2::new(150.0, 90.0));
     // The view of the map with its frames and its band drawn, its outlines

@@ -66,21 +66,21 @@ use crate::application::document::selection::kind_of;
 /// caret's ([`super::caret::CARET_GROUP_CHANNEL`]).
 pub(crate) const FRAMES_GROUP_CHANNEL: usize = 5;
 
-/// A section's frame: light box-drawing lines, half-transparent.
+/// A section's frame: light box-drawing lines.
 pub(crate) const THIN: OutlineStyle = OutlineStyle {
     corners: ['\u{250C}', '\u{2510}', '\u{2514}', '\u{2518}'],
     horizontal: '\u{2500}',
     vertical: '\u{2502}',
-    alpha: 150,
+    dashed: false,
     sizing: Sizing::Fitted,
 };
 
-/// The focused section's frame: heavy lines, opaque.
+/// The focused section's frame, which stands out by its heavy lines.
 pub(crate) const HEAVY: OutlineStyle = OutlineStyle {
     corners: ['\u{250F}', '\u{2513}', '\u{2517}', '\u{251B}'],
     horizontal: '\u{2501}',
     vertical: '\u{2503}',
-    alpha: 255,
+    dashed: false,
     sizing: Sizing::Fitted,
 };
 
@@ -366,7 +366,7 @@ impl SectionFrames {
         let mut fonts = FontSystemLease::new("view::frames::grow");
         (0..missing * 4)
             .map(|_| {
-                let run = outline::run_of("", Vec2::ZERO, 0.0, THIN.alpha, &mut fonts);
+                let run = outline::run_of("", Vec2::ZERO, 0.0, &mut fonts);
                 let insert = StructOp::Insert {
                     subtree: Subtree::leaf(GfxElement::new_run(run, RUN_CHANNEL, 0)),
                     at: Placement::Last,
@@ -413,11 +413,10 @@ impl SectionFrames {
             if same && !(stale && next.is_some()) {
                 continue;
             }
-            let style = style_of(next.is_some_and(|frame| frame.focused));
             for (side, &id) in runs.iter().enumerate() {
                 let mutations = match next {
-                    Some(frame) => frame.lines[side].mutations(style, &mut fonts),
-                    None => outline::hidden(style, &mut fonts),
+                    Some(frame) => frame.lines[side].mutations(&mut fonts),
+                    None => outline::hidden(&mut fonts),
                 };
                 out.push((
                     GfxMutatorTree::new_with(GfxMutator::new_macro(mutations, RUN_CHANNEL)),

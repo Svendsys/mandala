@@ -32,20 +32,13 @@ pub(crate) const BAND_HORIZONTAL: char = '\u{2504}'; // ┄
 /// The band's sides, one per row: a light triple dash, upright.
 pub(crate) const BAND_VERTICAL: char = '\u{2506}'; // ┆
 
-/// The alpha the band's cyan is drawn at: opaque, so that where its glyphs
-/// overlap does not show. The one row of a band little taller than a row
-/// lies over both its corners' arms, two thirds of its side drawn twice.
-/// Its strokes are about a unit thick, so what it sweeps over stays
-/// readable.
-const BAND_ALPHA: u8 = 255;
-
 /// The band's outline: its glyphs one size however far it is dragged,
 /// capped in number ([`outline::MAX_CELLS`]).
 pub(crate) const BAND: OutlineStyle = OutlineStyle {
     corners: BAND_CORNERS,
     horizontal: BAND_HORIZONTAL,
     vertical: BAND_VERTICAL,
-    alpha: BAND_ALPHA,
+    dashed: true,
     sizing: Sizing::Fixed,
 };
 
@@ -59,7 +52,7 @@ pub(super) fn plant(chrome: &mut GfxTree) -> BandRuns {
     let root = chrome.root();
     let mut fonts = FontSystemLease::new("view::band::plant");
     std::array::from_fn(|_| {
-        let run = outline::run_of("", Vec2::ZERO, 0.0, BAND_ALPHA, &mut fonts);
+        let run = outline::run_of("", Vec2::ZERO, 0.0, &mut fonts);
         chrome
             .insert_child(root, GfxElement::new_run(run, RUN_CHANNEL, 0), Placement::Last)
             .expect("the chrome's root takes a child")
@@ -78,9 +71,9 @@ pub(super) fn plant(chrome: &mut GfxTree) -> BandRuns {
 pub(super) fn mutations(rect: Option<Rect>, model: &mut Option<StrokeModel>) -> [Vec<GfxMutation>; 4] {
     let mut fonts = FontSystemLease::new("view::band");
     let Some(rect) = rect else {
-        return std::array::from_fn(|_| outline::hidden(&BAND, &mut fonts));
+        return std::array::from_fn(|_| outline::hidden(&mut fonts));
     };
     let model = *model.get_or_insert_with(|| StrokeModel::of(&BAND, &mut fonts));
     let strokes = Strokes::around(rect, model.standing());
-    outline::lay(&strokes, &model, &BAND, &[]).map(|line| line.mutations(&BAND, &mut fonts))
+    outline::lay(&strokes, &model, &BAND, &[]).map(|line| line.mutations(&mut fonts))
 }

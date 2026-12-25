@@ -515,6 +515,8 @@ fn round_model() -> crate::application::view::outline::StrokeModel {
         h_half: 0.5,
         v_center: 4.0,
         v_half: 0.5,
+        h_stride: 8.0,
+        v_stride: 16.0,
     }
 }
 
@@ -1460,7 +1462,7 @@ fn laid(
     use baumhard::gfx_structs::mutator::GfxMutation;
     use baumhard::gfx_structs::run::{RunOverrideOp, RunShape};
     crate::application::view::outline::lay(strokes, model, style, &[]).map(|line| {
-        let mutations = line.mutations(style, fonts);
+        let mutations = line.mutations(fonts);
         let count = line.cells.len();
         let (mut offsets, mut fades) = (vec![glam::Vec2::ZERO; count], vec![1.0; count]);
         for mutation in &mutations[1..] {
@@ -1502,14 +1504,19 @@ fn laid(
 ///   for the hair a box-drawing glyph reaches past its cell to meet the
 ///   next one, a seventieth of its size;
 /// - **no gap**: along each stroke, its own glyphs and the corners at its
-///   ends together leave no more than a dash's gap anywhere, from the
-///   stroke across it at one end to the one at the other;
+///   ends together leave no gap at all in a frame, each running over the
+///   end of the next ([`LAP`](crate::application::view::outline::LAP)) from
+///   the stroke across it at one end to the one at the other, and in the
+///   band no more than a dash's;
 /// - only a frame whose glyphs would be smaller than a run is laid at is
 ///   not drawn.
 ///
-/// Controls, seen red: the sides' rows counted by the point size rather
-/// than the line height they are laid at, which left each side a fifth
-/// longer than its edges; the clamp to the smallest size not checked, nor
+/// Controls, seen red: a frame's rows counted by their length rather than
+/// what they ink, which left a hairline of 0.17 units between two (the
+/// code this replaced), or by all they ink, which left two only meeting,
+/// and a darker line between them on the screen; the sides' rows counted by
+/// the point size rather than the line height they are laid at, which left
+/// each side a fifth longer than its edges; the clamp to the smallest size not checked, nor
 /// checked for the short edges of a box too long for corners, and a
 /// corner's arm not measured against the width, on the boxes a tenth, a
 /// fifth and a third of a unit across; a cell or a row not kept within the strokes,
@@ -1517,12 +1524,13 @@ fn laid(
 /// the small bands' sides open; a corner's arm held to the width more
 /// strictly than the rows are counted, on the box an arm wide; and the
 /// corners laid whether or not their arms fit, on the two long, thin
-/// boxes.
+/// boxes; and their short lines counted by what a cell inks, which laid
+/// two smaller cells one over the other.
 #[test]
 fn test_an_outlines_sides_meet_its_corners() {
     use crate::application::view::band::BAND;
     use crate::application::view::frames::{HEAVY, THIN};
-    use crate::application::view::outline::{lay, StrokeModel, Strokes, OUTLINE_SIZE_PT};
+    use crate::application::view::outline::{lay, StrokeModel, Strokes, LAP, OUTLINE_SIZE_PT};
     // Shaped and inked under the lease and asserted once it is given back,
     // so a failure does not poison the font system for the tests beside it.
     let mut fonts = baumhard::font::fonts::FontSystemLease::new("test");
@@ -1597,9 +1605,17 @@ fn test_an_outlines_sides_meet_its_corners() {
         assert_eq!(cornered.is_none(), undrawn, "{row}: whether it is drawn");
         let long = row.ends_with(" 100000x2") || row.ends_with(" 1x100000");
         assert_eq!(cornered == Some(false), long, "{row}: whether it has corners");
+        if long {
+            let short = if s.right > s.bottom { 2 } else { 0 };
+            assert_eq!(
+                lines[short].0.len(),
+                1,
+                "{row}: a line shorter than a cell is one smaller"
+            );
+        }
         // What a run's glyph positions, each the sum of the advances before
-        // it, are off by this far out.
-        let rounding = 6e-6 * (s.right - s.left).max(s.bottom - s.top);
+        // it, are off by this far out: a unit at 100,000.
+        let rounding = 9e-6 * (s.right - s.left).max(s.bottom - s.top);
         for (side, (glyphs, size)) in lines.iter().enumerate() {
             let hair = size / 70.0 + rounding;
             // Smaller glyphs have thinner strokes, and the larger ones past
@@ -1647,8 +1663,30 @@ fn test_an_outlines_sides_meet_its_corners() {
             inks.sort_by(|a, b| a.origin[axis].total_cmp(&b.origin[axis]));
             // A side with no rows is its corners' arms alone.
             let size = if glyphs.is_empty() { lines[0].1 } else { *size };
-            let most = size * 0.12 + rounding;
-            for ink in inks {
+            let scale = size / OUTLINE_SIZE_PT;
+            let most = if row.starts_with("band") {
+                size * 0.12
+            } else {
+                // What an ink's end is read to, at the size it is shaped at.
+                scale.max(1.0) / 64.0
+            } + rounding;
+            // In a frame, each ink runs over the next one's end, as near as the
+            // model's inks were read.
+            let lap = if row.starts_with("band") {
+                0.0
+            } else {
+                LAP * scale - scale.max(1.0) / 64.0
+            };
+            let mut to = to;
+            if !cornered {
+                // The stroke across it covers its end by half its thickness.
+                let across = &lines[2 - side / 2 * 2];
+                let half = if side < 2 { model.v_half } else { model.h_half };
+                let half = half * across.1 / OUTLINE_SIZE_PT;
+                (from, to) = (from + half, to - half);
+            }
+            for (k, ink) in inks.into_iter().enumerate() {
+                let most = if k == 0 { most } else { most - lap };
                 let gap = ink.origin[axis] - from;
                 assert!(
                     gap <= most,
@@ -1672,18 +1710,18 @@ fn test_an_outlines_sides_meet_its_corners() {
 ///   are as thick as each other; a frame's is at most 14 pt, whose strokes
 ///   are as thick as the ink checks take them to be, and the band's 14;
 /// - each cell begins as far after the one before it as any other in its
-///   line, so what they overlap by is shared by the joints, none a
-///   brighter patch than the next: less than a cell over the number of
-///   them;
-/// - a frame's rows overlap nothing: whole rows span its height;
+///   line, so what they overlap by is shared by the joints: less than a
+///   cell over the number of them, past what a cell's stride is short of it;
+/// - a frame's rows overlap by that alone: whole rows span its height;
 /// - it is laid alike 300,000 units out and near the furthest a coordinate
 ///   may lie: the same cells at the same size (fourth-round ruling 2).
 ///
 /// Controls, seen red: the sides fitted on their own, from what the
 /// corners' arms leave of the height, which laid them at down to half the
 /// edges' size; the size not held to 1; the remainder all in the last
-/// cell (the band before this); and the strokes measured from the canvas's
-/// origin, not their own, which lost the far ones their size.
+/// cell (the band before this); the band's dashes counted by what they ink,
+/// which closes the gaps between two; and the strokes measured from the
+/// canvas's origin, not their own, which lost the far ones their size.
 #[test]
 fn test_an_outline_has_one_weight_and_its_joints_are_alike() {
     use crate::application::view::band::BAND;
@@ -1691,6 +1729,13 @@ fn test_an_outline_has_one_weight_and_its_joints_are_alike() {
     use crate::application::view::outline::{lay, StrokeModel, Strokes, OUTLINE_SIZE_PT};
     for (name, style) in [("thin", &THIN), ("heavy", &HEAVY), ("band", &BAND)] {
         let model = StrokeModel::of(style, &mut baumhard::font::fonts::FontSystemLease::new("test"));
+        if name == "band" {
+            assert_eq!(
+                (model.h_stride, model.v_stride),
+                (model.advance, model.pitch),
+                "a dash's own gap stands between two"
+            );
+        }
         for k in 0..300 {
             // The heights in thousandths past a whole number of rows too,
             // which rounding could lay at more than their size.
@@ -1746,7 +1791,14 @@ fn test_an_outline_has_one_weight_and_its_joints_are_alike() {
                 } else {
                     line.cells.len() + 1
                 };
-                let share = step / joints as f32 + 0.02;
+                // What a cell's stride is short of it by.
+                let bare = if side < 2 {
+                    model.advance - model.h_stride
+                } else {
+                    model.pitch - model.v_stride
+                } * size
+                    / OUTLINE_SIZE_PT;
+                let share = step / joints as f32 + bare + 0.02;
                 let laps: Vec<f32> = line
                     .cells
                     .windows(2)
@@ -1759,7 +1811,7 @@ fn test_an_outline_has_one_weight_and_its_joints_are_alike() {
                         laps[0]
                     );
                     assert!(
-                        side < 2 || name == "band" || lap.abs() < 0.02,
+                        side < 2 || name == "band" || (lap - bare).abs() < 0.02,
                         "{row}: whole rows"
                     );
                 }
@@ -1776,11 +1828,13 @@ fn test_an_outline_has_one_weight_and_its_joints_are_alike() {
 /// both would run past it. On two such models, the strokes high and left
 /// in their cells and low and right, every row and every cell between the
 /// corners of small bands and frames lies between the strokes it runs
-/// between.
+/// between; and each, a corner too, begins no further after the one before
+/// it than the model's stride, less than its cell in these.
 ///
 /// Controls, seen red: a row not moved in from past the stroke after it,
 /// which laid the one row of the band 14.2 by 18.7 from 4.3 to 21.1; and
-/// one not moved in from past the stroke before it.
+/// one not moved in from past the stroke before it; and the rows, and the
+/// cells, counted by their length rather than what they ink.
 #[test]
 fn test_no_cell_leaves_the_strokes_of_an_off_center_face() {
     use crate::application::view::band::BAND;
@@ -1793,6 +1847,8 @@ fn test_no_cell_leaves_the_strokes_of_an_off_center_face() {
         h_half: 0.5,
         v_center,
         v_half: 0.5,
+        h_stride: 8.2,
+        v_stride: 16.4,
     });
     let sizes = (0..80).map(|k| 14.2 + k as f32 * 0.7);
     for (w, h) in sizes.flat_map(|long| [(14.2, long), (long, 14.2), (14.2, 18.7)]) {
@@ -1814,11 +1870,30 @@ fn test_no_cell_leaves_the_strokes_of_an_off_center_face() {
                 } else {
                     (line.origin.x, model.advance * scale, w)
                 };
+                let begins = |k: usize| {
+                    let offset = line.cells[k].offset;
+                    from + k as f32 * step + offset.x + offset.y
+                };
+                // Where each cell of the stroke begins, its corners' too.
+                let mut all: Vec<f32> = (0..line.cells.len()).map(begins).collect();
+                let mut stride = model.h_stride * scale;
+                if line.upright {
+                    all.insert(0, -model.h_center * scale);
+                    all.push(h - model.h_center * scale);
+                    stride = model.v_stride * scale;
+                }
+                for pair in all.windows(2) {
+                    assert!(
+                        pair[1] - pair[0] <= stride + 0.02,
+                        "{name} {w}x{h}, strokes at {}: side {side}'s cells at {pair:?} are more than {stride} apart",
+                        model.h_center
+                    );
+                }
                 for (k, cell) in line.cells.iter().enumerate() {
                     if style.corners.contains(&cell.glyph) {
                         continue;
                     }
-                    let at = from + k as f32 * step + cell.offset.x + cell.offset.y;
+                    let at = begins(k);
                     assert!(
                         at >= -0.01 && at + step <= span + 0.01,
                         "{name} {w}x{h}, strokes at {}: side {side}'s cell {k} lies at {at} to {}",
