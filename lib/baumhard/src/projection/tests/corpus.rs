@@ -32,10 +32,23 @@ use crate::util::tests::choices::Choices;
 use serde_json::{json, Value};
 
 /// The words texts are made of: short, so frames lay quickly, with a
-/// mark and two wide characters among them, every one drawn by a compiled
-/// face.
+/// mark, two wide characters and U+FFFE among them. The fallback list's
+/// faces draw every character but U+FFFE, which no face draws
+/// (`test_faces::drawn_by_no_face`): it is laid as a `.notdef` on every
+/// host, so an update is compared with a full projection over one.
 const WORDS: &[&str] = &[
-    "the", "earth", "was", "without", "form", "and", "void", "light", "café", "𓀀𓁐", "—", "x",
+    "the",
+    "earth",
+    "was",
+    "with\u{FFFE}out",
+    "form",
+    "and",
+    "void",
+    "light",
+    "café",
+    "𓀀𓁐",
+    "—",
+    "x",
 ];
 
 /// Some words, one to `max`.

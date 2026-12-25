@@ -1870,7 +1870,8 @@ fn check_within_ceiling(doc: &Document) -> Result<(), String> {
 /// steps drawn from `bytes`, each through the oracle (see the module
 /// docs).
 pub fn check_projection_edits(bytes: &[u8]) -> Result<(), String> {
-    // Any text: the properties hold whatever faces the host has.
+    // Any text, what no face draws (U+FFFE, in one of the corpus's words)
+    // included: the properties hold whatever faces the host has.
     let _any = any_face();
     let mut c = Choices::new(bytes);
     let doc = generated(&mut c);
