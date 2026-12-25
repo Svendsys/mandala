@@ -424,13 +424,13 @@ impl BrowserIpc {
         if !self.attached {
             return;
         }
-        while let Some(Queued { class, event }) = self.session.pop_pending() {
+        while let Some(Queued { event, tag }) = self.session.pop_pending() {
             let room = self
                 .live
                 .as_ref()
                 .is_some_and(|live| live.socket.buffered_amount() < EVENT_BUFFER_CAP);
             if !room {
-                self.session.requeue(Queued { class, event });
+                self.session.requeue(Queued { event, tag });
                 return;
             }
             self.send(Frame::Event(event));

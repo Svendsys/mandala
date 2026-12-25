@@ -473,11 +473,11 @@ impl IpcServer {
             self.session.reset_controller();
             return;
         };
-        while let Some(Queued { class, event }) = self.session.pop_pending() {
+        while let Some(Queued { event, tag }) = self.session.pop_pending() {
             match controller.offer_event(event) {
                 Offer::Queued => {}
                 Offer::Full(Outbound::Event(event)) => {
-                    self.session.requeue(Queued { class, event });
+                    self.session.requeue(Queued { event, tag });
                     return;
                 }
                 // `offer` hands back the very frame it was given.

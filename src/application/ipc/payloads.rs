@@ -16,11 +16,79 @@ use crate::application::document::MindMapDocument;
 use crate::application::view::inspect::{removed_ref, ChangeNames};
 use crate::application::view::Feed;
 
-use super::events::{Class, Classes, Coalescing, Observed};
+use super::events::{Class, Classes, Coalescing, Observed, Queued};
+
+/// The things one event names at most: elements in `touched` or in a
+/// selection, node ids in all its `instances`, `anchors` or `sources`
+/// together. Past it the list is left out and the event says so
+/// (`truncated`).
+pub(super) const EVENT_NAMES: usize = 4096;
+
+/// Where the events of `class` keep the list that grows with the
+/// change, for the classes that have one.
+fn list_path(class: Class) -> Option<&'static str> {
+    match class {
+        Class::DocumentChanged => Some("/touched"),
+        Class::PresentationStarted | Class::PresentationStopped => Some("/instances"),
+        Class::EditAnimationStarted | Class::EditAnimationCompleted => Some("/anchors"),
+        Class::SelectionChanged => Some("/selection/elements"),
+        Class::ModeChanged => Some("/mode/sources"),
+        Class::CameraChanged | Class::DocumentReplaced | Class::VerbStarted | Class::VerbFinished => None,
+    }
+}
+
+/// How many things `data`, an event of `class`, names: none when its
+/// list is left out. O(the instances) for a presentation class, O(1)
+/// otherwise.
+pub(super) fn named(class: Class, data: &Value) -> usize {
+    let list = list_path(class)
+        .and_then(|path| data.pointer(path))
+        .and_then(Value::as_array);
+    let Some(list) = list else {
+        return 0;
+    };
+    match class {
+        Class::PresentationStarted | Class::PresentationStopped => list
+            .iter()
+            .map(|instance| instance["nodes"].as_array().map_or(0, Vec::len))
+            .sum(),
+        _ => list.len(),
+    }
+}
+
+/// Leave the list out of `data`, an event of `class`: the list is `null`
+/// and `truncated` is `true`, and every other field stays. Whether there
+/// was a list to leave out.
+pub(super) fn leave_out(class: Class, data: &mut Value) -> bool {
+    let Some(list) = list_path(class).and_then(|path| data.pointer_mut(path)) else {
+        return false;
+    };
+    if list.is_null() {
+        return false;
+    }
+    *list = Value::Null;
+    data["truncated"] = Value::Bool(true);
+    true
+}
+
+/// Hold a new event of `class` to [`EVENT_NAMES`], and give it its
+/// `truncated` when its class has one.
+pub(super) fn bound(class: Class, data: &mut Value) {
+    if list_path(class).is_none() {
+        return;
+    }
+    if named(class, data) > EVENT_NAMES {
+        leave_out(class, data);
+    } else if data.get("truncated").is_none() {
+        data["truncated"] = Value::Bool(false);
+    }
+}
 
 /// What `document_changed` says of the records an observation sees.
 pub(super) struct Changed {
-    /// Every element they name, once, by its wire name.
+    /// Every element they name, once, by its wire name. Naming stops one
+    /// past [`EVENT_NAMES`], which is enough for [`bound`] to leave the
+    /// list out.
     pub(super) touched: Vec<Value>,
     /// Whether they inserted, removed or re-parented anything.
     pub(super) structural: bool,
@@ -28,27 +96,27 @@ pub(super) struct Changed {
     pub(super) source: Option<ChangeSource>,
 }
 
-/// The records of `feed` and those `doc` still holds that are changes of
-/// the map above revision `since`: a presentation's writes change no
-/// map, and a stage and a cancel leave the revision where it was.
+/// The records of `feed` and those `doc` still holds that are committed
+/// changes of the map above revision `since`. A stage, a cancel and a
+/// presentation's write are not committed, and `touched`, `structural`
+/// and `source` read none of them.
 ///
 /// An element a record names and a later one removed is listed by the
 /// address the removal kept.
 ///
-/// Cost: the records' elements, each named once (`ChangeNames`).
+/// Cost: the records' elements, each named once (`ChangeNames`) until
+/// more than [`EVENT_NAMES`] are, and only read for `structural` after.
 pub(super) fn document(doc: &MindMapDocument, feed: &Feed, since: u64) -> Changed {
     let records = feed
         .changes
         .iter()
         .chain(doc.pending_changes())
-        .filter(|record| record.source != ChangeSource::Presentation && record.revision.0 > since);
+        .filter(|record| record.committed && record.revision.0 > since);
     let mut names = ChangeNames::new(doc.doc());
-    let mut listed = Listed::default();
-    let mut changed = Changed {
-        touched: Vec::new(),
-        structural: false,
-        source: None,
-    };
+    let mut listed = FxHashSet::default();
+    let mut list = Vec::new();
+    let mut structural = false;
+    let mut by = None;
     for record in records {
         let ChangeRecord {
             source,
@@ -56,31 +124,33 @@ pub(super) fn document(doc: &MindMapDocument, feed: &Feed, since: u64) -> Change
             removed,
             ..
         } = record;
-        changed.source = Some(*source);
+        by = Some(*source);
         for &(element, touch) in touched {
-            changed.structural |= touch != Touch::Field;
-            if touch != Touch::Removed {
-                listed.add(&mut changed.touched, names.name(element));
+            structural |= touch != Touch::Field;
+            if touch != Touch::Removed && list.len() <= EVENT_NAMES {
+                add(&mut listed, &mut list, names.name(element));
             }
         }
         for (_, address) in removed {
-            changed.structural = true;
-            listed.add(&mut changed.touched, removed_ref(address));
+            structural = true;
+            if list.len() <= EVENT_NAMES {
+                add(&mut listed, &mut list, removed_ref(address));
+            }
         }
     }
-    changed
+    Changed {
+        touched: list,
+        structural,
+        source: by,
+    }
 }
 
-/// The names already in a `touched` list.
-#[derive(Default)]
-struct Listed(FxHashSet<String>);
-
-impl Listed {
-    fn add(&mut self, list: &mut Vec<Value>, name: Option<Value>) {
-        if let Some(name) = name {
-            if self.0.insert(name.to_string()) {
-                list.push(name);
-            }
+/// Append `name` to `list` when `listed`, the names already in it, has
+/// not got it.
+fn add(listed: &mut FxHashSet<String>, list: &mut Vec<Value>, name: Option<Value>) {
+    if let Some(name) = name {
+        if listed.insert(name.to_string()) {
+            list.push(name);
         }
     }
 }
@@ -171,12 +241,10 @@ pub(super) fn lifecycles(
     let mut open: Option<(Class, Vec<Value>)> = None;
     let close = |run: Option<(Class, Vec<Value>)>, events: &mut Vec<(Class, Map<String, Value>)>| {
         if let Some((class, instances)) = run {
-            if wanted.contains(class) {
-                events.push((
-                    class,
-                    object(json!({ "instances": instances, "presentation_epoch": epoch })),
-                ));
-            }
+            events.push((
+                class,
+                object(json!({ "instances": instances, "presentation_epoch": epoch })),
+            ));
         }
     };
     for note in instances {
@@ -185,6 +253,12 @@ pub(super) fn lifecycles(
         } else {
             Class::PresentationStarted
         };
+        if !wanted.contains(class) {
+            // Its run still ends here: two runs of one class are not one
+            // because what lay between them went unheard.
+            close(open.take(), &mut events);
+            continue;
+        }
         let entry = json!({
             "instance": note.instance.0,
             "presentation": note.presentation,
@@ -203,25 +277,51 @@ pub(super) fn lifecycles(
     events
 }
 
-/// One payload for the queued `older` and the `newer` of one class.
-pub(super) fn fold(class: Class, older: Value, mut newer: Value) -> Value {
-    let list = |value: &Value, key: &str| value[key].as_array().cloned().unwrap_or_default();
-    match class.coalescing() {
-        Coalescing::Union => {
-            let mut listed = Listed::default();
-            let mut touched = Vec::new();
-            for name in list(&older, "touched").into_iter().chain(list(&newer, "touched")) {
-                listed.add(&mut touched, Some(name));
-            }
-            newer["touched"] = Value::Array(touched);
-            newer["structural"] = json!(older["structural"] == true || newer["structural"] == true);
-        }
-        Coalescing::Deltas => {
-            let mut instances = list(&older, "instances");
-            instances.extend(list(&newer, "instances"));
-            newer["instances"] = Value::Array(instances);
-        }
-        Coalescing::Newest | Coalescing::Never => {}
+/// One event for the queued `older` and the `newer` of one class and
+/// one document: the newer's fields, with the older's `touched` unioned
+/// with its own and `structural` ORed, or its `instances` listed after
+/// the older's. A fold that passes [`EVENT_NAMES`], or that includes an
+/// event already [truncated](leave_out), is truncated.
+///
+/// The list is the older's, moved, and the set of names in it stays with
+/// the event while it waits: a fold costs the newer event's names.
+pub(super) fn fold(older: Queued, mut newer: Queued) -> Queued {
+    let class = newer.tag.class;
+    let key = match class.coalescing() {
+        Coalescing::Union => "touched",
+        Coalescing::Deltas => "instances",
+        Coalescing::Newest | Coalescing::Never => return newer,
+    };
+    let mut names = older.tag.names;
+    let held = older.tag.named;
+    let mut older = older.event.into_data();
+    let data = newer.event.data_mut();
+    if class.coalescing() == Coalescing::Union {
+        data["structural"] = json!(older["structural"] == true || data["structural"] == true);
     }
+    match (older[key].take(), data[key].take()) {
+        (Value::Array(mut list), Value::Array(added)) => {
+            if class.coalescing() == Coalescing::Union {
+                let listed = names.get_or_insert_with(|| list.iter().map(Value::to_string).collect());
+                for name in added {
+                    add(listed, &mut list, Some(name));
+                }
+                newer.tag.named = list.len();
+            } else {
+                list.extend(added);
+                newer.tag.named += held;
+            }
+            data[key] = Value::Array(list);
+            if newer.tag.named <= EVENT_NAMES {
+                newer.tag.names = names;
+                return newer;
+            }
+            leave_out(class, data);
+        }
+        // Either was truncated already.
+        _ => data["truncated"] = Value::Bool(true),
+    }
+    newer.tag.named = 0;
+    newer.tag.names = None;
     newer
 }

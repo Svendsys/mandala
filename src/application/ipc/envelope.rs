@@ -111,7 +111,7 @@ pub(crate) struct Reply {
     /// (`format/ipc.md` §`events`). Absent when the command ran with
     /// no app to observe, and on a reply the reader answers itself.
     /// Boxed for the reason `error` is: a `Reply` rides the `Err` side
-    /// of handler parse helpers, and the two counters would push it
+    /// of handler parse helpers, and the three counters would push it
     /// past what `clippy::result_large_err` allows.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     revisions: Option<Box<super::events::Revisions>>,
@@ -303,6 +303,23 @@ impl Event {
         self.data
     }
 
+    /// The payload, for a fold to rewrite in place.
+    pub(super) fn data_mut(&mut self) -> &mut Value {
+        &mut self.data
+    }
+
+    /// This event with the list left out that grows with what it
+    /// reports ([`super::payloads::leave_out`]), for one that encodes
+    /// past the cap; `None` when it has no list left to leave out.
+    fn without_its_list(&self) -> Option<Event> {
+        let class = super::events::Class::parse(self.event)?;
+        let mut data = self.data.clone();
+        super::payloads::leave_out(class, &mut data).then(|| Event {
+            event: self.event,
+            data,
+        })
+    }
+
     /// A subscribed change event: `class` is one of
     /// [`super::events::Class`]'s names and `data` its payload.
     pub(crate) fn change(class: &'static str, data: Value) -> Self {
@@ -366,14 +383,17 @@ impl Frame {
     /// It is replaced by `reply_too_large` carrying the same `id`, so
     /// the client's correlation still resolves, and its full size —
     /// `data.bytes` — is measured by a second pass into a counting sink
-    /// that allocates nothing. An event over the cap has no requester
-    /// to tell; nothing is appended and `false` returned, which the
+    /// that allocates nothing. An event over the cap is sent with its
+    /// list left out and `truncated` set, so it is not dropped for its
+    /// size; one that is still over, or has no list, has no requester to
+    /// tell: nothing is appended and `false` returned, which the
     /// outbound thread logs. Serialization itself cannot otherwise fail
     /// for these types (string keys, no maps keyed by non-strings), but
     /// should it, a reply degrades to `internal` rather than vanishing.
     ///
     /// Cost: one serialization into `out`; an oversized reply adds one
-    /// non-allocating counting pass and the small substitute.
+    /// non-allocating counting pass and the small substitute, and an
+    /// oversized event a copy of its payload and a second serialization.
     pub(crate) fn encode_into(&self, out: &mut Vec<u8>, cap: usize) -> bool {
         let start = out.len();
         let mut capped = CappedSink {
@@ -385,7 +405,15 @@ impl Frame {
         let overflowed = capped.overflowed;
         if let Err(e) = serialized {
             out.truncate(start);
-            let Frame::Reply(reply) = self else { return false };
+            let reply = match self {
+                Frame::Reply(reply) => reply,
+                Frame::Event(event) => {
+                    return overflowed
+                        && event
+                            .without_its_list()
+                            .is_some_and(|short| Frame::Event(short).encode_into(out, cap));
+                }
+            };
             let substitute = if overflowed {
                 let mut counter = CountingSink(0);
                 // Only the count matters; the sink cannot fail.
@@ -767,6 +795,46 @@ mod tests {
             fits.encode(exact).is_some_and(|b| b.len() == exact + 1),
             "the cap is inclusive"
         );
+    }
+
+    /// An event over the cap goes out with its list left out; one that
+    /// is over without it, or has no list, is dropped.
+    #[test]
+    fn test_an_oversized_event_is_sent_truncated() {
+        let names: Vec<Value> = (0..100).map(|id| serde_json::json!({ "node": id })).collect();
+        let event = |data: Value| Frame::Event(Event::change("document_changed", data));
+        let mut batch = b"x\n".to_vec();
+        let long = serde_json::json!({ "revision": 1, "touched": names, "truncated": false });
+        assert!(event(long).encode_into(&mut batch, 128));
+        let line: Value = serde_json::from_slice(&batch[2..batch.len() - 1]).expect("one frame");
+        assert_eq!(
+            line,
+            serde_json::json!({
+                "event": "document_changed",
+                "data": { "revision": 1, "touched": null, "truncated": true },
+            })
+        );
+        assert_eq!(&batch[..2], b"x\n");
+
+        let selection = serde_json::json!({
+            "selection": { "count": 100, "elements": names },
+            "truncated": false,
+        });
+        let frame = Frame::Event(Event::change("selection_changed", selection));
+        let line = frame.encode(128).expect("sent");
+        let line: Value = serde_json::from_slice(&line).expect("one frame");
+        assert_eq!(
+            line["data"],
+            serde_json::json!({
+                "selection": { "count": 100, "elements": null },
+                "truncated": true,
+            })
+        );
+
+        let still = serde_json::json!({ "touched": names, "source": "s".repeat(200) });
+        assert!(!event(still).encode_into(&mut batch, 128));
+        let hello = Frame::Event(Event::hello(Some(&"m".repeat(500))));
+        assert!(!hello.encode_into(&mut batch, 128));
     }
 
     #[test]

@@ -1059,7 +1059,7 @@ fn test_ipc_loopback_an_event_follows_the_reply_to_the_command_that_caused_it() 
         client.next(),
         json!({
             "event": "document_changed",
-            "data": { "revision": 1, "document_revision": 1, "source": "ipc", "structural": true,
+            "data": { "revision": 1, "document_revision": 1, "source": "ipc", "structural": true, "truncated": false,
             "touched": [{ "node": 1 }, { "node": 1, "section": 0 }] }
         }),
         "the event is behind the reply that announces it"

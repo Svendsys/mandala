@@ -343,6 +343,7 @@ mod tests {
                     "document_revision": 1,
                     "source": "ipc",
                     "structural": true,
+                    "truncated": false,
                     "touched": [{ "node": 1 }, { "node": 1, "section": 0 }],
                 }
             })]
