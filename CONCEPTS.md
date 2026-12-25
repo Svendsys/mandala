@@ -2393,11 +2393,11 @@ focus moved, or a sync pass touched the edited element or moved its
 geometry, so a pan writes none. **Node editing's section frames**
 (`view/frames.rs`) are a pool of chrome outlines, one per section of
 the edited node, the picked one heavy, each stroke placed between the
-section's box and its rings' ink — halfway, at most where the outline
-stood, hugging the box where there is no room but never on the
-section's own letters, never across the ink (a side with no room
-between the two is not drawn) — with its corners where its strokes
-meet; **its dim**
+section's box and its rings' ink (`Projector::ring_inks`) — halfway, at
+most where the outline stood, hugging the box where there is no room but
+never on the section's own letters — with its corners where its strokes
+meet; a side, or part of one, that would still cross ring ink is left
+undrawn; **its dim**
 (`view::overlay::Dim`) fades the glyphs of every other node — except
 one another overlay tints, so no two overlays share a run — to half
 their alpha through the glyph layers' `fade` override channel

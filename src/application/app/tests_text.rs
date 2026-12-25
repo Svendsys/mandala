@@ -22,6 +22,7 @@ use baumhard::document::writer::EditRequest;
 use baumhard::engine::anchor::Anchors;
 use baumhard::engine::key::BranchKey;
 use baumhard::engine::mutator::Mutator;
+use baumhard::flow::Rect;
 use baumhard::projection::Layer;
 
 use crate::application::app::dispatch::families::text::text_focus;
@@ -518,8 +519,8 @@ fn round_model() -> crate::application::view::outline::StrokeModel {
 }
 
 /// Whether two boxes share more than a touch.
-fn crosses(a: baumhard::flow::Rect, b: baumhard::flow::Rect) -> bool {
-    const TOUCH: f32 = 1e-3;
+fn crosses(a: Rect, b: Rect) -> bool {
+    const TOUCH: f32 = 1e-2;
     a.origin.x < b.max().x - TOUCH
         && b.origin.x < a.max().x - TOUCH
         && a.origin.y < b.max().y - TOUCH
@@ -527,12 +528,24 @@ fn crosses(a: baumhard::flow::Rect, b: baumhard::flow::Rect) -> bool {
 }
 
 /// A box from `(x, y)` to `(x2, y2)`.
-fn rect(x: f32, y: f32, x2: f32, y2: f32) -> baumhard::flow::Rect {
-    baumhard::flow::Rect::new(glam::Vec2::new(x, y), glam::Vec2::new(x2 - x, y2 - y))
+fn rect(x: f32, y: f32, x2: f32, y2: f32) -> Rect {
+    Rect::new(glam::Vec2::new(x, y), glam::Vec2::new(x2 - x, y2 - y))
+}
+
+/// `fixtures/frames.mandala.json`: three nodes of three sections spaced as
+/// a node lays them, each in one ring round them all — node 1 a sharp
+/// rectangle, node 2 a rounded one, node 3 an ellipse.
+fn frames_fixture() -> MindMapDocument {
+    let path = format!(
+        "{}/src/application/app/dispatch/families/fixtures/frames.mandala.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    MindMapDocument::load(&path, baumhard::document::writer::DEFAULT_HISTORY_LIMIT)
+        .expect("the fixture loads")
 }
 
 /// **A frame's strokes stand between the section's box and its rings'
-/// ink, never across it** (ruling on #249), row by row on one section
+/// ink, never across it** (rulings on #249), row by row on one section
 /// box `(0, 0)–(100, 20)`:
 ///
 /// - **room**: ink far off on every side — each stroke stands where the
@@ -542,9 +555,8 @@ fn rect(x: f32, y: f32, x2: f32, y2: f32) -> baumhard::flow::Rect {
 /// - **flush**: ink right on the box's top edge — no room, so the top
 ///   stroke hugs the box from inside, touching neither the ink nor
 ///   crossing it, and is drawn;
-/// - **into**: ink beyond the top edge that reaches into the box, as a
-///   ring's letters reach into a section's line box — the top stroke goes
-///   inside the box, under the ink, and is drawn;
+/// - **into**: ink beyond the top edge that reaches into the box — the top
+///   stroke goes inside the box, under the ink, and is drawn;
 /// - **over**: ink centered on the box, lying across its top edge — no
 ///   placement keeps the top stroke clear of it, so that side is not
 ///   drawn, and the others are;
@@ -553,192 +565,284 @@ fn rect(x: f32, y: f32, x2: f32, y2: f32) -> baumhard::flow::Rect {
 ///   letters, a stroke's width off them;
 /// - **no room**: the letters 2 inside the top, ink reaching 3 into it —
 ///   no stroke fits between them without crossing one or the other, so
-///   the top is not drawn.
+///   the top is not drawn;
+/// - **part**: the same over the box's left third only — the top is drawn
+///   over the rest;
+/// - **empty**: a section with no letters, ink reaching 8 into it from
+///   above and from below — both strokes hug, the top above the bottom,
+///   and both are drawn;
+/// - **empty, no room**: ink reaching 14 into it from both — each stroke
+///   stops at the box's middle line, neither past the other, and neither
+///   is drawn, the ink lying over both.
 ///
-/// In every row no drawn stroke overlaps an ink box.
+/// Controls, seen red: no middle line, the depth of an empty section
+/// unbounded, puts the last row's top at 14.5 and its bottom at 5.5; no
+/// check of the cells draws the top of "over", "no room" and "part".
 #[test]
 fn test_a_frames_strokes_stand_between_its_section_and_its_rings_ink() {
-    use crate::application::view::frames::place;
+    use crate::application::view::frames::{place, THIN};
+    use crate::application::view::outline::lay;
     let model = round_model();
     let section = rect(0.0, 0.0, 100.0, 20.0);
-    let far = [
+    let letters = |top: f32| Some(rect(2.0, top, 98.0, 18.0));
+    let far = vec![
         rect(0.0, -40.0, 100.0, -30.0),
         rect(0.0, 50.0, 100.0, 60.0),
         rect(-40.0, 0.0, -30.0, 20.0),
         rect(130.0, 0.0, 140.0, 20.0),
     ];
     let into = vec![rect(0.0, -8.0, 100.0, 3.0)];
-    let rows: [(&str, Option<baumhard::flow::Rect>, Vec<baumhard::flow::Rect>); 7] = [
-        ("room", None, far.to_vec()),
-        ("tight", None, vec![rect(0.0, -10.0, 100.0, -6.0)]),
-        ("flush", None, vec![rect(0.0, -5.0, 100.0, 0.0)]),
-        ("into", None, into.clone()),
-        ("over", None, vec![rect(0.0, -8.0, 100.0, 12.0)]),
-        ("letters", Some(rect(2.0, 8.0, 98.0, 18.0)), into.clone()),
-        ("no room", Some(rect(2.0, 2.0, 98.0, 18.0)), into),
+    let pinched = |by: f32| vec![rect(0.0, -20.0, 100.0, by), rect(0.0, 20.0 - by, 100.0, 40.0)];
+    // Each row: its name, its letters, its inks, the span its top stroke's
+    // center lies in, and whether its top is drawn — wholly, or not at
+    // all, or in part.
+    type Row = (&'static str, Option<Rect>, Vec<Rect>, (f32, f32), Option<bool>);
+    let rows: [Row; 10] = [
+        ("room", None, far, (-6.0, -6.0), Some(true)),
+        (
+            "tight",
+            None,
+            vec![rect(0.0, -10.0, 100.0, -6.0)],
+            (-5.5, -0.5),
+            Some(true),
+        ),
+        (
+            "flush",
+            None,
+            vec![rect(0.0, -5.0, 100.0, 0.0)],
+            (0.5, 0.5),
+            Some(true),
+        ),
+        ("into", None, into.clone(), (3.5, 10.0), Some(true)),
+        (
+            "over",
+            None,
+            vec![rect(0.0, -8.0, 100.0, 12.0)],
+            (-6.0, -1.0),
+            Some(false),
+        ),
+        ("letters", letters(8.0), into.clone(), (3.5, 6.5), Some(true)),
+        ("no room", letters(2.0), into, (1.0, 1.0), Some(false)),
+        (
+            "part",
+            letters(2.0),
+            vec![rect(0.0, -8.0, 33.0, 3.0)],
+            (1.0, 1.0),
+            None,
+        ),
+        ("empty", None, pinched(8.0), (8.5, 8.5), Some(true)),
+        ("empty, no room", None, pinched(14.0), (10.0, 10.0), Some(false)),
     ];
-    for (row, text, inks) in rows {
-        let (strokes, reach, shown) = place(section, text, &inks, &model);
-        let segments = crate::application::view::frames::segments(&strokes, reach, &model);
-        for (side, segment) in segments.iter().enumerate() {
-            if shown[side] {
+    for (row, text, inks, (from, to), top_drawn) in rows {
+        let strokes = place(section, text, &inks, &model);
+        assert!(
+            from - 1e-3 <= strokes.top && strokes.top <= to + 1e-3,
+            "{row}: the top stroke lies in {from}..{to}: {strokes:?}"
+        );
+        assert!(
+            strokes.top <= strokes.bottom && strokes.left < strokes.right,
+            "{row}: no stroke passes the one across from it: {strokes:?}"
+        );
+        let lines = lay(&strokes, &model, &THIN, &inks);
+        let drawn = |side: usize| lines[side].cells.iter().filter(|cell| cell.drawn).count();
+        let cells = lines[0].cells.len();
+        match top_drawn {
+            Some(true) => {
+                // Between strokes too near for its corners' arms an
+                // outline draws no corners.
+                let corners = if row == "empty" { 2 } else { 0 };
+                assert_eq!(drawn(0), cells - corners, "{row}: the top is drawn");
+            }
+            Some(false) => assert_eq!(drawn(0), 0, "{row}: the top is not drawn"),
+            None => {
+                let undrawn = lines[0].cells.iter().take_while(|cell| !cell.drawn).count();
+                assert_eq!(undrawn + drawn(0), cells, "{row}: one part of it is not drawn");
+                let from = strokes.left - 4.0 + undrawn as f32 * 8.0;
                 assert!(
-                    inks.iter().all(|ink| !crosses(*segment, *ink)),
-                    "{row}: side {side} crosses ink: {segment:?}"
+                    (33.0..=33.0 + 9.0).contains(&from),
+                    "{row}: the top is drawn from the first cell clear of the ink: {from}"
                 );
             }
         }
-        match row {
-            "room" => {
-                assert_eq!(shown, [true; 4], "{row}");
-                assert!(
-                    strokes.top < -model.h_half && strokes.bottom > 20.0 + model.h_half,
-                    "{row}: outside"
-                );
-                assert!(
-                    strokes.left < -model.v_half && strokes.right > 100.0 + model.v_half,
-                    "{row}: outside"
+        if !row.starts_with("empty") {
+            for side in [1, 2, 3] {
+                let arms = usize::from(side == 1 && drawn(1) + 2 == lines[1].cells.len()) * 2;
+                assert_eq!(
+                    drawn(side) + arms,
+                    lines[side].cells.len(),
+                    "{row}: side {side} is drawn"
                 );
             }
-            "tight" => {
-                assert!(shown[0], "{row}: drawn");
-                assert!(
-                    strokes.top + model.h_half < 0.0 && strokes.top - model.h_half > -6.0,
-                    "{row}: between the box and the ink: {}",
-                    strokes.top
-                );
-            }
-            "flush" => {
-                assert!(shown[0], "{row}: drawn");
-                assert!(
-                    strokes.top - model.h_half >= -1e-3
-                        && strokes.top + model.h_half <= 2.0 * model.h_half + 1e-3,
-                    "{row}: hugs the box from inside: {}",
-                    strokes.top
-                );
-            }
-            "into" => {
-                assert!(shown[0], "{row}: drawn");
-                assert!(
-                    strokes.top - model.h_half >= 3.0 - 1e-3 && strokes.top < 20.0,
-                    "{row}: inside the box, under the ink: {}",
-                    strokes.top
-                );
-            }
-            "letters" => {
-                assert!(shown[0], "{row}: drawn");
-                assert!(
-                    strokes.top - model.h_half >= 3.0 - 1e-3
-                        && strokes.top + model.h_half <= 8.0 - 2.0 * model.h_half + 1e-3,
-                    "{row}: between the ink and the letters: {}",
-                    strokes.top
-                );
-            }
-            _ => assert_eq!(shown, [false, true, true, true], "{row}: the top is hidden"),
         }
     }
 }
 
-/// **A NodeEdit frame never crosses its node's ring**, on a node of three
-/// sections spaced as a node lays them and one ring round them all
-/// (`fixtures/frames.mandala.json`), whose letters reach into the
-/// sections' line boxes. For every frame, thin and then heavy:
+/// One glyph of an outline as the renderer draws it: which of its run's
+/// glyphs it is, the box of its ink, and whether it is drawn at all.
+struct Inked {
+    /// The box of its outline's ink, on the canvas.
+    ink: Rect,
+    /// Whether its fade leaves it visible.
+    drawn: bool,
+}
+
+/// The glyphs of an outline's `run`, inked from the font — not from the
+/// outline's own model of its strokes — at `offsets` and faded by `fades`,
+/// each empty where nothing is overridden.
+fn inked(
+    run: &baumhard::gfx_structs::run::GlyphRunData,
+    offsets: &[glam::Vec2],
+    fades: &[f32],
+    fonts: &mut baumhard::font::fonts::FontSystemLease,
+) -> Vec<Inked> {
+    use baumhard::gfx_structs::run::RunShape;
+    let mut swash = glyphon::SwashCache::new();
+    let RunShape::Box(shaped) = run.shaped() else { panic!("an outline's run is a box run") };
+    let mut out = Vec::new();
+    for line in shaped.buffer.layout_runs() {
+        for glyph in line.glyphs {
+            let k = out.len();
+            let (lo, hi) = baumhard::font::fonts::glyph_outline_ink(fonts.fonts(), &mut swash, glyph)
+                .expect("a box-drawing glyph has ink");
+            let pen = run.origin()
+                + glam::Vec2::new(glyph.x, line.line_y)
+                + offsets.get(k).copied().unwrap_or_default();
+            out.push(Inked {
+                ink: Rect::new(pen + lo, hi - lo),
+                drawn: fades.get(k).is_none_or(|&fade| fade > 0.0),
+            });
+        }
+    }
+    out
+}
+
+/// The strokes of an outline's line of `glyphs`, a box each with whether
+/// it is drawn: a cell's whole ink, and of the corners — the two end
+/// glyphs of the top edge (`edge` 0) or the bottom one (1) — the arm along
+/// the edge and the arm to the side, `thick` wide each: the box round both
+/// holds the empty quarter between them.
+fn strokes_of(glyphs: &[Inked], edge: Option<usize>, thick: f32) -> Vec<(Rect, bool)> {
+    let mut out = Vec::new();
+    for (k, glyph) in glyphs.iter().enumerate() {
+        let (lo, hi) = (glyph.ink.origin, glyph.ink.max());
+        let Some(edge) = edge.filter(|_| k == 0 || k + 1 == glyphs.len()) else {
+            out.push((glyph.ink, glyph.drawn));
+            continue;
+        };
+        let level = if edge == 0 {
+            rect(lo.x, lo.y, hi.x, lo.y + thick)
+        } else {
+            rect(lo.x, hi.y - thick, hi.x, hi.y)
+        };
+        let upright = if k == 0 {
+            rect(lo.x, lo.y, lo.x + thick, hi.y)
+        } else {
+            rect(hi.x - thick, lo.y, hi.x, hi.y)
+        };
+        out.extend([(level, glyph.drawn), (upright, glyph.drawn)]);
+    }
+    out
+}
+
+/// **A NodeEdit frame never crosses its node's ring, and draws all it has
+/// room for** (rulings on #249), on a sharp rectangle, a rounded one and an
+/// ellipse ([`frames_fixture`]), thin and with each section focused. Of
+/// every glyph the chrome holds for a frame, inked here from the font:
 ///
-/// - no drawn stroke crosses a glyph the ring inks;
-/// - a side is left undrawn only where there was no room for it: where a
-///   ring glyph comes within two stroke widths of the section's own
-///   letters on that side, so no stroke fits between them;
-/// - and most sides are drawn (at least two of each frame's four).
+/// - one that is drawn touches no ink of the ring, corners by their arms;
+/// - one that is not would have: its ink, or a corner's arm, comes within
+///   a stroke's width of the ring's;
+/// - none of them, drawn, crosses the section's own letters.
 ///
-/// Controls, seen red: the outline where it always stood
-/// (`StrokeModel::standing`, no clearance) crosses the ring where there
-/// was room, so the check hides sides it had no cause to; and the
-/// clearance read from the ring's one outer ink box (`ring.ink`, which
-/// lies over the sections) leaves every side undrawn.
+/// Precondition: on the rounded rectangle or the ellipse some glyph is not
+/// drawn, so the rule has something to hold: there a section's corners
+/// stick out past the outline.
+///
+/// Controls, seen red: every cell drawn, and the corners checked by the
+/// arm along their edge alone.
 #[test]
 fn test_section_frames_never_cross_their_rings_ink() {
-    use crate::application::view::frames::{ring_inks, text_ink, HEAVY, THIN};
-    use crate::application::view::outline::StrokeModel;
-    let path = format!(
-        "{}/src/application/app/dispatch/families/fixtures/frames.mandala.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let mut doc = MindMapDocument::load(&path, baumhard::document::writer::DEFAULT_HISTORY_LIMIT)
-        .expect("the fixture loads");
+    use crate::application::view::frames::{ring_inks, text_ink};
+    let mut doc = frames_fixture();
     let mut view = MapView::for_test(&doc);
-    let a = node(&doc, 1);
-    view.follow_node_edit(&InteractionMode::NodeEdit { node: a });
-    view.sync_for_test(&mut doc).expect("the frames are drawn");
-    let inks = ring_inks(doc.doc(), view.projector(), a);
-    assert!(!inks.is_empty(), "precondition: the ring inks");
-    let sections: Vec<NodeId> = children_of_kind(doc.doc(), a, DocKind::Section).collect();
-    let mut swash = glyphon::SwashCache::new();
-    // The lease is taken in each check and given back before the next
-    // sync, which takes the font system itself.
-    let mut check = |view: &MapView, when: &str| {
-        let mut fonts = baumhard::font::fonts::FontSystemLease::new("test");
-        let models = [
-            StrokeModel::of(&THIN, &mut fonts),
-            StrokeModel::of(&HEAVY, &mut fonts),
-        ];
-        let frames: Vec<_> = view.frames().shown().iter().flatten().copied().collect();
-        assert_eq!(frames.len(), 3, "{when}: one per section");
-        for (frame, &section) in frames.iter().zip(&sections) {
-            let model = models[usize::from(frame.focused)];
-            let text = text_ink(view.projector(), section, &mut fonts, &mut swash).expect("letters");
-            let off = 2.0 * model.h_half.max(model.v_half);
-            let drawn = crate::application::view::frames::segments(&frame.strokes, frame.reach, &model);
-            for (side, segment) in drawn.into_iter().enumerate() {
-                if frame.shown[side] {
-                    assert!(
-                        inks.iter().all(|ink| !crosses(segment, *ink)),
-                        "{when}: side {side} crosses the ring: {segment:?}"
-                    );
-                    continue;
-                }
-                // The strip a stroke on this side would need between the
-                // letters and the ink: two stroke widths out from them.
-                let (lo, hi) = (text.origin, text.max());
-                let strip = match side {
-                    0 => rect(lo.x, lo.y - 2.0 * off, hi.x, lo.y),
-                    1 => rect(lo.x, hi.y, hi.x, hi.y + 2.0 * off),
-                    2 => rect(lo.x - 2.0 * off, lo.y, lo.x, hi.y),
-                    _ => rect(hi.x, lo.y, hi.x + 2.0 * off, hi.y),
-                };
-                assert!(
-                    inks.iter().any(|ink| crosses(strip, *ink)),
-                    "{when}: side {side} of {section:?} is undrawn though there was room"
-                );
+    let mut undrawn = [0; 3];
+    for ident in 1..=3 {
+        let a = node(&doc, ident);
+        doc.selection.clear();
+        view.follow_node_edit(&InteractionMode::NodeEdit { node: a });
+        let sections: Vec<NodeId> = children_of_kind(doc.doc(), a, DocKind::Section).collect();
+        for focus in [None, Some(0), Some(1), Some(2)] {
+            if let Some(k) = focus {
+                doc.selection.select_only(sections[k]);
             }
-            assert!(
-                frame.shown.iter().filter(|&&drawn| drawn).count() >= 2,
-                "{when}: most of the frame is drawn: {:?}",
-                frame.shown
-            );
+            view.sync_for_test(&mut doc).expect("the frames are drawn");
+            let inks = ring_inks(doc.doc(), view.projector(), a);
+            assert!(!inks.is_empty(), "precondition: the ring inks");
+            let slots = view.frames().runs();
+            assert_eq!(slots.len(), 3, "one per section");
+            // Inked under the lease and asserted once it is given back.
+            let frames: Vec<([Vec<Inked>; 4], Rect)> = {
+                let mut fonts = baumhard::font::fonts::FontSystemLease::new("test");
+                let mut swash = glyphon::SwashCache::new();
+                let mut frames = Vec::new();
+                for (slot, &section) in slots.iter().zip(&sections) {
+                    let glyphs = slot.map(|id| {
+                        let run = view.chrome().arena()[id].get().glyph_run().expect("a run");
+                        let over = run.overrides();
+                        inked(run, over.offset(), over.fade(), &mut fonts)
+                    });
+                    let text = text_ink(view.projector(), section, &mut fonts, &mut swash).expect("letters");
+                    frames.push((glyphs, text));
+                }
+                frames
+            };
+            for (k, (glyphs, text)) in frames.iter().enumerate() {
+                let at = format!("node {ident}, section {k}, focus {focus:?}");
+                // An edge's stroke's thickness, which no upright's exceeds.
+                let thick = glyphs[0][1].ink.size.y;
+                for (side, glyphs) in glyphs.iter().enumerate() {
+                    for (stroke, drawn) in strokes_of(glyphs, (side < 2).then_some(side), thick) {
+                        assert!(
+                            !drawn || !inks.iter().any(|ink| crosses(stroke, *ink)),
+                            "{at}: side {side} crosses the ring: {stroke:?}"
+                        );
+                        assert!(
+                            !drawn || !crosses(stroke, *text),
+                            "{at}: side {side} crosses its own letters: {stroke:?}"
+                        );
+                    }
+                    for glyph in glyphs.iter().filter(|glyph| !glyph.drawn) {
+                        undrawn[ident as usize - 1] += 1;
+                        let (lo, hi) = (glyph.ink.origin, glyph.ink.max());
+                        let near = rect(lo.x - thick, lo.y - thick, hi.x + thick, hi.y + thick);
+                        assert!(
+                            inks.iter().any(|ink| crosses(near, *ink)),
+                            "{at}: a glyph of side {side} is undrawn though there was room: {:?}",
+                            glyph.ink
+                        );
+                    }
+                }
+            }
         }
-    };
-    check(&view, "thin");
-    doc.selection.select_only(sections[1]);
-    view.sync_for_test(&mut doc).expect("the focus moved");
-    check(&view, "heavy");
+    }
+    assert_eq!(undrawn[0], 0, "a sharp outline leaves room for every side");
+    assert!(
+        undrawn[1] + undrawn[2] > 0,
+        "precondition: a section's corner sticks out past a rounded outline"
+    );
 }
 
 /// **A frame keeps every side the ring's letters leave it room for**
-/// (second-round ruling 1 on #249): on `fixtures/frames.mandala.json` the
-/// ring's cells reach units into its node's section boxes and its letters
-/// hardly at all, so all four sides of all three frames are drawn, end to
-/// end, thin and heavy.
+/// (second-round ruling 1 on #249): on [`frames_fixture`]'s sharp node the
+/// ring's cells reach units into its section boxes and its letters hardly
+/// at all, so every cell of all four sides of all three frames is drawn,
+/// thin and heavy.
 ///
-/// Control, seen red: `frames::ring_inks` answering each letter's cell,
+/// Control, seen red: `Projector::ring_inks` answering each letter's cell,
 /// advance by line height — the fallback this replaced.
 #[test]
 fn test_section_frames_keep_the_sides_real_ink_leaves_room_for() {
-    let path = format!(
-        "{}/src/application/app/dispatch/families/fixtures/frames.mandala.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let mut doc = MindMapDocument::load(&path, baumhard::document::writer::DEFAULT_HISTORY_LIMIT)
-        .expect("the fixture loads");
+    let mut doc = frames_fixture();
     let mut view = MapView::for_test(&doc);
     let a = node(&doc, 1);
     view.follow_node_edit(&InteractionMode::NodeEdit { node: a });
@@ -750,13 +854,16 @@ fn test_section_frames_keep_the_sides_real_ink_leaves_room_for() {
         }
         view.sync_for_test(&mut doc).expect("the frames are drawn");
         for (k, frame) in view.frames().shown().iter().flatten().enumerate() {
-            let s = frame.strokes;
-            assert_eq!(frame.shown, [true; 4], "section {k}, focus {focus:?}");
-            assert_eq!(
-                frame.reach,
-                [(s.top, s.bottom); 2],
-                "section {k}, focus {focus:?}"
-            );
+            for (side, line) in frame.lines.iter().enumerate() {
+                assert!(
+                    !line.cells.is_empty(),
+                    "section {k}, side {side}, focus {focus:?}"
+                );
+                assert!(
+                    line.cells.iter().all(|cell| cell.drawn),
+                    "section {k}, side {side}, focus {focus:?}: {line:?}"
+                );
+            }
         }
     }
 }
@@ -782,7 +889,7 @@ fn test_section_frames_outline_a_node_of_several_sections() {
     doc.selection.select_only(second);
     view.sync_for_test(&mut doc).expect("the focus moved");
     assert_eq!(
-        view.frames().shown()[1].map(|frame| frame.focused),
+        view.frames().shown()[1].as_ref().map(|frame| frame.focused),
         Some(true),
         "the selected one is heavy"
     );
@@ -1078,51 +1185,214 @@ fn test_the_node_edit_status_line_counts_the_section_being_edited() {
     assert!(!line.contains("pick") && !line.contains("Enter"), "{line}");
 }
 
-/// **An outline's sides meet its corners** (review of #399): on boxes of
-/// several sizes, in the frames' thin glyphs and the rubber band's, each
-/// side's run starts where the top edge's line ends and ends where the
-/// bottom edge's line begins — so no side runs past a corner, nor falls
-/// short of one — and the edges' corners sit on the left and right
-/// strokes.
+/// The four lines [`outline::lay`](crate::application::view::outline::lay)
+/// lays for `strokes` in `style`, with no ink about, shaped and inked: its
+/// glyphs as drawn, and the size each line is shaped at.
+fn laid(
+    strokes: &crate::application::view::outline::Strokes,
+    model: &crate::application::view::outline::StrokeModel,
+    style: &crate::application::view::outline::OutlineStyle,
+    fonts: &mut baumhard::font::fonts::FontSystemLease,
+) -> [(Vec<Inked>, f32); 4] {
+    use baumhard::gfx_structs::mutator::GfxMutation;
+    use baumhard::gfx_structs::run::{RunOverrideOp, RunShape};
+    crate::application::view::outline::lay(strokes, model, style, &[]).map(|line| {
+        let mutations = line.mutations(style, fonts);
+        let count = line.cells.len();
+        let (mut offsets, mut fades) = (vec![glam::Vec2::ZERO; count], vec![1.0; count]);
+        for mutation in &mutations[1..] {
+            match mutation {
+                GfxMutation::RunOverrides(RunOverrideOp::Offset { range, value }) => {
+                    offsets[range.clone()].fill(*value);
+                }
+                GfxMutation::RunOverrides(RunOverrideOp::Fade { range, value }) => {
+                    fades[range.clone()].fill(*value);
+                }
+                other => panic!("a line sets its run, then its overrides: {other:?}"),
+            }
+        }
+        let GfxMutation::RunSet(run) = &mutations[0] else { panic!("a line sets its run first") };
+        let RunShape::Box(shaped) = run.shaped() else { panic!("a box run") };
+        let size = shaped
+            .buffer
+            .layout_runs()
+            .find_map(|line| line.glyphs.first().map(|glyph| glyph.font_size))
+            .unwrap_or_default();
+        let glyphs = inked(run, &offsets, &fades, fonts);
+        assert_eq!(glyphs.len(), count, "one glyph a cell");
+        (glyphs, size)
+    })
+}
+
+/// **An outline's sides meet its corners, and nothing of it runs past
+/// one** (reviews of #399), in the frames' thin and heavy glyphs and the
+/// rubber band's, on boxes from less than a glyph to a hundred thousand
+/// units across, each glyph inked from the font:
 ///
-/// Control, seen red: the sides' rows counted by the point size rather
+/// - **the corners stand where the strokes meet**: an edge's first and
+///   last glyph reach out to the left and the right strokes' outer sides;
+/// - **no overrun**: no drawn glyph reaches past any of the four strokes
+///   — but for the hair a box-drawing glyph reaches past its cell to meet
+///   the next one, a seventieth of its size — whatever size the clamp to
+///   the smallest font size leaves it;
+/// - **no gap**: between two neighbors of an edge or a side, and between a
+///   side and the corners at its ends, less than a dash's gap is left.
+///
+/// Controls, seen red: the sides' rows counted by the point size rather
 /// than the line height they are laid at (the code this replaced), which
-/// left each side a fifth longer than its edges.
+/// left each side a fifth longer than its edges; the clamp to the smallest
+/// size not checked, on the box a tenth of a unit across; a corner's arm
+/// not measured against the strokes, on the flat one; the remainder not
+/// taken off the band's last cells; and the one dash of the smallest band
+/// drawn past its first corner.
 #[test]
 fn test_an_outlines_sides_meet_its_corners() {
-    use crate::application::view::outline::{runs_for, StrokeModel, Strokes};
-    use baumhard::gfx_structs::run::RunShape;
+    use crate::application::view::band::BAND;
+    use crate::application::view::frames::{HEAVY, THIN};
+    use crate::application::view::outline::{StrokeModel, Strokes, OUTLINE_SIZE_PT};
+    // Shaped and inked under the lease and asserted once it is given back,
+    // so a failure does not poison the font system for the tests beside it.
     let mut fonts = baumhard::font::fonts::FontSystemLease::new("test");
-    let height = |run: &baumhard::gfx_structs::run::GlyphRunData| match run.shaped() {
-        RunShape::Box(shaped) => shaped.size.y,
-        RunShape::Path { .. } => panic!("an outline run is a box run"),
-    };
-    for style in [
-        &crate::application::view::frames::THIN,
-        &crate::application::view::band::BAND,
-    ] {
+    let mut outlines = Vec::new();
+    for (name, style) in [("thin", &THIN), ("heavy", &HEAVY), ("band", &BAND)] {
         let model = StrokeModel::of(style, &mut fonts);
-        for (w, h) in [(40.0, 10.0), (102.5, 28.8), (300.0, 120.0), (17.0, 61.0)] {
+        // Strokes at the distances an outline stands at, round boxes; and
+        // for the frames, which may hug, strokes nearer than any box's.
+        let mut rows: Vec<(String, Strokes)> = [
+            (0.0, 0.0),
+            (1.0, 1.0),
+            (3.0, 2.0),
+            (9.0, 9.0),
+            (17.0, 61.0),
+            (40.0, 10.0),
+            (102.5, 28.8),
+            (300.0, 120.0),
+            (100_000.0, 60_000.0),
+        ]
+        .into_iter()
+        .map(|(w, h)| {
             let strokes = Strokes::around(rect(0.0, 0.0, w, h), model.standing());
-            let reach = [(strokes.top, strokes.bottom); 2];
-            let [top, bottom, left, right] =
-                runs_for(Some(strokes), reach, [true; 4], &model, style, &mut fonts);
-            for side in [&left, &right] {
+            (format!("{name} {w}x{h}"), strokes)
+        })
+        .collect();
+        if name != "band" {
+            rows.pop();
+            for (w, h) in [(0.1, 40.0), (0.35, 40.0), (5.0, 40.0), (90.0, 3.0), (90.0, 0.0)] {
+                let strokes = Strokes {
+                    top: 0.0,
+                    bottom: h,
+                    left: 0.0,
+                    right: w,
+                };
+                rows.push((format!("{name} strokes {w}x{h}"), strokes));
+            }
+        }
+        for (row, s) in rows {
+            let lines = laid(&s, &model, style, &mut fonts);
+            outlines.push((row, s, model, lines));
+        }
+    }
+    drop(fonts);
+    for (row, s, model, lines) in outlines {
+        let (width, height) = (s.right - s.left, s.bottom - s.top);
+        // What a run's glyph positions, each the sum of the advances before
+        // it, are off by this far out.
+        let rounding = 6e-6 * width.max(height);
+        for (side, (glyphs, size)) in lines.iter().enumerate() {
+            let hair = size / 70.0 + rounding;
+            // Smaller glyphs have thinner strokes, and the larger ones past
+            // the band's cap thicker.
+            let scale = size / OUTLINE_SIZE_PT;
+            let (h, v) = (model.h_half * scale + hair, model.v_half * scale + hair);
+            let out = rect(s.left - v, s.top - h, s.right + v, s.bottom + h);
+            for glyph in glyphs.iter().filter(|glyph| glyph.drawn) {
+                let (lo, hi) = (glyph.ink.origin, glyph.ink.max());
                 assert!(
-                    (side.origin().y - (top.origin().y + height(&top))).abs() < 0.01,
-                    "{w}x{h}: a side starts where the top edge's line ends"
-                );
-                assert!(
-                    (side.origin().y + height(side) - bottom.origin().y).abs() < 0.01,
-                    "{w}x{h}: a side ends where the bottom edge's line begins: {} vs {}",
-                    side.origin().y + height(side),
-                    bottom.origin().y
+                    lo.cmpge(out.origin).all() && hi.cmple(out.max()).all(),
+                    "{row}: side {side} runs past a stroke: {:?} of {s:?}",
+                    glyph.ink
                 );
             }
+            // The most two neighbors leave between them: a dash's gap, or
+            // in the smallest bands, where the one dash or row between two
+            // corners would run past a stroke, half a cell.
+            let axis = if side < 2 { 0 } else { 1 };
+            let whole = glyphs.iter().all(|glyph| glyph.drawn);
+            let most = size * if whole { 0.12 } else { 0.31 } + rounding;
+            let drawn: Vec<&Inked> = glyphs.iter().filter(|glyph| glyph.drawn).collect();
+            for pair in drawn.windows(2) {
+                let left = pair[1].ink.origin[axis] - pair[0].ink.max()[axis];
+                assert!(
+                    left <= most,
+                    "{row}: side {side} has a gap of {left}, more than {most}"
+                );
+            }
+        }
+        if width <= 1.0 || height < OUTLINE_SIZE_PT - 0.01 {
+            continue;
+        }
+        for (glyphs, size) in &lines[..2] {
+            let (first, last) = (&glyphs[0], &glyphs[glyphs.len() - 1]);
+            assert!(first.drawn && last.drawn, "{row}: its corners are drawn");
+            let thick = model.v_half * size / OUTLINE_SIZE_PT;
+            let slack = 0.02 * (size / OUTLINE_SIZE_PT).max(1.0) + rounding;
             assert!(
-                (right.origin().x - left.origin().x - (strokes.right - strokes.left)).abs() < 0.01,
-                "{w}x{h}: the sides stand on the left and right strokes"
+                (first.ink.origin.x - (s.left - thick)).abs() < slack
+                    && (last.ink.max().x - (s.right + thick)).abs() < slack,
+                "{row}: its corners stand on the left and right strokes: {:?} {:?} of {s:?}",
+                first.ink,
+                last.ink
             );
         }
+        for side in [2, 3] {
+            let corner = |edge: usize| {
+                let glyphs = &lines[edge].0;
+                glyphs[if side == 2 { 0 } else { glyphs.len() - 1 }].ink
+            };
+            let (above, below) = (corner(0).max().y, corner(1).origin.y);
+            let rows: Vec<&Inked> = lines[side].0.iter().filter(|glyph| glyph.drawn).collect();
+            // Where no row is drawn the two corners' arms are all there is.
+            let (from, to) = match (rows.first(), rows.last()) {
+                (Some(first), Some(last)) => (first.ink.origin.y, last.ink.max().y),
+                _ => (below, below),
+            };
+            let size = lines[side].1.max(lines[0].1);
+            let most = size * if rows.is_empty() { 0.61 } else { 0.12 } + rounding;
+            assert!(
+                from - above <= most && below - to <= most,
+                "{row}: side {side} meets its corners: {from}..{to} between {above} and {below}"
+            );
+        }
+    }
+}
+
+/// **The rubber band's glyphs keep one size, and their number is capped**
+/// (second-round ruling 4 on #249): on every box whose edges hold no more
+/// than [`MAX_CELLS`](crate::application::view::outline::MAX_CELLS) cells
+/// all four lines are laid at 14 pt; on larger ones a line holds the cap,
+/// larger.
+///
+/// Controls, seen red: the band laid [`Sizing::Fitted`], whose sizes
+/// follow the box; and no cap on the count.
+///
+/// [`Sizing::Fitted`]: crate::application::view::outline::Sizing::Fitted
+#[test]
+fn test_the_rubber_bands_glyphs_keep_one_size_and_are_capped() {
+    use crate::application::view::band::BAND;
+    use crate::application::view::outline::{lay, StrokeModel, Strokes, MAX_CELLS, OUTLINE_SIZE_PT};
+    let model = StrokeModel::of(&BAND, &mut baumhard::font::fonts::FontSystemLease::new("test"));
+    let around = |w: f32, h: f32| Strokes::around(rect(0.0, 0.0, w, h), model.standing());
+    for k in 0..200 {
+        let (w, h) = (k as f32 * 1.7, k as f32 * 2.3 + 6.0);
+        for (side, line) in lay(&around(w, h), &model, &BAND, &[]).iter().enumerate() {
+            assert!(!line.cells.is_empty(), "{w}x{h}: side {side} is laid");
+            assert_eq!(line.size, OUTLINE_SIZE_PT, "{w}x{h}: side {side}");
+        }
+    }
+    let far = lay(&around(1.0e6, 1.0e6), &model, &BAND, &[]);
+    for (side, line) in far.iter().enumerate() {
+        let corners = if side < 2 { 1 } else { 0 };
+        assert_eq!(line.cells.len(), MAX_CELLS + corners, "side {side} holds the cap");
+        assert!(line.size > OUTLINE_SIZE_PT, "side {side} is laid larger");
     }
 }

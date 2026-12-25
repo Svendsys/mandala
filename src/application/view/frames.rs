@@ -19,19 +19,27 @@
 //! geometry, its sections' or its rings' (`Projector::geometry_moved`). A
 //! pan or a zoom changes none of them and writes nothing.
 //!
-//! **Inside the rings' inks** (ruling on #249): a frame never crosses the
-//! text of its node's rings. Each side's stroke goes halfway between the
-//! section's box and the nearest ring ink beyond that side, never further
-//! out than the outline stood before ([`StrokeModel::standing`]); with no
-//! room it hugs the box, going inside it if it must but never onto the
-//! section's own letters ([`place`]). Corners sit where the strokes meet:
-//! the runs are laid to the strokes (`outline::runs_for`). That a ring's
-//! ink stays off its node's section boxes is a premise no projection rule
-//! holds — a ring's letters reach into a section's line box, and a frame
-//! laid inward centers its ink on the node's outline (`format/schema.md`,
-//! "A frame's text sits on one curve") — so it is checked, not assumed: a
-//! stroke that would still cross ink, where the letters leave it no room,
-//! is not drawn.
+//! **Never across the rings' inks** (rulings on #249): a frame never
+//! crosses the text of its node's rings, read as the projector inked it
+//! ([`ring_inks`]). Each side's stroke goes halfway between the section's
+//! box and the nearest ring ink beyond that side, never further out than
+//! the outline stood before ([`StrokeModel::standing`]); with no room it
+//! hugs the box ([`place`]). Corners sit where the strokes meet
+//! ([`outline::lay`]).
+//!
+//! **A side, or part of one, with no room is left undrawn**: where hugging
+//! the box would cross ring ink, or come within a stroke's width of the
+//! section's own letters, never crossing ring ink takes precedence, and
+//! the cells of the side that would touch the ink are not drawn. On a
+//! sharp outline laid outward with `inset 0` and `gap 0` this should be
+//! rare: every ink of the ring clears the outline (`format/schema.md`, "A
+//! frame's text sits on one curve"), the outline is the node's rectangle,
+//! and that holds every section's box, so ring ink should not enter one;
+//! where it does it is a defect of the projection (#400). On a rounded
+//! rectangle and on an ellipse it can be legitimate, and the check is
+//! needed whatever becomes of #400: the outline cuts inside the node's
+//! rectangle at its corners, so a section's corners can stick out past it,
+//! into the ring.
 
 use baumhard::arena::NodeId;
 use baumhard::document::element::DocKind;
@@ -42,12 +50,12 @@ use baumhard::engine::tree::Placement;
 use baumhard::flow::Rect;
 use baumhard::font::fonts::FontSystemLease;
 use baumhard::gfx_structs::element::GfxElement;
-use baumhard::gfx_structs::mutator::{GfxMutation, GfxMutator};
+use baumhard::gfx_structs::mutator::GfxMutator;
 use baumhard::gfx_structs::tree::{GfxMutatorTree, GfxTree};
 use baumhard::projection::{Projector, RUN_CHANNEL};
 use glam::Vec2;
 
-use super::outline::{self, OutlineStyle, StrokeModel, Strokes};
+use super::outline::{self, Line, OutlineStyle, Sizing, StrokeModel, Strokes};
 use crate::application::document::selection::kind_of;
 
 /// The channel of the frames' group under the chrome's root: after the
@@ -58,66 +66,53 @@ pub(crate) const FRAMES_GROUP_CHANNEL: usize = 5;
 pub(crate) const THIN: OutlineStyle = OutlineStyle {
     corners: ['\u{250C}', '\u{2510}', '\u{2514}', '\u{2518}'],
     horizontal: '\u{2500}',
-    vertical: "\u{2502}",
+    vertical: '\u{2502}',
     alpha: 150,
+    sizing: Sizing::Fitted,
 };
 
 /// The focused section's frame: heavy lines, opaque.
 pub(crate) const HEAVY: OutlineStyle = OutlineStyle {
     corners: ['\u{250F}', '\u{2513}', '\u{2517}', '\u{251B}'],
     horizontal: '\u{2501}',
-    vertical: "\u{2503}",
+    vertical: '\u{2503}',
     alpha: 255,
+    sizing: Sizing::Fitted,
 };
 
-/// One frame as it is wanted or shown: where its strokes run, which of
-/// its sides — top, bottom, left, right — are drawn, and whether it is
-/// the focused section's.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// One frame as it is wanted or shown.
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Frame {
-    /// Where its four strokes run.
-    pub(crate) strokes: Strokes,
-    /// How far down its left and right sides run, from and to: between
-    /// its top and bottom strokes, or less, where a side stops short of a
-    /// ring's ink.
-    pub(crate) reach: [(f32, f32); 2],
-    /// Which sides are drawn: a side whose stroke would cross a ring's
-    /// ink is not.
-    pub(crate) shown: [bool; 4],
+    /// Its four lines — top, bottom, left, right — with which of their
+    /// cells are drawn.
+    pub(crate) lines: [Line; 4],
     /// Whether it is the focused section's, drawn heavy.
     pub(crate) focused: bool,
 }
 
-/// Where a frame of `rect` goes among `inks` — the boxes its node's
-/// rings' glyphs ink — around `text`, the box its own letters ink, for an
-/// outline drawn as `model` says, and which of its sides it draws.
+/// Where the strokes of a frame of `rect` run among `inks` — the boxes its
+/// node's rings' glyphs ink — around `text`, the box its own letters ink,
+/// for an outline drawn as `model` says.
 ///
 /// Each side's clearance is the distance from the box's edge to the
 /// nearest ring ink beyond that edge — the side a box whose center lies
 /// outside the box lies furthest beyond, which is less than nothing where
-/// the ink reaches into the box, as a ring's letters reach into a
-/// section's line box — among the boxes within the outline's reach along
-/// it. Its stroke stands at half of it, at most where the outline
-/// [stood](StrokeModel::standing), and at least a stroke's width off the
-/// box. With less room than that it goes inside the box — hugs it — but
-/// never nearer the section's own letters than a stroke's width. Each
-/// stroke is placed on its own: the runs are laid to meet the strokes
-/// ([`outline::runs_for`]), not the strokes to fit the runs. A side whose
-/// stroke then still crosses ring ink — ink reaching into the box past
-/// its letters, or a box lying over it — is not drawn; a left or right
-/// side that crosses ink near an end runs only as far as a stroke's width
-/// short of it, and is drawn if what is left clears all ink.
+/// the ink reaches into the box — among the boxes within the outline's
+/// reach along it. Its stroke stands at half of it, at most where the
+/// outline [stood](StrokeModel::standing), and at least a stroke's width
+/// off the box. With less room than that it goes inside the box — hugs it
+/// — but never nearer the section's own letters than a stroke's width, and
+/// in a section with no letters never past the box's middle line, so its
+/// top stroke never passes its bottom one, nor its left its right.
 ///
-/// Returns the strokes, how far down the left and the right sides run,
-/// and which sides are drawn.
+/// Each stroke is placed on its own: the cells are laid to meet the
+/// strokes ([`outline::lay`]), not the strokes to fit the cells. Where one
+/// then still crosses ring ink — ink reaching into the box past its
+/// letters, or a box lying over it — `lay` leaves the cells that would
+/// touch it undrawn.
 ///
-/// Cost: O(the ink boxes), twice.
-pub(crate) fn place(
-    rect: Rect,
-    text: Option<Rect>,
-    inks: &[Rect],
-    model: &StrokeModel,
-) -> (Strokes, [(f32, f32); 2], [bool; 4]) {
+/// Cost: O(the ink boxes).
+pub(crate) fn place(rect: Rect, text: Option<Rect>, inks: &[Rect], model: &StrokeModel) -> Strokes {
     let standing = model.standing();
     let reach = standing.iter().copied().fold(0.0_f32, f32::max);
     let (min, max) = (rect.origin, rect.max());
@@ -131,7 +126,7 @@ pub(crate) fn place(
         let center = (lo + hi) * 0.5;
         if center.x >= min.x && center.x <= max.x && center.y >= min.y && center.y <= max.y {
             // Over the box itself: no side's clearance keeps clear of it;
-            // the check below hides a side that crosses it.
+            // a cell that would touch it is not drawn.
             continue;
         }
         let outside = seps.iter().copied().fold(f32::NEG_INFINITY, f32::max);
@@ -141,83 +136,36 @@ pub(crate) fn place(
             }
         }
     }
-    // How far inside each edge the section's own letters begin: the
-    // nearest a hugging stroke may come is a stroke's width off them.
-    let inner = text.map_or([f32::INFINITY; 4], |ink| {
-        [
-            ink.origin.y - min.y,
-            max.y - ink.max().y,
-            ink.origin.x - min.x,
-            max.x - ink.max().x,
-        ]
-    });
     let halves = [model.h_half, model.h_half, model.v_half, model.v_half];
+    // How far inside each edge a hugging stroke may go: to a stroke's
+    // width off the section's own letters, or to the box's middle line
+    // where it has none.
+    let deepest: [f32; 4] = match text {
+        Some(ink) => {
+            let inner = [
+                ink.origin.y - min.y,
+                max.y - ink.max().y,
+                ink.origin.x - min.x,
+                max.x - ink.max().x,
+            ];
+            std::array::from_fn(|side| inner[side].max(0.0) - 2.0 * halves[side])
+        }
+        None => [rect.size.y, rect.size.y, rect.size.x, rect.size.x].map(|across| across * 0.5),
+    };
     let [top, bottom, left, right]: [f32; 4] = std::array::from_fn(|side| {
         let (c, half, stood) = (clearance[side], halves[side], standing[side]);
-        // A stroke's width off the box, or inside it, down to a stroke's
-        // width off the letters; never past the ink, unless the letters
-        // leave no room, when the check below hides it.
-        let off = 2.0 * half;
-        let floor = off - inner[side].max(0.0);
-        let least = off.min(c - half).max(floor);
+        // A stroke's width off the box, or inside it, as deep as it may;
+        // never past the ink, unless that leaves it no room.
+        let least = (2.0 * half).min(c - half).max(-deepest[side]);
         let most = stood.min(c - half).max(least);
         (c * 0.5).clamp(least, most)
     });
-    let strokes = Strokes {
+    Strokes {
         top: min.y - top,
         bottom: max.y + bottom,
         left: min.x - left,
         right: max.x + right,
-    };
-    let full = [(strokes.top, strokes.bottom); 2];
-    let crosses = |segment: Rect| inks.iter().any(|ink| overlaps(segment, *ink));
-    let mut shown = segments(&strokes, full, model).map(|segment| !crosses(segment));
-    let mut reach = full;
-    for (k, side) in [2_usize, 3].into_iter().enumerate() {
-        if shown[side] {
-            continue;
-        }
-        let band = segments(&strokes, full, model)[side];
-        let middle = (strokes.top + strokes.bottom) * 0.5;
-        let (mut from, mut to) = (strokes.top, strokes.bottom);
-        for ink in inks {
-            let across = ink.origin.x < band.max().x && ink.max().x > band.origin.x;
-            if !across || ink.max().y <= strokes.top || ink.origin.y >= strokes.bottom {
-                continue;
-            }
-            if (ink.origin.y + ink.max().y) * 0.5 < middle {
-                from = from.max(ink.max().y + model.v_half);
-            } else {
-                to = to.min(ink.origin.y - model.v_half);
-            }
-        }
-        let mut cut = reach;
-        cut[k] = (from, to);
-        if to - from > outline::MIN_SIDE && !crosses(segments(&strokes, cut, model)[side]) {
-            reach = cut;
-            shown[side] = true;
-        }
     }
-    (strokes, reach, shown)
-}
-
-/// The four strokes of an outline on `strokes`, as the boxes their ink
-/// covers — top, bottom, left, right — its sides running as far as
-/// `reach` says. O(1).
-pub(crate) fn segments(strokes: &Strokes, reach: [(f32, f32); 2], model: &StrokeModel) -> [Rect; 4] {
-    let [top, bottom, _, _] = strokes.segments(model);
-    let side = |x: f32, (from, to): (f32, f32)| {
-        Rect::new(
-            Vec2::new(x - model.v_half, from),
-            Vec2::new(2.0 * model.v_half, (to - from).max(0.0)),
-        )
-    };
-    [
-        top,
-        bottom,
-        side(strokes.left, reach[0]),
-        side(strokes.right, reach[1]),
-    ]
 }
 
 /// The box the ink of `section`'s own letters covers, on the canvas: its
@@ -247,15 +195,6 @@ pub(crate) fn text_ink(
     ink.map(|(lo, hi)| Rect::new(lo, hi - lo))
 }
 
-/// Whether two boxes share more than a touch. O(1).
-fn overlaps(a: Rect, b: Rect) -> bool {
-    const TOUCH: f32 = 1e-3;
-    a.origin.x < b.max().x - TOUCH
-        && b.origin.x < a.max().x - TOUCH
-        && a.origin.y < b.max().y - TOUCH
-        && b.origin.y < a.max().y - TOUCH
-}
-
 /// The boxes the glyphs of `node`'s rings ink, on the canvas, as the
 /// projector inked them (`Projector::ring_inks`): the letters
 /// themselves, not their cells, and nothing inked again here.
@@ -268,6 +207,15 @@ pub(crate) fn ring_inks(doc: &Document, projector: &Projector, node: NodeId) -> 
         .filter(|&ring| kind_of(doc, ring) == Some(DocKind::Ring))
         .flat_map(|ring| projector.ring_inks(ring).iter().copied())
         .collect()
+}
+
+/// What the frame of a section is drawn in: heavy for the focused one's.
+fn style_of(focused: bool) -> &'static OutlineStyle {
+    if focused {
+        &HEAVY
+    } else {
+        &THIN
+    }
 }
 
 /// The section frames in the chrome. See the [module docs](self).
@@ -358,11 +306,10 @@ impl SectionFrames {
                     .filter(|r| r.size.x > 0.0 && r.size.y > 0.0 && r.size.is_finite())?;
                 let focused = focus == Some(section);
                 let text = text_ink(projector, section, &mut fonts, &mut swash);
-                let (strokes, reach, shown) = place(rect, text, &inks, &models[usize::from(focused)]);
+                let model = &models[usize::from(focused)];
+                let strokes = place(rect, text, &inks, model);
                 Some(Frame {
-                    strokes,
-                    reach,
-                    shown,
+                    lines: outline::lay(&strokes, model, style_of(focused), &inks),
                     focused,
                 })
             })
@@ -424,34 +371,25 @@ impl SectionFrames {
     ) -> Vec<(GfxMutatorTree, Anchors)> {
         self.node = node;
         self.focus = focus;
-        let models = self.models();
         let mut fonts = FontSystemLease::new("view::frames");
         let mut out = Vec::new();
         for (slot, runs) in self.slots.iter().enumerate() {
-            let next = want.get(slot).copied();
-            if self.shown[slot] == next {
+            let next = want.get(slot);
+            if self.shown[slot].as_ref() == next {
                 continue;
             }
-            self.shown[slot] = next;
-            let focused = next.is_some_and(|frame| frame.focused);
-            let style = if focused { &HEAVY } else { &THIN };
-            let built = outline::runs_for(
-                next.map(|frame| frame.strokes),
-                next.map_or([(0.0, 0.0); 2], |frame| frame.reach),
-                next.map_or([false; 4], |frame| frame.shown),
-                &models[usize::from(focused)],
-                style,
-                &mut fonts,
-            );
-            for (run, &id) in built.into_iter().zip(runs) {
+            let style = style_of(next.is_some_and(|frame| frame.focused));
+            for (side, &id) in runs.iter().enumerate() {
+                let mutations = match next {
+                    Some(frame) => frame.lines[side].mutations(style, &mut fonts),
+                    None => outline::hidden(style, &mut fonts),
+                };
                 out.push((
-                    GfxMutatorTree::new_with(GfxMutator::new(
-                        GfxMutation::RunSet(Box::new(run)),
-                        RUN_CHANNEL,
-                    )),
+                    GfxMutatorTree::new_with(GfxMutator::new_macro(mutations, RUN_CHANNEL)),
                     Anchors::Nodes(vec![id]),
                 ));
             }
+            self.shown[slot] = next.cloned();
         }
         out
     }
@@ -460,6 +398,13 @@ impl SectionFrames {
     #[cfg(test)]
     pub(crate) fn slots(&self) -> usize {
         self.slots.len()
+    }
+
+    /// Each slot's four runs in the chrome: top, bottom, left, right. Test
+    /// builds only.
+    #[cfg(test)]
+    pub(crate) fn runs(&self) -> &[[NodeId; 4]] {
+        &self.slots
     }
 
     /// What each slot shows. Test builds only.

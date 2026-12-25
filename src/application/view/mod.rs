@@ -84,7 +84,7 @@ use baumhard::flow::Rect;
 use baumhard::font::fonts::FontSystemLease;
 use baumhard::gfx_structs::element::GfxElement;
 #[cfg(not(target_arch = "wasm32"))]
-use baumhard::gfx_structs::mutator::{GfxMutation, GfxMutator};
+use baumhard::gfx_structs::mutator::GfxMutator;
 use baumhard::gfx_structs::tree::{GfxMutatorTree, GfxTree};
 #[cfg(not(target_arch = "wasm32"))]
 use baumhard::projection::RUN_CHANNEL;
@@ -1066,15 +1066,12 @@ impl MapView {
         if self.band_rect == rect {
             return false;
         }
-        let mutators: Vec<(GfxMutatorTree, Anchors)> = band::runs_for(rect)
+        let mutators: Vec<(GfxMutatorTree, Anchors)> = band::mutations(rect)
             .into_iter()
             .zip(self.band)
-            .map(|(run, id)| {
+            .map(|(mutations, id)| {
                 (
-                    GfxMutatorTree::new_with(GfxMutator::new(
-                        GfxMutation::RunSet(Box::new(run)),
-                        RUN_CHANNEL,
-                    )),
+                    GfxMutatorTree::new_with(GfxMutator::new_macro(mutations, RUN_CHANNEL)),
                     Anchors::Nodes(vec![id]),
                 )
             })

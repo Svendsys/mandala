@@ -1414,14 +1414,13 @@ fn test_every_chrome_glyph_is_drawn_by_the_default_or_an_ornament_face() {
         CURSOR_GLYPH,
         GUTTER_GLYPH,
         SELECTED_COMPLETION_MARKER,
-        BAND_VERTICAL,
     ]
     .concat()
         + &top
         + &bottom
         + &side
         + &BAND_CORNERS.iter().collect::<String>()
-        + &BAND_HORIZONTAL.to_string()
+        + &[BAND_HORIZONTAL, BAND_VERTICAL].iter().collect::<String>()
         + &CYCLE
             .iter()
             .flat_map(|set| [set.level, set.vertical].into_iter().chain(set.corners))
