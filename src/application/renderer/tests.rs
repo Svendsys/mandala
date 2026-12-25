@@ -715,7 +715,12 @@ fn test_sampled_row_regions_split_and_clamp_to_the_shown_width() {
 fn face_with_distinct_rule_advance(fs: &mut baumhard::font::FontSystem, size: f32) -> (AppFont, f32) {
     use baumhard::font::metric_cache::glyph_advance_with;
     let mut pitch = |face: Option<AppFont>| {
-        glyph_advance_with(fs, face, size, "\u{2500}").max(glyph_advance_with(fs, face, size, "\u{2502}"))
+        let [level, vertical] = ["\u{2500}", "\u{2502}"].map(|rule| {
+            let advance = glyph_advance_with(fs, face, size, rule);
+            baumhard::util::test_faces::hold_text(rule, face, fs);
+            advance
+        });
+        level.max(vertical)
     };
     let default_w = pitch(None);
     baumhard::font::fonts::compiled_families()
@@ -1193,6 +1198,7 @@ fn shape_cluster_advances(
     let mut buf = buffer::create_square(font_system, font_size);
     buf.set_text(cluster, &Attrs::new(), SHAPING_ADVANCED, None);
     buf.shape_until_scroll(font_system, false);
+    baumhard::util::test_faces::hold_buffer(&buf, font_system);
     let (mut widest, mut summed, mut count) = (0.0f32, 0.0f32, 0usize);
     for run in buf.layout_runs() {
         for glyph in run.glyphs.iter() {
@@ -1530,8 +1536,8 @@ fn test_every_selection_highlight_form_carries_one_rgb_triple() {
 /// at `(x, y)` covers exactly `x..x + 64` by `y..y + 64`, wholly.
 ///
 /// Controls: the same block shaped half a pixel larger lands with
-/// partial edge texels, and the default face's `█` is not a full square
-/// — so the assertions tell a seamless cell from one that is not.
+/// partial edge texels, and another compiled face's `█` is not a full
+/// square — so the assertions tell a seamless cell from one that is not.
 #[test]
 fn test_a_backdrop_cell_is_one_opaque_square_at_its_corner() {
     use super::backdrop::{BackdropCell, CELL_PX};
@@ -1573,18 +1579,18 @@ fn test_a_backdrop_cell_is_one_opaque_square_at_its_corner() {
     );
     assert_eq!(partial, 0, "every texel of the block is fully covered");
 
-    // The controls: a half-pixel-larger block, and the default face's.
+    // The controls: a half-pixel-larger block, and another face's.
     let larger = super::backdrop::shape_block(&mut fs, CELL_PX as f32 + 0.5, Some(AppFont::PublicPixel));
     let (_, _, _, partial) = ink(&larger, &mut fs);
     assert!(
         partial > 0,
         "the control: a block off the pixel grid has partly covered edges"
     );
-    let default_face = super::backdrop::shape_block(&mut fs, CELL_PX as f32, None);
-    let (at, size, _, partial) = ink(&default_face, &mut fs);
+    let another_face = super::backdrop::shape_block(&mut fs, CELL_PX as f32, Some(AppFont::African));
+    let (at, size, _, partial) = ink(&another_face, &mut fs);
     assert!(
         at != (0, 0) || size != (CELL_PX as u32, CELL_PX as u32) || partial > 0,
-        "the control: the default face's block is not a full cell ({at:?}, {size:?}, {partial} partial)"
+        "the control: another face's block is not a full cell ({at:?}, {size:?}, {partial} partial)"
     );
 }
 

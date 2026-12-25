@@ -79,7 +79,7 @@ fn test_a_size_only_reshape_lays_out_the_runs_shaping_and_shapes_nothing() {
         ],
         vec![("\u{2726} \u{00b7} \u{2766}", &ornament)],
         vec![("one\ntwo\r\nthree", &latin)],
-        vec![("a\u{10fff4}b", &latin), ("\u{1f338}", &any)],
+        vec![("a\u{10fffe}b", &latin), ("\u{1f338}", &any)],
     ];
     // Shrinks and growths, and one so small every size is floored.
     let factors = [0.5, 0.3, 1.0e-3, 1.5, 4.0];

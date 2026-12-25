@@ -19,7 +19,8 @@ use std::sync::Arc;
 use baumhard::document::resolve::ResolvedText;
 use baumhard::document::values::{FitMode, FontSize, Rgba, Weight, ZoomWindow};
 use baumhard::flow::{
-    place_at_point, place_on_open, shape_box, shape_run, Curve, FlowSpan, PlacedGlyph, PlacedRun, ShapedRun,
+    place_at_point, place_on_open, shape_box, shape_run, Curve, FlowSpan, PlacedGlyph, PlacedRun, ShapedBox,
+    ShapedRun,
 };
 use baumhard::font::fonts::{self, AppFont, FontSystemLease};
 use baumhard::font::LayoutGlyph;
@@ -27,6 +28,7 @@ use baumhard::gfx_structs::camera::Camera2D;
 use baumhard::gfx_structs::element::GfxElement;
 use baumhard::gfx_structs::mutator::GfxMutation;
 use baumhard::gfx_structs::run::{GlyphOverrides, GlyphRunData, RunOverrideOp, RunShape};
+use baumhard::util::test_faces::hold_buffer;
 use glam::Vec2;
 
 use super::atlas::{Page, Slot};
@@ -75,7 +77,7 @@ fn shaped(text: &str) -> ShapedRun {
 fn shaped_at(text: &str, size: f32) -> ShapedRun {
     let style = style(size, TEXT_COLOR);
     with_fonts(|fs| {
-        shape_run(
+        let run = shape_run(
             &[FlowSpan {
                 text,
                 style: &style,
@@ -83,8 +85,26 @@ fn shaped_at(text: &str, size: f32) -> ShapedRun {
             }],
             1.0,
             fs,
-        )
+        );
+        hold_buffer(&run.buffer, fs.fonts());
+        run
     })
+}
+
+/// `text` in `style`, shaped as a box, its lines aligned left.
+fn boxed(text: &str, style: &ResolvedText, fs: &mut FontSystemLease) -> ShapedBox {
+    let shaped = shape_box(
+        &[FlowSpan {
+            text,
+            style,
+            link: None,
+        }],
+        None,
+        baumhard::document::values::Align::Left,
+        fs,
+    );
+    hold_buffer(&shaped.buffer, fs.fonts());
+    shaped
 }
 
 /// A camera whose canvas units are surface pixels: zoom 1, centered so
@@ -356,18 +376,7 @@ fn test_glyph_run_emit_scales_a_cluster_about_its_own_box() {
     .expect("no overrides");
 
     let style = style(SIZE, TEXT_COLOR);
-    let boxed = with_fonts(|fs| {
-        shape_box(
-            &[FlowSpan {
-                text: "x\u{301}",
-                style: &style,
-                link: None,
-            }],
-            None,
-            baumhard::document::values::Align::Left,
-            fs,
-        )
-    });
+    let boxed = with_fonts(|fs| boxed("x\u{301}", &style, fs));
     assert_eq!(
         boxed.glyph_spans[0], boxed.glyph_spans[1],
         "precondition: the box's two glyphs share one span byte range"
@@ -777,11 +786,17 @@ fn test_glyph_run_emit_draws_a_filler_from_the_runs_second_line() {
             1.0,
             fs,
         );
+        hold_buffer(&text.buffer, fs.fonts());
         let curve = Curve::Line(Vec2::new(0.0, 100.0), Vec2::new(400.0, 100.0));
         let fit = FitMode::Once {
             filler: Some("~".to_string()),
         };
-        place_on_open(&text, &curve, &fit, 0.0, &style, fs)
+        let (run, placed) = place_on_open(&text, &curve, &fit, 0.0, &style, fs);
+        // The filler's cluster, which the placement shapes.
+        if let Some(run) = &run {
+            hold_buffer(&run.buffer, fs.fonts());
+        }
+        (run, placed)
     });
     let run = run.expect("a filler is placed, so the placement refers to a new run");
     assert_eq!(
@@ -834,18 +849,7 @@ fn test_glyph_run_emit_draws_a_filler_from_the_runs_second_line() {
 #[test]
 fn test_glyph_run_emit_draws_a_box_whole_at_its_origin() {
     let style = style(SIZE, TEXT_COLOR);
-    let shaped = with_fonts(|fs| {
-        shape_box(
-            &[FlowSpan {
-                text: "A\nB",
-                style: &style,
-                link: None,
-            }],
-            None,
-            baumhard::document::values::Align::Left,
-            fs,
-        )
-    });
+    let shaped = with_fonts(|fs| boxed("A\nB", &style, fs));
     let lines: Vec<(f32, Vec<LayoutGlyph>)> = shaped
         .buffer
         .layout_runs()

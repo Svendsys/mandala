@@ -63,10 +63,13 @@ use crate::document::ids::Document;
 use crate::document::tests::format_support::same_document;
 use crate::document::values::{FitMode, FontSize, PlainColor, Shape, Sides, ZoomWindow};
 use crate::document::writer::Derived;
+use crate::util::test_faces::any_face;
 
 /// Every property of a load of `bytes`, whatever they are: the
 /// load_raw target's whole body.
 pub fn check_load_bytes(bytes: &[u8]) -> Result<(), String> {
+    // Any text: the properties hold whatever faces the host has.
+    let _any = any_face();
     match load_from_bytes(bytes) {
         Ok(doc) => check_loaded(&doc),
         Err(error) => check_refusal(&error, bytes),
@@ -2917,17 +2920,56 @@ pub struct TamperRead {
     pub small: u32,
 }
 
+/// What [`check_generated`] draws from an input's choices before it loads
+/// anything.
+struct Drawn {
+    /// The map.
+    spec: MapSpec,
+    /// The second key order it is rendered in.
+    order: u32,
+    /// Whether it is loaded in that order too.
+    reordered: bool,
+    /// What its document is tampered with, if it is.
+    tamper: Option<Tamper>,
+}
+
+/// The [`Drawn`] of an input of at most `most` rows.
+fn draw(choices: &mut crate::util::tests::choices::Choices<'_>, most: u32) -> Drawn {
+    let mut spec = generate(choices, most);
+    let order = 1 + choices.below(u32::MAX - 1);
+    let reordered = choices.one_in(4);
+    let tamper = choices.one_in(4).then(|| Tamper::draw(choices));
+    draw_background(choices, &mut spec);
+    Drawn {
+        spec,
+        order,
+        reordered,
+        tamper,
+    }
+}
+
+/// The text of the map `bytes` choose, as [`check_structured`] loads it
+/// first.
+#[cfg(test)]
+pub(crate) fn structured_map(bytes: &[u8]) -> String {
+    let mut choices = crate::util::tests::choices::Choices::new(bytes);
+    render(&draw(&mut choices, MAX_GENERATED_ROWS).spec, 0)
+}
+
 /// [`check_structured`] for a map drawn from `choices`, whatever their
 /// source: the fuzzer's bytes, or a seeded sweep in the suite.
 pub fn check_generated(
     choices: &mut crate::util::tests::choices::Choices<'_>,
     most: u32,
 ) -> Result<Generated, String> {
-    let mut spec = generate(choices, most);
-    let order = 1 + choices.below(u32::MAX - 1);
-    let reordered = choices.one_in(4);
-    let tamper = choices.one_in(4).then(|| Tamper::draw(choices));
-    draw_background(choices, &mut spec);
+    // Any text: the properties hold whatever faces the host has.
+    let _any = any_face();
+    let Drawn {
+        spec,
+        order,
+        reordered,
+        tamper,
+    } = draw(choices, most);
     let text = render(&spec, 0);
     let result = load(&text);
     let context = |why: String| format!("{why}\n{text}");

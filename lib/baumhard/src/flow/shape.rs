@@ -645,6 +645,8 @@ fn filled_buffer(
     let defaults = Attrs::new().metrics(metrics);
     buffer.set_rich_text(rich, &defaults, SHAPING_ADVANCED, align.map(cosmic_align));
     buffer.shape_until_scroll(fs, false);
+    #[cfg(test)]
+    crate::util::test_faces::hold_buffer(&buffer, fs);
     buffer
 }
 

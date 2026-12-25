@@ -712,6 +712,8 @@ fn run_sized(text: &str, origin: Vec2, size: f32, opacity: f32, fonts: &mut Font
         link: None,
     }];
     let shaped = shape_box(&spans, None, Align::Left, fonts);
+    #[cfg(test)]
+    baumhard::util::test_faces::hold_buffer(&shaped.buffer, fonts.fonts());
     GlyphRunData::new(
         RunShape::Box(Arc::new(shaped)),
         origin,

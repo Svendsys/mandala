@@ -339,27 +339,27 @@ pub fn do_flow_shape_run_measures_an_ornaments_ink() {
     });
 }
 
-/// A code point no face draws (#333): U+0378, unassigned, which no
-/// compiled face maps.
+/// A code point no face draws (#333): U+10FFFE, a noncharacter,
+/// which no face maps on any host.
 #[cfg(test)]
-const UNDRAWN: char = '\u{378}';
+const UNDRAWN: char = '\u{10FFFE}';
 
 /// A glyph no face draws has no ink (#333), as the rasterizer draws
 /// nothing for it, and its advance is kept: shaped in a font system of
-/// the compiled faces alone, as a host with no fonts has it, U+0378 falls
+/// the compiled faces alone, as a host with no fonts has it, U+10FFFE falls
 /// to Galatia SIL's `.notdef`, whose outline is empty. In an ornament
-/// (`·`, U+0378, `🌸`) it has no ink when shaped, nor once the run is
+/// (`·`, U+10FFFE, `🌸`) it has no ink when shaped, nor once the run is
 /// inked as a frame's text is (`flow::inked`); the dot keeps its outline's
 /// ink, and the emoji, drawn from a bitmap with no outline, its box: its
-/// advance by the line height. In text (`a`, U+0378, `b`), inked, it has
+/// advance by the line height. In text (`a`, U+10FFFE, `b`), inked, it has
 /// none either, and the letters theirs.
 ///
 /// Preconditions: the font system holds no host face — every face is a
-/// compiled one, loaded from the binary — and no face of it maps U+0378;
+/// compiled one, loaded from the binary — and no face of it maps U+10FFFE;
 /// the rasterizer draws nothing for the glyph it shapes to, and draws the
 /// emoji. Controls: a glyph with no outline inked as its box whatever it
-/// draws, the rule before #333, red on U+0378 in both runs, shaped and
-/// inked ("U+0378 draws nothing: Some(Ink { .. })"); every glyph with no
+/// draws, the rule before #333, red on U+10FFFE in both runs, shaped and
+/// inked ("U+10FFFE draws nothing: Some(Ink { .. })"); every glyph with no
 /// outline taken to draw nothing, red on the emoji ("the emoji, drawn
 /// from a bitmap, has its box: None"). (No `do_*` twin: it builds a font
 /// system of its own.)
@@ -392,7 +392,7 @@ fn test_flow_shape_a_glyph_no_face_draws_has_no_ink() {
         .collect();
     assert!(
         mapping.is_empty(),
-        "precondition: no face maps U+0378: {mapping:?}"
+        "precondition: no face maps U+10FFFE: {mapping:?}"
     );
     let flow = style(30.0);
     let shaped = |text: &str, fs: &mut crate::font::FontSystem| {
@@ -406,8 +406,8 @@ fn test_flow_shape_a_glyph_no_face_draws_has_no_ink() {
             fs,
         )
     };
-    let ornament = shaped("·\u{378}🌸", &mut fs);
-    let text = shaped("a\u{378}b", &mut fs);
+    let ornament = shaped("·\u{10FFFE}🌸", &mut fs);
+    let text = shaped("a\u{10FFFE}b", &mut fs);
     let ornament_inked = crate::flow::inked(&ornament, &mut fs);
     let text_inked = crate::flow::inked(&text, &mut fs);
     let laid: Vec<_> = ornament.layout_glyphs().cloned().collect();
@@ -420,7 +420,7 @@ fn test_flow_shape_a_glyph_no_face_draws_has_no_ink() {
     assert_eq!(
         drawn,
         [true, false, true],
-        "precondition: the rasterizer draws the dot and the emoji, and nothing for U+0378 ({:?})",
+        "precondition: the rasterizer draws the dot and the emoji, and nothing for U+10FFFE ({:?})",
         laid.iter().map(|g| (g.font_id, g.glyph_id)).collect::<Vec<_>>()
     );
     assert!(
@@ -435,9 +435,9 @@ fn test_flow_shape_a_glyph_no_face_draws_has_no_ink() {
         let glyph = &run.glyphs[k];
         assert!(
             !glyph.blank && glyph.advance > 0.0,
-            "{what}: U+0378 is no space, and has an advance: {glyph:?}"
+            "{what}: U+10FFFE is no space, and has an advance: {glyph:?}"
         );
-        assert_eq!(glyph.ink, None, "{what}: U+0378 draws nothing");
+        assert_eq!(glyph.ink, None, "{what}: U+10FFFE draws nothing");
     }
     for (what, run) in [("shaped", &ornament), ("inked", &ornament_inked)] {
         assert!(run.glyphs[0].ink.is_some(), "{what}: the dot has its ink");
@@ -954,12 +954,13 @@ fn test_flow_shape_run_maps_a_zwj_emoji() {
     do_flow_shape_run_maps_a_zwj_emoji();
 }
 
-/// A ZWJ emoji sequence is one grapheme cluster, whether or not a face
-/// ligates it: every glyph names span 0 and bytes inside the sequence,
-/// only the first begins a cluster, and the letter after it begins the
-/// next one, at its own bytes.
+/// A ZWJ emoji sequence is one grapheme cluster, though no face ligates
+/// it (`🌸`, the one emoji a compiled face holds, joined to itself):
+/// every glyph names span 0 and bytes inside the sequence, only the first
+/// begins a cluster, and the letter after it begins the next one, at its
+/// own bytes.
 pub fn do_flow_shape_run_maps_a_zwj_emoji() {
-    let text = "\u{1F469}\u{200D}\u{1F4BB}e";
+    let text = "🌸\u{200D}🌸e";
     let run = with_fonts(|fs| real_run(text, &style(12.0), fs));
     let (last, sequence) = run.glyphs.split_last().unwrap();
     assert!(!sequence.is_empty());

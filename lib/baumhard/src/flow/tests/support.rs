@@ -31,6 +31,12 @@ use crate::font::{Buffer, Metrics};
 /// depend on the machine's fonts.
 pub(crate) const FACE: AppFont = AppFont::GalatiaSIL;
 
+/// Fifteen combining marks, every one drawn by the default face, so a
+/// letter under any number of them is one cluster as wide in glyphs on
+/// every host.
+#[cfg(test)]
+pub(crate) const MARKS: &str = "\u{300}\u{301}\u{302}\u{303}\u{304}\u{306}\u{307}\u{308}\u{309}\u{30A}\u{30C}\u{30F}\u{323}\u{326}\u{32C}";
+
 /// A plain resolved style at `points`, in [`FACE`].
 pub(crate) fn style(points: f32) -> ResolvedText {
     ResolvedText {
