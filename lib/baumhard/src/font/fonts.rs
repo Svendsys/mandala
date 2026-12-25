@@ -1626,6 +1626,8 @@ pub fn measure_glyph_ink_bounds(
 
     buffer.set_text(glyph, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(font_system, false);
+    #[cfg(test)]
+    crate::util::test_faces::hold_buffer(&buffer, font_system);
 
     let mut out = InkBounds::default();
     let mut any_ink = false;
@@ -2104,6 +2106,8 @@ pub fn measure_text_block_unbounded(
     // explicitly, or every block measures 0 × 0. 0.18 shaped inside
     // `set_text`, which is why this call was not needed before.
     buffer.shape_until_scroll(font_system, false);
+    #[cfg(test)]
+    crate::util::test_faces::hold_buffer(&buffer, font_system);
 
     let mut max_w = 0.0_f32;
     let mut line_count = 0_u32;

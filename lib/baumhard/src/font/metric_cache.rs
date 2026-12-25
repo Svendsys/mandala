@@ -435,6 +435,8 @@ fn shape_advance_with(
     let attrs = regular_attrs(pin.as_ref());
     buffer.set_text(grapheme, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(font_system, false);
+    #[cfg(test)]
+    crate::util::test_faces::hold_buffer(&buffer, font_system);
     let mut total = 0.0f32;
     for run in buffer.layout_runs() {
         for glyph in run.glyphs.iter() {
