@@ -870,8 +870,8 @@ fn test_the_ring_an_edit_lays_again_is_held_to_its_work() {
 /// laying 116 glyphs of 99 bounded; with a copy's least steps doubled, `·`
 /// round an ellipse, 2 out, 101 of 88; with every cluster stepped by its
 /// advance, as the bound read it before ruling B47.4, `—`, 1,959 out,
-/// 459 of 99; with a quarter of `RING_STEPS_A_GLYPH`, its edge 6,866 out,
-/// `🌸·`, 88,096 steps a lay of 46,400 allowed; with a quarter of it held
+/// 459 of 99; with a quarter of `RING_STEPS_A_GLYPH`, `—` spaced round an
+/// ellipse 1,000 across, 344 out, 47,370 steps a lay of 46,400 allowed; with a quarter of it held
 /// here, `🌸·`, 32,861 steps against 96 a glyph of 99 and 8,192, and in
 /// the check's own property, 32,861 of 17,696; with no reach in a ring's
 /// perimeter, the dots out to the extent and 1,300 out inside. With no
@@ -1460,9 +1460,10 @@ fn test_the_bound_reads_no_less_reach_than_the_projection_grows_an_outline_by() 
 }
 
 /// `copies` of the first seed's map (`line_link_beside_connector_1`), a
-/// flower for the keycap no compiled face holds, side by side, 3,000 apart, each with a second line link: a node 5,182.7
-/// above its two children, with a line link at the default link size to
-/// each, beside their connectors.
+/// flower for the keycap no compiled face holds, side by side, 3,000
+/// apart, each with a second line link: a node 5,182.7 above its two
+/// children, with a line link at the default link size to each, beside
+/// their connectors.
 fn seed_copies(copies: u32) -> crate::document::ids::Document {
     let mut nodes = Vec::new();
     for k in 0..copies {

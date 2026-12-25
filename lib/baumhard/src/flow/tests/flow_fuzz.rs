@@ -2898,9 +2898,8 @@ pub fn sides_in_time(
 /// and an Egyptian hieroglyph, each held and inked by a compiled face, so
 /// that it shapes alike on every host — and one, U+FFFE, a noncharacter
 /// no face holds on any host, as a map's ornament may hold glyphs no face
-/// does: each distinct
-/// `.notdef` weighs 2,200 glyph steps a shaping (`SHAPE_NOTDEF_STEPS`),
-/// which [`sides_in_time`] cuts the ornament for.
+/// does: each distinct `.notdef` weighs 2,200 glyph steps a shaping
+/// (`SHAPE_NOTDEF_STEPS`), which [`sides_in_time`] cuts the ornament for.
 /// (At e402949d it drew `❧`, `⸻` and `﷽`, which no compiled face holds:
 /// held by a host face here and not on CI, so the long ornaments CI drew
 /// were `.notdef`s, which the harness did not cut for — the flow_structured

@@ -423,7 +423,7 @@ fn test_flow_open_budget_a_spent_placement_says_how_it_was_left() {
 }
 
 /// #313 (review 5902086644): a `Once` whose filler's cluster is wider than
-/// every cluster of its text — a letter under fifteen marks, sixteen
+/// every cluster of its text — a letter under fifteen marks, fifteen
 /// glyphs, after two letters — is held to the overshoot of a cluster of
 /// the filler's (`RingWork::widen`), the one cluster that may find its
 /// budget spent being one of its copies: the placement records the
@@ -431,7 +431,9 @@ fn test_flow_open_budget_a_spent_placement_says_how_it_was_left() {
 /// its own it takes past its budget, and stops past what its budget
 /// leaves (crossed), no more than that overshoot.
 ///
-/// Controls: see the pull request of #313.
+/// Control: with the overshoot's cluster not widened to the filler's
+/// (`RingWork::widen` doing nothing), red: "its copy is the filler's
+/// cluster, 15 glyphs, not 1".
 #[test]
 fn test_flow_open_budget_a_fillers_wide_cluster_is_its_overshoots_cluster() {
     let filler = format!("o{MARKS}");

@@ -275,9 +275,11 @@ fn report_ring(what: &str, map: &str) {
 /// twenty U+1EB0 — 63 glyphs of 23 characters — 101,200 where the
 /// reshape charged 137,829; the gate in front of the count dropped, the
 /// ring of text one face draws counted its whole charge, 562. With
-/// the tabbed text's reshapes read as `.notdef` passes whatever draws it,
-/// the map of drawn text outside the bound; every map skipped, that map
-/// not projected.
+/// every frame that shapes again excluded, whatever draws its lines, the
+/// map of drawn text outside the bound; with every map skipped, that map
+/// not projected; with the check cut short of a map whose text any face may
+/// draw, the finding's counts on a host whose faces bring it inside the
+/// bound.
 #[test]
 fn test_every_lay_that_may_pay_a_notdef_pass_is_excluded_or_counted() {
     let name = this_test!();
@@ -416,12 +418,19 @@ fn test_every_lay_that_may_pay_a_notdef_pass_is_excluded_or_counted() {
         "the finding's map of drawn text, projected and not skipped"
     );
     // And the finding itself on this host's faces, which may draw what the
-    // compiled ones do not: skipped exactly where they leave it outside the
-    // bound.
+    // compiled ones do not: skipped, once each, where they leave it outside
+    // the bound, and else projected whole.
     let _any = crate::util::test_faces::any_face();
     let doc = load(std::str::from_utf8(FINDING).unwrap()).expect("the finding loads");
-    let outside = usize::from(!within_bound(&doc));
-    for (what, (_, skipped, _)) in [
+    let expected = if within_bound(&doc) {
+        (1, 0, 0)
+    } else {
+        crate::util::test_skip::note_skipped(
+            "the finding's map on this host's faces: outside the bound, so its check there is a skip",
+        );
+        (0, 1, 0)
+    };
+    for (what, counts) in [
         (
             "input",
             checked(|| crate::document::tests::format_fuzz::check_structured(FINDING_CHOICES)),
@@ -429,8 +438,8 @@ fn test_every_lay_that_may_pay_a_notdef_pass_is_excluded_or_counted() {
         ("map", checked(|| check_projects(&doc))),
     ] {
         assert_eq!(
-            skipped, outside,
-            "the finding's {what} on this host's faces, skipped exactly where outside the bound"
+            counts, expected,
+            "the finding's {what} on this host's faces: projected, skipped and cut short"
         );
     }
 }

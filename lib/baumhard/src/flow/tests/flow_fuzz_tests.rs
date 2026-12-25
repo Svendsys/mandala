@@ -169,27 +169,29 @@ const TWIN_SEEDS: u64 = 1_000;
 /// copies than `least_far_copies` bounds from the twin's count and arcs,
 /// the coordinates' spacing and the runs as shaped.
 ///
-/// Most far frames are owed nothing here. Of the 264 the seeds lay as the
-/// generator stands, 238 are not held: 74 are a `Repeat`, which owes no
-/// text whole; 105 lie where the coordinates cannot hold their glyphs
-/// apart; 46 have a twin that lays no sides; 11 a twin that cuts its text,
-/// and 1 a far frame that does; 1 a twin that reports a loss of its sides.
+/// Most far frames are owed nothing here. The counts are the compiled
+/// faces' alone, as on a host with no fonts installed; an installed face
+/// that draws one of the generator's characters moves them by a few. Of
+/// the 264 the seeds lay as the generator stands, 235 are not held: 74 are
+/// a `Repeat`, which owes no text whole; 104 lie where the coordinates
+/// cannot hold their glyphs apart; 50 have a twin that lays no sides; 6 a
+/// twin that cuts its text; 1 a twin that reports a loss of its sides.
 ///
 /// It is not a property of the fuzz targets: a twin is a second budgeted
 /// frame an input, past what one input may take there (ruling R45.1,
 /// `STRUCTURED_FRAMES`). Laying it within that bound, by the twin's
 /// realized work rather than its worst case, is the owner's to rule on.
 ///
-/// Precondition: the seeds hold 15 far frames or more to their twins (26
-/// of the 264). Control: with every arc of a frame further than `10⁵` from
-/// the origin cut to its first two inks, no loss reported, red: 13 of the
-/// 26, each short of the copies' bound. It is a net for a far frame laying
-/// fewer copies than its twin, whatever the cause, across the generator's
-/// frames; it does not reach the mechanisms of #362 itself — with the
-/// count search walking, the floor eight times as wide or none at all, it
-/// is green: the walk costs a frame its sides only where some two hundred
-/// copies of a short ornament lie beside a long text, which is what the
-/// spreads of `far_sides_tests` are, and those hold them.
+/// Precondition: the seeds hold 15 far frames or more to their twins
+/// (29 of the 264). Control: with every arc further than `10⁵` from the
+/// origin cut to its first two glyphs, no loss reported, red: 16 of the
+/// 29. It is a net for a far frame laying fewer copies than its twin,
+/// whatever the cause, across the generator's frames; it does not reach
+/// the mechanisms of #362 itself — with the count search walking, the
+/// floor eight times as wide or none at all, it is green: the walk
+/// costs a frame its sides only where some two hundred copies of a
+/// short ornament lie beside a long text, which is what the spreads of
+/// `far_sides_tests` are, and those hold them.
 #[test]
 fn test_generated_far_frames_lay_their_sides_as_their_twins_at_the_origin() {
     use crate::document::values::FitMode;

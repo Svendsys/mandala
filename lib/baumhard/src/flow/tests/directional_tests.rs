@@ -995,7 +995,7 @@ mod held {
     }
 
     /// A ring of wide clusters — a letter under 240 marks, an ink of its
-    /// runs 241 glyphs — held to its budget by construction (#313, ruling
+    /// runs 240 glyphs — held to its budget by construction (#313, ruling
     /// B18.1 §4): a run's count and each round of its spacing hold back
     /// what its last lays take and the glyphs of the inks it would then
     /// hold, which are counted once it is laid, as a pitched placement's
@@ -1007,7 +1007,9 @@ mod held {
     /// passed its budget at any of 2,001 budgets with no glyph term at all
     /// (review 5902086644) — but not an ink wider than that.
     ///
-    /// Control: see the pull request of #313.
+    /// Control: with the glyphs of the inks a run would hold not held back
+    /// for, red: "a budget of 10662 past the setup's 10397 is passed by
+    /// 201".
     #[test]
     fn test_flow_directional_holds_wide_clusters_to_its_budget() {
         use crate::flow::place::directional::RUN_EDGE;
