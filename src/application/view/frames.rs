@@ -28,9 +28,10 @@
 //! box and the nearest ring's or other section's ink beyond that side, never
 //! further out than the outline stood before ([`StrokeModel::standing`]);
 //! with no room it hugs the box ([`place`]). Corners sit where the strokes
-//! meet ([`outline::lay`]). It keeps clear of the rings as projected: a
-//! glyph-layer presentation that moves a ring's letters (`target: "rings"`)
-//! moves no ink of the projector's, and no frame follows it. Between the
+//! meet ([`outline::lay`]). It keeps clear of the letters as projected: a
+//! glyph-layer presentation that moves a ring's or a section's (its `target`
+//! `"rings"` or `"sections"`) moves no ink of the projector's, and no frame
+//! follows it, so one can lie under a letter while it plays. Between the
 //! lines of two sections stacked with no gap there is room for a stroke; two
 //! frames' own strokes may overlap there, one color, and read as a shared
 //! edge.
@@ -248,6 +249,66 @@ pub(crate) fn ring_inks(doc: &Document, projector: &Projector, node: NodeId) -> 
         .collect()
 }
 
+/// One drawn section: what its own frame is placed by, and what the frames
+/// of the sections near it keep clear of.
+pub(crate) struct Lettered {
+    /// Its box on the canvas.
+    pub(crate) rect: Rect,
+    /// The boxes its letters ink, from that box's top left.
+    pub(crate) letters: Vec<Rect>,
+    /// The box round those, `None` where there are none.
+    pub(crate) text: Option<Rect>,
+}
+
+impl Lettered {
+    /// The section in `rect` whose letters ink `letters`. O(those).
+    pub(crate) fn new(rect: Rect, letters: Vec<Rect>) -> Self {
+        let text = letters.iter().copied().reduce(|a, b| a.union(&b));
+        Lettered { rect, letters, text }
+    }
+}
+
+/// Put in `near` the letters' inks of every one of `drawn` but the `k`th,
+/// from that one's top left, and leave out, unread, a section all of whose
+/// letters lie further than `reach` from its box
+/// ([`outline::reach_of`]), which change nothing of its frame.
+///
+/// Cost: O(the sections), and O(the letters of those within `reach`).
+pub(crate) fn gather(near: &mut Vec<Rect>, drawn: &[Lettered], k: usize, reach: f32) {
+    let own = drawn[k].rect;
+    for (_, other) in drawn.iter().enumerate().filter(|(other, _)| *other != k) {
+        let from = other.rect.origin - own.origin;
+        let far = |text: Rect| {
+            let (lo, hi) = (from + text.origin, from + text.max());
+            hi.cmplt(Vec2::splat(-reach)).any() || lo.cmpgt(own.size + reach).any()
+        };
+        if other.text.is_none_or(far) {
+            continue;
+        }
+        near.extend(
+            other
+                .letters
+                .iter()
+                .map(|ink| Rect::new(from + ink.origin, ink.size)),
+        );
+    }
+}
+
+/// The frame of `own` among `near`, the inks of its node's rings and other
+/// sections from its box's top left, to which its own letters' are added:
+/// placed clear of those, a stroke grown thick past [`outline::MAX_CELLS`]
+/// can still reach them.
+///
+/// Cost: [`place`]'s and [`outline::lay`]'s.
+pub(crate) fn framed(own: &Lettered, near: &mut Vec<Rect>, model: &StrokeModel, focused: bool) -> Frame {
+    let strokes = place(own.rect, own.text, near, model);
+    near.extend(&own.letters);
+    Frame {
+        lines: outline::lay(&strokes, model, style_of(focused), near),
+        focused,
+    }
+}
+
 /// What the frame of a section is drawn in: heavy for the focused one's.
 fn style_of(focused: bool) -> &'static OutlineStyle {
     if focused {
@@ -275,6 +336,10 @@ pub(crate) struct SectionFrames {
     /// Whether faces were added since the frames were last laid, so what
     /// they show was measured and shaped in the ones before.
     stale: bool,
+    /// How many inks of other sections' letters the frames were given, all
+    /// together ([`gather`]). Test builds only.
+    #[cfg(test)]
+    pub(crate) gathered: usize,
 }
 
 impl SectionFrames {
@@ -296,6 +361,8 @@ impl SectionFrames {
             focus: None,
             models: None,
             stale: false,
+            #[cfg(test)]
+            gathered: 0,
         }
     }
 
@@ -327,8 +394,9 @@ impl SectionFrames {
     /// of its other sections' letters, and [laid](outline::lay) among those
     /// and its own letters'.
     ///
-    /// Cost: O(its sections × its rings' and its sections' glyphs), and the
-    /// sections' glyphs' outline-cache lookups, once each; asked only when
+    /// Cost: O(its sections × its rings' glyphs), O(its sections²) box tests,
+    /// O(the letters of the sections near each one), and the sections'
+    /// glyphs' outline-cache lookups, once each; asked only when
     /// [`Self::due`]: on entering NodeEdit, on a change of focus, and on a
     /// pass that may have moved the node, its sections or its rings, or
     /// wrote its sections' letters.
@@ -353,48 +421,36 @@ impl SectionFrames {
         let rings = ring_inks(doc, projector, node);
         let mut fonts = FontSystemLease::new("view::frames::wanted");
         let mut swash = glyphon::SwashCache::new();
-        // Each drawn section, its box on the canvas, and its letters' inks
-        // from that box's top left.
-        let drawn: Vec<(NodeId, Rect, Vec<Rect>)> = sections
+        let (ids, drawn): (Vec<NodeId>, Vec<Lettered>) = sections
             .into_iter()
             .filter_map(|section| {
                 let rect = projector
                     .section_rect(section)
                     .filter(|r| r.size.x > 0.0 && r.size.y > 0.0 && r.size.is_finite())?;
                 let letters = letter_inks(projector, section, &mut fonts, &mut swash);
-                Some((section, rect, letters))
+                Some((section, Lettered::new(rect, letters)))
             })
-            .collect();
+            .unzip();
         drop(fonts);
         let mut near: Vec<Rect> = Vec::new();
-        drawn
-            .iter()
-            .map(|(section, rect, letters)| {
-                let focused = focus == Some(*section);
-                let model = &models[usize::from(focused)];
-                near.clear();
-                near.extend(
-                    rings
-                        .iter()
-                        .map(|ink| Rect::new(ink.origin - rect.origin, ink.size)),
-                );
-                for (other, at, inks) in &drawn {
-                    if other != section {
-                        let from = at.origin - rect.origin;
-                        near.extend(inks.iter().map(|ink| Rect::new(from + ink.origin, ink.size)));
-                    }
-                }
-                let text = letters.iter().copied().reduce(|a, b| a.union(&b));
-                let strokes = place(*rect, text, &near, model);
-                // Placed clear of the section's own letters, a stroke grown
-                // thick past `outline::MAX_CELLS` can still reach them.
-                near.extend(letters);
-                Frame {
-                    lines: outline::lay(&strokes, model, style_of(focused), &near),
-                    focused,
-                }
-            })
-            .collect()
+        let mut frames = Vec::with_capacity(drawn.len());
+        for (k, (id, own)) in ids.iter().zip(&drawn).enumerate() {
+            let focused = focus == Some(*id);
+            let model = &models[usize::from(focused)];
+            near.clear();
+            near.extend(
+                rings
+                    .iter()
+                    .map(|ink| Rect::new(ink.origin - own.rect.origin, ink.size)),
+            );
+            gather(&mut near, &drawn, k, outline::reach_of(own.rect.size, model));
+            #[cfg(test)]
+            {
+                self.gathered += near.len() - rings.len();
+            }
+            frames.push(framed(own, &mut near, model, focused));
+        }
+        frames
     }
 
     /// Whether a pass must look at the frames again: the node or the focus

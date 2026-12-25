@@ -300,9 +300,7 @@ fn scale_of(strokes: &Strokes, model: &StrokeModel, sizing: Sizing) -> Option<Sc
         }
         Sizing::Fixed => 1.0,
     };
-    let most = MAX_CELLS as f32;
-    let capped = (width / (most * model.h_stride)).max(height / (most * model.v_stride));
-    let scale = own.max(capped).min(MAX_FONT_SIZE_PT / OUTLINE_SIZE_PT);
+    let scale = grown(own, width, height, model);
     let fits = |arm: f32, span: f32| arm * scale <= span * (1.0 + WHOLE);
     let cornered = fits(model.h_center.max(model.pitch - model.h_center), height) && fits(model.arm(), width);
     let smallest = if cornered {
@@ -315,6 +313,28 @@ fn scale_of(strokes: &Strokes, model: &StrokeModel, sizing: Sizing) -> Option<Sc
         rows: cells_in(height, model.v_stride * scale),
         cornered,
     })
+}
+
+/// `own`, the size an outline's glyphs would have, or what they grow to
+/// where its strokes, `width` and `height` apart, would hold more than
+/// [`MAX_CELLS`] of them. O(1).
+fn grown(own: f32, width: f32, height: f32, model: &StrokeModel) -> f32 {
+    let most = MAX_CELLS as f32;
+    let capped = (width / (most * model.h_stride)).max(height / (most * model.v_stride));
+    own.max(capped).min(MAX_FONT_SIZE_PT / OUTLINE_SIZE_PT)
+}
+
+/// How far from a box of `size` an ink can lie and still change the frame
+/// round it: move a stroke, or lie under a cell. A stroke stands no further
+/// off the box than the outline [stood](StrokeModel::standing), or than its
+/// own thickness; an ink moves it from up to twice as far, and is under a
+/// cell from up to a cell's length past it, as large as the glyphs of that
+/// outline grow. O(1).
+pub(crate) fn reach_of(size: Vec2, model: &StrokeModel) -> f32 {
+    let half = model.h_half.max(model.v_half);
+    let off = model.standing().into_iter().fold(2.0 * half, f32::max);
+    let scale = grown(1.0, size.x + 2.0 * off, size.y + 2.0 * off, model);
+    off + off.max(model.pitch.max(model.advance) * scale)
 }
 
 /// How many cells, each beginning no more than `stride` after the one

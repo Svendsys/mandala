@@ -776,16 +776,28 @@ fn test_a_cell_alone_between_undrawn_ones_is_not_drawn() {
     assert_eq!(drawn, [0], "with no corners, of {} cells", edge.cells.len());
 }
 
-/// The box round all that `section`'s letters ink, from its box's top left.
-fn text_ink(
-    projector: &baumhard::projection::Projector,
-    section: NodeId,
-    fonts: &mut baumhard::font::fonts::FontSystemLease,
-    swash: &mut glyphon::SwashCache,
-) -> Option<Rect> {
-    crate::application::view::frames::letter_inks(projector, section, fonts, swash)
-        .into_iter()
-        .reduce(|a, b| a.union(&b))
+/// The boxes the letters of `section` ink, on the canvas: read from the run
+/// the section layer draws, not by what the frames read them with.
+fn drawn_letters(view: &MapView, section: NodeId) -> Vec<Rect> {
+    use baumhard::gfx_structs::run::RunShape;
+    let mut fonts = baumhard::font::fonts::FontSystemLease::new("test");
+    let mut swash = glyphon::SwashCache::new();
+    let mut inks = Vec::new();
+    for (layer, glyph) in view.projector().glyphs_of(section) {
+        let arena = view.layers().tree(layer).arena();
+        let Some(run) = arena[glyph].get().glyph_run() else { continue };
+        let RunShape::Box(shaped) = run.shaped() else { continue };
+        for line in shaped.buffer.layout_runs() {
+            let pen = run.origin() + glam::Vec2::new(0.0, line.line_y);
+            for glyph in line.glyphs {
+                let ink = baumhard::font::fonts::glyph_outline_ink(fonts.fonts(), &mut swash, glyph);
+                if let Some((lo, hi)) = ink {
+                    inks.push(Rect::new(pen + glam::Vec2::new(glyph.x, 0.0) + lo, hi - lo));
+                }
+            }
+        }
+    }
+    inks
 }
 
 /// The box the letters of node 1's `k`th section ink, on the canvas.
@@ -793,13 +805,10 @@ fn letters_of(view: &MapView, doc: &MindMapDocument, k: usize) -> Rect {
     let section = children_of_kind(doc.doc(), node(doc, 1), DocKind::Section)
         .nth(k)
         .expect("the section");
-    let at = view.projector().section_rect(section).expect("drawn").origin;
-    let mut fonts = baumhard::font::fonts::FontSystemLease::new("test");
-    let mut swash = glyphon::SwashCache::new();
-    let ink = text_ink(view.projector(), section, &mut fonts, &mut swash);
-    drop(fonts);
-    let ink = ink.expect("letters");
-    Rect::new(at + ink.origin, ink.size)
+    drawn_letters(view, section)
+        .into_iter()
+        .reduce(|a, b| a.union(&b))
+        .expect("letters")
 }
 
 /// One glyph of an outline as the renderer draws it: which of its run's
@@ -965,20 +974,9 @@ fn hold_frames_clear(view: &MapView, inks: &[Rect], at: &str) -> usize {
 
 /// The boxes the letters of every section of `at` ink, on the canvas.
 fn sections_inks(view: &MapView, doc: &MindMapDocument, at: NodeId) -> Vec<Rect> {
-    let mut fonts = baumhard::font::fonts::FontSystemLease::new("test");
-    let mut swash = glyphon::SwashCache::new();
-    let mut inks = Vec::new();
-    for section in children_of_kind(doc.doc(), at, DocKind::Section) {
-        let Some(place) = view.projector().section_rect(section) else { continue };
-        let letters =
-            crate::application::view::frames::letter_inks(view.projector(), section, &mut fonts, &mut swash);
-        inks.extend(
-            letters
-                .iter()
-                .map(|ink| Rect::new(place.origin + ink.origin, ink.size)),
-        );
-    }
-    inks
+    children_of_kind(doc.doc(), at, DocKind::Section)
+        .flat_map(|section| drawn_letters(view, section))
+        .collect()
 }
 
 /// **A NodeEdit frame never crosses its node's ring, and draws all it has
@@ -1055,6 +1053,8 @@ fn sections_map(sections: &[(&str, f32, [f32; 2], f32)]) -> MindMapDocument {
 /// - **beside**: two whose boxes touch side by side, at 14 and at 24 pt;
 /// - **across**: two that overlap in part — letters win, and some glyph is
 ///   not drawn;
+/// - **lines**: one of three lines, the frame of another running over its
+///   second and its third;
 /// - **grown**: two stacked, 100,000 units wide, whose strokes are thicker
 ///   than the space between the letters — only what lies over a letter is
 ///   not drawn, of the wide edges' thousand cells no more than a few, and
@@ -1063,7 +1063,8 @@ fn sections_map(sections: &[(&str, f32, [f32; 2], f32)]) -> MindMapDocument {
 /// Controls, seen red: the other sections' letters not among the inks (the
 /// code this replaced), on the first row, or among those a frame is placed
 /// by and not those it is laid among, on the fourth; the section's own not
-/// among the latter, on the seventh; one box round a section's letters in
+/// among the latter, on the eighth; the first line's letters alone read, on
+/// the seventh; one box round a section's letters in
 /// their place, another's or its own, which left the cells over the wide gap
 /// undrawn; and the corners checked by the arm along their edge alone, on the
 /// sixth.
@@ -1072,7 +1073,7 @@ fn test_section_frames_cross_no_letter_of_another_section() {
     let wide = 100_000.0;
     let gap = format!("gypsy{}gypsy", " ".repeat(400));
     let gap = gap.as_str();
-    let rows: [(&str, MindMapDocument, Option<bool>); 9] = [
+    let rows: [(&str, MindMapDocument, Option<bool>); 10] = [
         (
             "stacked, 14 pt",
             sections_map(&[("gypsy", 14.0, [0.0, 0.0], 0.0), ("HEAD", 14.0, [0.0, 16.8], 0.0)]),
@@ -1113,6 +1114,14 @@ fn test_section_frames_cross_no_letter_of_another_section() {
             sections_map(&[
                 ("gypsy gypsy", 14.0, [0.0, 0.0], 0.0),
                 ("HEAD HEAD", 14.0, [30.0, 9.0], 0.0),
+            ]),
+            Some(false),
+        ),
+        (
+            "lines, 14 pt",
+            sections_map(&[
+                ("gypsy\ngypsy\ngypsy", 14.0, [0.0, 0.0], 0.0),
+                ("HEAD", 14.0, [25.0, 33.6], 0.0),
             ]),
             Some(false),
         ),
@@ -1159,6 +1168,107 @@ fn test_section_frames_cross_no_letter_of_another_section() {
             );
         }
     }
+}
+
+/// **A section too far off changes nothing of a frame, and is left out**
+/// (#249): a frame given only the sections within
+/// [`reach_of`](crate::application::view::outline::reach_of) its box is the
+/// frame given them all, cell for cell — on boxes as large as a line and up
+/// to 1e6 units along either side and both, whose glyphs grow as much,
+/// thin and heavy, with the letter of another section on each side of the
+/// box and at each corner, from right on it to twice that reach off it.
+///
+/// Preconditions: at each size some letter within the reach changes the
+/// frame, and one past it is left out.
+///
+/// Control, seen red: the reach of glyphs that do not grow.
+#[test]
+fn test_a_section_out_of_reach_changes_nothing_of_a_frame() {
+    use crate::application::view::frames::{framed, gather, Lettered, HEAVY, THIN};
+    use crate::application::view::outline::{reach_of, StrokeModel};
+    let mut fonts = baumhard::font::fonts::FontSystemLease::new("test");
+    let models = [&THIN, &HEAVY].map(|style| StrokeModel::of(style, &mut fonts));
+    drop(fonts);
+    let letter = glam::Vec2::new(7.0, 10.0);
+    let long = [17.0, 1e4, 1e5, 1e6];
+    let boxes = long
+        .into_iter()
+        .flat_map(|long| [(long, 17.0), (40.0, long), (long, long)]);
+    for (w, h) in boxes {
+        let size = glam::Vec2::new(w, h);
+        for (focused, model) in [(false, &models[0]), (true, &models[1])] {
+            let reach = reach_of(size, model);
+            let (mut changed, mut skipped) = (false, false);
+            // The frame of the box with letters of its own, and, `at` from
+            // its top left, a section of one letter.
+            let frame = |at: Option<glam::Vec2>, reach: f32| {
+                let own = rect(1.0, 4.0, 12.0, 14.0);
+                let mut drawn = vec![Lettered::new(Rect::new(glam::Vec2::ZERO, size), vec![own])];
+                drawn.extend(at.map(|at| {
+                    let inked = Rect::new(glam::Vec2::ZERO, letter);
+                    Lettered::new(Rect::new(at, letter), vec![inked])
+                }));
+                let mut near = Vec::new();
+                gather(&mut near, &drawn, 0, reach);
+                let left_out = near.is_empty();
+                (framed(&drawn[0], &mut near, model, focused), left_out)
+            };
+            let alone = frame(None, reach).0;
+            for step in 0..=80 {
+                let off = reach * step as f32 / 40.0;
+                // Beyond each edge at its start and its middle, and beyond
+                // two corners.
+                let (before, after) = (-letter - off, size + off);
+                let spots = [
+                    (2.0, before.y),
+                    (w * 0.5, before.y),
+                    (2.0, after.y),
+                    (w * 0.5, after.y),
+                    (before.x, 2.0),
+                    (before.x, h * 0.5),
+                    (after.x, 2.0),
+                    (after.x, h * 0.5),
+                    (before.x, before.y),
+                    (after.x, after.y),
+                ];
+                for (x, y) in spots {
+                    let at = Some(glam::Vec2::new(x, y));
+                    let (with, left_out) = frame(at, reach);
+                    let (all, _) = frame(at, f32::INFINITY);
+                    assert_eq!(with, all, "{w}x{h}, focused {focused}: a letter at {x}, {y}");
+                    changed |= all != alone;
+                    skipped |= left_out;
+                }
+            }
+            assert!(
+                changed && skipped,
+                "precondition: {w}x{h}: one changes it {changed}, one is left out {skipped}"
+            );
+        }
+    }
+}
+
+/// **A frame is given the letters of the sections near it only** (#249): on
+/// a node of 40 sections of 50 letters, stacked, all the frames together are
+/// given no more than four sections' letters each, two above and two below.
+///
+/// Control, seen red: every other section's gathered (the code this
+/// replaced), 39 for each.
+#[test]
+fn test_a_frame_is_given_the_letters_near_it_only() {
+    let text = "garden".repeat(9)[..50].to_string();
+    let sections: Vec<_> = (0..40)
+        .map(|k| (text.as_str(), 14.0, [0.0, k as f32 * 16.8], 0.0))
+        .collect();
+    let mut doc = sections_map(&sections);
+    let mut view = MapView::for_test(&doc);
+    view.follow_node_edit(&InteractionMode::NodeEdit { node: node(&doc, 1) });
+    view.sync_for_test(&mut doc).expect("the frames are drawn");
+    let given = view.frames().gathered;
+    assert!(
+        (39 * 2 * 50..=40 * 4 * 50).contains(&given),
+        "{given} inks for 40 frames"
+    );
 }
 
 /// **A frame follows the letters it keeps clear of** (seventh-round ruling
@@ -1238,7 +1348,7 @@ fn test_section_frames_follow_a_letter_typed_over_one_as_wide() {
 /// no ink at all for the first section, and the second's from its `r` on.
 #[test]
 fn test_a_sections_emoji_are_its_letters() {
-    use crate::application::view::frames::place;
+    use crate::application::view::frames::{letter_inks, place};
     let doc = MindMapDocument::from_json_str(
         r#"{"format":1,"name":"e","nodes":[{"id":1,"position":[0.0,0.0],"sections":[{"spans":[{"text":"🌸🌸"}]},{"offset":[0.0,60.0],"spans":[{"text":"🌸 rose"}]}]}]}"#,
         None,
@@ -1264,7 +1374,9 @@ fn test_a_sections_emoji_are_its_letters() {
                     glam::Vec2::new(glyph.w, line.line_height),
                 );
                 let end = line.glyphs.last().map_or(0.0, |last| last.x + last.w);
-                let ink = text_ink(view.projector(), section, &mut fonts, &mut swash);
+                let ink = letter_inks(view.projector(), section, &mut fonts, &mut swash)
+                    .into_iter()
+                    .reduce(|a, b| a.union(&b));
                 (cell, ink, end, outlined)
             })
             .collect()
