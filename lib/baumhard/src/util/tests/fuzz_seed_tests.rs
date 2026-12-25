@@ -22,6 +22,7 @@ use crate::gfx_structs::mutator::GfxMutation;
 use crate::gfx_structs::run::RunOverrideOp;
 use crate::gfx_structs::tests::glyph_layer_fuzz;
 use crate::util::doc_fixtures::repo_path;
+use crate::util::test_skip::note_skipped;
 use crate::util::tests::choices::Choices;
 
 /// A target's property function.
@@ -639,6 +640,27 @@ fn fuzz_lock_problems(root: &str, fuzz: &str, dev_only: &BTreeMap<String, BTreeS
     problems
 }
 
+/// Ask cargo whether `fuzz/Cargo.lock` satisfies `fuzz/Cargo.toml` as it
+/// stands, for the host the fuzz jobs run on.
+fn check_the_fuzz_lockfile_is_current() {
+    let manifest = repo_path("fuzz/Cargo.toml");
+    let asked = std::process::Command::new(env!("CARGO"))
+        .args(["metadata", "--offline", "--locked", "--format-version", "1"])
+        .args(["--filter-platform", "x86_64-unknown-linux-gnu", "--manifest-path"])
+        .arg(&manifest)
+        .output()
+        .expect("cargo runs");
+    let said = String::from_utf8_lossy(&asked.stderr);
+    if asked.status.success() {
+        return;
+    }
+    assert!(
+        !said.contains("--locked was passed") && said.contains("--offline"),
+        "fuzz/Cargo.lock does not satisfy fuzz/Cargo.toml (refresh it as this test's doc says):\n{said}"
+    );
+    note_skipped("the fuzz lockfile's freshness: the fuzz crate's dependencies are not downloaded");
+}
+
 /// `fuzz/Cargo.lock` builds baumhard with the dependencies the
 /// workspace's `Cargo.lock` does: a fuzz run on other versions would
 /// hold other code to the properties (review of #293, blocking item 3,
@@ -660,8 +682,16 @@ fn fuzz_lock_problems(root: &str, fuzz: &str, dev_only: &BTreeMap<String, BTreeS
 /// (`cargo update -p mandala-fuzz`, the recipe this said before, fails
 /// on the copied lockfile: the root lockfile has no `mandala-fuzz` for
 /// `-p` to name.)
+///
+/// A lockfile that lags `fuzz/Cargo.toml` shows in neither file's text
+/// when only a feature changed, so cargo is asked: `metadata --locked`,
+/// offline. Where the fuzz crate's dependencies were never downloaded it
+/// cannot answer, and that half is skipped with a note; CI's fuzz jobs
+/// build with `--locked`.
 #[test]
 fn test_the_fuzz_lockfile_locks_what_the_workspace_locks() {
+    check_the_fuzz_lockfile_is_current();
+
     let root = std::fs::read_to_string(repo_path("Cargo.lock")).unwrap();
     let fuzz = std::fs::read_to_string(repo_path("fuzz/Cargo.lock")).unwrap();
     let workspace = locked(&root);

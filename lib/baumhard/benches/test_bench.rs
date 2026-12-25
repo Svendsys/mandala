@@ -1992,6 +1992,9 @@ fn criterion_benchmark(c: &mut Criterion) {
         "writer_feed_reports_input_kinds_and_undo_and_redo_report_them_again",
         |b| b.iter(do_writer_feed_reports_input_kinds_and_undo_and_redo_report_them_again),
     );
+    c.bench_function("writer_feed_says_which_records_committed", |b| {
+        b.iter(do_writer_feed_says_which_records_committed)
+    });
     c.bench_function(
         "writer_feed_a_stage_replacing_a_stage_reports_both_journals",
         |b| b.iter(do_writer_feed_a_stage_replacing_a_stage_reports_both_journals),

@@ -115,13 +115,17 @@ pub fn do_writer_feed_reports_input_kinds_and_undo_and_redo_report_them_again() 
     assert_eq!(kinds(&records[0]), expected, "and so does the redo");
 }
 
+#[test]
+fn test_writer_feed_says_which_records_committed() {
+    do_writer_feed_says_which_records_committed();
+}
+
 /// A record says whether it is a committed change: an apply, a commit,
 /// an undo and a redo are; a stage, an apply into a base and a cancel are
 /// not, though a stage after an apply carries the same revision.
 ///
 /// Control, seen red: with every record marked committed, the stage's is.
-#[test]
-fn test_writer_feed_says_which_records_committed() {
+pub fn do_writer_feed_says_which_records_committed() {
     let (mut doc, ids) = built();
     let recolor = || color_spans(vec![ids.a_title_span], Rgba::opaque(1, 2, 3));
     let other = || color_spans(vec![ids.b_span], Rgba::opaque(4, 5, 6));
