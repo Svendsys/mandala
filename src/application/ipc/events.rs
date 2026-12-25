@@ -389,6 +389,7 @@ impl Tracker {
             Revisions {
                 revision,
                 document_revision,
+                presentation_epoch: now.document.map_or(0, |doc| doc.doc().presentation_epoch()),
             },
             changes,
         )
