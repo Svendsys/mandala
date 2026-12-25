@@ -337,6 +337,7 @@ pub(super) fn project(doc: &Document, fs: &mut FontSystemLease) -> Projected {
                         .push(format!("node {} ring {}", data.ident.0, heights.len()));
                 }
                 let run = rescaled.unwrap_or(shaped);
+                hold_buffer(&run.buffer, fs.fonts());
                 heights.push(run.line_height);
                 reach = d + run.line_height;
                 let kind = if matches!(resolved.fit, FitMode::Repeat) {

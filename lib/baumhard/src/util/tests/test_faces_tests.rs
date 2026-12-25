@@ -67,9 +67,10 @@ fn refusal(check: impl FnOnce()) -> Option<String> {
 }
 
 /// **Text an installed face draws is refused, though its span asks for that
-/// face, by the text, the cluster and the face; text no face here draws, by the text and the cluster; and
-/// text the compiled faces draw is let by**, a mark, the one compiled emoji
-/// and the `.notdef` of a code point no font maps included.
+/// face, by the text, the cluster and the face; text no face here draws, by
+/// the text and the cluster; and text the compiled faces draw is let by**, a
+/// mark, the one compiled emoji and the `.notdef` of a code point no font
+/// maps included.
 ///
 /// Controls: the guard letting by whatever face a span asks for by name
 /// turns the first red; not reading a `.notdef`, the second; not asking

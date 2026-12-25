@@ -220,14 +220,16 @@ declared explicitly with `harness = false` to exist at all.
     finding keeps its input; where one of its assertions needs a face to
     draw a glyph no compiled face holds, move that assertion to text the
     compiled faces hold.
-  - A new `shape_until_scroll`, and in the app crate a new call that has
-    `baumhard` shape or measure text, is followed by
-    `test_faces::hold_buffer`, `hold_text`, `hold_layers` or
-    `hold_changes`: `baumhard` is built without `cfg(test)` for the app's
-    tests, so its own checks are not in it.
+  - A new `shape_until_scroll`, and in the app crate or
+    `lib/baumhard/tests/` a new call that has `baumhard` shape or measure
+    text, is followed by `test_faces::hold_buffer`, `hold_text`,
+    `hold_layers` or `hold_changes`: `baumhard` is built without
+    `cfg(test)` for those tests, so its own checks are not in it.
     `test_every_shaping_site_is_held_or_listed`
     (`lib/baumhard/src/util/shaping_sites.rs`) reads the sources and fails
-    on a site with no hook that is not listed there with its reason.
+    on a site with no hook that is not listed there with its reason. It
+    knows `baumhard`'s shaping functions by name: a new public one is added
+    to its list.
   - To see what a host with no fonts sees, run the test binary with
     `FONTCONFIG_FILE` naming a fontconfig file whose one `<dir>` is empty.
 

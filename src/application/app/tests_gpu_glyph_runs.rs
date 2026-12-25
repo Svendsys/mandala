@@ -39,6 +39,7 @@ use baumhard::gfx_structs::element::GfxElement;
 use baumhard::gfx_structs::mutator::GfxMutation;
 use baumhard::gfx_structs::run::{GlyphOverrides, GlyphRunData, RunOverrideOp, RunShape};
 use baumhard::gfx_structs::tree::GfxTree;
+use baumhard::util::test_faces::hold_buffer;
 use glam::Vec2;
 
 use super::gpu_harness::{headless_app, HARNESS_SIZE};
@@ -90,7 +91,7 @@ fn shape(text: &str, style: &ResolvedText, fs: &mut FontSystemLease) -> ShapedRu
         1.0,
         fs,
     );
-    baumhard::util::test_faces::hold_buffer(&run.buffer, fs.fonts());
+    hold_buffer(&run.buffer, fs.fonts());
     run
 }
 
@@ -346,8 +347,9 @@ fn test_frames_of_text_around_a_rounded_rectangle_and_an_ellipse_draw_in_one_cal
                 style,
                 fs,
             );
-            let run = Arc::new(rescaled.unwrap_or(shaped));
-            path_run(run, placed, 1.0)
+            let run = rescaled.unwrap_or(shaped);
+            hold_buffer(&run.buffer, fs.fonts());
+            path_run(Arc::new(run), placed, 1.0)
         };
         let rounded_outline = outline(
             rounded,
@@ -381,7 +383,9 @@ fn test_frames_of_text_around_a_rounded_rectangle_and_an_ellipse_draw_in_one_cal
         );
         let shaped = shape("~", &link, fs);
         let (rescaled, placed) = place_on_open(&shaped, &curve, &FitMode::Repeat, 2.0, &link, fs);
-        runs.push(path_run(Arc::new(rescaled.unwrap_or(shaped)), placed, 0.5));
+        let run = rescaled.unwrap_or(shaped);
+        hold_buffer(&run.buffer, fs.fonts());
+        runs.push(path_run(Arc::new(run), placed, 0.5));
         // Two markers at points inside the ellipse, the second at half
         // opacity: an emoji, where the machine has a color face for one,
         // is drawn from the color page and takes the opacity too.

@@ -871,12 +871,13 @@ fn test_the_ring_an_edit_lays_again_is_held_to_its_work() {
 /// round an ellipse, 2 out, 101 of 88; with every cluster stepped by its
 /// advance, as the bound read it before ruling B47.4, `—`, 1,959 out,
 /// 459 of 99; with a quarter of `RING_STEPS_A_GLYPH`, `—` spaced round an
-/// ellipse 1,000 across, 344 out, 47,370 steps a lay of 46,400 allowed; with a quarter of it held
-/// here, `🌸·`, 32,861 steps against 96 a glyph of 99 and 8,192, and in
-/// the check's own property, 32,861 of 17,696; with no reach in a ring's
-/// perimeter, the dots out to the extent and 1,300 out inside. With no
-/// `RING_STEP_SLACK` no ring here lays past its bound: the slack is held by
-/// the sweeps it is stated from and by every check's property.
+/// ellipse 1,000 across, 344 out, 47,370 steps a lay of 46,400 allowed;
+/// with a quarter of it held here, `🌸·`, 32,861 steps against 96 a glyph
+/// of 99 and 8,192, and in the check's own property, 32,861 of 17,696; with
+/// no reach in a ring's perimeter, the dots out to the extent and 1,300 out
+/// inside. With no `RING_STEP_SLACK` no ring here lays past its bound: the
+/// slack is held by the sweeps it is stated from and by every check's
+/// property.
 #[test]
 fn test_every_repeat_ring_the_bound_admits_fits_the_share() {
     use crate::flow::{LAST_DIRECTIONAL, LAST_RING};
