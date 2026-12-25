@@ -613,16 +613,10 @@ fn ringed(across: f64, shape: &serde_json::Value, inset: f64, ring: &serde_json:
 /// (`least_steps`), and a ring of `-` laid by direction round a sharp
 /// rectangle up to 1,000 across, whose runs step by less than its advance;
 /// and the two of a fallback face the sweeps found most steps a glyph in
-/// (`RING_STEPS_A_GLYPH`): `😀·` at a quarter of a node up to 1,000 across,
-/// and `·\u{1BCA0}`, the review of #378's.
-/// What each edge depends on: the rows of the default face and the emoji
-/// face lie where the compiled faces put them, on every host; the edge of
-/// `·\u{1BCA0}` hangs on which face the host lays U+1BCA0 in, or none — on
-/// this container Unifont Upper lays it an em wide and the bound admits it
-/// round a node 6 across at the most; with Unifont taken from its fonts,
-/// as CI's runner has none (job 136628816431, where a row pinned at the
-/// container's edge was refused), U+1BCA0 is laid as a `.notdef` and the
-/// edge is 4 across.
+/// (`RING_STEPS_A_GLYPH`): `🌸·` at a quarter of a node up to 1,000 across,
+/// and `·\u{200B}`, whose U+200B the shaper hides and the bound reads as
+/// stepping nothing. Every row is of text the compiled faces draw, so each
+/// edge lies where it does on every host.
 fn densest_admitted_rings() -> Vec<(String, serde_json::Value, serde_json::Value)> {
     let ellipse = json!("ellipse");
     let dots = json!({"fit": "repeat", "size": 0.25, "spans": [{"text": "·"}]});
@@ -677,16 +671,16 @@ fn densest_admitted_rings() -> Vec<(String, serde_json::Value, serde_json::Value
             json!({"fit": "repeat", "size": 0.25, "spacing": 2.0, "vertical": "-"}),
         ),
         (
-            "`😀·` round an ellipse",
+            "`🌸·` round an ellipse",
             1000.0,
             ellipse.clone(),
-            json!({"fit": "repeat", "size": 0.25, "spans": [{"text": "😀·"}]}),
+            json!({"fit": "repeat", "size": 0.25, "spans": [{"text": "🌸·"}]}),
         ),
         (
-            "`·\\u{1BCA0}` round an ellipse",
+            "`·\\u{200B}` round an ellipse",
             1000.0,
             ellipse,
-            json!({"fit": "repeat", "size": 0.05, "spans": [{"text": "·\u{1BCA0}"}]}),
+            json!({"fit": "repeat", "size": 0.05, "spans": [{"text": "·\u{200B}"}]}),
         ),
     ];
     rows.into_iter()
@@ -784,7 +778,7 @@ fn test_the_most_ring_glyphs_fill_the_inputs_share() {
 /// The check's after-edit read of the work bound's property (ruling
 /// B47.4): a map the bound admits, whose check's edit keeps it inside the
 /// bound and lays its ring again, is held to its work after the edit as
-/// before it (`updated`, `laid_within`). The map is a ring of `😀·` at a
+/// before it (`updated`, `laid_within`). The map is a ring of `🌸·` at a
 /// quarter of an ellipse 1,000 across, at the furthest whole `inset` the
 /// bound admits it (`edge`, found where the test runs; the emoji face is a
 /// compiled one), and 33 bare nodes, which seed the check's choices to a
@@ -813,7 +807,7 @@ fn test_the_ring_an_edit_lays_again_is_held_to_its_work() {
             "position": [0.0, 0.0],
             "min_size": [1000.0, 1000.0],
             "shape": "ellipse",
-            "frame": {"inset": inset, "gap": 0.0, "rings": [{"fit": "repeat", "size": 0.25, "spans": [{"text": "😀·"}]}]},
+            "frame": {"inset": inset, "gap": 0.0, "rings": [{"fit": "repeat", "size": 0.25, "spans": [{"text": "🌸·"}]}]},
         })];
         // The bare nodes set the arena's length the check's choices are
         // seeded by.
@@ -863,7 +857,7 @@ fn test_the_ring_an_edit_lays_again_is_held_to_its_work() {
 ///
 /// Under ASan (`cargo fuzz run load_raw <file> -- -runs=1`, the load
 /// average some 3), against `FUZZ_TIMEOUT_SECONDS`, 20 s, each input's run
-/// as libFuzzer reports it: `😀·` round an ellipse 1,000 across, the most
+/// as libFuzzer reports it: `🌸·` round an ellipse 1,000 across, the most
 /// steps a lay, 0.73 s; `—` spaced round one 32 across, 0.21 s; `·` round
 /// an ellipse, 0.07 s.
 ///
@@ -877,8 +871,8 @@ fn test_the_ring_an_edit_lays_again_is_held_to_its_work() {
 /// round an ellipse, 2 out, 101 of 88; with every cluster stepped by its
 /// advance, as the bound read it before ruling B47.4, `—`, 1,959 out,
 /// 459 of 99; with a quarter of `RING_STEPS_A_GLYPH`, its edge 6,866 out,
-/// `😀·`, 88,096 steps a lay of 46,400 allowed; with a quarter of it held
-/// here, `😀·`, 32,861 steps against 96 a glyph of 99 and 8,192, and in
+/// `🌸·`, 88,096 steps a lay of 46,400 allowed; with a quarter of it held
+/// here, `🌸·`, 32,861 steps against 96 a glyph of 99 and 8,192, and in
 /// the check's own property, 32,861 of 17,696; with no reach in a ring's
 /// perimeter, the dots out to the extent and 1,300 out inside. With no
 /// `RING_STEP_SLACK` no ring here lays past its bound: the slack is held by
@@ -1014,8 +1008,11 @@ fn text_of(pattern: &str, n: usize) -> String {
 /// time of a check (`cargo fuzz run load_raw <file> -- -runs=1`), three
 /// lays: an ornament of 60 characters on 80 letters laid `fit`, and on 151
 /// characters of seven scripts laid `once`, round an ellipse 1,000 across.
+/// The times are of the texts then measured, which held ideographs, Arabic
+/// and an emoji no compiled face draws; these hold as many scripts, each
+/// drawn by a compiled face.
 fn measured_frames() -> Vec<(&'static str, serde_json::Value)> {
-    let heavy = text_of("✦你😀Aب", 60);
+    let heavy = text_of("✦क🌸Aא", 60);
     vec![
         (
             "80 letters `fit`, a 60-character ornament, 18.4 s",
@@ -1033,7 +1030,7 @@ fn measured_frames() -> Vec<(&'static str, serde_json::Value)> {
                 1000.0,
                 json!({"once": {"filler": "·"}}),
                 0.05,
-                &text_of("Aא你😀ب Ωж", 151),
+                &text_of("Aאक🌸𓀀 Ωж", 151),
                 Some(&heavy),
             ),
         ),
@@ -1077,7 +1074,7 @@ fn seven_scripts_with_sides() -> serde_json::Value {
         100.0,
         json!({"once": {"filler": "·"}}),
         0.5,
-        &text_of("Aא你😀ب Ωж", 151),
+        &text_of("Aאक🌸𓀀 Ωж", 151),
         Some("✦"),
     )
 }
@@ -1275,6 +1272,10 @@ fn test_a_cluster_whose_advances_sum_negative_is_read_as_stepping_back() {
 fn test_a_side_ornament_of_default_ignorables_lays_within_its_bound() {
     use crate::projection::state::UnitBody;
     use crate::projection::tests::projection_fuzz::{face_metrics, frame_glyphs, DEFAULT_IGNORABLE};
+    // Any face: the bound holds whether a host's faces map these code
+    // points or not, and U+200B's ornament, hidden on every host, lays a
+    // hundred glyphs by itself.
+    let _any = crate::util::test_faces::any_face();
     let mut past = Vec::new();
     let mut most = 0;
     for c in [
