@@ -1512,20 +1512,22 @@ fn laid(
 ///   not drawn.
 ///
 /// Controls, seen red: a frame's rows counted by their length rather than
-/// what they ink, which left a hairline of 0.17 units between two (the
-/// code this replaced), or by all they ink, which left two only meeting,
-/// and a darker line between them on the screen; the sides' rows counted by
-/// the point size rather than the line height they are laid at, which left
-/// each side a fifth longer than its edges; the clamp to the smallest size not checked, nor
-/// checked for the short edges of a box too long for corners, and a
-/// corner's arm not measured against the width, on the boxes a tenth, a
-/// fifth and a third of a unit across; a cell or a row not kept within the strokes,
-/// refused where it would pass one (the code this replaced), which left
-/// the small bands' sides open; a corner's arm held to the width more
-/// strictly than the rows are counted, on the box an arm wide; and the
-/// corners laid whether or not their arms fit, on the two long, thin
-/// boxes; and their short lines counted by what a cell inks, which laid
-/// two smaller cells one over the other.
+/// what they ink, which left a hairline of 0.17 units between two (the code
+/// this replaced), or by all they ink, which left two only meeting, and a
+/// darker line between them on the screen; the sides' rows counted by the
+/// point size rather than the line height they are laid at, which left each
+/// side a fifth longer than its edges; the clamp to the smallest size not
+/// checked, nor checked for the short edges of a box too long for corners,
+/// and a corner's arm not measured against the width, on the boxes a tenth, a
+/// fifth and a third of a unit across; a cell or a row not kept within the
+/// strokes, refused where it would pass one (the code this replaced), which
+/// left the small bands' sides open; a corner's arm held to the width more
+/// strictly than the rows are counted, on the box an arm wide; the corners
+/// laid whether or not their arms fit, on the two long, thin boxes; their
+/// short lines counted by what a cell inks, which laid two smaller cells one
+/// over the other; and a cell longer than its span begun at the one stroke
+/// rather than centered between the two, which ran past the other on the
+/// strokes 7.72 by 312.5 and 21,400 by 42.8.
 #[test]
 fn test_an_outlines_sides_meet_its_corners() {
     use crate::application::view::band::BAND;
@@ -1563,6 +1565,9 @@ fn test_an_outlines_sides_meet_its_corners() {
                 (0.1, 40.0),
                 (0.2, 100_000.0),
                 (0.35, 40.0),
+                // One cell between the corners, longer than what it spans.
+                (7.72, 312.5),
+                (21_400.0, 42.8),
                 (5.0, 40.0),
                 (90.0, 3.0),
                 (90.0, 0.0),
@@ -1824,17 +1829,19 @@ fn test_an_outline_has_one_weight_and_its_joints_are_alike() {
 /// (fourth-round ruling 3 on #249): the compiled faces draw a box-drawing
 /// stroke through the middle of its cell, and there a side's rows, spread
 /// over its corners' arms, end short of the strokes across it; a face that
-/// draws it off the middle leaves one arm so short that a lone row over
-/// both would run past it. On two such models, the strokes high and left
-/// in their cells and low and right, every row and every cell between the
-/// corners of small bands and frames lies between the strokes it runs
-/// between; and each, a corner too, begins no further after the one before
-/// it than the model's stride, less than its cell in these.
+/// draws it off the middle leaves one arm so short that a lone row over both
+/// would run past it. On two such models, the strokes high and left in their
+/// cells and low and right, every row and every cell between the corners of
+/// small bands and frames lies between the strokes it runs between, or, longer
+/// than that, centered on them and within their thickness; and each, a corner
+/// too, begins no further after the one before it than the model's stride,
+/// less than its cell in these.
 ///
 /// Controls, seen red: a row not moved in from past the stroke after it,
-/// which laid the one row of the band 14.2 by 18.7 from 4.3 to 21.1; and
-/// one not moved in from past the stroke before it; and the rows, and the
-/// cells, counted by their length rather than what they ink.
+/// which laid the one row of the band 14.2 by 18.7 from 4.3 to 21.1; one not
+/// moved in from past the stroke before it; the rows, and the cells,
+/// counted by their length rather than what they ink; and a cell longer than
+/// its span begun at the one stroke.
 #[test]
 fn test_no_cell_leaves_the_strokes_of_an_off_center_face() {
     use crate::application::view::band::BAND;
@@ -1851,7 +1858,16 @@ fn test_no_cell_leaves_the_strokes_of_an_off_center_face() {
         v_stride: 16.4,
     });
     let sizes = (0..80).map(|k| 14.2 + k as f32 * 0.7);
-    for (w, h) in sizes.flat_map(|long| [(14.2, long), (long, 14.2), (14.2, 18.7)]) {
+    let boxes = sizes.flat_map(|long| {
+        [
+            (14.2, long),
+            (long, 14.2),
+            (14.2, 18.7),
+            (8.3, long),
+            (long, 16.6),
+        ]
+    });
+    for (w, h) in boxes {
         for ((name, style), model) in [("band", &BAND), ("thin", &THIN)]
             .into_iter()
             .flat_map(|style| models.map(|model| (style, model)))
@@ -1865,11 +1881,16 @@ fn test_no_cell_leaves_the_strokes_of_an_off_center_face() {
             };
             for (side, line) in lay(&strokes, &model, style, &[]).iter().enumerate() {
                 let scale = line.size / OUTLINE_SIZE_PT;
-                let (from, step, span) = if line.upright {
-                    (line.origin.y, model.pitch * scale, h)
+                let (from, step, span, half) = if line.upright {
+                    (line.origin.y, model.pitch * scale, h, model.h_half * scale)
                 } else {
-                    (line.origin.x, model.advance * scale, w)
+                    (line.origin.x, model.advance * scale, w, model.v_half * scale)
                 };
+                // How far past each of the strokes across it a cell may lie:
+                // half of what it is longer than its span by, if it is, which
+                // their thickness covers.
+                let over = ((step - span) * 0.5).max(0.0);
+                let past = over + 0.01;
                 let begins = |k: usize| {
                     let offset = line.cells[k].offset;
                     from + k as f32 * step + offset.x + offset.y
@@ -1895,7 +1916,11 @@ fn test_no_cell_leaves_the_strokes_of_an_off_center_face() {
                     }
                     let at = begins(k);
                     assert!(
-                        at >= -0.01 && at + step <= span + 0.01,
+                        over <= half,
+                        "{name} {w}x{h}: side {side}: {over} past, of {half}"
+                    );
+                    assert!(
+                        at >= -past && at + step <= span + past,
                         "{name} {w}x{h}, strokes at {}: side {side}'s cell {k} lies at {at} to {}",
                         model.h_center,
                         at + step

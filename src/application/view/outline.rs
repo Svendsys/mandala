@@ -18,11 +18,13 @@
 //! glyphs are large; but in one too long and thin for corners, whose short
 //! lines are smaller glyphs than its long ones ([`MAX_CELLS`]).
 //!
-//! **No joint shows.** What whole cells run past a stroke's length is
-//! spread evenly over the joints between them, so that each cell inks over
-//! the next one's end, or a dash stands no further off it than its own gap,
-//! and every corner runs into its edge and its side. Where glyphs overlap,
-//! the color drawn twice is the one drawn once: it is opaque.
+//! **No gap shows.** What whole cells run past a stroke's length is spread
+//! evenly over the joints between them, so that each cell inks over the
+//! next one's end, or a dash stands no further off it than its own gap, and
+//! every corner runs into its edge and its side. The color is opaque, so an
+//! overlap shows only in the pixels along a stroke's sides that it covers
+//! in part, which are blended twice there: a slightly brighter tick, where
+//! a gap would read as a broken line.
 //!
 //! **Laid, then shaped.** [`lay`] decides every cell — where, how large,
 //! and whether it is drawn — with no font; [`Line::mutations`] shapes a
@@ -49,16 +51,18 @@ pub(crate) const OUTLINE_SIZE_PT: f32 = 14.0;
 
 /// The most rows a side of an outline holds, its corners' arms counted as
 /// one, and the most cells one of its edges holds with one of its two
-/// corners: past it, the outline's glyphs grow instead. An edge of this
-/// many cells is some 8,600 canvas units in the band and 7,900 in a frame,
-/// whose cells overlap ([`LAP`]), more than an 8K screen shows at a zoom of
-/// 1, so the glyphs grow only where a zoom out draws them smaller than
-/// their size, and a rubber band swept over the whole canvas shapes a
-/// bounded number of them at every move, as does a frame round a section
-/// whose `min_size` is as large as a canvas. They grow to the largest font
-/// size there is ([`MAX_FONT_SIZE_PT`]), at which this many span some 2.3
-/// million units and more, fifteen 8K screens at the smallest zoom; a
-/// longer stroke is this many cells spread along it.
+/// corners: past it, the outline's glyphs grow instead, so that a rubber band
+/// swept over the whole canvas shapes a bounded number of them at every move,
+/// as does a frame round a section whose `min_size` is as large as a canvas.
+///
+/// At [`OUTLINE_SIZE_PT`] an edge of this many cells is some 8,600 canvas
+/// units in the band and 7,900 in a frame, whose cells overlap ([`LAP`]); a
+/// frame laid smaller, as a low one is, comes to it at less, in proportion to
+/// its size. The band's is more than an 8K screen shows at a zoom of 1, so
+/// its glyphs grow only where a zoom out draws them smaller than their size.
+/// Glyphs grow to the largest font size there is ([`MAX_FONT_SIZE_PT`]), at
+/// which this many span some 2.3 million units and more, fifteen 8K screens
+/// at the smallest zoom; a longer stroke is this many cells spread along it.
 ///
 /// An outline this long and a few units short keeps its corners until the
 /// grown glyphs' arms have no room on its short side: the flattest band
@@ -129,11 +133,11 @@ pub(crate) struct StrokeModel {
     /// Half the vertical stroke's thickness.
     pub(crate) v_half: f32,
     /// How far apart two cells of an edge may begin and still ink a line
-    /// with no joint: the length the horizontal glyph inks, less [`LAP`];
+    /// with no gap: the length the horizontal glyph inks, less [`LAP`];
     /// or its cell's length, if that is less or the glyph is a dash.
     pub(crate) h_stride: f32,
     /// How far apart two rows of a side may begin and still ink a line with
-    /// no joint: the same of the vertical glyph and its row. The compiled
+    /// no gap: the same of the vertical glyph and its row. The compiled
     /// face's glyph inks less than its row, by a hundredth.
     pub(crate) v_stride: f32,
 }
@@ -363,12 +367,15 @@ impl Row {
     }
 
     /// Where the `k`th begins, moved no further than it takes to lie
-    /// within `lo..hi`, and how far that is from its place in the run,
-    /// where each begins at the end of the one before it: nothing, for
-    /// less than a [`TOUCH`]. O(1).
+    /// within `lo..hi`, or centered on that if it is longer, and how far
+    /// that is from its place in the run, where each begins at the end of
+    /// the one before it: nothing, for less than a [`TOUCH`]. O(1).
     fn place(&self, k: usize, (lo, hi): (f32, f32)) -> (f32, f32) {
         let own = self.from + k as f32 * self.step;
-        let at = (self.from + k as f32 * self.stride).min(hi - self.step).max(lo);
+        let first = lo.min((lo + hi - self.step) * 0.5);
+        let at = (self.from + k as f32 * self.stride)
+            .min(hi - self.step)
+            .max(first);
         if (at - own).abs() < TOUCH {
             (own, 0.0)
         } else {
@@ -463,15 +470,17 @@ const TOUCH: f32 = 1e-3;
 /// corners.
 ///
 /// Each edge is its two corners and the cells between them, spread so the
-/// corners' strokes fall on the left and the right strokes; each side is
-/// the rows between the top corner's arm and the bottom corner's, spread
-/// over both arms and each other alike. No cell runs past a stroke, and
-/// each inks over the next one's end, or leaves a dash's gap, but where
-/// [`MAX_CELLS`] of the largest size do not span the stroke. Between strokes too near for the
-/// corners' arms — a long outline whose glyphs [`MAX_CELLS`] has grown
-/// past the room its short side leaves them — there are no corners: the
-/// edges and the sides run from stroke to stroke, and one shorter than a
-/// cell is a single smaller one, thinner than the rest.
+/// corners' strokes fall on the left and the right strokes; each side is the
+/// rows between the top corner's arm and the bottom corner's, spread over
+/// both arms and each other alike. No cell runs past the outer side of the
+/// stroke across it: one a little longer than its span is centered on it, and
+/// the two strokes cover what is over. Each inks over the next one's end, or
+/// leaves a dash's gap, but where [`MAX_CELLS`] of the largest size do not
+/// span the stroke. Between strokes too near for the corners' arms — a long
+/// outline whose glyphs [`MAX_CELLS`] has grown past the room its short side
+/// leaves them — there are no corners: the edges and the sides run from
+/// stroke to stroke, and one shorter than a cell is a single smaller one,
+/// thinner than the rest.
 ///
 /// A cell whose stroke would touch one of `inks` is laid and not drawn; a
 /// corner, by either of its arms. Each is tested where it is drawn, as
@@ -646,7 +655,8 @@ fn drop_lone(cells: &mut [Cell], ends: [bool; 2]) {
 }
 
 /// One box run of `text` at `origin`, in the selection's cyan, which is
-/// opaque: where an outline's glyphs overlap, no brighter patch shows.
+/// opaque: where an outline's glyphs overlap, only the pixels a stroke
+/// covers in part, along its sides, are drawn brighter.
 pub(crate) fn run_of(text: &str, origin: Vec2, opacity: f32, fonts: &mut FontSystemLease) -> GlyphRunData {
     run_sized(text, origin, OUTLINE_SIZE_PT, opacity, fonts)
 }

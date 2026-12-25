@@ -536,7 +536,8 @@ fn test_the_node_edit_line_is_built_only_when_what_it_says_changes() {
 /// #249): every glyph of the rubber band — on one a row tall, whose side's
 /// one row lies over both its corners' arms, and on a larger one — and of
 /// NodeEdit's section frames, thin and heavy, is in a color of full alpha,
-/// at full opacity, so that where two overlap shows no brighter patch.
+/// at full opacity, so that where two overlap, only the pixels a stroke
+/// covers in part, along its sides, are drawn brighter.
 ///
 /// Control, seen red: a translucent alpha, as the band had (200) and the
 /// thin frame (150).
