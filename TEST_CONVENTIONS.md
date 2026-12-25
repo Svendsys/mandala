@@ -187,6 +187,38 @@ declared explicitly with `harness = false` to exist at all.
   all handle them uniformly. A map in `lib/baumhard/src/document/format/fixtures/`
   is a format fixture: it must save back byte for byte.
 
+- **A test shapes text the compiled faces hold.** The font system holds
+  the faces compiled into the binary and then the host's, so a glyph no
+  compiled face holds is drawn by whichever installed face has it, and
+  its size, its advance and its work are that machine's. Two machines
+  with the same fonts can still differ, since equal faces are tried in
+  the order they were loaded (`format/fonts.md` §Fallback): a test that
+  reads such a glyph passes on one and fails on the other (#401). Where
+  no host face has it either, it is a compiled face's `.notdef`, which is
+  a third answer. So every buffer a test shapes is held to the compiled
+  faces where it is shaped (`baumhard::util::test_faces`), and one that is
+  not fails the test, naming the text, the cluster and the face.
+  - For combining marks, take them from `MARKS`
+    (`lib/baumhard/src/flow/tests/support.rs`). The one emoji a compiled
+    face holds is `🌸`.
+  - For a glyph no face draws, lay U+FFFE, U+10FFFE or another code point
+    `test_faces::drawn_by_no_face` answers for: no font maps those. An
+    unassigned or a private-use code point is not one of them; GNU
+    Unifont draws both.
+  - `let _any = test_faces::any_face();` lets a test's text be drawn by
+    any face while it lives. It is for a fuzz property, whose input is
+    any text, and for a check run in a child process on the compiled
+    faces alone (`util/tests/compiled_faces.rs`) — and what the test
+    asserts must then hold whatever is installed. A committed fuzz
+    finding keeps its input; where one of its assertions needs a face to
+    draw a glyph no compiled face holds, move that assertion to text the
+    compiled faces hold.
+  - A new shaping of text in the app crate's tests goes through
+    `test_faces::hold_buffer`, `hold_layers` or `hold_changes`: `baumhard`
+    is built without `cfg(test)` there, so its own checks are not in it.
+  - To see what a host with no fonts sees, run the test binary with
+    `FONTCONFIG_FILE` naming a fontconfig file whose one `<dir>` is empty.
+
 ## §T5 Assertions
 
 - **Plain `assert!` / `assert_eq!` are the house style.** No
