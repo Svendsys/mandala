@@ -1526,13 +1526,37 @@ fn portal_arc(outline: &Outline) -> ArcPath {
     ArcPath::closed(outline, start, Direction::Clockwise, POINT_TABLE_SPACING)
 }
 
-/// How far lengths summed along an outline may miss each other and still
-/// be read as equal, as a part of its perimeter: two ends this much nearer
-/// than half their widths summed just touch ([`held_round`]), and an end
-/// this much over a wall is clear of it ([`held_clear`]). A thousandth
-/// of a canvas unit on an outline 100 long: far below what is seen, and
-/// above what summing `f32`s that long rounds off.
+/// The most that lengths summed along an outline may miss each other and
+/// still be read as equal, as a part of its perimeter ([`tolerance`]): a
+/// thousandth of a canvas unit on an outline 100 long.
 pub(crate) const TOUCH: f32 = 1e-5;
+
+/// The same, as a part of the narrowest end's width ([`tolerance`]).
+const TOUCH_OF_END: f32 = 0.01;
+
+/// How far lengths summed along an outline may miss each other and still
+/// be read as equal: two ends this much nearer than half their widths
+/// summed just touch ([`held_round`]), an end this much over a wall is
+/// clear of it, and ends this much wider than their stretch fit it
+/// ([`held_clear`]). `length` is the outline's perimeter, or the ends'
+/// widths summed where those are what is summed and longer.
+///
+/// It is [`TOUCH`] of the length, and no more than [`TOUCH_OF_END`] of the
+/// narrowest of `widths` that is wider than 0, so an end is never read as
+/// clear of a wall it is over by more than that part of itself — but never
+/// less than four roundings of an `f32` as long as the length, some
+/// `5e-7` of it, which is what finding where an end begins and ends along
+/// the outline may miss by. **On an outline more than some 20 000 times as
+/// long as its narrowest end is wide, that rounding is the larger**, and
+/// past some two million times it is wider than the end: an `f32` holds no
+/// place there to within the end's own width, and an end so narrow may be
+/// left on a wall. O(ends).
+fn tolerance(widths: impl Iterator<Item = f32>, length: f32) -> f32 {
+    let narrowest = widths.filter(|&w| w > 0.0).fold(f32::INFINITY, f32::min);
+    (TOUCH * length)
+        .min(TOUCH_OF_END * narrowest)
+        .max(4.0 * f32::EPSILON * length)
+}
 
 /// Where each of `ends` — `(along, width)`: its place along one closed
 /// outline `perimeter` long and how wide its marker and label are,
@@ -1571,7 +1595,7 @@ pub(crate) struct RoundEnd {
 /// its bounds, whenever all of them can be at once; and every end as near
 /// its place as that allows — the least squares of the moves. An end no
 /// other reaches stays at its place, or at the nearer of its bounds.
-/// "Fit" and "nearer" are read to within [`TOUCH`] of the perimeter.
+/// "Fit" and "nearer" are read to within the [`tolerance`].
 ///
 /// It is an isotonic fit: a place less the width of the ends before it —
 /// its *level*, here — only grows from one end to the next, solved on a
@@ -1629,7 +1653,7 @@ pub(crate) fn held_round(ends: &[RoundEnd], perimeter: f32) -> Vec<f32> {
         ends[k].at - before
     };
     let first = (0..n).max_by(|&a, &b| free(a).total_cmp(&free(b))).unwrap_or(0);
-    let touch = TOUCH * perimeter;
+    let touch = tolerance(ends.iter().map(|e| e.width), perimeter);
     let slack = perimeter - ends.iter().map(|e| e.width).sum::<f32>();
     let ends_there = line(first);
     let offset = packed(&ends_there);
@@ -2028,7 +2052,8 @@ pub(crate) const WALL_STEP: f32 = 1.0;
 /// each wall `(along, width)` is a stretch of the outline a path leaving
 /// the node covers ([`portal_walls`]), or an end whose `border_t` is set.
 /// An end may sit on a wall, never on another of `ends`. Lengths are
-/// compared to within [`TOUCH`] of the perimeter.
+/// compared to within the [`tolerance`], which on an outline very much
+/// longer than an end is wide may be wider than that end.
 ///
 /// The walls, merged where they meet, cut the outline into free
 /// stretches ([`Stretches`]). Each end goes to the stretch it faces into,
@@ -2068,14 +2093,16 @@ pub(crate) const WALL_STEP: f32 = 1.0;
 /// its nearest free place itself, the others staying where they are, until
 /// no end has one.
 ///
-/// It ends. Every shed takes more than [`TOUCH`] of the ends' widths
-/// summed, or of the perimeter where that is longer, off the overflow of
-/// all the stretches summed ([`Shared::least`]). That overflow is no more
-/// than the widths summed at first, and only an end joining a stretch adds
-/// to it: each once, and no more than its width. So at most `2 / TOUCH`
-/// ends are shed in all, whatever their widths, in at most as many rounds,
-/// one more for each end and one. An end put at a free place itself is
-/// clear for good, as no other is then put on it: at most one an end.
+/// It ends. The overflow of all the stretches summed is no more than the
+/// widths summed at first, and only an end joining a stretch adds to it:
+/// each once, and no more than its width. Every shed spares more than it
+/// adds by the [`tolerance`] of the longer of the perimeter and the widths
+/// summed ([`Shared::least`]), and comparing those rounds off less than
+/// seven eighths of the least that can be. So more than an eighth of it
+/// goes with each shed, and at most sixteen times the widths summed over it
+/// ends are shed in all: far more than is ever reached, but a bound
+/// whatever the widths. The rounds are at most as many, one more for each
+/// end and one.
 ///
 /// With no walls, or none that leave the outline any room, or a
 /// `perimeter` that is not a positive number, it is [`held_apart`]
@@ -2115,9 +2142,6 @@ pub(crate) fn held_clear(ends: &[(f32, f32)], walls: &[(f32, f32)], perimeter: f
 /// wall `j + 1`'s start, round the seam for the last.
 struct Stretches {
     perimeter: f32,
-    /// [`TOUCH`] of the perimeter: how far an end may be over a wall and
-    /// be clear of it.
-    touch: f32,
     /// The walls: each from its start, in `0..perimeter` and ascending,
     /// to its end, past the perimeter for one across the seam.
     walls: Vec<(f32, f32)>,
@@ -2183,7 +2207,6 @@ impl Stretches {
             .collect();
         Some(Stretches {
             perimeter,
-            touch: TOUCH * perimeter,
             walls: merged,
             len,
             step,
@@ -2246,11 +2269,14 @@ struct Shared<'a> {
     /// Each stretch's ends, in their order along it, each with the place
     /// it faces from the stretch's start; and their widths summed.
     held: Vec<(VecDeque<(f32, usize)>, f32)>,
+    /// How far an end may be over a wall and be clear of it: the
+    /// [`tolerance`] of the perimeter.
+    touch: f32,
     /// The overflow read as none, and that no shed is made for less than:
-    /// [`TOUCH`] of the perimeter, or of all the ends' widths summed where
-    /// they are longer. Rounding a sum of widths leaves far less, however
-    /// many times the perimeter they are, so no two sheds undo each other
-    /// for a rounding.
+    /// the [`tolerance`] of the perimeter, or of all the ends' widths
+    /// summed where they are longer. Rounding a sum of widths leaves less,
+    /// however many times the perimeter they are, so no two sheds undo
+    /// each other for a rounding.
     least: f32,
 }
 
@@ -2325,12 +2351,13 @@ impl<'a> Shared<'a> {
                 .sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         }
         let widths: f32 = held.iter().map(|h| h.1).sum();
-        let least = TOUCH * widths.max(free.perimeter);
+        let tolerance = |length: f32| tolerance(ends.iter().map(|e| e.1), length);
         Shared {
             free,
             ends,
             held,
-            least,
+            touch: tolerance(free.perimeter),
+            least: tolerance(widths.max(free.perimeter)),
         }
     }
 
@@ -2636,7 +2663,7 @@ impl<'a> Shared<'a> {
     }
 
     /// Whether an end `width` wide at `at` is over a wall by more than
-    /// [`Stretches::touch`]. O(log walls), and a read of the walls the end
+    /// [`Shared::touch`]. O(log walls), and a read of the walls the end
     /// meets, up to the first it is so far over.
     fn over_a_wall(&self, at: f32, width: f32) -> bool {
         let free = self.free;
@@ -2656,7 +2683,7 @@ impl<'a> Shared<'a> {
             .any(|(low, high)| {
                 #[cfg(test)]
                 ENTRIES_READ.with(|n| n.set(n.get() + 1));
-                end.min(high) - start.max(low) > free.touch
+                end.min(high) - start.max(low) > self.touch
             })
     }
 

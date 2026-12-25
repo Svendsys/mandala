@@ -201,6 +201,16 @@ each end does so at most once. One left on a wall again after that is
 put at its nearest free place itself, and the others stay where they
 are, until no end has such a place.
 
+"Fits", "clear" and "no nearer" are read to within a hundredth of the
+narrowest unset end's width, and never more than a hundred-thousandth of
+the outline's perimeter, or of the unset ends' widths summed where those
+are longer. Places along an outline are 32-bit floats, though, and
+nothing is read closer than their rounding allows, some 5e-7 of that same
+length. On an outline more than some 20 000 times as long as its
+narrowest end is wide that rounding is the wider, and past some two
+million times it is wider than the end itself, which may then be left on
+a path or on a set end beside a free place.
+
 An end with `border_t` set is never moved by the others or by the
 paths: it is drawn where its `border_t` says, on a path, on another set
 end, or clear.

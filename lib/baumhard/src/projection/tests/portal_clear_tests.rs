@@ -956,15 +956,17 @@ fn test_projection_held_apart_keeps_the_first_cut_where_the_widths_do_not_fit() 
     }
 }
 
-/// **Two ends nearer than just touching by no more than `TOUCH` of the
-/// perimeter are left so; by more, they are held apart**: two ends 100
+/// **Two ends nearer than just touching by no more than the tolerance,
+/// `TOUCH` of the perimeter, are left so; by more, they are held apart**: two ends 100
 /// wide round an outline 1000 long, one bounded to 0 and one to 900 and a
 /// little more, so that across the seam they are nearer than 100 by that
 /// little. A hundredth is what `TOUCH` allows there: at half of it each
-/// stays within its bounds, and at twice it the second yields to 900.
+/// stays within its bounds, and at twice it the second yields to 900. An
+/// end of no width between them makes the tolerance no narrower.
 ///
-/// Controls: a `TOUCH` of 0 is red at the first row, and one ten times as
-/// large at the second.
+/// Controls: a `TOUCH` of 0 is red at the first row, as is one that takes
+/// the end of no width for the narrowest; a `TOUCH` ten times as large, or
+/// a tolerance of the narrowest end alone, at the second.
 #[test]
 fn test_projection_held_round_reads_ends_within_the_tolerance_as_touching() {
     for (little, want) in [(0.005_f32, 900.005_f32), (0.02, 900.0)] {
@@ -973,10 +975,15 @@ fn test_projection_held_round_reads_ends_within_the_tolerance_as_touching() {
             width: 100.0,
             bounds: Some((low, high)),
         };
-        let ends = [end(10.0, 0.0, 0.0), end(500.0, 900.0 + little, 950.0)];
+        let bare = RoundEnd {
+            at: 100.0,
+            width: 0.0,
+            bounds: None,
+        };
+        let ends = [end(10.0, 0.0, 0.0), bare, end(500.0, 900.0 + little, 950.0)];
         let held = held_round(&ends, 1000.0);
         assert!(
-            round(held[0], 0.0, 1000.0) < 1e-3 && (held[1] - want).abs() < 1e-3,
+            round(held[0], 0.0, 1000.0) < 1e-3 && (held[2] - want).abs() < 1e-3,
             "{little} nearer than touching, the ends are held at {held:?}, not 0 and {want}"
         );
     }
@@ -1445,50 +1452,121 @@ fn test_projection_held_clear_walks_no_stretch_for_an_end_that_cannot_go() {
     }
 }
 
-/// **The visits end however wide the ends are**: five ends, some 1e30
-/// times as wide in all as the outline is long, round eight walls. A sum
-/// of widths is then rounded by more than any part of the perimeter, and
-/// two stretches could pass an end to each other for that rounding, over
-/// and over. No more ends are shed than the doc's bound, `2 / TOUCH`. Held
-/// on a thread of its own, so that a loop with no end fails here rather
-/// than hanging the run.
+/// **An end is over a wall by a part of its own width, however long the
+/// outline is**: the fourth review's three ends 11 wide, facing one free
+/// stretch between two walls, too short for all three, on an outline 200
+/// long and on two far longer. On each an end is shed, and all three are
+/// clear of both walls to within a hundredth of an end, or an `f32`'s four
+/// roundings there.
 ///
-/// Control: the least a shed must spare taken of the perimeter alone, as
-/// first written, is red.
+/// Controls: a tolerance that is the present part of the perimeter however
+/// narrow the ends sheds none on the two long outlines, and leaves the
+/// outer two over the walls, by 0.75 on the first; one with no floor for
+/// rounding is red in
+/// `test_projection_held_clear_ends_whatever_the_widths`; one that is a
+/// part of the narrowest end alone, not capped by the perimeter's, in
+/// `test_projection_held_round_reads_ends_within_the_tolerance_as_touching`.
 #[test]
-fn test_projection_held_clear_ends_with_ends_far_wider_than_the_outline() {
-    use crate::projection::geometry::{ENDS_SHED, TOUCH};
-    let ends = [
-        (24.343_f32, 3.9573333e31_f32),
-        (56.6446, 8.0968856e31),
-        (61.065205, 2.3190652e31),
-        (88.8222, 5.480267e31),
-        (169.21739, 1.4645007e30),
-    ];
-    let walls = [
-        (194.5534_f32, 3.448742_f32),
-        (16.5106, 4.274684),
-        (46.9594, 4.80452),
-        (136.379, 2.9932818),
-        (52.5946, 4.605308),
-        (26.8918, 2.144663),
-        (123.19321, 4.772663),
-        (169.9944, 4.568744),
-    ];
+fn test_projection_held_clear_reads_a_long_outline_to_within_a_part_of_an_end() {
+    let ends = [(115.0, 11.0), (120.0, 11.0), (121.0, 11.0)];
+    for (perimeter, wall, want_shed, want) in [
+        (200.0_f32, 141.5, 1, [89.5, 115.0, 126.0]),
+        (200_040.0, 141.5, 1, [89.5, 115.0, 126.0]),
+        (2_000_040.0, 126.0, 2, [115.0, 136.5, 147.5]),
+    ] {
+        let walls = [(100.0, 10.0), (wall, 10.0)];
+        let held = held_clear(&ends, &walls, perimeter);
+        let (_, shed) = read_and_shed(&ends, &walls, perimeter);
+        let row = format!("perimeter {perimeter}: held at {held:?}, {shed} shed");
+        assert_eq!(shed, want_shed, "{row}");
+        let rounding = 4.0 * f32::EPSILON * perimeter;
+        let over = over_walls(&ends, &held, &walls, perimeter);
+        assert!(over <= rounding.max(0.11), "{row}: {over} over the walls");
+        assert!(
+            held.iter().zip(want).all(|(a, b)| (a - b).abs() <= rounding),
+            "{row}, not {want:?}"
+        );
+    }
+}
+
+/// [`held_clear`]'s places, and how many ends it shed. Found on a thread
+/// of its own, so that a loop with no end fails here rather than hanging
+/// the run.
+fn held_in_time(ends: &[(f32, f32)], walls: &[(f32, f32)], perimeter: f32) -> (Vec<f32>, usize) {
+    use crate::projection::geometry::ENDS_SHED;
     let (done, wait) = std::sync::mpsc::channel();
+    let (ends, walls) = (ends.to_vec(), walls.to_vec());
     std::thread::spawn(move || {
-        let held = held_clear(&ends, &walls, 200.0);
+        let held = held_clear(&ends, &walls, perimeter);
         // The receiver is gone only once this test has failed.
         let _ = done.send((held, ENDS_SHED.with(std::cell::Cell::get)));
     });
-    let (held, shed) = wait
-        .recv_timeout(std::time::Duration::from_secs(60))
-        .expect("the visits end");
-    assert!(shed as f32 <= 2.0 / TOUCH, "{shed} ends shed");
-    assert!(
-        held.len() == ends.len() && held.iter().all(|at| (0.0..=200.0).contains(at)),
-        "each end has a place on the outline: {held:?}"
-    );
+    wait.recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the visits end")
+}
+
+/// **The visits end whatever the widths are**: five ends, some 1e30 times
+/// as wide in all as the outline is long, round eight walls; four ends four
+/// times as wide in all as the outline, beside one so narrow that no part
+/// of it is as much as the sums of those widths round off; and three ends
+/// thirty million times as wide in all, whose sums are rounded by more than
+/// any part of the perimeter. Two stretches could pass an end to each other
+/// for such a rounding, over and over; no more ends are shed than there
+/// are.
+///
+/// Controls: a tolerance with no floor for rounding sheds 5 484 223 ends on
+/// the second; one of the perimeter alone, not of the widths summed,
+/// 6 220 622 on the last.
+#[test]
+fn test_projection_held_clear_ends_whatever_the_widths() {
+    type Row = (&'static [(f32, f32)], &'static [(f32, f32)]);
+    let rows: [Row; 3] = [
+        (
+            &[
+                (24.343, 3.9573333e31),
+                (56.6446, 8.0968856e31),
+                (61.065205, 2.3190652e31),
+                (88.8222, 5.480267e31),
+                (169.21739, 1.4645007e30),
+            ],
+            &[
+                (194.5534, 3.448742),
+                (16.5106, 4.274684),
+                (46.9594, 4.80452),
+                (136.379, 2.9932818),
+                (52.5946, 4.605308),
+                (26.8918, 2.144663),
+                (123.19321, 4.772663),
+                (169.9944, 4.568744),
+            ],
+        ),
+        (
+            &[
+                (11.804, 234.90135),
+                (135.19699, 261.84164),
+                (157.2988, 114.65713),
+                (163.0304, 1e-7),
+                (181.92659, 246.1241),
+            ],
+            &[(79.788605, 7.982128), (149.825, 5.891689)],
+        ),
+        (
+            &[
+                (127.7, 2678309600.0),
+                (150.8, 1635607200.0),
+                (174.2, 2015260000.0),
+            ],
+            &[(70.5, 5.2), (152.5, 6.6)],
+        ),
+    ];
+    for (row, (ends, walls)) in rows.into_iter().enumerate() {
+        let (held, shed) = held_in_time(ends, walls, 200.0);
+        assert!(shed <= ends.len(), "row {row}: {shed} ends shed");
+        assert!(
+            held.len() == ends.len() && held.iter().all(|at| (0.0..=200.0).contains(at)),
+            "row {row}: each end has a place on the outline: {held:?}"
+        );
+    }
 }
 
 /// A rectangle 50 by 20 at the origin, its corners square.
