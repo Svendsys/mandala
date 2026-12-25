@@ -14,6 +14,8 @@ use crate::document::element::DirectionalGlyphs;
 use crate::document::values::{Direction, Edge, FitMode, StartPoint};
 use crate::flow::path::ArcPath;
 use crate::flow::place::{place_on_closed_traced, Trace};
+#[cfg(test)]
+use crate::flow::tests::support::MARKS;
 use crate::flow::tests::support::{real_run, style, with_fonts};
 use crate::flow::{
     offset_keeping_corners, Ink, Outline, PlacedRun, Rect, RingLayout, ShapedRun, FILLER_SPAN,
@@ -993,7 +995,7 @@ mod held {
     }
 
     /// A ring of wide clusters — a letter under 240 marks, an ink of its
-    /// runs 241 glyphs — held to its budget by construction (#313, ruling
+    /// runs 240 glyphs — held to its budget by construction (#313, ruling
     /// B18.1 §4): a run's count and each round of its spacing hold back
     /// what its last lays take and the glyphs of the inks it would then
     /// hold, which are counted once it is laid, as a pitched placement's
@@ -1005,12 +1007,13 @@ mod held {
     /// passed its budget at any of 2,001 budgets with no glyph term at all
     /// (review 5902086644) — but not an ink wider than that.
     ///
-    /// Control: see the pull request of #313.
+    /// Control: with the glyphs of the inks a run would hold not held back
+    /// for, red: "a budget of 10662 past the setup's 10397 is passed by
+    /// 201".
     #[test]
     fn test_flow_directional_holds_wide_clusters_to_its_budget() {
         use crate::flow::place::directional::RUN_EDGE;
         use crate::flow::place::halves::{BUDGET_OVERRIDE, PAST_BUDGET};
-        const MARKS: &str = "\u{0300}\u{0301}\u{0302}\u{0303}\u{0304}\u{0306}\u{0307}\u{0308}\u{030A}\u{030B}\u{030C}\u{0323}\u{0324}\u{0325}\u{0330}";
         let level = format!("o{}", MARKS.repeat(16));
         let steep = format!("l{}", MARKS.repeat(16));
         let set: (&str, &str, [&str; 4]) = (&level, &steep, LIGHT.2);
@@ -1180,7 +1183,7 @@ mod held {
         use crate::util::tests::compiled_faces::{on_compiled_faces, report_hosts, this_test, CHILD};
         let name = this_test!();
         if std::env::var(CHILD).as_deref() == Ok("setup") {
-            report_hosts();
+            let _any = report_hosts();
             directional_setup_counted();
             println!("REPORT SETUP counted");
             return;

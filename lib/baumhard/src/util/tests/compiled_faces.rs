@@ -15,6 +15,8 @@
 
 use std::process::Command;
 
+use crate::util::test_faces::{any_face, AnyFace};
+
 /// The variable a child reads: which check it makes.
 pub(crate) const CHILD: &str = "BAUMHARD_COMPILED_FACES_CHILD";
 
@@ -97,8 +99,9 @@ pub(crate) fn on_compiled_faces(test: &str, mode: &str) -> Option<Vec<String>> {
 /// In a child: report how many host faces its font system holds, the
 /// first report every child makes. Whether a face is the host's is read
 /// from its source, as `test_flow_shape_a_glyph_no_face_draws_has_no_ink`
-/// reads it.
-pub(crate) fn report_hosts() {
+/// reads it. The child holds what is returned while it shapes: its faces
+/// are the compiled ones on every host, and a `.notdef` is its subject.
+pub(crate) fn report_hosts() -> AnyFace {
     crate::font::fonts::init();
     let mut lease = crate::font::fonts::FontSystemLease::new("a compiled-faces child");
     let hosts = lease
@@ -108,6 +111,7 @@ pub(crate) fn report_hosts() {
         .filter(|face| !matches!(face.source, cosmic_text::fontdb::Source::Binary(_)))
         .count();
     println!("REPORT HOSTS {hosts}");
+    any_face()
 }
 
 /// `count` code points no face of `fs`'s font system maps, none of which

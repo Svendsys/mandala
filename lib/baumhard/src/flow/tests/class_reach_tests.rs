@@ -320,26 +320,27 @@ fn lines_held(text: &str, points: f32, origin: f32) -> (usize, usize) {
 /// What `untouched`'s share is held back for counts a line's inks by
 /// cluster (ruling B46.2): each box a line lays is its cluster's ink, a
 /// base and its combining marks in one, which can be of a class none of
-/// its glyphs is. `o`, `o` with a diaeresis above and below, and a
-/// hyphen, at 40 pt near the origin: the glyphs' inks are of two classes
-/// (the `o`s', and the marks' and the hyphen's, each under 4 tall), the
-/// clusters' of three, the marked `o` past 32 tall. Every weighing of the
-/// frame's lines holds no more classes than were held back for
-/// `untouched`. Precondition: by this file's own arithmetic, the glyphs'
-/// two classes and the clusters' three, and the lines weighed.
+/// its glyphs is. `o`, `o` with a diaeresis above and a dot below, and a
+/// hyphen, at 33.75 pt near the origin: the glyphs' inks are of two
+/// classes (the `o`s', and the marks' and the hyphen's, each from 2 to
+/// under 4 tall), the clusters' of three, the marked `o` past 32 tall.
+/// Every weighing of the frame's lines holds no more classes than were
+/// held back for `untouched`. Precondition: by this file's own arithmetic,
+/// the glyphs' two classes and the clusters' three, and the lines weighed.
 ///
 /// Control: with the share held back for the glyphs' inks as shaped, as
 /// until B46.2, red (3 classes weighed, 2 held back for).
 #[test]
 fn test_flow_halves_untouched_is_held_back_for_its_lines_inks_by_cluster() {
-    let text = "o o\u{308}\u{324} -";
-    let (glyphs, clusters) = inks_of(text, 40.0);
+    let text = "o o\u{308}\u{323} -";
+    let points = 33.75;
+    let (glyphs, clusters) = inks_of(text, points);
     assert_eq!(
         (classes_of(&glyphs), classes_of(&clusters)),
         (2, 3),
         "precondition: the glyphs' inks are of 2 classes, the clusters' of 3 ({glyphs:?}; {clusters:?})"
     );
-    let (weighed, held) = lines_held(text, 40.0, 0.0);
+    let (weighed, held) = lines_held(text, points, 0.0);
     assert!(held != usize::MAX, "precondition: the frame's lines are weighed");
     assert!(
         weighed <= held,
@@ -560,10 +561,10 @@ fn test_flow_halves_a_shrink_s_build_the_budget_left_cannot_hold_the_share_for_i
 
 /// A build past a frame's first whose inks would grow `untouched`'s share
 /// past what the budget left is refused (ruling B46.3,
-/// `Work::holds_share`): `"Hxg ö̤ Hxg ö̤ Hxg ö̤ Hxg"` inward round a sharp
+/// `Work::holds_share`): `"Hxg ȫ Hxg ȫ Hxg ȫ Hxg"` inward round a sharp
 /// 200 × 12 rectangle at a budget of 2,650 glyph steps. Its first build's
 /// inks take 1 class, its floor's 2: the share would grow from 288 steps
-/// to 354 with 2,326 spent, which 2,650 holds at 1 class and not at 2.
+/// to 354 with 2,335 spent, which 2,650 holds at 1 class and not at 2.
 /// The floor's build is refused, and no build past the first is held for
 /// with what the frame has spent and its share past its budget
 /// (`ShareTrace::room_past`). Precondition: the first build's inks take 1
@@ -571,11 +572,11 @@ fn test_flow_halves_a_shrink_s_build_the_budget_left_cannot_hold_the_share_for_i
 ///
 /// Control: with the share the build would hold read without its classes
 /// (`holds_share` reading the share as held), red (the floor's build held
-/// for 2 classes, 32 steps past the budget).
+/// for 2 classes, 39 steps past the budget).
 #[test]
 fn test_flow_halves_a_shrink_s_build_whose_share_would_grow_past_the_budget_is_refused() {
     let (_, trace, share, most) = shrinking_frame(
-        "Hxg o\u{308}\u{324} Hxg o\u{308}\u{324} Hxg o\u{308}\u{324} Hxg",
+        "Hxg o\u{308}\u{304} Hxg o\u{308}\u{304} Hxg o\u{308}\u{304} Hxg",
         200.0,
         Some(2_650),
     );

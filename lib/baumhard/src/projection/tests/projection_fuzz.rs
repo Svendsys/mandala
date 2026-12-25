@@ -240,6 +240,7 @@ use crate::projection::geometry;
 use crate::projection::tests::corpus::{edit, edit_named, generated, EDITS};
 use crate::projection::tests::support::Projected;
 use crate::projection::Layer;
+use crate::util::test_faces::any_face;
 use crate::util::tests::choices::Choices;
 use cosmic_text::fontdb::ID;
 
@@ -256,7 +257,9 @@ pub const MAX_UNITS: usize = 2048;
 /// the map counted as cut short (see the module docs). Chosen from
 /// counts: the two seeds this bound was made for, each a line link beside
 /// a connector (`line_link_beside_connector_*`), take 769,760 and 461,832
-/// in a check and are projected; the input that timed the target out took
+/// in a check and are projected where a face draws the first's keycap a
+/// color emoji wide (its node is narrower where none does, and its check
+/// is cut short); the input that timed the target out took
 /// 9,326,695 (#346).
 pub const MAX_UNTANGLE_SAMPLES: usize = 2_000_000;
 
@@ -589,11 +592,12 @@ pub const RING_SETUP_STEPS: usize = 8_192;
 /// input's share, `flow_fuzz::INPUT_STEPS` at `flow_fuzz::ASAN_STEP_NANOS` a
 /// step — the flow harnesses' share for an input, whose rings they lay at
 /// `MAX_RING_GLYPHS` (B17.2b) for the same reason. The densest ring it
-/// admits, by the steps it takes, `😀·` at a quarter of an ellipse 1,000
-/// across, 1,304 out — 72 glyphs laid of 99 bounded, 32,861 steps a lay —
-/// ran its input in 0.73 s under ASan (`cargo fuzz run load_raw <file> --
-/// -runs=1`, the load average some 3), against the 20 s timeout,
-/// `flow_fuzz::FUZZ_TIMEOUT_SECONDS`.
+/// admits, by the steps it takes, `🌸·` at a quarter of an ellipse 1,000
+/// across, 1,304 out, lays 72 glyphs of 99 bounded in 32,861 steps. With
+/// `😀`, an emoji of the same width, in place of `🌸`, and the same glyphs
+/// and steps, it ran its input in 0.73 s under ASan (`cargo fuzz run
+/// load_raw <file> -- -runs=1`, the load average some 3), against the 20 s
+/// timeout, `flow_fuzz::FUZZ_TIMEOUT_SECONDS`.
 pub const MOST_RING_GLYPHS: usize = (INPUT_STEPS / RING_LAYS_A_CHECK - RING_SETUP_STEPS) / RING_STEPS_A_GLYPH;
 
 /// The most glyphs `ring` may lay, laid `Repeat` (ruling B47.3), bounded
@@ -1866,6 +1870,9 @@ fn check_within_ceiling(doc: &Document) -> Result<(), String> {
 /// steps drawn from `bytes`, each through the oracle (see the module
 /// docs).
 pub fn check_projection_edits(bytes: &[u8]) -> Result<(), String> {
+    // Any text, what no face draws (U+FFFE, in one of the corpus's words)
+    // included: the properties hold whatever faces the host has.
+    let _any = any_face();
     let mut c = Choices::new(bytes);
     let doc = generated(&mut c);
     let steps = 1 + c.below(16) as usize;

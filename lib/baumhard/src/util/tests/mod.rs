@@ -32,3 +32,6 @@ pub mod shortest_float_tests;
 // filesystem, which wasm32 does not have.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod rust_source_tests;
+/// The guard that holds a test's text to the compiled faces (#401).
+#[cfg(test)]
+mod test_faces_tests;

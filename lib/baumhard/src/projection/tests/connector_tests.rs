@@ -286,19 +286,18 @@ fn test_projection_a_connector_stops_at_its_frames_outermost_ink() {
     p.check().unwrap();
 }
 
-/// Two nodes framed by a ring of `·` and U+10FFFD in Galatia SIL (#333):
-/// U+10FFFD, the last private-use code point, which no compiled face
-/// maps, falls to Galatia SIL's `.notdef`, whose outline is empty — where
-/// no host face maps it either, which the test's precondition reads from
-/// the rasterizer. Node 2 is node 1's child, below it, joined by a
-/// connector from node 1's bottom side to node 2's top: the sides a
-/// line-high box reaches furthest past a dot.
+/// Two nodes framed by a ring of `·` and U+10FFFE in Galatia SIL (#333):
+/// U+10FFFE, a noncharacter, which no face maps on any host, falls to
+/// Galatia SIL's `.notdef`, whose outline is empty, which the test's
+/// precondition reads from the rasterizer. Node 2 is node 1's child, below
+/// it, joined by a connector from node 1's bottom side to node 2's top:
+/// the sides a line-high box reaches furthest past a dot.
 fn undrawn_frames() -> Projected {
     let ring = |w: f32, h: f32| {
         json!({
             "min_size": [w, h],
             "frame": {"inset": 4.0, "rings": [
-                {"fit": "repeat", "size": 0.25, "font": "Galatia SIL", "spans": [{"text": "·\u{10FFFD}"}]}
+                {"fit": "repeat", "size": 0.25, "font": "Galatia SIL", "spans": [{"text": "·\u{10FFFE}"}]}
             ]}
         })
     };

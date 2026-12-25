@@ -20,6 +20,7 @@ use crate::flow::{
     shape_box, shape_run, FlowSpan, Outline, PlacedGlyph, PlacedRun, Rect, RingLayout, FILLER_SPAN,
 };
 use crate::font::fonts::AppFont;
+use crate::util::test_faces::drawn_by_no_face;
 use crate::util::tests::choices::Choices;
 
 /// The seeds a sweep of the structured generator's seeds 0 to 5,000 found
@@ -168,27 +169,29 @@ const TWIN_SEEDS: u64 = 1_000;
 /// copies than `least_far_copies` bounds from the twin's count and arcs,
 /// the coordinates' spacing and the runs as shaped.
 ///
-/// Most far frames are owed nothing here. Of the 264 the seeds lay as the
-/// generator stands, 238 are not held: 74 are a `Repeat`, which owes no
-/// text whole; 105 lie where the coordinates cannot hold their glyphs
-/// apart; 46 have a twin that lays no sides; 11 a twin that cuts its text,
-/// and 1 a far frame that does; 1 a twin that reports a loss of its sides.
+/// Most far frames are owed nothing here. The counts are the compiled
+/// faces' alone, as on a host with no fonts installed; an installed face
+/// that draws one of the generator's characters moves them by a few. Of
+/// the 264 the seeds lay as the generator stands, 235 are not held: 74 are
+/// a `Repeat`, which owes no text whole; 104 lie where the coordinates
+/// cannot hold their glyphs apart; 50 have a twin that lays no sides; 6 a
+/// twin that cuts its text; 1 a twin that reports a loss of its sides.
 ///
 /// It is not a property of the fuzz targets: a twin is a second budgeted
 /// frame an input, past what one input may take there (ruling R45.1,
 /// `STRUCTURED_FRAMES`). Laying it within that bound, by the twin's
 /// realized work rather than its worst case, is the owner's to rule on.
 ///
-/// Precondition: the seeds hold 15 far frames or more to their twins (26
-/// of the 264). Control: with every arc of a frame further than `10⁵` from
-/// the origin cut to its first two inks, no loss reported, red: 13 of the
-/// 26, each short of the copies' bound. It is a net for a far frame laying
-/// fewer copies than its twin, whatever the cause, across the generator's
-/// frames; it does not reach the mechanisms of #362 itself — with the
-/// count search walking, the floor eight times as wide or none at all, it
-/// is green: the walk costs a frame its sides only where some two hundred
-/// copies of a short ornament lie beside a long text, which is what the
-/// spreads of `far_sides_tests` are, and those hold them.
+/// Precondition: the seeds hold 15 far frames or more to their twins
+/// (29 of the 264). Control: with every arc further than `10⁵` from the
+/// origin cut to its first two glyphs, no loss reported, red: 16 of the
+/// 29. It is a net for a far frame laying fewer copies than its twin,
+/// whatever the cause, across the generator's frames; it does not reach
+/// the mechanisms of #362 itself — with the count search walking, the
+/// floor eight times as wide or none at all, it is green: the walk
+/// costs a frame its sides only where some two hundred copies of a
+/// short ornament lie beside a long text, which is what the spreads of
+/// `far_sides_tests` are, and those hold them.
 #[test]
 fn test_generated_far_frames_lay_their_sides_as_their_twins_at_the_origin() {
     use crate::document::values::FitMode;
@@ -197,6 +200,10 @@ fn test_generated_far_frames_lay_their_sides_as_their_twins_at_the_origin() {
         coordinates_hold_apart, far_frames_laid, least_far_copies, ornament_run, outline_reach,
     };
     use crate::flow::PlacedRun;
+    // Any text: a frame is held to its twin of the same run, whatever faces
+    // the host drew it in, and the precondition's margin is wider than what
+    // they change.
+    let _any = crate::util::test_faces::any_face();
     let frames = far_frames_laid(0..TWIN_SEEDS).unwrap_or_else(|why| panic!("{why}"));
     let sides_of = |placed: &PlacedRun, trace: &Trace| {
         let lines: usize = trace.lines.iter().map(|l| l.glyphs.len()).sum();
@@ -1423,25 +1430,27 @@ fn test_a_repeat_of_an_ornament_along_a_cubic_too_long_to_lay_lays_nothing_and_s
 /// `-1e30` among them, set to its leading digits times 10¹⁴ — a cubic
 /// within the limit whose far points lie some 10¹⁴ from the origin, where
 /// the floats, 10⁷ apart, still cannot resolve the ornament's gaps. The
-/// walk lays the cap of it as the input did, and the replay lays two
-/// whole-glyph placements beside the walk (`place_pitched`, where a face
-/// draws one of the input's glyphs with no outline and inks it as its
-/// box, #333): one of the cap, 65,536 glyphs, cut there, and one of 8.
-/// Their floats cannot see the slack either, so each solve of a count's
-/// slack stops at the first round whose lay does not answer its move
-/// (`MOST_UNRESOLVED_UNANSWERED`).
+/// walk lays the cap of it as the input did, on every host. The replay
+/// lays two whole-glyph placements beside the walk (`place_pitched`),
+/// which hold a glyph only where a face draws the input's emoji, which no
+/// compiled face holds, with no outline, and inks it as its box (#333,
+/// #401): one of the cap, 65,536 glyphs, cut there, and one of 8. Their
+/// floats cannot see the slack either, so no solve of a count's slack
+/// goes past the first round whose lay does not answer its move
+/// (`MOST_UNRESOLVED_UNANSWERED`), whatever draws the emoji; that one
+/// meets such a round, on every host, is
+/// `test_flow_pitched_stops_at_a_round_the_lay_does_not_answer_where_floats_cannot_resolve_its_gaps`'s.
 ///
 /// The walk's own cost there is held by the test below, on a path where
 /// both of its ink solves' stops are what bound it.
 ///
 /// Precondition: the input lays the cap of an ornament (no `STEPS_TAKEN`
 /// for most glyphs, which an ornament takes by its ink: its box steps are
-/// the run-on probe's, `MAX_RUN_ON_STEPS` at most), its placements are
-/// held as clearly within the limit, and a slack solve where the floats
-/// cannot resolve the pattern's gaps meets a round its lay does not
-/// answer. Control: the solve without its stop where the floats cannot
-/// resolve the gaps (`unresolved && unanswered` in `pitch::pitch`), red:
-/// a solve goes on past two such rounds.
+/// the run-on probe's, `MAX_RUN_ON_STEPS` at most), and its placements
+/// are held as clearly within the limit. Control: the solve without its
+/// stop where the floats cannot resolve the gaps (`unresolved &&
+/// unanswered` in `pitch::pitch`), red where a face draws the emoji: a
+/// solve goes on past two such rounds.
 #[test]
 fn test_a_repeat_of_an_ornament_where_floats_cannot_resolve_its_gaps_stops_solving_them() {
     use crate::flow::place::pitch::MOST_UNRESOLVED_UNANSWERED;
@@ -1468,11 +1477,6 @@ fn test_a_repeat_of_an_ornament_where_floats_cannot_resolve_its_gaps_stops_solvi
     assert!(
         within >= 2 && past == 0,
         "precondition: its placements are held as clearly within the limit ({within} within, {past} past)"
-    );
-    assert!(
-        unanswered > 0,
-        "precondition: a slack solve where the floats cannot resolve the pattern's gaps meets a round its \
-         lay does not answer"
     );
     assert!(
         unanswered <= 1,
@@ -3637,28 +3641,30 @@ fn test_a_long_fuzzed_ornament_fits_the_per_input_bound() {
     );
 }
 
-/// `n` distinct noncharacters, code points no face holds on any host: the
-/// 32 of U+FDD0 to U+FDEF, then the last two of each plane, U+FFFE and
-/// U+FFFF first. Each is a pass of the shaper through every face, its
-/// first time (`halves::SHAPE_NOTDEF_STEPS`, #304), where one code point
-/// repeated is one pass however often.
-fn noncharacters(n: usize) -> String {
-    (0xFDD0..=0xFDEF_u32)
-        .chain((0..17).flat_map(|plane: u32| [plane * 0x1_0000 + 0xFFFE, plane * 0x1_0000 + 0xFFFF]))
+/// The text heaviest to shape that no face draws on any host: the 32 code
+/// points no font maps (`drawn_by_no_face`), each a pass of the shaper
+/// through every face, its first time (`halves::SHAPE_NOTDEF_STEPS`,
+/// #304), where one code point repeated is one pass however often; then
+/// one of them again under a combining acute, a `.notdef` of several code
+/// points, a pass for every glyph of its line.
+fn undrawn_text() -> String {
+    let mut text: String = (0..=0x10_FFFF_u32)
         .filter_map(char::from_u32)
-        .take(n)
-        .collect()
+        .filter(|&c| drawn_by_no_face(c))
+        .collect();
+    text.push_str("\u{FFFE}\u{301}");
+    text
 }
 
 /// R50.3, R45.1: a long side ornament no frame could lay inside the
 /// timeout is cut until a frame of no text beside it fits, on every host:
-/// fifty distinct noncharacters, code points no face holds, each a pass of
-/// the shaper through every face (`SHAPE_NOTDEF_STEPS`) each time the
-/// ornament is shaped, take a frame of no text to 484,150 glyph steps,
-/// past the 464,396 one input may take; [`sides_in_time`] cuts them to
-/// what fits, 25 of them, 403,130. (Fifty U+FFFE, one code point, is one
-/// pass however long, and fits uncut since #304, 408,098; until then each
-/// was a pass, 624,221.)
+/// the text heaviest to shape no face draws ([`undrawn_text`]), its passes
+/// of the shaper through every face (`SHAPE_NOTDEF_STEPS`) taken each time
+/// the ornament is shaped, takes a frame of no text to 693,651 glyph
+/// steps, past the 464,396 one input may take; [`sides_in_time`] cuts it
+/// to what fits, 8 of its 34 code points, 437,547. (Fifty U+FFFE, one code
+/// point, is one pass however long, and fits uncut since #304, 408,187;
+/// until then each was a pass, 624,221.)
 ///
 /// Control: with the ornament left uncut, red.
 ///
@@ -3668,12 +3674,7 @@ fn test_a_long_ornament_no_face_holds_is_cut_to_fit() {
     use crate::flow::place::halves::frame_work_steps;
     use crate::flow::tests::flow_fuzz::{frame_steps, sides_in_time};
     let flow = style(16.0);
-    let given = noncharacters(50);
-    assert_eq!(
-        given.chars().count(),
-        50,
-        "precondition: fifty distinct noncharacters"
-    );
+    let given = undrawn_text();
     let layout = RingLayout {
         sides: Some((given.clone(), Rgba::new(255, 255, 255, 255))),
         ..RingLayout::whole()
@@ -3694,7 +3695,8 @@ fn test_a_long_ornament_no_face_holds_is_cut_to_fit() {
     let kept = cut.sides.as_ref().map_or(0, |(s, _)| s.chars().count());
     assert!(
         work <= frame_steps(1) && kept > 0 && kept < given.chars().count(),
-        "fifty glyphs no face holds cut to {kept}, a frame of no text beside them taking {work} glyph steps against the {} one frame may take",
+        "{} code points no face draws cut to {kept}, a frame of no text beside them taking {work} glyph steps against the {} one frame may take",
+        given.chars().count(),
         frame_steps(1)
     );
 }
@@ -3746,12 +3748,12 @@ fn test_the_flow_properties_find_a_frame_whose_inks_touch() {
 /// R44.2, R46.3: a fuzzed frame's text is held to what its frame lays
 /// inside the timeout ([`fits_in_time`]): a long text of one face is laid
 /// from its first [`MAX_FRAME_GLYPHS`] glyphs or fewer, a short one
-/// whole, and so is a text of sixty distinct glyphs no face holds. Its
-/// first shaping searches every face for each, but that is before its
-/// frame: the frame only reshapes it at a size, which shapes nothing
-/// (#304, `halves::resizing_steps`), so it is no heavier to lay than
-/// sixty letters. (Until #304 a frame counted each a pass again at every
-/// reshape, and cut it to what its work fit.)
+/// whole, and so is the text heaviest to shape no face draws
+/// ([`undrawn_text`]). Its first shaping searches every face for each
+/// glyph, but that is before its frame: the frame only reshapes it at a
+/// size, which shapes nothing (#304, `halves::resizing_steps`), so it is
+/// no heavier to lay than as many letters. (Until #304 a frame counted
+/// each a pass again at every reshape, and cut it to what its work fit.)
 ///
 /// Controls: with no text cut, the long text's 2,000 glyphs, red; with a
 /// size-only reshape counted as a shaping, the heavy text cut.
@@ -3766,13 +3768,7 @@ fn test_a_fuzzed_frame_is_held_to_what_one_frame_lays_in_the_timeout() {
     let fits = |run: &crate::flow::ShapedRun, _: &mut crate::font::fonts::FontSystemLease| {
         fits_in_time(run, None, 1, 0, 0)
     };
-    // Sixty noncharacters, distinct code points no face holds (`.notdef`).
-    let heavy_text = noncharacters(60);
-    assert_eq!(
-        heavy_text.chars().count(),
-        60,
-        "precondition: sixty distinct noncharacters"
-    );
+    let heavy_text = undrawn_text();
     let (long, short, heavy) = with_fonts(|fs| {
         let cut = |text: String, fs: &mut crate::font::fonts::FontSystemLease| {
             let kept = framed(&[text], std::slice::from_ref(&flow), 1.0, fs, &fits);
@@ -3793,8 +3789,9 @@ fn test_a_fuzzed_frame_is_held_to_what_one_frame_lays_in_the_timeout() {
     assert_eq!(short.2, ["word ".repeat(20)], "a short text is laid whole");
     assert!(
         heavy.2[0] == heavy_text && heavy.1 <= frame_steps(1),
-        "a text of sixty glyphs no face holds is laid whole: {} of 60 characters, {} glyph steps of {}",
+        "a text no face draws is laid whole: {} of {} characters, {} glyph steps of {}",
         heavy.2[0].chars().count(),
+        heavy_text.chars().count(),
         heavy.1,
         frame_steps(1)
     );
@@ -4751,12 +4748,12 @@ fn test_flow_structured_finding_a_letter_owed_nothing_is_held_touching_or_just_p
 
 /// The frame placement property's excuse (#333, review 5834654837): a
 /// glyph the rasterizer draws nothing for may be left unplaced only where
-/// its line lays no ink round it. In a frame of `aaaa`, U+10FFFD, `aaaa`,
+/// its line lays no ink round it. In a frame of `aaaa`, U+10FFFE, `aaaa`,
 /// laid `Spread`, it is placed between two inks of its line, and the
 /// placement holds; with its `PlacedGlyph` dropped, the property finds it
-/// ("glyph 4 was not placed"). In a frame whose second line is U+10FFFD
+/// ("glyph 4 was not placed"). In a frame whose second line is U+10FFFE
 /// three times and nothing that draws, the line is not laid, and the
-/// placement holds with its glyphs unplaced. Precondition: U+10FFFD draws
+/// placement holds with its glyphs unplaced. Precondition: U+10FFFE draws
 /// nothing here, and its line's glyphs are not placed.
 ///
 /// Control: the excuse as it was, every glyph that draws nothing
@@ -4777,13 +4774,13 @@ fn test_the_frame_placement_property_excuses_only_a_glyph_its_line_lays_no_ink_r
     let lay = |text: &str| frame_with(text, 24.0, &shape, &FitMode::Spread, &RingLayout::whole(), true);
     // Laid first: a frame's lay takes the font lock, which the checks
     // below hold.
-    let (run, placed, trace) = lay("aaaa\u{10FFFD}aaaa");
-    let (run2, placed2, trace2) = lay("aaaa aaaa\n\u{10FFFD}\u{10FFFD}\u{10FFFD}");
+    let (run, placed, trace) = lay("aaaa\u{10FFFE}aaaa");
+    let (run2, placed2, trace2) = lay("aaaa aaaa\n\u{10FFFE}\u{10FFFE}\u{10FFFE}");
     let undrawn = run
         .glyphs
         .iter()
         .position(|g| g.bytes.start == 4)
-        .expect("U+10FFFD is shaped");
+        .expect("U+10FFFE is shaped");
     let laid = run.layout_glyphs().nth(undrawn).cloned().expect("it is laid out");
     let mut lease = crate::font::fonts::FontSystemLease::new("flow fuzz tests");
     let draws = crate::flow::tests::support::raster_box(lease.fonts(), &laid, 16.0).is_some();
@@ -4799,7 +4796,7 @@ fn test_the_frame_placement_property_excuses_only_a_glyph_its_line_lays_no_ink_r
         .all(|&k| placed2.glyphs.iter().all(|g| g.glyph as usize != k));
     let lone_held = check_frame_placement(&run2, &placed2, (true, &trace2), "a line of nothing", &mut lease);
     drop(lease);
-    assert!(!draws, "precondition: U+10FFFD draws nothing here");
+    assert!(!draws, "precondition: U+10FFFE draws nothing here");
     assert_eq!(held, Ok(()), "the placement holds");
     assert!(
         found

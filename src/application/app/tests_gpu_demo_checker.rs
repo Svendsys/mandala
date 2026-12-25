@@ -36,6 +36,7 @@ use baumhard::flow::FILLER_SPAN;
 use baumhard::font::fallback::fallback_families;
 use baumhard::gfx_structs::run::{GlyphRunData, RunShape};
 use baumhard::projection::{GlyphLayers, Layer, Projector};
+use baumhard::util::test_faces::hold_layers;
 use glam::Vec2;
 use glyphon::{CacheKey, SwashCache};
 
@@ -533,7 +534,11 @@ type Frames = std::collections::HashMap<NodeId, Vec<Ink>>;
 /// and the zoom of the camera that frames the rings and the paths' ends.
 fn drawn_paths(doc: &Document) -> (Vec<DrawnPath>, Frames, f32) {
     let mut layers = GlyphLayers::new();
-    let projector = with_fonts(|fs| Projector::project_full(doc, &mut layers, fs));
+    let projector = with_fonts(|fs| {
+        let projector = Projector::project_full(doc, &mut layers, fs);
+        hold_layers(&layers, fs);
+        projector
+    });
     let tree = doc.tree();
     let parent = |id: NodeId| tree.node(id).and_then(|n| n.parent());
     let node_of = |mut id: NodeId| loop {
@@ -1123,7 +1128,11 @@ struct Region {
 /// Every node's region that has a part.
 fn regions(doc: &Document) -> std::collections::HashMap<NodeId, Region> {
     let mut layers = GlyphLayers::new();
-    let projector = with_fonts(|fs| Projector::project_full(doc, &mut layers, fs));
+    let projector = with_fonts(|fs| {
+        let projector = Projector::project_full(doc, &mut layers, fs);
+        hold_layers(&layers, fs);
+        projector
+    });
     let tree = doc.tree();
     let node_of = |mut id: NodeId| loop {
         if matches!(doc.get(id), Some(DocElement::Node(_))) {

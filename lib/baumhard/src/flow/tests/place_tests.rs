@@ -237,7 +237,7 @@ pub fn do_flow_place_keeps_marks_with_their_letters() {
         "q\u{323}\u{302}z",
         "\u{5D0}\u{5B8}\u{5D1}",
         "a\u{200D}b",
-        "\u{1F469}\u{200D}\u{1F4BB}e",
+        "🌸\u{200D}🌸e",
     ] {
         let (run, placed) = with_fonts(|fs| {
             let run = real_run(text, &style(12.0), fs);
@@ -253,7 +253,7 @@ pub fn do_flow_place_keeps_marks_with_their_letters() {
         });
         let clusters = run.glyphs.iter().filter(|g| g.grapheme_start).count();
         assert!(
-            clusters < run.glyphs.len() || text.starts_with('\u{1F469}'),
+            clusters < run.glyphs.len(),
             "{text:?}: the fixture needs a glyph inside a cluster"
         );
         assert_eq!(placed.glyphs.len(), run.glyphs.len(), "{text:?}");
