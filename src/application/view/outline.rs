@@ -14,11 +14,22 @@
 //!
 //! **One size, so one weight.** An outline's edges, corners and sides are
 //! laid at one size ([`Sizing`]), since a stroke is as thick as its
-//! glyphs are large. What whole cells run past a stroke's length is
-//! spread evenly over the joints between them, each cell drawn a little
-//! over the one before it: no joint overlaps enough to read as a brighter
-//! patch in a translucent color, none is open, and every corner meets its
-//! edge and its side.
+//! glyphs are large; but in one too long and thin for corners, whose short
+//! lines are smaller glyphs than its long ones ([`MAX_CELLS`]). What whole
+//! cells run past a stroke's length is spread evenly over the joints
+//! between them, each cell drawn a little over the one before it, so that
+//! no cell stands off the next and every corner meets its edge and its
+//! side. (The compiled face's upright line is a hundredth shorter than its
+//! row, which leaves a hairline between two rows that do not overlap.)
+//!
+//! **Where glyphs overlap** a translucent color is drawn twice, and so
+//! brighter. The rubber band is opaque, so no overlap shows, though a small
+//! band's are large: its one row a side lies over both corners' arms. So is
+//! the focused section's frame. The other frames are translucent: their
+//! rows do not overlap, and their edges' cells share less than one cell
+//! between all their joints, a fraction of a unit at each round a word.
+//! Round a section one letter wide it is up to some three units at each of
+//! one to three joints, which does show as a lighter patch, zoomed in.
 //!
 //! **Laid, then shaped.** [`lay`] decides every cell — where, how large,
 //! and whether it is drawn — with no font; [`Line::mutations`] shapes a
@@ -438,7 +449,8 @@ const TOUCH: f32 = 1e-3;
 /// corners' strokes fall on the left and the right strokes; each side is
 /// the rows between the top corner's arm and the bottom corner's, spread
 /// over both arms and each other alike. No cell runs past a stroke, and
-/// none leaves a gap to the next. Between strokes too near for the
+/// none leaves a gap to the next, but where [`MAX_CELLS`] of the largest
+/// size do not span the stroke. Between strokes too near for the
 /// corners' arms — a long outline whose glyphs [`MAX_CELLS`] has grown
 /// past the room its short side leaves them — there are no corners: the
 /// edges and the sides run from stroke to stroke, and one shorter than a

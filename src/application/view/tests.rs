@@ -532,15 +532,55 @@ fn test_the_node_edit_line_is_built_only_when_what_it_says_changes() {
     assert_eq!(view.status(&doc), None, "gone with the mode");
 }
 
+/// **The rubber band is drawn opaque** (fourth-round ruling on #249): on a
+/// band a row tall, whose side's one row lies over both its corners' arms,
+/// and on a larger one, every glyph of its four runs is in a color of full
+/// alpha, at full opacity — so that where two overlap shows no brighter
+/// patch.
+///
+/// Control, seen red: the alpha it had before, 200.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_the_rubber_band_is_opaque() {
+    use baumhard::gfx_structs::run::RunShape;
+    let doc = families_fixture("frames");
+    let mut view = MapView::for_test(&doc);
+    for size in [glam::Vec2::new(150.0, 6.0), glam::Vec2::new(150.0, 90.0)] {
+        let band = baumhard::flow::Rect::new(glam::Vec2::new(-300.0, -200.0), size);
+        let mutators = view.band_mutators(Some(band));
+        let journal = view.journal_chrome(&mutators).expect("the band is drawn");
+        journal.discard(&mut view.chrome);
+        for (side, &id) in view.band.iter().enumerate() {
+            let run = view.chrome.arena()[id].get().glyph_run().expect("a run");
+            assert_eq!(run.opacity(), 1.0, "{size}: side {side}");
+            let RunShape::Box(shaped) = run.shaped() else { panic!("a box run") };
+            let alphas: Vec<Option<u8>> = shaped
+                .buffer
+                .layout_runs()
+                .flat_map(|line| {
+                    line.glyphs
+                        .iter()
+                        .map(|glyph| glyph.color_opt.map(|color| color.a()))
+                })
+                .collect();
+            assert!(!alphas.is_empty(), "precondition: {size}: side {side} has glyphs");
+            assert!(
+                alphas.iter().all(|&alpha| alpha == Some(255)),
+                "{size}: side {side}: {alphas:?}"
+            );
+        }
+    }
+}
+
 /// **Faces added measure and lay the outlines again** (second-round ruling
 /// 7 on #249): with NodeEdit's frames and a rubber band out, both placed by
 /// strokes measured wrong — what a face replaced by another would have left
 /// — a rescan that found a font leaves each as a fresh view lays it, its
 /// runs written again; and without one a pass leaves them alone. With both
 /// measured right, what a face that draws the same glyphs in the same
-/// places leaves (third-round ruling 5), the frames stay where
-/// they are and every run of them is shaped again all the same: the face it
-/// was shaped in may not be the one that draws it now.
+/// places leaves (third-round ruling 5), the frames stay where they are and
+/// every run of them is shaped again all the same: the face it was shaped
+/// in may not be the one that draws it now.
 ///
 /// Controls, seen red: the models kept when faces are added, the frames'
 /// and then the band's; and the frames that did not move left as they were

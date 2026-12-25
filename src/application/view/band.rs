@@ -32,9 +32,12 @@ pub(crate) const BAND_HORIZONTAL: char = '\u{2504}'; // ┄
 /// The band's sides, one per row: a light triple dash, upright.
 pub(crate) const BAND_VERTICAL: char = '\u{2506}'; // ┆
 
-/// The alpha the band's cyan is drawn at: below opaque, so what the band
-/// sweeps over stays readable underneath it.
-const BAND_ALPHA: u8 = 200;
+/// The alpha the band's cyan is drawn at: opaque, so that where its glyphs
+/// overlap does not show. The one row of a band little taller than a row
+/// lies over both its corners' arms, two thirds of its side drawn twice.
+/// Its strokes are about a unit thick, so what it sweeps over stays
+/// readable.
+const BAND_ALPHA: u8 = 255;
 
 /// The band's outline: its glyphs one size however far it is dragged,
 /// capped in number ([`outline::MAX_CELLS`]).
