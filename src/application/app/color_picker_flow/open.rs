@@ -135,6 +135,8 @@ pub(in crate::application::app) fn open_picker_inner(
                     glyphs[i],
                     measurement_font_size,
                 );
+                #[cfg(test)]
+                baumhard::util::test_faces::hold_text(glyphs[i], font, &mut font_system);
                 let dx = b.x_offset_from_advance_center() / measurement_font_size;
                 let dy = b.y_offset_from_box_center(measurement_font_size, 1.5) / measurement_font_size;
                 *slot = (dx, dy);
@@ -147,13 +149,16 @@ pub(in crate::application::app) fn open_picker_inner(
         let arm_right = arm_ink_offsets(arm_right_glyphs(), None);
         // Preview ࿕ — full (dx, dy) correction at the preview's own
         // box height (also `1.5 * font_size`).
+        let preview_font = Some(baumhard::font::fonts::AppFont::NotoSerifTibetanRegular);
         let preview_bounds = measure_glyph_ink_bounds(
             &mut font_system,
             &mut swash_cache,
-            Some(baumhard::font::fonts::AppFont::NotoSerifTibetanRegular),
+            preview_font,
             center_preview_glyph(),
             measurement_font_size,
         );
+        #[cfg(test)]
+        baumhard::util::test_faces::hold_text(center_preview_glyph(), preview_font, &mut font_system);
         let preview = (
             preview_bounds.x_offset_from_advance_center() / measurement_font_size,
             preview_bounds.y_offset_from_box_center(measurement_font_size, 1.5) / measurement_font_size,

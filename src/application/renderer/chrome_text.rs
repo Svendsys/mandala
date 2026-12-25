@@ -60,6 +60,8 @@ pub fn measure_max_glyph_advance(
     let mut max_w: f32 = 0.0;
     for g in glyphs {
         let w = glyph_advance_with(font_system, face, font_size, g);
+        #[cfg(test)]
+        baumhard::util::test_faces::hold_text(g, face, font_system);
         if w > max_w {
             max_w = w;
         }
@@ -103,6 +105,8 @@ pub(super) fn create_text_buffer_lh(
     buf.set_size(Some(bounds.0), Some(bounds.1));
     buf.set_rich_text(vec![(text, attrs.clone())], &Attrs::new(), SHAPING_ADVANCED, None);
     buf.shape_until_scroll(font_system, false);
+    #[cfg(test)]
+    baumhard::util::test_faces::hold_buffer(&buf, font_system);
     MindMapTextBuffer {
         buffer: buf,
         pos,

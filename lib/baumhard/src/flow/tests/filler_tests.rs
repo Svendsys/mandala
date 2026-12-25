@@ -109,7 +109,7 @@ enum Past {
 fn test_a_frame_that_keeps_r27s_placement_counts_its_filler() {
     let name = this_test!();
     if std::env::var(CHILD).as_deref() == Ok("filler") {
-        report_hosts();
+        let _any = report_hosts();
         filler_counted();
         println!("REPORT FILLER counted");
         return;

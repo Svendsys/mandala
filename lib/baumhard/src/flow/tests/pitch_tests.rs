@@ -363,6 +363,47 @@ fn test_flow_pitched_solves_past_a_round_the_lay_does_not_answer() {
     );
 }
 
+/// On a path whose floats cannot resolve the pattern's gaps, the solve of
+/// a count's slack stops at the first round whose lay does not answer its
+/// move (#333, `MOST_UNRESOLVED_UNANSWERED`): no ink moves with the slack
+/// there. The dot at its own spacing along a cubic whose control point is
+/// 10⁹ away, where the path's floats are some tens of points apart, at
+/// the cap of 65,536. The fuzz finding this was found on
+/// (`test_a_repeat_of_an_ornament_where_floats_cannot_resolve_its_gaps_stops_solving_them`)
+/// lays such a pattern only where a host's face draws its emoji (#401);
+/// this one is laid from no face.
+///
+/// Control: the solve without that stop (`unresolved && unanswered` in
+/// `pitch::pitch`), red: it goes on past five such rounds.
+///
+/// Not a `do_*` body: it reads a test-only counter.
+#[test]
+fn test_flow_pitched_stops_at_a_round_the_lay_does_not_answer_where_floats_cannot_resolve_its_gaps() {
+    use crate::flow::place::pitch::MOST_UNRESOLVED_UNANSWERED;
+    let path = Curve::Cubic(
+        Vec2::ZERO,
+        Vec2::new(0.0, -1.0e9),
+        Vec2::ZERO,
+        Vec2::new(1000.0, 0.0),
+    );
+    MOST_UNRESOLVED_UNANSWERED.with(|most| most.set(0));
+    let placed = place_pitched(&dot(), &path, 0.0, [NO_END; 2]);
+    let unanswered = MOST_UNRESOLVED_UNANSWERED.with(std::cell::Cell::get);
+    assert_eq!(
+        placed.glyphs.len(),
+        crate::flow::MAX_PLACED_GLYPHS,
+        "precondition: the cap of the pattern is laid"
+    );
+    assert!(
+        unanswered > 0,
+        "precondition: a slack solve meets a round its lay does not answer"
+    );
+    assert_eq!(
+        unanswered, 1,
+        "the solve went on past a round its lay did not answer"
+    );
+}
+
 /// Three of [`dot`] in a row: three inks, each its own gap of
 /// [`GAP`] from the next round the pattern.
 fn dots() -> ShapedRun {

@@ -90,6 +90,8 @@ fn shaped_in(fs: &mut FontSystem, font: AppFont, text: &str) -> (Buffer, ShapeWo
     buffer.set_rich_text([(text, attrs.clone())], &attrs, SHAPING_ADVANCED, None);
     buffer.shape_until_scroll(fs, false);
     let after = shape_work();
+    #[cfg(test)]
+    crate::util::test_faces::hold_buffer(&buffer, fs);
     (buffer, after.since(before))
 }
 
@@ -127,6 +129,9 @@ fn test_the_fallback_merge_lays_out_what_the_published_merge_did() {
 /// counted less work than the published one did over them, and the
 /// patched loop shaped in fewer fallback faces.
 pub fn do_the_fallback_merge_lays_out_what_the_published_merge_did() {
+    // Any text: the two merges are held to each other, whatever faces they
+    // choose among.
+    let _any = crate::util::test_faces::any_face();
     crate::font::fonts::init();
     let long: Vec<String> = TEXTS.iter().map(|text| text.repeat(40)).collect();
     let mut linear_steps = 0;
@@ -240,9 +245,9 @@ pub fn do_a_word_its_face_lacks_costs_fallback_work_linear_in_its_length() {
     );
 }
 
-/// A code point no face draws, for the tests below: a private-use code
-/// point of plane 16.
-pub const UNDRAWN: char = '\u{10fff5}';
+/// A code point no face draws, for the tests below: a noncharacter,
+/// which no face maps on any host.
+pub const UNDRAWN: char = '\u{10fffe}';
 
 /// A font system of its own, not the locked global one, holding only
 /// `fonts`' compiled faces: what it keeps — whether a face draws a code
@@ -893,6 +898,9 @@ fn test_a_seeded_random_differential_finds_no_merge_divergence() {
 /// have stopped early. The seed is fixed, so a red run replays.
 pub fn do_a_seeded_random_differential_finds_no_merge_divergence() {
     const CASES: usize = 300;
+    // Any text: the two merges are held to each other, whatever faces they
+    // choose among.
+    let _any = crate::util::test_faces::any_face();
     crate::font::fonts::init();
     let mut faces = crate::flow::tests::flow_fuzz::every_face();
     faces.push(AppFont::Any);
@@ -929,7 +937,10 @@ pub fn do_a_seeded_random_differential_finds_no_merge_divergence() {
                     let before = shape_work();
                     buffer.set_rich_text([(text.as_str(), attrs.clone())], &attrs, SHAPING_ADVANCED, None);
                     buffer.shape_until_scroll(fs, false);
-                    (layout_of(&buffer), shape_work().since(before))
+                    let work = shape_work().since(before);
+                    #[cfg(test)]
+                    crate::util::test_faces::hold_buffer(&buffer, fs);
+                    (layout_of(&buffer), work)
                 })
             })
         };
