@@ -264,8 +264,8 @@ fn retext(p: &mut Projected, id: u32, text: &str) -> LayerChanges {
 
 /// **A projection's text is held like any other**: over a whole projection
 /// every run, and over an update's changes the runs it wrote and no other —
-/// and a refusal gives the font lock back first, so the tests beside it are
-/// not failed by its poison.
+/// and a refusal is raised once the lease gives the font lock back, so the
+/// tests beside it are not failed by its poison.
 ///
 /// Controls: `hold_layers` reading no layer turns its arm red;
 /// `hold_changes` reading no journal, the edited arm; reading every run,

@@ -291,8 +291,7 @@ pub fn hold_changes(layers: &GlyphLayers, changes: &LayerChanges, fonts: &mut Fo
 
 /// [`hold_buffer`], of the run at `glyph` in `layer`, if one is there.
 /// Asks `fonts` for the font system only to name a face, so a held test
-/// takes the lock no more often than the code it runs, and gives it back
-/// before it refuses, so the test it fails poisons no other's.
+/// takes the lock no more often than the code it runs.
 fn hold_run(layers: &GlyphLayers, layer: Layer, glyph: NodeId, fonts: &mut FontSystemLease) {
     if ANY_FACE.with(Cell::get) {
         return;
@@ -306,7 +305,6 @@ fn hold_run(layers: &GlyphLayers, layer: Layer, glyph: NodeId, fonts: &mut FontS
         RunShape::Path { run, .. } => &run.buffer,
     };
     if let Some(undrawn) = first_undrawn(buffer) {
-        let why = refusal(&undrawn, fonts.fonts());
-        fonts.unlocked(|| refuse(why));
+        refuse(refusal(&undrawn, fonts.fonts()));
     }
 }
