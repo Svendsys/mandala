@@ -407,8 +407,9 @@ impl Projector {
     }
 
     /// The boxes a drawn ring's placed glyphs ink, on the canvas: each
-    /// letter's or ornament's outline as it is drawn, not its cell, and
-    /// none for a glyph that draws nothing (#333). The very inks its node's
+    /// letter's or ornament's outline as it is drawn, not its cell; a
+    /// bitmap emoji's cell, since it has no outline; and none for a glyph
+    /// that draws nothing (#333). The very inks its node's
     /// paths stop at (#296), read from projection state, nothing inked
     /// again: what NodeEdit's section frames keep clear of (V1-C8). Empty
     /// for a ring that is not drawn, and for an element that is no ring.

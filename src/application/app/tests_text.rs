@@ -832,6 +832,78 @@ fn test_section_frames_never_cross_their_rings_ink() {
     );
 }
 
+/// **A section's emoji are its own letters** (third-round ruling 4 on
+/// #249): a bitmap emoji has no outline and is drawn all the same, so the
+/// box of a section's ink holds its cell, as a ring's emoji's ink is its
+/// cell — alone, where the section would otherwise read as one with no
+/// letters, and before a word, whose letters begin past it. The emoji is
+/// the one the compiled faces hold.
+///
+/// Control, seen red: the outlines alone read
+/// (`baumhard::font::fonts::glyph_outline_ink`, the code this replaced) —
+/// no ink at all for the first section, and the second's from its `r` on.
+#[test]
+fn test_a_sections_emoji_are_its_letters() {
+    use crate::application::view::frames::{place, text_ink};
+    let doc = MindMapDocument::from_json_str(
+        r#"{"format":1,"name":"e","nodes":[{"id":1,"position":[0.0,0.0],"sections":[{"spans":[{"text":"🌸🌸"}]},{"offset":[0.0,60.0],"spans":[{"text":"🌸 rose"}]}]}]}"#,
+        None,
+        baumhard::document::writer::DEFAULT_HISTORY_LIMIT,
+    )
+    .expect("the map loads");
+    let view = MapView::for_test(&doc);
+    let sections: Vec<NodeId> = children_of_kind(doc.doc(), node(&doc, 1), DocKind::Section).collect();
+    // Read under the lease and asserted once it is given back.
+    let read: Vec<(Rect, Option<Rect>, f32, bool)> = {
+        let mut fonts = baumhard::font::fonts::FontSystemLease::new("test");
+        let mut swash = glyphon::SwashCache::new();
+        sections
+            .iter()
+            .map(|&section| {
+                let (origin, shaped) = view.projector().section_box(section).expect("drawn");
+                let line = shaped.buffer.layout_runs().next().expect("a line");
+                let glyph = &line.glyphs[0];
+                let outlined =
+                    baumhard::font::fonts::glyph_outline_ink(fonts.fonts(), &mut swash, glyph).is_some();
+                let cell = Rect::new(
+                    origin + glam::Vec2::new(glyph.x, line.line_top),
+                    glam::Vec2::new(glyph.w, line.line_height),
+                );
+                let end = line.glyphs.last().map_or(0.0, |last| origin.x + last.x + last.w);
+                let ink = text_ink(view.projector(), section, &mut fonts, &mut swash);
+                (cell, ink, end, outlined)
+            })
+            .collect()
+    };
+    let model = round_model();
+    for (k, (cell, ink, end, outlined)) in read.into_iter().enumerate() {
+        assert!(!outlined, "precondition: the emoji has no outline");
+        let ink = ink.unwrap_or_else(|| panic!("section {k} draws its emoji"));
+        assert!(
+            (ink.origin - cell.origin).abs().max_element() < 0.01 && ink.max().y >= cell.max().y - 0.01,
+            "section {k}: its ink {ink:?} begins with its emoji's cell {cell:?}"
+        );
+        assert!(
+            ink.max().x > end - 3.0,
+            "section {k}: and ends with its last letter"
+        );
+        // A ring's ink over the section's left edge: the stroke that hugs
+        // stays clear of the emoji.
+        let section = Rect::new(cell.origin, glam::Vec2::new(end - cell.origin.x, cell.size.y));
+        let reaching = rect(
+            section.origin.x - 20.0,
+            section.origin.y,
+            section.origin.x + 6.0,
+            section.max().y,
+        );
+        let strokes = place(section, Some(ink), &[reaching], &model);
+        assert!(
+            strokes.left + model.v_half <= ink.origin.x,
+            "section {k}: the left stroke keeps off its emoji: {strokes:?}, {ink:?}"
+        );
+    }
+}
+
 /// **A frame keeps every side the ring's letters leave it room for**
 /// (second-round ruling 1 on #249): on [`frames_fixture`]'s sharp node the
 /// ring's cells reach units into its section boxes and its letters hardly

@@ -47,7 +47,7 @@ use baumhard::document::ids::Document;
 use baumhard::engine::anchor::Anchors;
 use baumhard::engine::structure::{StructOp, Subtree};
 use baumhard::engine::tree::Placement;
-use baumhard::flow::Rect;
+use baumhard::flow::{laid_ink, Rect};
 use baumhard::font::fonts::FontSystemLease;
 use baumhard::gfx_structs::element::GfxElement;
 use baumhard::gfx_structs::mutator::GfxMutator;
@@ -169,11 +169,13 @@ pub(crate) fn place(rect: Rect, text: Option<Rect>, inks: &[Rect], model: &Strok
 }
 
 /// The box the ink of `section`'s own letters covers, on the canvas: its
-/// laid glyphs' outline inks as the renderer draws them
-/// (`baumhard::font::fonts::glyph_outline_ink`), together. `None` for a
-/// section that is not drawn or draws no ink.
+/// laid glyphs' inks as the renderer draws them, by the rule the
+/// projector inks a ring's by (`baumhard::flow::laid_ink`), together — a
+/// letter's outline, and a bitmap emoji's box, which has none. `None` for
+/// a section that is not drawn or draws no ink.
 ///
-/// Cost: O(its glyphs) outline-cache lookups, under `fonts`.
+/// Cost: O(its glyphs) lookups in the caches of what glyphs ink, under
+/// `fonts`.
 pub(crate) fn text_ink(
     projector: &Projector,
     section: NodeId,
@@ -183,12 +185,13 @@ pub(crate) fn text_ink(
     let (origin, shaped) = projector.section_box(section)?;
     let mut ink: Option<(Vec2, Vec2)> = None;
     for line in shaped.buffer.layout_runs() {
+        let cell = (line.line_y - line.line_top, line.line_height);
         for glyph in line.glyphs {
-            let Some((lo, hi)) = baumhard::font::fonts::glyph_outline_ink(fonts.fonts(), swash, glyph) else {
+            let Some(drawn) = laid_ink(fonts.fonts(), swash, glyph, cell) else {
                 continue;
             };
             let at = origin + Vec2::new(glyph.x, line.line_y);
-            let (lo, hi) = (at + lo, at + hi);
+            let (lo, hi) = (at + drawn.min, at + drawn.max);
             ink = Some(ink.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
         }
     }

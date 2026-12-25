@@ -917,7 +917,7 @@ fn glyph_metrics(
 /// Every glyph's [`GlyphMetrics::ink`], into `glyphs` (which lists the
 /// buffer's glyphs in [`ShapedRun::layout_glyphs`]'s order, on a line
 /// `line_height` high), but a space's, which has none to keep apart: as
-/// [`drawn_ink`] inks it.
+/// [`laid_ink`] inks it.
 ///
 /// Cost: one outline scale per glyph that is not a space, one
 /// rasterization per distinct glyph with no outline
@@ -928,12 +928,29 @@ fn measure_ink(buffer: &Buffer, glyphs: &mut [GlyphMetrics], line_height: f32, f
     let laid = buffer.layout_runs().flat_map(|run| visual(run.glyphs, run.rtl));
     for (metrics, laid) in glyphs.iter_mut().zip(laid) {
         if !metrics.blank {
-            let outline = glyph_outline_ink(fs, &mut cache, laid);
-            metrics.ink = drawn_ink(outline, metrics.advance, (baseline, line_height), || {
-                glyph_draws(fs, &mut cache, laid)
-            });
+            metrics.ink = laid_ink(fs, &mut cache, laid, (baseline, line_height));
         }
     }
+}
+
+/// The ink of one laid-out glyph as the rasterizer draws it: its outline's
+/// ([`glyph_outline_ink`]), or its box — its advance by the line's height,
+/// `baseline` below the line's top — where it has none and is drawn all
+/// the same, a bitmap emoji ([`glyph_draws`]). `None` where nothing is
+/// drawn. What an ornament's glyphs and a ring's are inked by (#333), for
+/// a caller that keeps clear of a box flow's own letters: NodeEdit's
+/// section frames (V1-C8).
+///
+/// Cost: one lookup in the outline cache, and one in the drawn cache where
+/// the glyph has no outline; on a miss, what those two cost.
+pub fn laid_ink(
+    fs: &mut FontSystem,
+    cache: &mut SwashCache,
+    glyph: &LayoutGlyph,
+    line: (f32, f32),
+) -> Option<Ink> {
+    let outline = glyph_outline_ink(fs, cache, glyph);
+    drawn_ink(outline, glyph.w, line, || glyph_draws(fs, cache, glyph))
 }
 
 /// A glyph's ink as the rasterizer draws it (#333), from its outline's
