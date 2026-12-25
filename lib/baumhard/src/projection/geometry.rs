@@ -2050,7 +2050,8 @@ pub(crate) const WALL_STEP: f32 = 1.0;
 /// clear stands open for it, and no two ends nearer, center to center,
 /// than half their widths summed whenever those widths fit the perimeter;
 /// each wall `(along, width)` is a stretch of the outline a path leaving
-/// the node covers ([`portal_walls`]), or an end whose `border_t` is set.
+/// the node covers ([`portal_walls`]), or an end whose `border_t` is set. A
+/// width that is not a positive number, or not a finite one, is read as 0.
 /// An end may sit on a wall, never on another of `ends`. Lengths are
 /// compared to within the [`tolerance`], which on an outline very much
 /// longer than an end is wide may be wider than that end.
@@ -2090,8 +2091,8 @@ pub(crate) const WALL_STEP: f32 = 1.0;
 /// another. Then the end with least far to go from the place it faces to
 /// the nearest such place joins the stretch it is in, and the rounds go
 /// on. An end does so once; one left on a wall again after that is put at
-/// its nearest free place itself, the others staying where they are, until
-/// no end has one.
+/// its nearest free place itself, once, the others staying where they are,
+/// until no end not yet put has one.
 ///
 /// It ends. The overflow of all the stretches summed is no more than the
 /// widths summed at first, and only an end joining a stretch adds to it:
@@ -2102,7 +2103,8 @@ pub(crate) const WALL_STEP: f32 = 1.0;
 /// goes with each shed, and at most sixteen times the widths summed over it
 /// ends are shed in all: far more than is ever reached, but a bound
 /// whatever the widths. The rounds are at most as many, one more for each
-/// end and one.
+/// end and one. And no end is put at a free place itself twice, however
+/// that place is rounded.
 ///
 /// With no walls, or none that leave the outline any room, or a
 /// `perimeter` that is not a positive number, it is [`held_apart`]
@@ -2115,6 +2117,9 @@ pub(crate) const WALL_STEP: f32 = 1.0;
 /// outermost ends could go to the stretch with most room
 /// ([`Shared::sheds`]): each pass but the puts has a round that sheds none.
 pub(crate) fn held_clear(ends: &[(f32, f32)], walls: &[(f32, f32)], perimeter: f32) -> Vec<f32> {
+    let width = |w: f32| if w.is_finite() && w > 0.0 { w } else { 0.0 };
+    let ends: Vec<(f32, f32)> = ends.iter().map(|&(along, w)| (along, width(w))).collect();
+    let ends = ends.as_slice();
     let Some(free) = Stretches::between(walls, perimeter).filter(|_| !ends.is_empty()) else {
         return held_apart(ends, perimeter);
     };

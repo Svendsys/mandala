@@ -1569,6 +1569,68 @@ fn test_projection_held_clear_ends_whatever_the_widths() {
     }
 }
 
+/// **The holds end for an outline no map has**: one end round an outline
+/// so short that half a width rounds off as much as lengths there are told
+/// apart by, so that the free place it is put at leaves it on the wall
+/// again, from the fourth review; and three ends round an outline of no length, and of a length
+/// that is no number, which are held apart as on an open line, no walls
+/// asked.
+///
+/// Control: an end put at a free place as often as it is found on a wall
+/// never ends at the first.
+#[test]
+fn test_projection_held_clear_ends_whatever_the_perimeter() {
+    let ends = [(1.7966e-41, 1.924e-42)];
+    let walls = [
+        (1.7965e-41, 4.68e-43),
+        (1.8318e-41, 1.02e-43),
+        (2.286e-42, 2.304e-42),
+        (1.959e-42, 1.29e-42),
+    ];
+    let perimeter = 2.5802e-41;
+    let (held, shed) = held_in_time(&ends, &walls, perimeter);
+    assert!(shed <= 1, "{shed} ends shed");
+    assert!((0.0..=perimeter).contains(&held[0]), "held at {held:?}");
+
+    let ends = [(5.0, 10.0), (5.0, 10.0), (50.0, 10.0)];
+    for perimeter in [0.0, -200.0, f32::NAN, f32::INFINITY] {
+        let (held, _) = held_in_time(&ends, &[(5.0, 10.0), (50.0, 10.0)], perimeter);
+        assert_eq!(held, [0.0, 10.0, 50.0], "perimeter {perimeter}");
+    }
+}
+
+/// **A width that is not a positive, finite number is read as 0**: an end
+/// of one beside three others on an outline 200 long is held, and the
+/// others are, as with a width of 0; and so beside five ends far wider than
+/// the outline, the fourth review's case.
+///
+/// Controls: the widths taken as they are is red at both, some ends held at
+/// no number for a width of `-inf`; only the infinite kept, and only the
+/// negative, at the first.
+#[test]
+fn test_projection_held_clear_reads_a_width_that_is_no_length_as_none() {
+    let walls = [(100.0, 10.0), (141.5, 10.0)];
+    let with = |width: f32| [(115.0, 11.0), (118.0, width), (120.0, 11.0), (121.0, 11.0)];
+    let (none, _) = held_in_time(&with(0.0), &walls, 200.0);
+    let wide = |width: f32| {
+        [
+            (24.343, 3.9573333e31),
+            (56.6446, 8.0968856e31),
+            (61.065205, 2.3190652e31),
+            (88.8222, 5.480267e31),
+            (120.0, width),
+            (169.21739, 1.4645007e30),
+        ]
+    };
+    let (far_none, _) = held_in_time(&wide(0.0), &walls, 200.0);
+    for width in [f32::NEG_INFINITY, f32::INFINITY, f32::NAN, -5.0] {
+        let (held, _) = held_in_time(&with(width), &walls, 200.0);
+        assert_eq!(held, none, "width {width}");
+        let (held, _) = held_in_time(&wide(width), &walls, 200.0);
+        assert_eq!(held, far_none, "width {width}, beside ends far wider");
+    }
+}
+
 /// A rectangle 50 by 20 at the origin, its corners square.
 fn box_50_20() -> crate::flow::Outline {
     crate::flow::outline(
