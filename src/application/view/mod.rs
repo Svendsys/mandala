@@ -126,7 +126,7 @@ pub(crate) static EMPTY_FEED: Feed = Feed {
 
 impl Feed {
     /// Drop what is held, counting the notes dropped.
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         let logs = &mut self.lifecycles;
         for (cleared, held) in
             self.cleared
