@@ -5,7 +5,11 @@
 //! points, where a label and a portal end sit. Pure functions over plain
 //! values; `format/projection.md` is the spelling of every rule here.
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
 use glam::{DVec2, Vec2};
+use ordered_float::OrderedFloat;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::document::resolve::BorderPoint;
@@ -1172,6 +1176,12 @@ thread_local! {
     /// offset on this thread, its first estimate drawing the end off the
     /// point it read ([`solve_offset`]).
     pub(crate) static PORTAL_SOLVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test counter: the lines [`held_on_line`] has fitted on this thread,
+    /// one for each cut [`held_round`] tries.
+    pub(crate) static LINES_HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test counter: the times a bound has been put in a [`Block`] on this
+    /// thread, its own end's or another's it joined.
+    pub(crate) static BOUNDS_HANDLED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// `size` in points, for shaping: a relative size — a fraction of the
@@ -1505,11 +1515,18 @@ fn portal_arc(outline: &Outline) -> ArcPath {
     ArcPath::closed(outline, start, Direction::Clockwise, POINT_TABLE_SPACING)
 }
 
+/// How far lengths summed along an outline may miss each other and still
+/// be read as equal, as a part of its perimeter: two ends this much nearer
+/// than half their widths summed just touch ([`held_round`]). A thousandth
+/// of a canvas unit on an outline 100 long: far below what is seen, and
+/// above what summing `f32`s that long rounds off.
+const TOUCH: f32 = 1e-5;
+
 /// Where each of `ends` — `(along, width)`: its place along one closed
 /// outline `perimeter` long and how wide its marker and label are,
 /// sorted by place — is held apart from the others (#296; portal ends
 /// that face one way piled up on one point): [`held_round`], none of them
-/// bounded.
+/// bounded. O(ends): at most two cuts.
 pub(crate) fn held_apart(ends: &[(f32, f32)], perimeter: f32) -> Vec<f32> {
     let ends: Vec<RoundEnd> = ends
         .iter()
@@ -1542,52 +1559,35 @@ pub(crate) struct RoundEnd {
 /// its bounds, whenever all of them can be at once; and every end as near
 /// its place as that allows — the least squares of the moves. An end no
 /// other reaches stays at its place, or at the nearer of its bounds.
+/// "Fit" and "nearer" are read to within [`TOUCH`] of the perimeter.
 ///
-/// It is an isotonic fit: a place less the width of the ends before it
-/// only grows from one end to the next, solved on a line by
-/// pool-adjacent-violators ([`held_on_line`]). The outline is cut into
-/// that line at its widest free stretch. A fit on the line knows nothing
-/// of the cut, and may push the last end over the first across it; the
-/// next cut round is then tried, until the fit does not. Some cut's does
-/// not, whenever the widths fit the perimeter: two neighbors held without
-/// pushing each other are held so whether the outline is cut between them
-/// or not, so the fit cut there is the outline's own, and only ends that
-/// fill the outline exactly could all push each other, where the pair
-/// that pushes least may be cut as well. Where the widths do not fit, the
-/// cut whose ends overlap least across it is kept.
+/// It is an isotonic fit: a place less the width of the ends before it —
+/// its *level*, here — only grows from one end to the next, solved on a
+/// line by pool-adjacent-violators ([`held_on_line`]). The outline is cut
+/// into that line at its widest free stretch. A fit on the line knows
+/// nothing of the cut, and may push the last end over the first across
+/// it; the outline's own fit is then the line's from another cut, found
+/// directly ([`free_cut`]): between two neighbors that do not push each
+/// other, who are held so whether the outline is cut between them or not.
+/// Where the widths fill the outline exactly every two may push each
+/// other, and the pair that pushes least is cut. Where the widths do not
+/// fit, the first cut stands.
 ///
 /// **Bounds that cannot all be met yield; the ends stay apart.** Of the
 /// places that hold the ends apart, the fit takes those that leave the
 /// bounds by the least in all, and the least squares among them.
 ///
 /// A `perimeter` that is not a positive number is read as an open line,
-/// with no seam. Cost: [`held_on_line`]'s for each cut tried, of which the
-/// first is the last unless the ends there meet round the outline: at
-/// most one an end.
+/// with no seam. Cost: [`held_on_line`]'s, at most three times.
 pub(crate) fn held_round(ends: &[RoundEnd], perimeter: f32) -> Vec<f32> {
     let n = ends.len();
     let closed = perimeter.is_finite() && perimeter > 0.0;
     if !closed {
-        return held_on_line(ends).0;
+        return held_on_line(ends, &packed(ends)).0;
     }
-    // Read from just past the widest free stretch, round the seam.
-    let free = |k: usize| {
-        let before = if k == 0 {
-            ends[n - 1].at - perimeter
-        } else {
-            ends[k - 1].at
-        };
-        ends[k].at - before
-    };
-    let first = (0..n).max_by(|&a, &b| free(a).total_cmp(&free(b))).unwrap_or(0);
-    let slack = (perimeter - ends.iter().map(|e| e.width).sum::<f32>()).max(0.0);
-    // The least any cut tried so far overlaps its ends across it, and the
-    // places it holds the ends at.
-    let mut least = f32::INFINITY;
-    let mut held = vec![0.0_f32; n];
-    for turn in 0..n {
-        let cut = (first + turn) % n;
-        let line: Vec<RoundEnd> = (0..n)
+    // The line read from end `cut` on, round the seam.
+    let line = |cut: usize| -> Vec<RoundEnd> {
+        (0..n)
             .map(|i| {
                 let k = (cut + i) % n;
                 let turned = if k < cut { perimeter } else { 0.0 };
@@ -1597,93 +1597,231 @@ pub(crate) fn held_round(ends: &[RoundEnd], perimeter: f32) -> Vec<f32> {
                     bounds: ends[k].bounds.map(|(low, high)| (low + turned, high + turned)),
                 }
             })
-            .collect();
-        let (places, spread) = held_on_line(&line);
-        let over = (spread - slack).max(0.0);
-        if turn == 0 || over < least {
-            least = over;
-            for (i, place) in places.into_iter().enumerate() {
-                held[(cut + i) % n] = place.rem_euclid(perimeter);
-            }
+            .collect()
+    };
+    let round = |cut: usize, places: Vec<f32>| {
+        let mut held = vec![0.0_f32; n];
+        for (i, place) in places.into_iter().enumerate() {
+            held[(cut + i) % n] = place.rem_euclid(perimeter);
         }
-        if over <= 0.0 {
+        held
+    };
+    // First from just past the widest free stretch.
+    let free = |k: usize| {
+        let before = if k == 0 {
+            ends[n - 1].at - perimeter
+        } else {
+            ends[k - 1].at
+        };
+        ends[k].at - before
+    };
+    let first = (0..n).max_by(|&a, &b| free(a).total_cmp(&free(b))).unwrap_or(0);
+    let touch = TOUCH * perimeter;
+    let slack = perimeter - ends.iter().map(|e| e.width).sum::<f32>();
+    let ends_there = line(first);
+    let offset = packed(&ends_there);
+    let (mut places, spread) = held_on_line(&ends_there, &offset);
+    if slack < -touch || spread - slack.max(0.0) <= touch {
+        return round(first, places);
+    }
+    let level = Block::of(&ends_there, &offset).level();
+    // The ends whose bound is just that level are read below it, then
+    // above it.
+    let mut cut = first;
+    for above in [false, true] {
+        cut = (first + free_cut(&ends_there, &offset, level, above)) % n;
+        let ends_there = line(cut);
+        let spread;
+        (places, spread) = held_on_line(&ends_there, &packed(&ends_there));
+        if spread - slack <= touch {
             break;
         }
     }
-    held
+    round(cut, places)
+}
+
+/// Each end's least offset from the first, the ends packed tight: what
+/// its place less its offset, its level, is held in order by. O(ends).
+fn packed(ends: &[RoundEnd]) -> Vec<f32> {
+    let mut offset = vec![0.0_f32; ends.len()];
+    for i in 1..ends.len() {
+        offset[i] = offset[i - 1] + 0.5 * (ends[i - 1].width + ends[i].width);
+    }
+    offset
+}
+
+/// Before which of `ends`, a closed outline cut at the first of them, the
+/// outline may be cut instead without parting two that push each other,
+/// given each end's `offset` packed and `level`, the one level nearest
+/// all of theirs ([`Block::level`]).
+///
+/// An end is drawn from a level down to its own: over its high bound or
+/// under its low one before all else, and by how far its place is from
+/// there. Where the outline's own fit holds it, that draw is what the end
+/// before it pushes it by less what the end after it does. So the draws of
+/// the ends before a pair, summed, are the push across the first cut less
+/// the push between the pair. Read at `level` instead, each end the fit
+/// holds below it draws harder, and each above it less hard; held levels
+/// only grow along the line, so the sum is greatest between the last end
+/// below `level` and the first above it. Those two are not at one level,
+/// so do not push each other, and no push is less than none: there both
+/// parts are greatest at once, and the greatest sum finds the pair.
+///
+/// An end with a bound at `level` itself may be drawn that way or not: it
+/// is read as drawn down there when `above`, and as drawn up otherwise. Of
+/// a run of ends the fit holds at `level`, that puts the greatest sum past
+/// its last or before its first, and only one of those two can be the cut
+/// the line already has when the widths leave the outline any room. Where
+/// they leave it none, every end is held at `level`, and the pushes may
+/// all be less by one amount without moving an end: less by the least of
+/// them, the pair that has it does not push, and the greatest sum finds
+/// it. O(ends).
+fn free_cut(ends: &[RoundEnd], offset: &[f32], level: f32, above: bool) -> usize {
+    let mut draw = (0_i64, 0.0_f64);
+    let (mut most, mut cut) = (draw, 0);
+    for (i, (end, &off)) in ends.iter().zip(offset).enumerate() {
+        if let Some((low, high)) = end.bounds {
+            let (low, high) = (low - off, high - off);
+            let over = if above { level >= high } else { level > high };
+            let under = if above { level < low } else { level <= low };
+            draw.0 += i64::from(over) - i64::from(under);
+        }
+        draw.1 += f64::from(level) - f64::from(end.at - off);
+        if draw > most {
+            (most, cut) = (draw, i + 1);
+        }
+    }
+    cut
 }
 
 /// Ends pushed together on a line, held just apart ([`held_on_line`]):
 /// they move as one.
+#[derive(Default)]
 struct Block {
-    /// The places its ends were given, each less the ends' widths before
-    /// it, summed.
+    /// The levels of its ends — the places they were given, each less the
+    /// ends' widths before it — summed.
     sum: f32,
     /// How many ends it holds.
     count: usize,
-    /// The bounds of its bounded ends, less the same, in ascending order.
-    bounds: Vec<f32>,
+    /// The levels of the bounds of its bounded ends, two an end: the
+    /// lesser half, and the greater half.
+    low: BinaryHeap<OrderedFloat<f32>>,
+    high: BinaryHeap<Reverse<OrderedFloat<f32>>>,
 }
 
 impl Block {
-    /// Where the block is, as its ends' places less the widths before
-    /// them, which is one place for all of them: the mean of where they
-    /// were given, within the middle two of their bounds. A place's
-    /// distances outside each of a set of intervals sum to the least
-    /// between the middle two of the intervals' ends; when some place is
-    /// in every interval those two are the greatest lower bound and the
-    /// least upper one, and the sum is none. O(1).
-    fn place(&self) -> f32 {
+    /// The block of all of `ends`, given each's `offset` packed.
+    /// O(ends log ends).
+    fn of(ends: &[RoundEnd], offset: &[f32]) -> Self {
+        let mut block = Block::default();
+        for (end, &off) in ends.iter().zip(offset) {
+            block.join(Block::one(end, off));
+        }
+        block
+    }
+
+    /// The block of one end, `offset` past the first.
+    fn one(end: &RoundEnd, offset: f32) -> Self {
+        let mut block = Block {
+            sum: end.at - offset,
+            count: 1,
+            ..Block::default()
+        };
+        if let Some((low, high)) = end.bounds {
+            block.bound(low - offset);
+            block.bound(high - offset);
+            block.halve();
+        }
+        block
+    }
+
+    /// Take the ends of `other` in. The block of fewer bounds gives them
+    /// up to the other, so a bound that moves is in a block at least twice
+    /// as large after: O(log ends) moves of each over a whole fit, each
+    /// O(log ends).
+    fn join(&mut self, mut other: Block) {
+        if other.low.len() > self.low.len() {
+            std::mem::swap(self, &mut other);
+        }
+        self.sum += other.sum;
+        self.count += other.count;
+        for bound in other.low {
+            self.bound(bound.0);
+        }
+        for Reverse(bound) in other.high {
+            self.bound(bound.0);
+        }
+        self.halve();
+    }
+
+    /// Put `bound` in the half it belongs to. O(log ends).
+    fn bound(&mut self, bound: f32) {
+        #[cfg(test)]
+        BOUNDS_HANDLED.with(|n| n.set(n.get() + 1));
+        let bound = OrderedFloat(bound);
+        if self.low.peek().is_some_and(|&most| bound < most) {
+            self.low.push(bound);
+        } else {
+            self.high.push(Reverse(bound));
+        }
+    }
+
+    /// Even the two halves out. O(log ends) for each bound that moves.
+    fn halve(&mut self) {
+        while self.low.len() > self.high.len() {
+            let Some(bound) = self.low.pop() else { break };
+            self.high.push(Reverse(bound));
+        }
+        while self.high.len() > self.low.len() {
+            let Some(Reverse(bound)) = self.high.pop() else { break };
+            self.low.push(bound);
+        }
+    }
+
+    /// The one level its ends are held at: the mean of theirs, within the
+    /// middle two of their bounds. A place's distances outside each of a
+    /// set of intervals sum to the least between the middle two of the
+    /// intervals' ends; when some place is in every interval those two are
+    /// the greatest lower bound and the least upper one, and the sum is
+    /// none. O(1).
+    fn level(&self) -> f32 {
         let mean = self.sum / self.count as f32;
-        match self.bounds.len() / 2 {
-            0 => mean,
-            half => mean.max(self.bounds[half - 1]).min(self.bounds[half]),
+        match (self.low.peek(), self.high.peek()) {
+            (Some(low), Some(Reverse(high))) => mean.max(low.0).min(high.0),
+            _ => mean,
         }
     }
 }
 
 /// [`held_round`]'s fit on an open line, by pool-adjacent-violators: the
 /// ends are read in order, each block of ends that would overlap the one
-/// before it merged with it and placed anew ([`Block::place`]), until none
-/// does. The places, and how much further the last end is from the first
-/// than the ends between them, just touching, would hold it. Cost:
-/// O(ends) amortized with none bounded; each merge of bounded ends sorts
-/// the two blocks' bounds together, two sorted runs; two allocations, and
-/// more for the bounds of the bounded ends.
-fn held_on_line(ends: &[RoundEnd]) -> (Vec<f32>, f32) {
-    // Each end's least offset from the first, the ends packed tight: what
-    // its place less its offset is held in order by.
-    let mut offset = vec![0.0_f32; ends.len()];
-    for i in 1..ends.len() {
-        offset[i] = offset[i - 1] + 0.5 * (ends[i - 1].width + ends[i].width);
-    }
+/// before it merged with it and placed anew ([`Block::level`]), until none
+/// does. Takes each end's `offset` ([`packed`]). The places, and how much
+/// further the last end is from the first than the ends between them,
+/// just touching, would hold it. Cost: O(ends) amortized with none
+/// bounded, and O(ends log² ends) at most ([`Block::join`]); two
+/// allocations, and the bounds'.
+fn held_on_line(ends: &[RoundEnd], offset: &[f32]) -> (Vec<f32>, f32) {
+    #[cfg(test)]
+    LINES_HELD.with(|n| n.set(n.get() + 1));
     let mut blocks: Vec<Block> = Vec::with_capacity(ends.len());
-    for (end, &off) in ends.iter().zip(&offset) {
-        let mut block = Block {
-            sum: end.at - off,
-            count: 1,
-            bounds: end
-                .bounds
-                .map_or_else(Vec::new, |(low, high)| vec![low - off, high - off]),
-        };
-        while let Some(mut before) = blocks.pop_if(|before| before.place() > block.place()) {
-            block.sum += before.sum;
-            block.count += before.count;
-            block.bounds.append(&mut before.bounds);
-            block.bounds.sort_by(f32::total_cmp);
+    for (end, &off) in ends.iter().zip(offset) {
+        let mut block = Block::one(end, off);
+        while let Some(before) = blocks.pop_if(|before| before.level() > block.level()) {
+            block.join(before);
         }
         blocks.push(block);
     }
     let spread = match (blocks.first(), blocks.last()) {
-        (Some(first), Some(last)) => last.place() - first.place(),
+        (Some(first), Some(last)) => last.level() - first.level(),
         _ => 0.0,
     };
-    let mut places = offset;
+    let mut places = offset.to_vec();
     let mut from = 0;
     for block in &blocks {
-        let place = block.place();
+        let level = block.level();
         for at in &mut places[from..from + block.count] {
-            *at += place;
+            *at += level;
         }
         from += block.count;
     }

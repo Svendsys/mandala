@@ -933,6 +933,152 @@ fn test_projection_held_round_is_the_least_squares_of_the_moves() {
     }
 }
 
+/// **Ends whose widths do not fit the outline are held as its first cut
+/// holds them**: three, 110 wide in all round an outline 100 long, whose
+/// widest free stretch is before the second. It stays at the cut's one
+/// side with the third, just touching, about their places, and the first
+/// at its own, over the second; no cut whose ends overlap less is looked
+/// for.
+///
+/// Control: the cut found directly here too is red.
+#[test]
+fn test_projection_held_apart_keeps_the_first_cut_where_the_widths_do_not_fit() {
+    use crate::projection::geometry::LINES_HELD;
+    let before = LINES_HELD.with(std::cell::Cell::get);
+    let held = held_apart(&[(0.0, 45.0), (40.0, 45.0), (60.0, 20.0)], 100.0);
+    assert_eq!(LINES_HELD.with(std::cell::Cell::get) - before, 1, "cuts tried");
+    for (k, want) in [0.0_f32, 33.75, 66.25].into_iter().enumerate() {
+        assert!(
+            round(held[k], want, 100.0) < 1e-3,
+            "end {k} held at {} not {want}: {held:?}",
+            held[k]
+        );
+    }
+}
+
+/// **Two ends nearer than just touching by no more than `TOUCH` of the
+/// perimeter are left so; by more, they are held apart**: two ends 100
+/// wide round an outline 1000 long, one bounded to 0 and one to 900 and a
+/// little more, so that across the seam they are nearer than 100 by that
+/// little. A hundredth is what `TOUCH` allows there: at half of it each
+/// stays within its bounds, and at twice it the second yields to 900.
+///
+/// Controls: a `TOUCH` of 0 is red at the first row, and one ten times as
+/// large at the second.
+#[test]
+fn test_projection_held_round_reads_ends_within_the_tolerance_as_touching() {
+    for (little, want) in [(0.005_f32, 900.005_f32), (0.02, 900.0)] {
+        let end = |at: f32, low: f32, high: f32| RoundEnd {
+            at,
+            width: 100.0,
+            bounds: Some((low, high)),
+        };
+        let ends = [end(10.0, 0.0, 0.0), end(500.0, 900.0 + little, 950.0)];
+        let held = held_round(&ends, 1000.0);
+        assert!(
+            round(held[0], 0.0, 1000.0) < 1e-3 && (held[1] - want).abs() < 1e-3,
+            "{little} nearer than touching, the ends are held at {held:?}, not 0 and {want}"
+        );
+    }
+}
+
+/// **An end whose bound is the one level all would be held at is read both
+/// ways**: with the third end bounded to 75 or less, the level of all
+/// three as one block is that bound, less the widths before it. Read as
+/// drawn up, it leaves the cut where it was, though the third end pushes
+/// the first across it; read as drawn down, it finds the cut that parts
+/// no two that push.
+///
+/// Control: only the first reading tried is red.
+#[test]
+fn test_projection_held_round_reads_a_bound_at_the_common_level_both_ways() {
+    let end = |at: f32, width: f32, bounds| RoundEnd { at, width, bounds };
+    let ends = [
+        end(30.0, 10.0, None),
+        end(40.0, 25.0, None),
+        end(90.0, 45.0, Some((70.0, 75.0))),
+    ];
+    let held = held_round(&ends, 100.0);
+    for (k, want) in [22.5_f32, 40.0, 75.0].into_iter().enumerate() {
+        assert!(
+            round(held[k], want, 100.0) < 1e-3,
+            "end {k} held at {} not {want}: {held:?}",
+            held[k]
+        );
+    }
+}
+
+/// **The work of [`held_round`] grows as a sort's does**: for 200, 400
+/// and 800 ends — spread at random or piled on one place, bounded or not,
+/// their widths leaving the outline room or not — at most three cuts are
+/// tried, where one an end was, and each bound is put in a block at most
+/// once for each doubling of the block it is in: `b · log2 b` times in all
+/// for `b` bounds, once more for the block of all of them, in each line.
+///
+/// Preconditions: some layout tries a second cut, and with bounds; and
+/// some moves bounds between blocks.
+///
+/// Controls: every cut tried in turn until one overlaps no ends is red at
+/// the cuts; the later block always taking the earlier one's bounds in is
+/// red at the bounds.
+#[test]
+fn test_projection_held_round_grows_as_a_sort_with_its_ends() {
+    use crate::projection::geometry::{BOUNDS_HANDLED, LINES_HELD};
+    let mut seed = 398_u32;
+    let mut unit = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed % 1_000_000) as f32 / 1_000_000.0
+    };
+    let perimeter = 1000.0_f32;
+    let (mut again, mut joined) = (false, false);
+    for n in [200_usize, 400, 800] {
+        for fill in [0.95_f32, 0.999, 1.1] {
+            for (piled, bounded) in [(false, false), (false, true), (true, true)] {
+                let raw: Vec<f32> = (0..n).map(|_| 0.2 + unit()).collect();
+                let sum: f32 = raw.iter().sum();
+                let mut places: Vec<f32> = (0..n)
+                    .map(|_| {
+                        if piled {
+                            0.5 * perimeter
+                        } else {
+                            perimeter * unit()
+                        }
+                    })
+                    .collect();
+                places.sort_by(f32::total_cmp);
+                let ends: Vec<RoundEnd> = raw
+                    .iter()
+                    .zip(places)
+                    .map(|(w, at)| RoundEnd {
+                        at,
+                        width: w * fill * perimeter / sum,
+                        bounds: bounded.then(|| (at - 200.0 * unit(), at + 200.0 * unit())),
+                    })
+                    .collect();
+                LINES_HELD.with(|lines| lines.set(0));
+                BOUNDS_HANDLED.with(|bounds| bounds.set(0));
+                held_round(&ends, perimeter);
+                let lines = LINES_HELD.with(std::cell::Cell::get);
+                let handled = BOUNDS_HANDLED.with(std::cell::Cell::get);
+                let row = format!("{n} ends, fill {fill}, piled {piled}, bounded {bounded}");
+                assert!(lines <= 3, "{row}: {lines} cuts tried");
+                let bounds = if bounded { 2 * n } else { 0 };
+                let sort = bounds as f32 * (bounds.max(1) as f32).log2();
+                assert!(
+                    handled as f32 <= (lines + 1) as f32 * sort,
+                    "{row}: {bounds} bounds handled {handled} times in {lines} lines, a sort's are {sort}"
+                );
+                again |= bounded && lines > 1;
+                joined |= handled > (lines + 1) * bounds;
+            }
+        }
+    }
+    assert!(again, "precondition: a second cut tried with bounds");
+    assert!(joined, "precondition: bounds moved between blocks");
+}
+
 /// **A stretch sheds to the nearest stretch with room, either way**: the
 /// review's probe, three walls 10 wide round an outline 300 long, three
 /// ends 40 wide facing 80 in a stretch 90 long and two 45 wide filling
