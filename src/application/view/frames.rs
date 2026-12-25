@@ -114,7 +114,8 @@ pub(crate) struct Frame {
 /// strokes ([`outline::lay`]), not the strokes to fit the cells. Where one
 /// then still crosses ring ink — ink reaching into the box past its
 /// letters, or a box lying over it — `lay` leaves the cells that would
-/// touch it undrawn.
+/// touch it undrawn. The distances are for strokes of `model`'s thickness;
+/// one grown thicker ([`outline::MAX_CELLS`]) is kept clear so too.
 ///
 /// Cost: O(the ink boxes).
 pub(crate) fn place(rect: Rect, text: Option<Rect>, inks: &[Rect], model: &StrokeModel) -> Strokes {
@@ -336,6 +337,9 @@ impl SectionFrames {
                         .map(|ink| Rect::new(ink.origin - rect.origin, ink.size)),
                 );
                 let strokes = place(rect, text, &near, model);
+                // Placed clear of the section's own letters, a stroke grown
+                // thick past `outline::MAX_CELLS` can still reach them.
+                near.extend(text);
                 Some(Frame {
                     lines: outline::lay(&strokes, model, style_of(focused), &near),
                     focused,

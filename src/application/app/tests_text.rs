@@ -695,11 +695,14 @@ fn test_a_frames_strokes_stand_between_its_section_and_its_rings_ink() {
 /// - **beside a corner**: a cell with only the drawn corner beside it is
 ///   drawn; with ink on that corner too, it is not;
 /// - **a side's**: the same of a side's rows, its corners being its end
-///   rows' neighbors.
+///   rows' neighbors;
+/// - **with no corners**, on a frame too long and flat for them: the same
+///   of an edge's cells, and its end cell, with one neighbor, is drawn.
 ///
-/// Control, seen red: the lone cells kept, which drew cell 6 of the first
-/// row's edge between eleven undrawn ones; and a side's end rows taken to
-/// have no neighbor beyond them, which dropped the row beside its corner.
+/// Controls, seen red: the lone cells kept, which drew cell 6 of the first
+/// row's edge between eleven undrawn ones; a side's end rows taken to have
+/// no neighbor beyond them, which dropped the row beside its corner; and
+/// the lone cells kept where there are no corners.
 #[test]
 fn test_a_cell_alone_between_undrawn_ones_is_not_drawn() {
     use crate::application::view::frames::THIN;
@@ -754,6 +757,36 @@ fn test_a_cell_alone_between_undrawn_ones_is_not_drawn() {
         let drawn: Vec<usize> = (0..line.cells.len()).filter(|&k| line.cells[k].drawn).collect();
         assert_eq!(drawn, want, "{row}, of {} cells", line.cells.len());
     }
+    let flat = Strokes {
+        origin: glam::Vec2::ZERO,
+        top: 0.0,
+        bottom: 20.0,
+        left: 0.0,
+        right: 100_000.0,
+    };
+    let inks = [along(110.0, 480.0), along(600.0, 99_990.0)];
+    let edge = &lay(&flat, &round_model(), &THIN, &inks)[0];
+    assert!(
+        edge.cells.iter().all(|cell| cell.glyph == THIN.horizontal),
+        "precondition: no corners"
+    );
+    let drawn: Vec<usize> = (0..edge.cells.len()).filter(|&k| edge.cells[k].drawn).collect();
+    assert_eq!(drawn, [0], "with no corners, of {} cells", edge.cells.len());
+}
+
+/// The box the letters of node 1's `k`th section ink, on the canvas.
+fn letters_of(view: &MapView, doc: &MindMapDocument, k: usize) -> Rect {
+    use crate::application::view::frames::text_ink;
+    let section = children_of_kind(doc.doc(), node(doc, 1), DocKind::Section)
+        .nth(k)
+        .expect("the section");
+    let at = view.projector().section_rect(section).expect("drawn").origin;
+    let mut fonts = baumhard::font::fonts::FontSystemLease::new("test");
+    let mut swash = glyphon::SwashCache::new();
+    let ink = text_ink(view.projector(), section, &mut fonts, &mut swash);
+    drop(fonts);
+    let ink = ink.expect("letters");
+    Rect::new(at + ink.origin, ink.size)
 }
 
 /// One glyph of an outline as the renderer draws it: which of its run's
@@ -1463,8 +1496,8 @@ fn laid(
 ///
 /// - **the corners stand where the strokes meet**: an edge's first and
 ///   last glyph reach out to the left and the right strokes' outer sides;
-///   only a band past the cap along one axis and short along the other has
-///   none;
+///   only an outline past the cap along one axis and short along the other
+///   has none;
 /// - **no overrun**: no glyph reaches past any of the four strokes — but
 ///   for the hair a box-drawing glyph reaches past its cell to meet the
 ///   next one, a seventieth of its size;
@@ -1476,14 +1509,15 @@ fn laid(
 ///
 /// Controls, seen red: the sides' rows counted by the point size rather
 /// than the line height they are laid at, which left each side a fifth
-/// longer than its edges; the clamp to the smallest size not checked, and
-/// a corner's arm not measured against the width, on the boxes a tenth and
-/// a third of a unit across; a cell or a row not kept within the strokes,
+/// longer than its edges; the clamp to the smallest size not checked, nor
+/// checked for the short edges of a box too long for corners, and a
+/// corner's arm not measured against the width, on the boxes a tenth, a
+/// fifth and a third of a unit across; a cell or a row not kept within the strokes,
 /// refused where it would pass one (the code this replaced), which left
 /// the small bands' sides open; a corner's arm held to the width more
 /// strictly than the rows are counted, on the box an arm wide; and the
-/// corners laid whether or not their
-/// arms fit, on the two long, thin bands.
+/// corners laid whether or not their arms fit, on the two long, thin
+/// boxes.
 #[test]
 fn test_an_outlines_sides_meet_its_corners() {
     use crate::application::view::band::BAND;
@@ -1508,9 +1542,7 @@ fn test_an_outlines_sides_meet_its_corners() {
         ];
         let halves = (0..60).map(|k| k as f32 * 0.5);
         boxes.extend(halves.flat_map(|short| [(short, 100.0), (100.0, short)]));
-        if name == "band" {
-            boxes.extend([(100_000.0, 60_000.0), (100_000.0, 2.0), (1.0, 100_000.0)]);
-        }
+        boxes.extend([(100_000.0, 60_000.0), (100_000.0, 2.0), (1.0, 100_000.0)]);
         let mut rows: Vec<(String, Strokes)> = boxes
             .into_iter()
             .map(|(w, h)| {
@@ -1519,7 +1551,14 @@ fn test_an_outlines_sides_meet_its_corners() {
             })
             .collect();
         if name != "band" {
-            for (w, h) in [(0.1, 40.0), (0.35, 40.0), (5.0, 40.0), (90.0, 3.0), (90.0, 0.0)] {
+            for (w, h) in [
+                (0.1, 40.0),
+                (0.2, 100_000.0),
+                (0.35, 40.0),
+                (5.0, 40.0),
+                (90.0, 3.0),
+                (90.0, 0.0),
+            ] {
                 let strokes = Strokes {
                     origin: glam::Vec2::ZERO,
                     top: 0.0,
@@ -1552,9 +1591,11 @@ fn test_an_outlines_sides_meet_its_corners() {
     }
     drop(fonts);
     for (row, s, model, cornered, lines) in outlines {
-        let undrawn = row.ends_with("strokes 0.1x40") || row.ends_with("strokes 90x0");
+        let undrawn = ["strokes 0.1x40", "strokes 0.2x100000", "strokes 90x0"]
+            .iter()
+            .any(|flat| row.ends_with(flat));
         assert_eq!(cornered.is_none(), undrawn, "{row}: whether it is drawn");
-        let long = row == "band 100000x2" || row == "band 1x100000";
+        let long = row.ends_with(" 100000x2") || row.ends_with(" 1x100000");
         assert_eq!(cornered == Some(false), long, "{row}: whether it has corners");
         // What a run's glyph positions, each the sum of the advances before
         // it, are off by this far out.
@@ -1780,6 +1821,143 @@ fn test_a_nodes_frames_are_laid_alike_far_from_the_origin() {
                 assert!(line.origin.is_finite() && line.size.is_finite(), "{line:?}");
                 assert!(line.cells.iter().all(|cell| cell.offset.is_finite()), "{line:?}");
             }
+        }
+    }
+}
+
+/// **A frame's cells are capped as the band's are** (fourth-round ruling 1
+/// on #249): a section's `min_size` can make its box as large as a canvas,
+/// and on sections 1e6 and 1e9 units across, along each axis and both, a
+/// frame's lines hold no more cells than
+/// [`MAX_CELLS`](crate::application::view::outline::MAX_CELLS), the
+/// longest holding that many, larger, so that they span it, up to the
+/// largest font size there is; what is drawn of them, as thick as it is
+/// then, touches none of the section's own letters; and the frame of the
+/// small section beside it is no larger than 14 pt, as ever.
+///
+/// Controls, seen red: sixteen times as many cells laid; no more laid but
+/// their size not grown, which left them spread out with gaps between; the
+/// section's own letters not among the inks its frame is laid among; and a
+/// stroke's thickness taken as measured at 14 pt.
+#[test]
+fn test_a_frames_cells_are_capped() {
+    use crate::application::view::frames::{HEAVY, THIN};
+    use crate::application::view::outline::{StrokeModel, MAX_CELLS, OUTLINE_SIZE_PT};
+    use baumhard::font::fonts::MAX_FONT_SIZE_PT;
+    let mut fonts = baumhard::font::fonts::FontSystemLease::new("test");
+    let models = [&THIN, &HEAVY].map(|style| StrokeModel::of(style, &mut fonts));
+    drop(fonts);
+    for [w, h] in [[1e6, 20.0], [20.0, 1e6], [1e9, 20.0], [20.0, 1e9], [1e9, 1e9]] {
+        let map = format!(
+            r#"{{"format":1,"name":"wide","nodes":[{{"id":1,"position":[0.0,0.0],"sections":[{{"min_size":[{w:.1},{h:.1}],"spans":[{{"text":"a"}}]}},{{"offset":[0.0,60.0],"spans":[{{"text":"b"}}]}}]}}]}}"#
+        );
+        let mut doc =
+            MindMapDocument::from_json_str(&map, None, baumhard::document::writer::DEFAULT_HISTORY_LIMIT)
+                .expect("the map loads");
+        let mut view = MapView::for_test(&doc);
+        let letters = letters_of(&view, &doc, 0);
+        view.follow_node_edit(&InteractionMode::NodeEdit { node: node(&doc, 1) });
+        view.sync_for_test(&mut doc).expect("the frames are drawn");
+        let shown: Vec<_> = view.frames().shown().iter().flatten().cloned().collect();
+        assert_eq!(shown.len(), 2, "precondition: two frames");
+        let model = models[usize::from(shown[0].focused)];
+        let most = shown[0].lines.iter().map(|line| line.cells.len()).max();
+        assert!(
+            most.is_some_and(|most| (MAX_CELLS - 1..=MAX_CELLS + 1).contains(&most)),
+            "{w}x{h}: the longest line holds {most:?} cells"
+        );
+        for (side, line) in shown[0].lines.iter().enumerate() {
+            let scale = line.size / OUTLINE_SIZE_PT;
+            let (step, span) = if line.upright {
+                (model.pitch, h)
+            } else {
+                (model.advance, w)
+            };
+            assert!(
+                line.size == MAX_FONT_SIZE_PT || (line.cells.len() + 1) as f32 * step * scale >= span,
+                "{w}x{h}: side {side}'s {} cells of {} pt span it",
+                line.cells.len(),
+                line.size
+            );
+            for (k, cell) in line.cells.iter().enumerate().filter(|(_, cell)| cell.drawn) {
+                let at = line.origin + cell.offset;
+                let stroke = if line.upright {
+                    let (x, y) = (
+                        at.x + model.v_center * scale,
+                        at.y + k as f32 * model.pitch * scale,
+                    );
+                    let half = model.v_half * scale;
+                    rect(x - half, y, x + half, y + model.pitch * scale)
+                } else {
+                    let (x, y) = (
+                        at.x + k as f32 * model.advance * scale,
+                        at.y + model.h_center * scale,
+                    );
+                    let half = model.h_half * scale;
+                    rect(x, y - half, x + model.advance * scale, y + half)
+                };
+                assert!(
+                    !crosses(stroke, letters),
+                    "{w}x{h}: side {side}'s cell {k}, {stroke:?}, crosses the section's letters, {letters:?}"
+                );
+            }
+        }
+        for line in &shown[1].lines {
+            assert!(line.size <= OUTLINE_SIZE_PT, "{w}x{h}: the small section's frame");
+        }
+    }
+}
+
+/// **A stroke is kept clear of a letter by the thickness it is drawn at**
+/// (fourth-round ruling 1 on #249): on a frame 100,000 units wide, whose
+/// glyphs are some twelve times their size and its strokes as much
+/// thicker, a letter 4 units under the top stroke's middle leaves the cell
+/// over it undrawn, one beyond that thickness does not, and the same
+/// letter under a frame at its own size does not either; and the same of
+/// the left stroke of a frame as tall.
+///
+/// Control, seen red: a stroke's half thickness taken as measured at 14 pt
+/// whatever its glyphs' size (the code this replaced), which drew the cell
+/// through the letter 4 units off.
+#[test]
+fn test_a_grown_stroke_keeps_clear_of_a_letter() {
+    use crate::application::view::frames::THIN;
+    use crate::application::view::outline::{lay, Strokes, OUTLINE_SIZE_PT};
+    let model = round_model();
+    for (side, long, half) in [
+        (0, (100_000.0, 400.0), model.h_half),
+        (2, (400.0, 200_000.0), model.v_half),
+    ] {
+        for (name, (right, bottom), off, missing) in [
+            ("grown, near", long, 4.0, true),
+            ("grown, clear", long, 14.0 * half, false),
+            ("at its own size", (400.0, 400.0), 4.0, false),
+        ] {
+            let strokes = Strokes {
+                origin: glam::Vec2::ZERO,
+                top: 0.0,
+                bottom,
+                left: 0.0,
+                right,
+            };
+            let letter = if side == 0 {
+                rect(200.0, off, 206.0, off + 8.0)
+            } else {
+                rect(off, 200.0, off + 6.0, 208.0)
+            };
+            let line = &lay(&strokes, &model, &THIN, &[letter])[side];
+            assert_eq!(
+                line.size > 11.0 * OUTLINE_SIZE_PT,
+                name != "at its own size",
+                "precondition: side {side}, {name}: {}",
+                line.size
+            );
+            assert_eq!(
+                line.cells.iter().any(|cell| !cell.drawn),
+                missing,
+                "side {side}, {name}: a letter {off} units off a stroke {} thick",
+                2.0 * half * line.size / OUTLINE_SIZE_PT
+            );
         }
     }
 }
