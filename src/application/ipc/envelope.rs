@@ -314,7 +314,7 @@ impl Event {
     fn without_its_list(&self) -> Option<Event> {
         let class = super::events::Class::parse(self.event)?;
         let mut data = self.data.clone();
-        super::payloads::leave_out(class, &mut data).then(|| Event {
+        super::payloads::leave_out(class, &mut data).then_some(Event {
             event: self.event,
             data,
         })

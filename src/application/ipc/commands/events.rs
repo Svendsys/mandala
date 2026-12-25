@@ -161,7 +161,7 @@ fn subscribe(call: &mut Call<'_>) -> Reply {
         "verbose": verbose,
         "revision": revisions.revision,
         "document_revision": revisions.document_revision,
-            "presentation_epoch": revisions.presentation_epoch,
+        "presentation_epoch": revisions.presentation_epoch,
     }))
 }
 
