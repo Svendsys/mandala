@@ -1154,6 +1154,60 @@ fn test_a_one_cluster_caret_steps_along_a_steep_path() {
     );
 }
 
+/// **A one-cluster ring's caret steps along the side it sits beside**
+/// (second-round ruling 5 on #249), on a rectangle ten times as wide as it
+/// is tall and one ten times as tall, the ring's one letter begun at the
+/// top's left end or halfway up the left side: beside the top the carets
+/// before and after it stand left and right of it, level; beside the left
+/// side above and below it.
+///
+/// Control, seen red: the tangent taken square to the line from the node's
+/// center, right on a circle only — at the wide rectangle's corner that
+/// line runs nearly along the top, so the carets stood above and below the
+/// letter.
+#[test]
+fn test_a_one_cluster_rings_caret_steps_along_its_nodes_side() {
+    use crate::application::view::caret::caret_place;
+    for (size, start, level) in [
+        ([600.0, 60.0], "top-left", true),
+        ([600.0, 60.0], "left", false),
+        ([60.0, 600.0], "top-left", true),
+        ([60.0, 600.0], "left", false),
+    ] {
+        let row = format!("{size:?} from {start}");
+        let map = serde_json::json!({"format": 1, "name": "One", "nodes": [{
+            "id": 1,
+            "position": [0.0, 0.0],
+            "min_size": size,
+            "sections": [{"spans": [{"text": "a"}]}],
+            "frame": {"fit": "repeat", "start": start, "rings": [{"size": 0.3, "spans": [{"text": "x"}]}]}
+        }]});
+        let loaded = baumhard::document::format::load(&map.to_string()).expect("the map loads");
+        let doc = MindMapDocument::new(loaded, None, baumhard::document::writer::DEFAULT_HISTORY_LIMIT);
+        let view = MapView::for_test(&doc);
+        let ring = child(&doc, child(&doc, node(&doc, 1), DocKind::Frame), DocKind::Ring);
+        let letter = view.projector().ring_inks(ring)[0].center();
+        let place = |caret| {
+            caret_place(doc.doc(), view.projector(), view.layers(), ring, caret)
+                .expect("placed")
+                .0
+        };
+        let (before, after) = (place(0), place(1));
+        let step = after - before;
+        if level {
+            assert!(
+                step.y.abs() < 0.01 && before.x < letter.x && letter.x < after.x,
+                "{row}: left and right of {letter}: {before} then {after}"
+            );
+        } else {
+            assert!(
+                step.x.abs() < 0.01 && before.y < letter.y && letter.y < after.y,
+                "{row}: above and below {letter}: {before} then {after}"
+            );
+        }
+    }
+}
+
 /// **While the section editor is open in NodeEdit the status line counts
 /// the section being edited** (review of #399): `editing: 1 — section [2
 /// of 2]`, from the editor's focus though nothing is selected — and it

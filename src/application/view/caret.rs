@@ -49,7 +49,7 @@ use baumhard::document::values::{Align, FontSize, Weight};
 use baumhard::engine::anchor::Anchors;
 use baumhard::engine::journal::Touch;
 use baumhard::engine::tree::Placement;
-use baumhard::flow::{shape_box, FlowSpan, ShapedBox, FILLER_SPAN};
+use baumhard::flow::{shape_box, FlowSpan, Rect, ShapedBox, FILLER_SPAN};
 use baumhard::font::fonts::FontSystemLease;
 use baumhard::gfx_structs::element::GfxElement;
 use baumhard::gfx_structs::mutator::{GfxMutation, GfxMutator};
@@ -338,10 +338,12 @@ fn box_caret(
 /// placed glyph's center: whether its tangent there is at least 45° from
 /// level, as the readable rule classes a step (D33, `flow::place`), so
 /// text there reads top to bottom. A connector's or a link's content and
-/// its caps read their curve, near `at`; a ring reads its node's outline,
-/// whose tangent is square to the line from the node's center; a portal
-/// end's text is laid at a point, level. O(the curve samples, 64) for a
-/// path; O(1) otherwise.
+/// its caps read their curve, near `at`; a ring reads the side of its
+/// node's rectangle it sits beside, the one it lies furthest out from or
+/// nearest within: level along the top and the bottom, steep along the
+/// left and the right ([`beside_upright_side`]); a portal end's text is
+/// laid at a point, level. O(the curve samples, 64) for a path; O(1)
+/// otherwise.
 fn steep_at(doc: &Document, projector: &Projector, owner: NodeId, at: Vec2) -> bool {
     let steep = |tangent: Vec2| {
         let length = tangent.length();
@@ -351,15 +353,11 @@ fn steep_at(doc: &Document, projector: &Projector, owner: NodeId, at: Vec2) -> b
         Some(DocKind::Connector | DocKind::Link) => Some(owner),
         Some(DocKind::CapStart | DocKind::CapEnd) => doc.parent(owner),
         Some(DocKind::Ring) => {
-            let center = doc
+            return doc
                 .parent(owner)
                 .and_then(|frame| doc.parent(frame))
                 .and_then(|node| projector.node_rect(node))
-                .map(|rect| rect.center());
-            return center.is_some_and(|center| {
-                let radial = at - center;
-                steep(Vec2::new(-radial.y, radial.x))
-            });
+                .is_some_and(|rect| beside_upright_side(rect, at));
         }
         _ => None,
     };
@@ -380,6 +378,15 @@ fn steep_at(doc: &Document, projector: &Projector, owner: NodeId, at: Vec2) -> b
     let before = points[nearest.saturating_sub(1)];
     let after = points[(nearest + 1).min(points.len() - 1)];
     steep(after - before)
+}
+
+/// Whether the side of `rect` that `at` sits beside is its left or its
+/// right one: the side `at` lies furthest out past, or within `rect` the
+/// nearest one. A tie — on a corner's diagonal — is the level side's.
+/// O(1).
+fn beside_upright_side(rect: Rect, at: Vec2) -> bool {
+    let out = (rect.origin - at).max(at - rect.max());
+    out.x > out.y
 }
 
 /// The caret in a path flow: between the centers of the placed glyphs
