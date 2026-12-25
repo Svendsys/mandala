@@ -200,6 +200,7 @@ mod tests {
         let mut layers = GlyphLayers::new();
         let mut fonts = baumhard::font::fonts::FontSystemLease::new("geometry tests");
         let projector = Projector::project_full(doc.doc(), &mut layers, &mut fonts);
+        baumhard::util::test_faces::hold_layers(&layers, &mut fonts);
         (doc, projector, layers)
     }
 

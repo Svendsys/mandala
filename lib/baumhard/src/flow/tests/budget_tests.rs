@@ -627,7 +627,7 @@ fn test_flow_budget_a_hundred_notdefs_are_not_cut_for_budget() {
 
 /// #304, review 5821569167: what a frame counts for the shaper's pass
 /// through every face grows with the run the pass shapes, as the pass
-/// does. A `.notdef` cluster of several code points, U+10FFF5 and a
+/// does. A `.notdef` cluster of several code points, U+10FFFE and a
 /// combining acute, sends its run through every face, the whole run
 /// shaped in each: after 150 letters the pass shapes some ten times the
 /// bytes it shapes after 10, and `notdef_steps` counts a pass a glyph of
@@ -648,7 +648,7 @@ fn test_flow_budget_a_notdef_pass_is_counted_by_its_run() {
             (shape_work().since(before), notdef_steps(&run), run.glyphs.len())
         })
     };
-    let cluster = "\u{10FFF5}\u{0301}";
+    let cluster = "\u{10FFFE}\u{0301}";
     let (short_work, short, short_glyphs) = shaped(format!("{}{cluster}", "a".repeat(10)));
     let (long_work, long, long_glyphs) = shaped(format!("{}{cluster}", "a".repeat(150)));
     assert!(

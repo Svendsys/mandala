@@ -94,6 +94,12 @@ pub(super) fn shape_block(font_system: &mut FontSystem, size: f32, font: Option<
     buffer.set_size(Some(size), Some(size));
     buffer.set_rich_text(spans, &Attrs::new(), SHAPING_ADVANCED, None);
     buffer.shape_until_scroll(font_system, false);
+    // The one hook a frame can reach (the test build's fill census). In
+    // `Renderer::prewarm` a refusal here would be caught and logged, not
+    // fail its test; no test gets there, since a headless renderer's
+    // `render` returns before it prepares. A capture's frame is not caught.
+    #[cfg(test)]
+    baumhard::util::test_faces::hold_buffer(&buffer, font_system);
     buffer
 }
 

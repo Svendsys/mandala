@@ -205,7 +205,8 @@ fn probe<V: Copy>(
 /// rescan could move it in between. A store at a newer generation than
 /// the cache's lets every older value go first; one at an older
 /// generation is dropped, since it measured faces the font system no
-/// longer has alone.
+/// longer has alone. A test build drops one too that no test may read back:
+/// measured under `test_faces::any_face`, or of a text that is refused.
 ///
 /// Cost: one write-guard acquire, two hash lookups, and one `String`
 /// allocation on the first store for a cluster.
@@ -217,6 +218,10 @@ fn store<V>(
     grapheme: &str,
     value: V,
 ) {
+    #[cfg(test)]
+    if !crate::util::test_faces::text_is_held() {
+        return;
+    }
     if let Ok(mut guard) = cache.write() {
         if generation < guard.generation {
             return;
@@ -435,6 +440,8 @@ fn shape_advance_with(
     let attrs = regular_attrs(pin.as_ref());
     buffer.set_text(grapheme, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(font_system, false);
+    #[cfg(test)]
+    crate::util::test_faces::hold_buffer(&buffer, font_system);
     let mut total = 0.0f32;
     for run in buffer.layout_runs() {
         for glyph in run.glyphs.iter() {

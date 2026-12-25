@@ -16,7 +16,7 @@ use crate::flow::place::pitch::{place_pitched_capped, LAST_PITCHED};
 use crate::flow::place::ring::{phase_two_steps, ring_overshoot, RingLoss, RING_STEPS};
 use crate::flow::place::{place_on_open_capped, Trace, LAST_OPEN};
 use crate::flow::tests::halves_tests::with_seam;
-use crate::flow::tests::support::{real_run, style, with_fonts};
+use crate::flow::tests::support::{real_run, style, with_fonts, MARKS};
 use crate::flow::{Curve, PathEnd, PlacedRun, Rect, MAX_PLACED_GLYPHS};
 
 /// The size every placement here is laid at.
@@ -423,7 +423,7 @@ fn test_flow_open_budget_a_spent_placement_says_how_it_was_left() {
 }
 
 /// #313 (review 5902086644): a `Once` whose filler's cluster is wider than
-/// every cluster of its text — a letter under fifteen marks, sixteen
+/// every cluster of its text — a letter under fifteen marks, fifteen
 /// glyphs, after two letters — is held to the overshoot of a cluster of
 /// the filler's (`RingWork::widen`), the one cluster that may find its
 /// budget spent being one of its copies: the placement records the
@@ -431,10 +431,11 @@ fn test_flow_open_budget_a_spent_placement_says_how_it_was_left() {
 /// its own it takes past its budget, and stops past what its budget
 /// leaves (crossed), no more than that overshoot.
 ///
-/// Controls: see the pull request of #313.
+/// Control: with the overshoot's cluster not widened to the filler's
+/// (`RingWork::widen` doing nothing), red: "its copy is the filler's
+/// cluster, 15 glyphs, not 1".
 #[test]
 fn test_flow_open_budget_a_fillers_wide_cluster_is_its_overshoots_cluster() {
-    const MARKS: &str = "\u{0300}\u{0301}\u{0302}\u{0303}\u{0304}\u{0306}\u{0307}\u{0308}\u{030A}\u{030B}\u{030C}\u{0323}\u{0324}\u{0325}\u{0330}";
     let filler = format!("o{MARKS}");
     let wide = with_fonts(|fs| real_run(&filler, &style(POINTS), fs).glyphs.len());
     assert!(wide >= 8, "precondition: the filler's cluster is {wide} glyphs");
@@ -814,13 +815,11 @@ fn test_flow_open_budget_a_pitched_pattern_counts_the_gaps_it_measures() {
 /// construction — the four lays it holds back for besides cover some
 /// thirty glyphs an ink at their most reads and gaps, and no more.
 ///
-/// Control: the glyph term off, red ("4772 glyph steps past what its last
-/// read of its budget held back for"), as #313's pull request found it,
-/// and again with #363.
+/// Control: the glyph term off, red ("3734 glyph steps past what its last
+/// read of its budget held back for").
 #[test]
 fn test_flow_open_budget_a_pitched_pattern_of_wide_clusters_holds_its_glyphs() {
     use crate::flow::place::pitch::PITCH_EDGE;
-    const MARKS: &str = "\u{0300}\u{0301}\u{0302}\u{0303}\u{0304}\u{0306}\u{0307}\u{0308}\u{030A}\u{030B}\u{030C}\u{0323}\u{0324}\u{0325}\u{0330}";
     let pattern = format!("·{}", MARKS.repeat(16));
     let (_, _, line) = &paths()[0];
     let own = pitched(&pattern, line, 0, None, MAX_PLACED_GLYPHS);

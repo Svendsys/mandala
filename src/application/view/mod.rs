@@ -263,7 +263,10 @@ impl MapView {
         let mut layers = GlyphLayers::new();
         let projector = {
             let mut fonts = FontSystemLease::new("view::load");
-            Projector::project_full(doc.doc(), &mut layers, &mut fonts)
+            let projector = Projector::project_full(doc.doc(), &mut layers, &mut fonts);
+            #[cfg(test)]
+            baumhard::util::test_faces::hold_layers(&layers, &mut fonts);
+            projector
         };
         let mut chrome = chrome_layer();
         #[cfg(not(target_arch = "wasm32"))]
@@ -542,8 +545,12 @@ impl MapView {
             doc.retain_live_selection();
             let mut fonts = FontSystemLease::new("view::sync");
             let families: Vec<&str> = families.iter().map(String::as_str).collect();
-            self.projector
-                .update_faces(doc.doc(), &records, &families, &mut self.layers, &mut fonts)
+            let changes =
+                self.projector
+                    .update_faces(doc.doc(), &records, &families, &mut self.layers, &mut fonts);
+            #[cfg(test)]
+            baumhard::util::test_faces::hold_changes(&self.layers, &changes, &mut fonts);
+            changes
         });
         // One tint per node, by construction: a mode's sources wear their
         // own instead of the selection's, and the target tint goes only on

@@ -190,6 +190,13 @@ fn compiled() -> &'static Compiled {
     })
 }
 
+/// The compiled face `id` names in the font system, or `None` where `id`
+/// is an installed face's: the font system starts from the compiled
+/// faces' database, so they keep their ids in it. Cost: one lookup.
+pub(crate) fn compiled_face(id: ID) -> Option<&'static cosmic_text::fontdb::FaceInfo> {
+    compiled().db.face(id)
+}
+
 /// Every family name a compiled face bears, each once, attributed to the
 /// first `AppFont` whose face bears it, walking `db` in its order; sorted
 /// by name. It walks `db`'s faces rather than one id per `AppFont`, so
@@ -1140,6 +1147,13 @@ fn update_held(f: impl FnOnce(&mut Held)) {
     });
 }
 
+/// Whether this thread holds the write guard: what `util::test_faces`
+/// asks before it fails a test, since a panic under the guard poisons it.
+pub(crate) fn font_system_written_here() -> bool {
+    HELD.try_with(Cell::get)
+        .is_ok_and(|held| held.write_site.is_some())
+}
+
 fn current_writer() -> Option<(&'static str, ThreadId)> {
     *WRITER.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -1238,6 +1252,10 @@ pub struct FontSystemWriteGuard {
     /// lock on release. The same rule `std`'s poison flag applies.
     panicking_at_acquire: bool,
     _not_send: NotSend,
+    /// Raises what a test's text was refused for under the lock (#401).
+    /// Declared after `guard`, so dropped once the lock is given back.
+    #[cfg(any(test, debug_assertions))]
+    _refusal: crate::util::test_faces::RaiseRefusal,
 }
 
 impl Deref for FontSystemWriteGuard {
@@ -1362,6 +1380,8 @@ fn adopt_write(
         guard,
         panicking_at_acquire: thread::panicking(),
         _not_send: PhantomData,
+        #[cfg(any(test, debug_assertions))]
+        _refusal: crate::util::test_faces::RaiseRefusal,
     };
     refuse_if_poisoned(site);
     adopted
@@ -1626,6 +1646,8 @@ pub fn measure_glyph_ink_bounds(
 
     buffer.set_text(glyph, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(font_system, false);
+    #[cfg(test)]
+    crate::util::test_faces::hold_buffer(&buffer, font_system);
 
     let mut out = InkBounds::default();
     let mut any_ink = false;
@@ -2104,6 +2126,8 @@ pub fn measure_text_block_unbounded(
     // explicitly, or every block measures 0 × 0. 0.18 shaped inside
     // `set_text`, which is why this call was not needed before.
     buffer.shape_until_scroll(font_system, false);
+    #[cfg(test)]
+    crate::util::test_faces::hold_buffer(&buffer, font_system);
 
     let mut max_w = 0.0_f32;
     let mut line_count = 0_u32;

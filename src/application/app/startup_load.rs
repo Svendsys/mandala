@@ -781,6 +781,7 @@ mod tests {
         let mut layers = GlyphLayers::new();
         let mut fonts = baumhard::font::fonts::FontSystemLease::new("startup_load tests");
         let _projector = Projector::project_full(doc.doc(), &mut layers, &mut fonts);
+        baumhard::util::test_faces::hold_layers(&layers, &mut fonts);
         assert!(
             layers.tree(Layer::Sections).arena().live_count() > 1,
             "the placard's text must project as glyph runs on the sections layer"
