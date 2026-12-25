@@ -1486,11 +1486,13 @@ impl Projector {
     /// moves may take every round, while they stay too near (#346). Portal
     /// ends: O(the members, log them) with no path leaving the node and no
     /// end there with a `border_t`; with one, `held_clear`'s: O(the members
-    /// × the walls) while the free stretches between them have room for the
-    /// ends facing them, and where one has not, O(the free stretches) for
-    /// each end it sheds and, for each time an end on a wall is given a
-    /// free place, at most twice an end, O(the members log² them) and O(the
-    /// members and the walls) for each end on a wall. With a path, an
+    /// and the walls, log them) while the free stretches between them have
+    /// room for the ends facing them. Where one has not, that much and
+    /// O(the members log² them) for each time an end on a wall is given a
+    /// free place, at most twice an end; and O(the free stretches) for each
+    /// end shed, for each round of visits, and for each visit in one of a
+    /// stretch left overflowing, whether it sheds or not, unless none has
+    /// the room for either of its outermost ends to go. With a path, an
     /// arc-length walk of the outline and a nearest-point search of it for
     /// each sample of each path's curves near it
     /// (`geometry::portal_walls`).

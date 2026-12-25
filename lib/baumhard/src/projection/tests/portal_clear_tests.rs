@@ -1134,8 +1134,8 @@ fn left_on_a_wall(ends: &[(f32, f32)], held: &[f32], walls: &[(f32, f32)], perim
 }
 
 /// **No end is left on a wall while a whole free place for it stands
-/// open**: the third review's two layouts, and two more, round an outline
-/// 200 long, each held as worked out here.
+/// open**: the third review's two layouts, the fourth's two, and six
+/// more, round an outline 200 long, each held as worked out here.
 ///
 /// In the first, one round of visits leaves three ends in a stretch 75.5
 /// long, the second over the wall at 88 by 15.75, though 117.5 is free; a
@@ -1145,16 +1145,27 @@ fn left_on_a_wall(ends: &[(f32, f32)], held: &[f32], walls: &[(f32, f32)], perim
 /// more, and the third end, too wide for any stretch, pushes the first
 /// over the wall at 171 and the second over the one at 4, though 187.5 is
 /// free for the first: it goes there, and the rounds going on, the second
-/// is held clear. In the last, an end so taken is pushed over a wall
+/// is held clear. In the fourth, an end so taken is pushed over a wall
 /// again, and is put at a free place itself.
+///
+/// In the fifth, more than one end is on a wall beside a free place, and
+/// the one with least far to go is taken first, not the first of them. In
+/// the sixth, the last end's nearest free places are as far either way,
+/// and it goes clockwise. In the last four, an end is held in the free
+/// place nearest the one it faces: before it, after it, before it across
+/// the outline's start, and after it across the outline's start.
 ///
 /// Controls: one round of visits is red at the second; no end taken to a
 /// free place's stretch at the third, every one put at it itself; none put
-/// at it itself at the last; one round and none of either at the first.
+/// at it itself at the fourth; one round and none of either at the first;
+/// the first end on a wall taken, however far it has to go, at the fifth;
+/// a tie read counterclockwise at the sixth; and, at the last four in
+/// turn, no free place looked up after the one faced, none before it, none
+/// before it across the start, none after it across the start.
 #[test]
 fn test_projection_held_clear_leaves_no_end_on_a_wall_beside_a_free_place() {
     type Row = (&'static [(f32, f32)], &'static [(f32, f32)], &'static [f32]);
-    let rows: [Row; 4] = [
+    let rows: [Row; 10] = [
         (
             &[(7.0, 24.0), (45.0, 25.0), (102.0, 58.0), (161.0, 30.0)],
             &[(6.0, 6.0), (88.0, 7.0), (103.0, 4.0), (163.0, 5.0), (186.0, 7.0)],
@@ -1193,6 +1204,60 @@ fn test_projection_held_clear_leaves_no_end_on_a_wall_beside_a_free_place() {
                 (95.808205, 2.908876),
             ],
             &[142.6716, 57.8403, 25.3952],
+        ),
+        (
+            &[(130.0, 20.0), (155.0, 40.0), (165.0, 85.0), (175.0, 25.0)],
+            &[(10.0, 10.0), (90.0, 10.0), (135.0, 10.0), (175.0, 10.0)],
+            &[111.25, 65.0, 163.75, 27.5],
+        ),
+        (
+            &[(0.0, 80.0), (50.0, 80.0), (155.0, 10.0)],
+            &[(10.0, 10.0), (40.0, 10.0), (70.0, 10.0), (165.0, 10.0)],
+            &[195.0, 115.0, 50.0],
+        ),
+        (
+            &[(15.0, 5.0), (20.0, 70.0), (90.0, 75.0)],
+            &[
+                (105.0, 10.0),
+                (15.0, 10.0),
+                (75.0, 10.0),
+                (90.0, 10.0),
+                (135.0, 10.0),
+            ],
+            &[97.5, 175.0, 47.5],
+        ),
+        (
+            &[(80.0, 75.0), (165.0, 85.0), (185.0, 5.0)],
+            &[
+                (165.0, 10.0),
+                (180.0, 10.0),
+                (195.0, 10.0),
+                (50.0, 10.0),
+                (135.0, 10.0),
+            ],
+            &[97.5, 17.5, 172.5],
+        ),
+        (
+            &[(5.0, 10.0), (30.0, 75.0), (65.0, 5.0)],
+            &[
+                (20.0, 10.0),
+                (75.0, 10.0),
+                (0.0, 10.0),
+                (150.0, 10.0),
+                (95.0, 10.0),
+            ],
+            &[190.0, 45.0, 85.0],
+        ),
+        (
+            &[(15.0, 55.0), (130.0, 75.0), (180.0, 15.0)],
+            &[
+                (155.0, 10.0),
+                (60.0, 10.0),
+                (25.0, 10.0),
+                (115.0, 10.0),
+                (90.0, 10.0),
+            ],
+            &[192.5, 127.5, 37.5],
         ),
     ];
     let mut wrong = Vec::new();
@@ -1284,6 +1349,100 @@ fn test_projection_held_clear_leaves_no_end_on_a_wall_beside_a_free_place_in_any
         left.len(),
         &left[..left.len().min(5)]
     );
+}
+
+/// What [`held_clear`] reads for `ends` round `walls`: every end, wall,
+/// stretch and gap, each time, and every bound its fit handles. And how
+/// many ends it sheds.
+fn read_and_shed(ends: &[(f32, f32)], walls: &[(f32, f32)], perimeter: f32) -> (usize, usize) {
+    use crate::projection::geometry::{BOUNDS_HANDLED, ENDS_SHED, ENTRIES_READ};
+    for count in [&BOUNDS_HANDLED, &ENDS_SHED, &ENTRIES_READ] {
+        count.with(|n| n.set(0));
+    }
+    held_clear(ends, walls, perimeter);
+    let [bounds, shed, entries] =
+        [&BOUNDS_HANDLED, &ENDS_SHED, &ENTRIES_READ].map(|count| count.with(std::cell::Cell::get));
+    (bounds + entries, shed)
+}
+
+/// **Taking ends off the walls grows with the square of the ends, not the
+/// cube**: all [`held_clear`] reads, the walk over the stretches for each
+/// shed among it, for 200, 400 and 800 ends. First the review's layout: an
+/// outline 1322 long, an end 510 wide centered in the second of three
+/// stretches 300 long, the others narrow and spread over the first and
+/// third, so that a third of them, one after the other, are taken to the
+/// free 220 further on, and none is shed. Then ends a tenth wider in all
+/// than the outline, facing one part of it, a quarter as many walls, so
+/// that nearly every end is shed.
+///
+/// Controls: every end over a wall gone round the outline for, each pass,
+/// as before, is red on the first; each shed followed by a walk over the
+/// stretches for every end is red on the second.
+#[test]
+fn test_projection_held_clear_grows_with_the_square_of_its_ends() {
+    let mut seed = 398_u32;
+    let mut unit = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed % 1_000_000) as f32 / 1_000_000.0
+    };
+    for n in [200_usize, 400, 800] {
+        let half = n / 2;
+        let mut taken = vec![(451.0_f32, 510.0_f32)];
+        for i in 0..half {
+            let along = 300.0 * (i as f32 + 0.5) / half as f32;
+            taken.extend([along, 602.0 + along].map(|at| (at, 294.0 / half as f32)));
+        }
+        let narrow = [(300.5, 1.0), (601.5, 1.0), (952.0, 100.0), (1272.0, 100.0)];
+        let m = n / 4;
+        let raw: Vec<f32> = (0..n).map(|_| 0.2 + unit()).collect();
+        let sum: f32 = raw.iter().sum();
+        let mut shed: Vec<(f32, f32)> = raw
+            .iter()
+            .map(|w| (300.0 + 30.0 * unit(), w * 1100.0 / sum))
+            .collect();
+        let many: Vec<(f32, f32)> = (0..m)
+            .map(|j| (1000.0 * (j as f32 + 0.8 * unit()) / m as f32, 100.0 / m as f32))
+            .collect();
+        for ends in [&mut taken, &mut shed] {
+            ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        let (read, _) = read_and_shed(&taken, &narrow, 1322.0);
+        let square = taken.len() * (taken.len() + narrow.len());
+        assert!(
+            read <= 4 * square,
+            "{n} ends taken: {read} read, the square is {square}"
+        );
+        assert!(
+            read > square / 2,
+            "precondition: many passes, but {read} read, the square is {square}"
+        );
+        let (read, sheds) = read_and_shed(&shed, &many, 1000.0);
+        let square = n * (n + m);
+        assert!(
+            2 * read <= square,
+            "{n} ends shed: {read} read, the square is {square}"
+        );
+        assert!(sheds > n / 2, "precondition: only {sheds} of {n} ends shed");
+    }
+}
+
+/// **A stretch no end of which can go walks no other**: 200, 400 and 800
+/// stretches 8 long, an end 10 wide in each, so all overflow and none has
+/// room to spare another. All that is read grows with the stretches.
+///
+/// Control: every stretch asked for a place for each overflowing one's
+/// outermost ends is red.
+#[test]
+fn test_projection_held_clear_walks_no_stretch_for_an_end_that_cannot_go() {
+    for m in [200_usize, 400, 800] {
+        let walls: Vec<(f32, f32)> = (0..m).map(|j| (12.0 * j as f32, 4.0)).collect();
+        let ends: Vec<(f32, f32)> = walls.iter().map(|w| (w.0 + 6.0, 10.0)).collect();
+        let (read, shed) = read_and_shed(&ends, &walls, 12.0 * m as f32);
+        assert_eq!(shed, 0, "precondition: no end goes");
+        assert!(read <= 20 * m, "{m} stretches: {read} read");
+    }
 }
 
 /// **The visits end however wide the ends are**: five ends, some 1e30
