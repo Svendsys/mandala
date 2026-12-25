@@ -13,10 +13,11 @@
 use crate::arena::NodeId;
 use crate::document::element::{DocElement, DocKind, LinkData};
 use crate::document::mutation::compose::{create_root, delete, remove_links};
-use crate::document::tests::test_support::{path_data, DocumentBuilder};
+use crate::document::shape::cardinality;
+use crate::document::tests::test_support::{example, path_data, DocumentBuilder};
 use crate::document::tests::writer_support::{assert_consistent, children_of};
 use crate::document::values::LinkKind;
-use crate::document::writer::feed::steps;
+use crate::document::writer::feed::{steps, ADDRESS_STEPS};
 use crate::document::writer::transaction::TransactionKind;
 use crate::document::writer::{ChangeSource, EditRequest};
 use crate::engine::journal::tests_support::row_steps;
@@ -117,6 +118,90 @@ fn test_writer_feed_walks_a_long_run_once() {
     });
     assert!(redone <= bound, "the delete's redo: {redone}");
     assert_consistent(&doc, "after the long runs");
+}
+
+/// The elements of the longest chain the shape rules let hang below a
+/// node, its child nodes aside: asked of [`cardinality`] for one sample
+/// element of each kind, and of each kind of link.
+fn longest_chain_below_a_node() -> usize {
+    let (builder, ids) = example();
+    let tree = builder.tree();
+    let samples: Vec<&DocElement> = tree.descendants().map(|id| tree.arena()[id].get()).collect();
+    fn below(parent: &DocElement, samples: &[&DocElement]) -> usize {
+        DocKind::ALL
+            .into_iter()
+            .filter(|&kind| kind != DocKind::Node)
+            .filter(|&kind| {
+                cardinality(parent, true, kind).is_some() || cardinality(parent, false, kind).is_some()
+            })
+            .flat_map(|kind| {
+                let of_kind = samples.iter().filter(move |sample| sample.kind() == kind);
+                // A link's row depends on whether it is a line or a
+                // portal, so both are asked.
+                of_kind.take(if kind == DocKind::Link { usize::MAX } else { 1 })
+            })
+            .map(|child| 1 + below(child, samples))
+            .max()
+            .unwrap_or(0)
+    }
+    below(tree.arena()[ids.a].get(), &samples)
+}
+
+/// A removed element's address climbs to its owning node and no
+/// further: one parent read per step of its path, at most
+/// [`ADDRESS_STEPS`], with the node a thousand child nodes down. No
+/// element can be deeper below its node than an address holds, so none
+/// is cut short; the deepest, a span in a portal end's label, is among
+/// those removed here.
+#[test]
+fn test_writer_feed_climbs_to_the_owning_node_only() {
+    assert_eq!(longest_chain_below_a_node(), ADDRESS_STEPS);
+
+    let mut builder = DocumentBuilder::new();
+    let root = builder.root();
+    let target = builder.node(root);
+    let mut deep = builder.node(root);
+    for _ in 0..WIDE {
+        deep = builder.node(deep);
+    }
+    let portal = builder.link(deep, target, LinkKind::Portal);
+    let end = portal.children(builder.tree().arena()).next().unwrap();
+    builder.span(end, "marker");
+    let label = builder.add(end, DocElement::Label(Default::default()));
+    let label_span = builder.span(label, "label");
+    let mut doc = builder.build().unwrap();
+
+    let before = steps::parents();
+    doc.apply(
+        EditRequest::new(vec![remove_links(vec![portal])], "unlink"),
+        ChangeSource::Action,
+    )
+    .unwrap();
+    let read = steps::parents() - before;
+
+    let records = doc.take_changes();
+    let lengths: Vec<usize> = records[0]
+        .removed
+        .iter()
+        .map(|(_, address)| address.path.iter().flatten().count())
+        .collect();
+    let deepest = records[0]
+        .removed
+        .iter()
+        .find(|(id, _)| *id == label_span)
+        .map(|(_, address)| address.path);
+    assert_eq!(
+        deepest,
+        Some([
+            Some((DocKind::Link, 0)),
+            Some((DocKind::PortalEnd, 0)),
+            Some((DocKind::Label, 0)),
+            Some((DocKind::Span, 0)),
+        ])
+    );
+    // The link, its two ends, the marker span, the label and its span.
+    assert_eq!(lengths.iter().sum::<usize>(), 1 + 2 + 2 + 3 + 3 + 4);
+    assert_eq!(read, lengths.iter().sum::<usize>(), "one parent read per step");
 }
 
 /// A map of [`WIDE`] root nodes, the first of which holds [`WIDE`]

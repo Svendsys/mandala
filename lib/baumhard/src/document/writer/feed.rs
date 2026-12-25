@@ -277,27 +277,11 @@ pub(super) fn addresses(
             },
         };
         owners.insert(id, node);
-        // The way down from the node, climbed from the element up and
-        // stopped at the node or at the map's own row.
-        let mut path = [None; ADDRESS_STEPS];
-        let mut up = [None; ADDRESS_STEPS];
-        let mut depth = 0;
-        let mut at = (node.is_some() && element.kind() != DocKind::Node).then_some(id);
-        while let Some(here) = at {
-            let (Some(state_here), Some(parent)) = (state(here), parent_of(here)) else {
-                break;
-            };
-            let kind = state_here.kind();
-            if kind == DocKind::Node || depth == ADDRESS_STEPS {
-                break;
-            }
-            up[depth] = Some((kind, rank(parent, here, kind)));
-            depth += 1;
-            at = Some(parent);
-        }
-        for (slot, step) in path.iter_mut().zip(up[..depth].iter().rev()) {
-            *slot = *step;
-        }
+        // The way down from the node; the map's own row has none.
+        let path = match node {
+            Some(_) => address_path(id, |at| state(at).map(DocElement::kind), parent_of, &mut rank),
+            None => [None; ADDRESS_STEPS],
+        };
         out.push((
             id,
             RemovedAddress {
@@ -314,6 +298,44 @@ pub(super) fn addresses(
     out
 }
 
+/// The [`path`](RemovedAddress::path) of the element at `id`, which a
+/// node owns: the kind and rank of each element on the way down from
+/// that node to `id`, `id` included, and nothing for a node itself.
+///
+/// It climbs from `id` and stops at the owning node, so **it reads at
+/// most [`ADDRESS_STEPS`] parents**, one per step of the path, however
+/// deep that node sits. No element is further below its node than that:
+/// the shape rules' longest chain is a portal link, one of its ends, the
+/// end's label and the label's span.
+///
+/// `kind_of`, `parent_of` and `rank` read the arrangement the address is
+/// of.
+fn address_path(
+    id: NodeId,
+    kind_of: impl Fn(NodeId) -> Option<DocKind>,
+    parent_of: impl Fn(NodeId) -> Option<NodeId>,
+    mut rank: impl FnMut(NodeId, NodeId, DocKind) -> u32,
+) -> [Option<(DocKind, u32)>; ADDRESS_STEPS] {
+    let mut path = [None; ADDRESS_STEPS];
+    let mut depth = 0;
+    let mut here = id;
+    while depth < ADDRESS_STEPS {
+        let Some(kind) = kind_of(here).filter(|&kind| kind != DocKind::Node) else {
+            break;
+        };
+        #[cfg(test)]
+        steps::count_parent();
+        let Some(parent) = parent_of(here) else {
+            break;
+        };
+        path[depth] = Some((kind, rank(parent, here, kind)));
+        depth += 1;
+        here = parent;
+    }
+    path[..depth].reverse();
+    path
+}
+
 /// `touch` as seen from the other side of its journal: what an undo does
 /// to an element the edit inserted is to remove it.
 pub(super) fn reversed(touch: Touch) -> Touch {
@@ -325,7 +347,8 @@ pub(super) fn reversed(touch: Touch) -> Touch {
 }
 
 /// How many siblings [`addresses`] has stepped back through on this
-/// thread: what the test that holds it to the journal reads. Compiled for
+/// thread, and how many parents its climbs to the owning nodes have
+/// read: what the tests that hold it to the journal read. Compiled for
 /// tests only.
 #[cfg(test)]
 pub(crate) mod steps {
@@ -333,6 +356,7 @@ pub(crate) mod steps {
 
     thread_local! {
         static STEPS: Cell<usize> = const { Cell::new(0) };
+        static PARENTS: Cell<usize> = const { Cell::new(0) };
     }
 
     /// One more sibling read.
@@ -343,5 +367,15 @@ pub(crate) mod steps {
     /// The siblings read on this thread so far.
     pub(crate) fn taken() -> usize {
         STEPS.with(Cell::get)
+    }
+
+    /// One more parent read on the way up to an owning node.
+    pub(super) fn count_parent() {
+        PARENTS.with(|cell| cell.set(cell.get() + 1));
+    }
+
+    /// The parents read on this thread so far by those climbs.
+    pub(crate) fn parents() -> usize {
+        PARENTS.with(Cell::get)
     }
 }
