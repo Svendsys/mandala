@@ -189,6 +189,28 @@ fn test_a_protocol_1_page_is_refused_over_ws() {
     assert!(app.requests().is_empty());
 }
 
+/// A page's protocol-2 events cross the relay to the subscribed client,
+/// each printed as its class and data.
+#[test]
+fn test_a_pages_presentation_events_reach_a_subscriber_over_ws() {
+    let relay = Relay::start();
+    let _app = FakeApp::connect(&relay, |request| {
+        vec![
+            ok(&request["id"], json!({"subscribed": ["presentation_started"]})),
+            json!({"event": "presentation_started", "data": {"instances": [], "presentation_epoch": 1, "revision": 1}}),
+        ]
+    });
+    let outcome = relay.invoke("events.subscribe presentation_started --count 1");
+    assert_eq!(outcome.exit, Exit::Success, "{}", outcome.err);
+    assert!(
+        outcome
+            .out
+            .ends_with("presentation_started {\"instances\":[],\"presentation_epoch\":1,\"revision\":1}\n"),
+        "{}",
+        outcome.out
+    );
+}
+
 #[test]
 fn test_a_controller_before_the_page_is_refused_with_the_remedy() {
     let relay = Relay::start();
