@@ -94,6 +94,8 @@ pub(super) fn shape_block(font_system: &mut FontSystem, size: f32, font: Option<
     buffer.set_size(Some(size), Some(size));
     buffer.set_rich_text(spans, &Attrs::new(), SHAPING_ADVANCED, None);
     buffer.shape_until_scroll(font_system, false);
+    #[cfg(test)]
+    baumhard::util::test_faces::hold_buffer(&buffer, font_system);
     buffer
 }
 

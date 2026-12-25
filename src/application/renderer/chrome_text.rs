@@ -103,6 +103,8 @@ pub(super) fn create_text_buffer_lh(
     buf.set_size(Some(bounds.0), Some(bounds.1));
     buf.set_rich_text(vec![(text, attrs.clone())], &Attrs::new(), SHAPING_ADVANCED, None);
     buf.shape_until_scroll(font_system, false);
+    #[cfg(test)]
+    baumhard::util::test_faces::hold_buffer(&buf, font_system);
     MindMapTextBuffer {
         buffer: buf,
         pos,

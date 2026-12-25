@@ -75,7 +75,7 @@ fn shaped(text: &str) -> ShapedRun {
 fn shaped_at(text: &str, size: f32) -> ShapedRun {
     let style = style(size, TEXT_COLOR);
     with_fonts(|fs| {
-        shape_run(
+        let run = shape_run(
             &[FlowSpan {
                 text,
                 style: &style,
@@ -83,7 +83,9 @@ fn shaped_at(text: &str, size: f32) -> ShapedRun {
             }],
             1.0,
             fs,
-        )
+        );
+        baumhard::util::test_faces::hold_buffer(&run.buffer, fs.fonts());
+        run
     })
 }
 

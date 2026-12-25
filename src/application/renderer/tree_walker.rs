@@ -68,6 +68,8 @@ pub(super) fn shape_one_element_into_buffers(
         buffer.set_size(Some(bound_x), Some(bound_y));
         buffer.set_rich_text(spans.iter().cloned(), &Attrs::new(), SHAPING_ADVANCED, alignment);
         buffer.shape_until_scroll(fs, false);
+        #[cfg(test)]
+        baumhard::util::test_faces::hold_buffer(&buffer, fs);
         let text_buffer = MindMapTextBuffer {
             buffer,
             pos: MindMapTextBuffer::stamp_pos((area.position.x.0, area.position.y.0), (x_off, y_off), offset),

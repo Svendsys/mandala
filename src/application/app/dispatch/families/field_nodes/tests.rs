@@ -382,8 +382,8 @@ const CASES: &[Case] = &[
         select: Select::Range(2, 1, 3),
         input: Input::Line("color text=#ff0000"),
         edits: &[(
-            "\"spans\": [{\"text\": \"a👨‍👩‍👧é̂b\"}]",
-            "\"spans\": [{\"text\": \"a\"}, {\"text\": \"👨‍👩‍👧é̂\", \"color\": \"#ff0000\"}, {\"text\": \"b\"}]",
+            "\"spans\": [{\"text\": \"a🌸‍🌸‍🌸é̂b\"}]",
+            "\"spans\": [{\"text\": \"a\"}, {\"text\": \"🌸‍🌸‍🌸é̂\", \"color\": \"#ff0000\"}, {\"text\": \"b\"}]",
         )],
     },
     Case {
@@ -428,8 +428,8 @@ const CASES: &[Case] = &[
         select: N2,
         input: Input::Line("range 1 3 weight=bold italic=true"),
         edits: &[(
-            "\"spans\": [{\"text\": \"a👨‍👩‍👧é̂b\"}]",
-            "\"spans\": [{\"text\": \"a\"}, {\"text\": \"👨‍👩‍👧é̂\", \"weight\": \"bold\", \"italic\": true}, {\"text\": \"b\"}]",
+            "\"spans\": [{\"text\": \"a🌸‍🌸‍🌸é̂b\"}]",
+            "\"spans\": [{\"text\": \"a\"}, {\"text\": \"🌸‍🌸‍🌸é̂\", \"weight\": \"bold\", \"italic\": true}, {\"text\": \"b\"}]",
         )],
     },
     Case {
@@ -593,7 +593,7 @@ const CASES: &[Case] = &[
         name: "SetSectionText",
         select: N2,
         input: Input::Act(|| Action::SetSectionText { text: "one".into() }),
-        edits: &[("{\"text\": \"a👨‍👩‍👧é̂b\"}", "{\"text\": \"one\"}")],
+        edits: &[("{\"text\": \"a🌸‍🌸‍🌸é̂b\"}", "{\"text\": \"one\"}")],
     },
     Case {
         name: "AddSection",
@@ -755,20 +755,20 @@ fn test_range_styles_by_grapheme_and_normalizes() {
             .collect()
     };
     run_line(&mut doc, "range 1 3 weight=bold").expect("applies");
-    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    let emoji = "\u{1F338}\u{200D}\u{1F338}\u{200D}\u{1F338}";
     let marked = "\u{e9}\u{302}";
     assert_eq!(
         spans(&doc),
         vec![
             ("a".to_string(), false),
-            (format!("{family}{marked}"), true),
+            (format!("{emoji}{marked}"), true),
             ("b".to_string(), false),
         ]
     );
     run_line(&mut doc, "range 0 4 weight=bold").expect("applies");
     assert_eq!(
         spans(&doc),
-        vec![(format!("a{family}{marked}b"), true)],
+        vec![(format!("a{emoji}{marked}b"), true)],
         "one span"
     );
     assert_eq!(doc.doc().history().count(), 2, "one entry each");

@@ -63,6 +63,7 @@ use baumhard::gfx_structs::element::GfxElement;
 use baumhard::gfx_structs::run::{GlyphOverrides, GlyphRunData, RunShape};
 use baumhard::gfx_structs::tree::GfxTree;
 use baumhard::projection::{glyph_mutations, GlyphLayers, Layer, Projector};
+use baumhard::util::test_faces::{hold_buffer, hold_layers};
 use glam::Vec2;
 
 use super::gpu_harness::headless_app;
@@ -278,6 +279,7 @@ pub(super) fn project(doc: &Document, fs: &mut FontSystemLease) -> Projected {
                 s.align.unwrap_or(Align::Left),
                 fs,
             );
+            hold_buffer(&shaped.buffer, fs.fonts());
             let at = origin + s.offset;
             min = min.min(at);
             max = max.max(at + shaped.size);
@@ -318,6 +320,7 @@ pub(super) fn project(doc: &Document, fs: &mut FontSystemLease) -> Projected {
                 );
                 let resolved = resolve_ring(tree, ring, &mut ());
                 let shaped = shape_run(&flow_spans(&spans), 1.0, fs);
+                hold_buffer(&shaped.buffer, fs.fonts());
                 let (rescaled, placed) = place_on_closed(
                     &shaped,
                     &path,
@@ -359,6 +362,7 @@ pub(super) fn project(doc: &Document, fs: &mut FontSystemLease) -> Projected {
     // draws the map.
     let mut layers = GlyphLayers::new();
     let projector = Projector::project_full(doc, &mut layers, fs);
+    hold_layers(&layers, fs);
     let ident = |n: NodeId| match doc.get(n) {
         Some(DocElement::Node(data)) => data.ident.0,
         _ => 0,

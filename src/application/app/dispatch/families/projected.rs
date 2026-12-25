@@ -7,6 +7,7 @@
 use baumhard::arena::NodeId;
 use baumhard::gfx_structs::run::RunShape;
 use baumhard::projection::{GlyphLayers, Layer, Projector};
+use baumhard::util::test_faces::{hold_changes, hold_layers};
 
 use crate::application::document::MindMapDocument;
 
@@ -29,6 +30,7 @@ impl Projected {
         let mut layers = GlyphLayers::new();
         let mut fonts = baumhard::font::fonts::FontSystemLease::new("field family tests");
         let projector = Projector::project_full(doc.doc(), &mut layers, &mut fonts);
+        hold_layers(&layers, &mut fonts);
         doc.take_changes();
         Projected { projector, layers }
     }
@@ -54,6 +56,7 @@ impl Projected {
         let changes = self
             .projector
             .update(doc.doc(), &records, &mut self.layers, &mut fonts);
+        hold_changes(&self.layers, &changes, &mut fonts);
         let mut written = Vec::new();
         for layer in Layer::ALL {
             let tree = self.layers.tree(layer);

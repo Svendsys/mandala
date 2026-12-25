@@ -81,7 +81,7 @@ fn with_fonts<R>(f: impl FnOnce(&mut FontSystemLease) -> R) -> R {
 }
 
 fn shape(text: &str, style: &ResolvedText, fs: &mut FontSystemLease) -> ShapedRun {
-    shape_run(
+    let run = shape_run(
         &[FlowSpan {
             text,
             style,
@@ -89,7 +89,9 @@ fn shape(text: &str, style: &ResolvedText, fs: &mut FontSystemLease) -> ShapedRu
         }],
         1.0,
         fs,
-    )
+    );
+    baumhard::util::test_faces::hold_buffer(&run.buffer, fs.fonts());
+    run
 }
 
 fn path_run(run: Arc<ShapedRun>, placed: PlacedRun, opacity: f32) -> GlyphRunData {
