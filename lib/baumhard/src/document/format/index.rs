@@ -27,15 +27,17 @@
 //! only once `format` has said this build reads the file: a newer
 //! file's keys may legitimately be unknown here.
 
-use crate::document::format::context::{offset_in, position_at, within};
+use crate::document::format::context::{offset_at, offset_in, position_at, within};
 use crate::document::format::error::{
-    push_parse_path, render_parse_path, LoadError, LoadErrorKind, NodeContext, Seg, TextPosition,
+    render_parse_path, LoadError, LoadErrorKind, NodeContext, Seg, TextPosition,
 };
 use crate::document::format::rows;
+use crate::document::format::spelling::Named;
 use crate::document::format::strict;
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
 use serde_json::value::RawValue;
+use serde_path_to_error::Segment;
 use std::fmt;
 
 /// The newest `format` this build reads, and the one it writes.
@@ -415,15 +417,50 @@ fn without_position(error: &serde_json::Error) -> String {
     }
 }
 
-/// What the last step of `path` is: `None` when the path is empty,
-/// `Some(Some(key))` when it is a key, and `Some(None)` when it is an
-/// array position or a step the reader could not name.
-fn key_at_end(path: &serde_path_to_error::Path) -> Option<Option<String>> {
-    use serde_path_to_error::Segment;
-    path.iter().next_back().map(|segment| match segment {
-        Segment::Map { key } => Some(key.clone()),
-        _ => None,
-    })
+/// The value at `steps` in `text`, the text of a JSON value, as `text`
+/// writes it: how the refusal of a value reads the shape it was written
+/// in. `stop` is where in `text` the reader stopped. Of a key written
+/// more than once it is the last one that begins before there, the one
+/// the reader was inside. `None` when the text holds no such value.
+/// O(text) for each step: the error path only.
+fn written_at<'t>(text: &'t str, steps: &[Segment], stop: usize) -> Option<&'t str> {
+    let begun = |value: &RawValue| offset_in(text, value.get()).is_some_and(|start| start < stop);
+    let mut at = text;
+    for step in steps {
+        let value: &'t RawValue = match step {
+            Segment::Seq { index } => serde_json::from_str::<Vec<&'t RawValue>>(at)
+                .ok()?
+                .get(*index)
+                .copied()?,
+            Segment::Map { key } | Segment::Enum { variant: key } => {
+                serde_json::from_str::<Named<&'t RawValue>>(at)
+                    .ok()?
+                    .0
+                    .into_iter()
+                    .rfind(|(name, value)| name == key && begun(value))?
+                    .1
+            }
+            Segment::Unknown => return None,
+        };
+        at = value.get();
+    }
+    Some(at)
+}
+
+/// Whether the last of `steps`, the path a reader of `text` was at when
+/// it said `error`, is the variant of an enum the file writes as a bare
+/// string (`"run_overrides": "color"`). The reader's path takes a step
+/// into the variant whether the file wrote an object
+/// (`{"color": {…}}`), where that step is a key, or a string, where it is
+/// the value itself and the text holds nothing under it. So it is the
+/// value that says which, not the reader's message. Only the last step
+/// can be one: a string holds no further step.
+fn ends_in_a_bare_variant(steps: &[Segment], text: &str, error: &serde_json::Error) -> bool {
+    let Some((Segment::Enum { .. }, before)) = steps.split_last() else {
+        return false;
+    };
+    let stop = offset_at(text, error.line(), error.column());
+    written_at(text, before, stop).is_some_and(|value| value.starts_with('"'))
 }
 
 /// The [`LoadError`] for a value that failed to parse, inside `extent`,
@@ -444,36 +481,43 @@ fn refusal(
     extent: &str,
 ) -> LoadError {
     use serde_json::error::Category;
-    let (mut path, mut has_unknown_step) = render_parse_path(prefix, error.path());
-    // The key the innermost path ends in, whole: a key the file chose
-    // may hold a backtick, where the reader's quoted copy of it stops.
-    let mut last_key = key_at_end(error.path());
+    let mut steps: Vec<Segment> = error.path().iter().cloned().collect();
     let inner = error.into_inner();
-    // Where the reader that stopped began, as an offset into `extent`:
-    // its start, or the start of the row whose fault it is.
-    let (inner, into_extent) = match rows::take_fault(&inner.to_string(), extent) {
+    // The text the innermost reader read, which its path and its place
+    // are counted in, and the steps of that path: the extent and all of
+    // them, or the row whose fault it is and the last row's.
+    let (inner, read, own_steps) = match rows::take_fault(&inner.to_string(), extent) {
         Some(fault) => {
+            let own_steps = fault.steps.last().map_or(0, |step| step.iter().len());
             for step in &fault.steps {
-                has_unknown_step |= push_parse_path(&mut path, step);
-                if let Some(key) = key_at_end(step) {
-                    last_key = Some(key);
-                }
+                steps.extend(step.iter().cloned());
             }
-            (fault.error, fault.base.0.checked_sub(extent.as_ptr() as usize))
+            let read = (fault.base.0.checked_sub(extent.as_ptr() as usize))
+                .and_then(|from| extent.get(from..from + fault.base.1));
+            (fault.error, read, own_steps)
         }
-        None => (inner, Some(0)),
+        None => (inner, Some(extent), steps.len()),
     };
-    // Both offsets are of slices of `text`: the extent by
-    // `parse_extent`'s contract (the index borrowed it from `text`), and
-    // the row by `take_fault`, which takes a fault only from inside the
-    // extent. An offset outside would be a defect in the loader, never a
-    // property of the input. Saturating it would put the error at the
-    // wrong place in silence, and a load never panics (CODE_CONVENTIONS
-    // §9), so the error is returned without a position and the broken
-    // invariant is logged.
-    let start = offset_in(text, extent)
-        .zip(into_extent)
-        .map(|(extent_at, into)| extent_at + into);
+    let own = &steps[steps.len() - own_steps..];
+    if read.is_some_and(|read| ends_in_a_bare_variant(own, read, &inner)) {
+        steps.pop();
+    }
+    let (path, has_unknown_step) = render_parse_path(prefix, &steps);
+    // The key the path ends in, whole: a key the file chose may hold a
+    // backtick, where the reader's quoted copy of it stops.
+    let last_key = match steps.last() {
+        Some(Segment::Map { key }) => Some(key.clone()),
+        _ => None,
+    };
+    // What was read is a slice of `text`: the extent by `parse_extent`'s
+    // contract (the index borrowed it from `text`), and the row by
+    // `take_fault`, which takes a fault only from inside the extent. One
+    // outside would be a defect in the loader, never a property of the
+    // input. A place made up for it would put the error at the wrong place
+    // in silence, and a load never panics (CODE_CONVENTIONS §9), so the
+    // error is returned without a position and the broken invariant is
+    // logged.
+    let start = read.and_then(|read| offset_in(text, read));
     if start.is_none() {
         log::error!(
             "document: a value's reader did not begin inside the text it was read from; \
@@ -509,7 +553,7 @@ fn refusal(
         // The reader has already entered the key: the path ends in it,
         // and its last step is the key whole. The message's copy ends at
         // the key's first backtick, so it is only the fallback.
-        let key = last_key.flatten().unwrap_or(quoted_key);
+        let key = last_key.unwrap_or(quoted_key);
         return at(path, LoadErrorKind::UnknownKey { key });
     }
     // A missing or duplicate field is one the schema names, and no

@@ -182,6 +182,23 @@ pub fn position_at(text: &str, offset: usize) -> TextPosition {
     }
 }
 
+/// The byte offset in `text` of the place the JSON reader of `text`
+/// reported as `line` and `column`: how far it had read. The reader
+/// counts the line from 1 and the column as the bytes read of it; it
+/// reports line `0` when an error has no position, which gives the end of
+/// `text`. O(`text`): the error path only.
+pub(crate) fn offset_at(text: &str, line: usize, column: usize) -> usize {
+    let Some(breaks) = line.checked_sub(1) else {
+        return text.len();
+    };
+    let line_start = text
+        .split_inclusive('\n')
+        .take(breaks)
+        .map(str::len)
+        .sum::<usize>();
+    line_start.saturating_add(column).min(text.len())
+}
+
 /// The byte offset of `part` in `text`, when `part` is a slice of it:
 /// how a value the reader borrowed from the text (an extent) finds its
 /// place. `None` for a string that is not inside `text`.

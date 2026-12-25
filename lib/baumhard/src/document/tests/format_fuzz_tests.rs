@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 /// Every minimized input a fuzz target found, by the symptom it had.
 /// Each is replayed through every property here; its own test below
 /// pins the symptom. The fuzz targets read these files as seeds.
-const FINDINGS: [(&str, &[u8]); 11] = [
+const FINDINGS: [(&str, &[u8]); 12] = [
     (
         "c1_control_saved_raw",
         include_bytes!("fuzz_findings/c1_control_saved_raw.mandala.json"),
@@ -93,6 +93,13 @@ const FINDINGS: [(&str, &[u8]); 11] = [
         "a_tabbed_ring_of_notdefs",
         include_bytes!("fuzz_findings/a_tabbed_ring_of_notdefs.mandala.json"),
     ),
+    // CI's load_raw job on #398, minimized: a variant that carries a value,
+    // written as a bare string. The refusal's path took a step into the
+    // string.
+    (
+        "a_payload_variant_written_as_a_string",
+        include_bytes!("fuzz_findings/a_payload_variant_written_as_a_string.mandala.json"),
+    ),
 ];
 
 /// The fourth finding (CI's load_raw job on #365, minimized): an edit
@@ -119,6 +126,28 @@ fn test_a_handler_name_from_the_file_is_escaped_in_its_refusal() {
     let shown = error.to_string();
     assert!(!shown.contains('\u{202e}'), "shown raw: {shown:?}");
     assert!(shown.contains("`flo\\u202e`"), "{shown}");
+}
+
+/// The twelfth finding (CI's load_raw job on #398): `run_overrides` is
+/// `"color"`, a variant that carries a value, written as a bare string.
+/// The refusal named `run_overrides.color`, a key the text does not hold,
+/// because the reader's path takes the variant for a step whatever shape
+/// it was written in. It names the string. Every shape a variant can be
+/// written in:
+/// `format_error_tests::test_a_variant_is_a_step_of_the_path_only_where_the_file_writes_a_key`.
+///
+/// Control: the step kept, red.
+#[test]
+fn test_a_payload_variant_written_as_a_string_is_refused_at_the_string() {
+    let bytes = FINDINGS[11].1;
+    let text = std::str::from_utf8(bytes).unwrap();
+    assert!(
+        text.contains(r#""run_overrides":"color""#),
+        "precondition: the finding writes the variant as a string"
+    );
+    let error = load(text).unwrap_err();
+    assert_eq!(error.path, "presentations[0].glyph[0].run_overrides", "{error}");
+    assert_eq!(check_refusal(&error, bytes), Ok(()));
 }
 
 /// The finding of #364: a map that loads made the projection panic,
