@@ -7,8 +7,8 @@
 //! (`geometry::portal_walls`, `geometry::held_clear`), and an end whose
 //! `border_t` is set sits where it says. Read from what the projector
 //! placed — glyph inks from the placed runs' metrics — and every
-//! projector test ends on the oracle — the sweep of the angles once in
-//! eight of its layouts.
+//! projector test ends on the oracle, the two sweeps after an edit to
+//! each layout.
 
 use glam::Vec2;
 use serde_json::{json, Value};
@@ -1476,19 +1476,21 @@ fn end_ink(p: &Projected, portal: NodeId) -> Vec<Rect> {
 /// side of node 2's direction, so they face the side its connector
 /// leaves; on node 1 drawn as a rectangle and as an ellipse. In every
 /// layout no marker's ink, and no label's box, touches the connector's
-/// ink, and the two ends' inks do not touch each other; and every eighth
-/// layout, each skew among them, is checked against the oracle.
+/// ink, and the two ends' inks do not touch each other; and node 2, moved
+/// from there to the next angle, leaves what a fresh projection makes.
 ///
 /// Precondition: where they face, some end's marker would touch the
 /// connector's ink in some layout.
 ///
 /// Controls: `held_clear` returning `held_apart` is red at the
 /// connector; the ends in a stretch moved in from its walls but not held
-/// apart from each other is red at the two ends.
+/// apart from each other is red at the two ends; phase C not holding a
+/// node's portal ends again after fanning its sides is red at the `check`.
 #[test]
 fn test_projection_portal_ends_swept_round_their_node_keep_clear_of_its_path_and_each_other() {
+    use crate::document::mutation::ops::{DocMutation, NodeOp};
+    use crate::document::tests::writer_support::{request, single};
     let mut faced_touch = false;
-    let mut layout = 0;
     for shape in [json!(null), json!("ellipse")] {
         for step in 0..16 {
             for skew in [-0.3_f32, 0.0, 0.3] {
@@ -1533,10 +1535,13 @@ fn test_projection_portal_ends_swept_round_their_node_keep_clear_of_its_path_and
                         "{row}: an end at node 1 touches the connector's ink"
                     );
                 }
-                if layout % 8 == 0 {
-                    p.check().unwrap_or_else(|e| panic!("{row}: {e}"));
-                }
-                layout += 1;
+                let next = Vec2::from_angle(angle + std::f32::consts::TAU / 16.0) * 260.0;
+                let mutation = single(DocKind::Node, DocMutation::Node(NodeOp::SetPosition(next)));
+                let two = ident(&p.doc, 2);
+                p.apply(request(mutation, vec![two], "move node 2 to the next angle"))
+                    .unwrap();
+                p.check()
+                    .unwrap_or_else(|e| panic!("{row}, node 2 moved on: {e}"));
             }
         }
     }
@@ -1605,13 +1610,20 @@ impl Crowd {
 /// stay clear of them, and no two ends touch**: on a rectangle and an
 /// ellipse, with and without an end whose `border_t` is set, exactly the
 /// ends each row names touch the ink of a path or of the set end, which
-/// is what makes the row crowded; every row ends on the oracle.
+/// is what makes the row crowded. Then the last of those ends is set where
+/// it faces and unset, and the first path's node moved a twelfth of a turn
+/// on: each of the three leaves what a fresh projection makes.
 ///
-/// Controls, by row: the fallback holding every end unbounded, as plain
+/// Controls: an end's node not marked when the end is set where it faces
+/// is red at the first two edits' `check`, and phase C not holding a
+/// node's portal ends again after fanning its sides at the third's. And,
+/// by row: the fallback holding every end unbounded, as plain
 /// `held_apart`, puts an end no row names on a path in rows 0, 1, 3 and
 /// 5; no fallback leaves two ends touching in rows 0, 2, 4 and 5.
 #[test]
 fn test_projection_portal_ends_crowded_round_their_node_stay_clear_where_there_is_room() {
+    use crate::document::mutation::ops::{DocMutation, NodeOp, PortalEndOp};
+    use crate::document::tests::writer_support::{request, single};
     let rows = [
         Crowd {
             shape: "rectangle",
@@ -1695,7 +1707,34 @@ fn test_projection_portal_ends_crowded_round_their_node_stay_clear_where_there_i
                 crowd.over
             ));
         }
-        p.check().unwrap_or_else(|e| panic!("row {row}: {e}"));
+        let portals = kids(&p.doc, ident(&p.doc, 1), DocKind::Link);
+        let at = crowd.over[crowd.over.len() - 1] + usize::from(crowd.set.is_some());
+        let UnitBody::Portal(state) = &p.projector.units[&portals[at]].body else {
+            panic!("a portal");
+        };
+        let end = state.end[0].marker.id.expect("its marker element");
+        let outline = p.projector.nodes[&ident(&p.doc, 1)].outline;
+        let (_, perimeter) = portal_along(&outline, BorderPoint::Auto, Vec2::ZERO);
+        let faces = faced_and_held(&p, portals[at]).0 / perimeter;
+        let set = |to| {
+            single(
+                DocKind::PortalEnd,
+                DocMutation::PortalEnd(PortalEndOp::SetBorderT(to)),
+            )
+        };
+        let on = Vec2::from_angle((crowd.paths[0] + 30.0).to_radians()) * 400.0;
+        let moved = single(DocKind::Node, DocMutation::Node(NodeOp::SetPosition(on)));
+        let two = ident(&p.doc, 2);
+        for (mutation, id, why) in [
+            (set(Some(faces)), end, "set an end's border_t"),
+            (set(None), end, "unset it"),
+            (moved, two, "move the first path's node"),
+        ] {
+            p.apply(request(mutation, vec![id], why)).unwrap();
+            if let Err(e) = p.check() {
+                wrong.push(format!("row {row}, {why}: {e}"));
+            }
+        }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("; "));
 }
