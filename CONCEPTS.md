@@ -2203,11 +2203,12 @@ sections, the picked one heavier ([editor chrome](#editor-chrome)); a
 click inside the node picks a section, or the node; Enter
 (`EnterSectionEdit`) or a double-click opens the
 [section text editor](#modal-editor-ladder) on a section; a drag on
-any section of the node moves it, as on `main`, and the resize mode on
-a selected section resizes it (native, as every drag is); and a click outside the node, or `ExitMode`, leaves
-the mode, the selection lifted back to the node. A node of one section
-skips the picking: `EnterNodeEdit` opens its editor at once, and
-closing it leaves the mode.
+any section of the node moves it, as on `main`, and the resize mode on a
+selected section resizes it (native, as every drag is); and a click
+outside the node, or `ExitMode`, leaves the mode, the selection lifted
+back to the node. A node of one section skips the picking:
+`EnterNodeEdit` opens its editor at once, and closing it leaves the
+mode.
 
 `src/application/app/interaction_mode.rs`.
 
@@ -2997,12 +2998,12 @@ each change stages the spans whole (`compose::replace_spans`); the
 commit is one history entry, a commit that changed nothing is a cancel
 (a `CreateOrphanNodeAndEdit` session keeps the node it made), and an
 undo while it is open cancels it (R36). A double-click edits the exact
-element its first press hit, and `LabelEditOnSelection` or `path label edit` on a
-path with no label inserts one, which a cancel or an empty commit takes
-away again (ruling K3 on #249); an empty commit on a label that was
-there removes it. A portal link's labels are its ends': asked of the
-link, the single-line editor refuses, naming the double-click on an
-end's label (ruling K4).
+element its first press hit, and `LabelEditOnSelection` or
+`path label edit` on a path with no label inserts one, which a cancel or
+an empty commit takes away again (ruling K3 on #249); an empty commit on
+a label that was there removes it. A portal link's labels are its ends': asked
+of the link, the single-line editor refuses, naming the double-click on
+an end's label (ruling K4).
 
 While an editor is open it owns the keyboard: the console first, then
 the single-line editor, then the section editor (`event_keyboard.rs`,
