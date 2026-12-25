@@ -1405,3 +1405,27 @@ fn test_the_other_events_commands_are_plain_exchanges() {
         json!({"id": 1, "cmd": "events.unsubscribe"})
     );
 }
+
+/// A class protocol 2 deleted is refused before anything is sent, by
+/// the name of what took its place.
+#[test]
+fn test_subscribing_to_a_deleted_class_names_its_replacement() {
+    let server = lenient();
+    for (line, replacements) in [
+        (
+            "events.subscribe animation_started",
+            ["`presentation_started`", "`edit_animation_started`"],
+        ),
+        (
+            "events.subscribe document_changed,animation_completed",
+            ["`presentation_stopped`", "`edit_animation_completed`"],
+        ),
+    ] {
+        let outcome = against(&server, line);
+        assert_eq!(outcome.exit, Exit::UsageError, "{line}: {}", outcome.err);
+        for replacement in replacements {
+            assert!(outcome.err.contains(replacement), "{line}: {}", outcome.err);
+        }
+    }
+    assert_eq!(server.connections(), 0);
+}

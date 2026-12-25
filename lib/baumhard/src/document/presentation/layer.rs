@@ -710,6 +710,12 @@ impl Document {
         std::mem::take(&mut self.presentations.log)
     }
 
+    /// The notes [`Self::take_instance_log`] has not yet taken, for a
+    /// reader that comes before whoever drains them. O(1).
+    pub fn instance_log(&self) -> &[InstanceNote] {
+        &self.presentations.log
+    }
+
     /// How often the instances themselves have changed: advanced by
     /// every start and restart, every stop, and every clock reading at
     /// which an instance moved, turned or ended. Never by an edit's own

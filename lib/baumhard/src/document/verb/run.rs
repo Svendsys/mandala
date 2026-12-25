@@ -358,6 +358,11 @@ impl Runs {
         std::mem::take(&mut self.log)
     }
 
+    /// The notes [`Self::take_log`] has not yet taken. O(1).
+    pub fn log(&self) -> &[RunNote] {
+        &self.log
+    }
+
     /// Whether a run is suspended by a `wait`: one that a frame will
     /// resume, so the app's clock owes it frames. O(the runs).
     pub fn waiting(&self) -> bool {

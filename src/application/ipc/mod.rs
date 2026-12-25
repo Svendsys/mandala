@@ -35,6 +35,7 @@ mod commands;
 mod envelope;
 pub(crate) mod events;
 pub(crate) mod injected;
+mod payloads;
 mod registry;
 pub(crate) mod space;
 mod target;

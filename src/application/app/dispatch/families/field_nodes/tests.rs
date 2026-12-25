@@ -1383,7 +1383,13 @@ fn test_the_missing_font_notice_follows_edits_undo_and_redo() {
         };
         doc.run_edit(
             baumhard::document::writer::EditRequest::new(steps, "animated font"),
-            Some(animate),
+            Some((
+                animate,
+                crate::application::document::AnimatedAs {
+                    edit: "animated font".into(),
+                    anchors: Vec::new(),
+                },
+            )),
             baumhard::document::writer::ChangeSource::Action,
             0.0,
         )

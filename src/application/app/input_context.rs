@@ -128,7 +128,10 @@ impl<'a> InputHandlerContext<'a> {
     pub(in crate::application::app) fn observed(&self) -> crate::application::ipc::events::Observed<'_> {
         crate::application::ipc::events::Observed {
             document: self.document.as_ref(),
-            changes: &[],
+            feed: self
+                .view
+                .as_ref()
+                .map_or(&crate::application::view::EMPTY_FEED, |view| view.pending_feed()),
             camera: self.renderer.camera(),
             mode: &*self.interaction_mode,
         }

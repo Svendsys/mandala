@@ -71,6 +71,7 @@ mod tests_handles;
 #[cfg(test)]
 mod tests_present;
 
+use crate::application::document::Lifecycles;
 use baumhard::arena::NodeId;
 use baumhard::document::resolve::resolve_background;
 use baumhard::document::writer::feed::ChangeRecord;
@@ -96,6 +97,50 @@ use baumhard::document::ids::Document;
 
 use self::chrome::{ChromeBuilder, PassChanges};
 use self::overlay::{Overlay, OverlayJournals, SELECTION_HIGHLIGHT, SOURCE_HIGHLIGHT, TARGET_HIGHLIGHT};
+
+/// What a view has drained from its document for the event stream: the
+/// change records and the lifecycle logs, oldest first, and how many of
+/// each log have been cleared before them, so that a reader can number
+/// them.
+#[derive(Debug, Default)]
+pub(crate) struct Feed {
+    /// The change records.
+    pub(crate) changes: Vec<ChangeRecord>,
+    /// What began and ended.
+    pub(crate) lifecycles: Lifecycles,
+    /// How many presentation, verb and edit notes were cleared before
+    /// the ones held.
+    pub(crate) cleared: [usize; 3],
+}
+
+/// The feed of an app with no view.
+pub(crate) static EMPTY_FEED: Feed = Feed {
+    changes: Vec::new(),
+    lifecycles: Lifecycles {
+        instances: Vec::new(),
+        runs: Vec::new(),
+        edits: Vec::new(),
+    },
+    cleared: [0; 3],
+};
+
+impl Feed {
+    /// Drop what is held, counting the notes dropped.
+    fn clear(&mut self) {
+        let logs = &mut self.lifecycles;
+        for (cleared, held) in
+            self.cleared
+                .iter_mut()
+                .zip([logs.instances.len(), logs.runs.len(), logs.edits.len()])
+        {
+            *cleared += held;
+        }
+        logs.instances.clear();
+        logs.runs.clear();
+        logs.edits.clear();
+        self.changes.clear();
+    }
+}
 
 /// The view of one open map. See the [module docs](self).
 pub(crate) struct MapView {
@@ -160,12 +205,12 @@ pub(crate) struct MapView {
     /// follows them instead of the selection, whose highlight stands down
     /// until the band's release replaces the selection.
     band_targets: Option<Vec<NodeId>>,
-    /// The change records drained since the event loop last cleared
-    /// them ([`Self::clear_feed`]): the second consumer of the one drain
-    /// a sync makes (#244 amendment 3; V1-E2 builds events from them).
-    /// Cleared every iteration, so it holds at most an iteration's
-    /// changes.
-    feed: Vec<ChangeRecord>,
+    /// The change records and lifecycle logs drained since the event
+    /// loop last cleared them ([`Self::clear_feed`]): the second
+    /// consumer of the one drain a sync makes (#244 amendment 3), which
+    /// the IPC event stream builds its events from. Cleared every
+    /// iteration, so it holds at most an iteration's.
+    feed: Feed,
     /// The document's status line ([`MindMapDocument::status`]) as the
     /// renderer was last told it, so a sync hands it over only when it
     /// changed.
@@ -248,7 +293,7 @@ impl MapView {
             mode_line: None,
             picking: None,
             band_targets: None,
-            feed: Vec::new(),
+            feed: Feed::default(),
             shown_status: None,
         };
         let targets: Vec<NodeId> = doc.selection.iter().collect();
@@ -491,6 +536,7 @@ impl MapView {
     /// re-stamp the overlay, keep the records for the event stream. `None`
     /// when there is nothing to do.
     fn advance(&mut self, doc: &mut MindMapDocument, families: &[String]) -> Option<Pass> {
+        doc.drain_lifecycles(&mut self.feed.lifecycles);
         let records = doc.take_changes();
         let changes: Option<LayerChanges> = (!records.is_empty() || !families.is_empty()).then(|| {
             doc.retain_live_selection();
@@ -570,7 +616,7 @@ impl MapView {
             .map(|(index, planned)| overlays[index].0.write(planned, layers))
             .collect();
         let presented = stage.stamp(lifted, doc.doc(), projector, layers);
-        self.feed.extend(records);
+        self.feed.changes.extend(records);
         Some(Pass {
             changes,
             stamps,
@@ -793,15 +839,15 @@ impl MapView {
         })
     }
 
-    /// The change records synced since the event loop last cleared them
-    /// ([`Self::clear_feed`]), oldest first: what the IPC event stream
-    /// reads to report document changes and their sources. O(1).
-    pub(crate) fn pending_feed(&self) -> &[ChangeRecord] {
+    /// The change records and lifecycle logs synced since the event loop
+    /// last cleared them ([`Self::clear_feed`]): what the IPC event
+    /// stream reads. O(1).
+    pub(crate) fn pending_feed(&self) -> &Feed {
         &self.feed
     }
 
-    /// Drop the records the event stream has seen: called once per
-    /// event-loop iteration, after its last observation. O(the records).
+    /// Drop what the event stream has seen: called once per event-loop
+    /// iteration, after its last observation. O(what it holds).
     pub(crate) fn clear_feed(&mut self) {
         self.feed.clear();
     }

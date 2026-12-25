@@ -268,6 +268,7 @@ mod tests {
                 "verbose": false,
                 "revision": 0,
                 "document_revision": 0,
+                "presentation_epoch": 0,
             })
         );
         let reply = subscribe(&mut app, &mut session, r#"["camera_changed"]"#);
@@ -337,7 +338,13 @@ mod tests {
             events,
             [json!({
                 "event": "document_changed",
-                "data": { "revision": 1, "document_revision": 1, "source": "ipc" }
+                "data": {
+                    "revision": 1,
+                    "document_revision": 1,
+                    "source": "ipc",
+                    "structural": true,
+                    "touched": [{ "node": 1 }, { "node": 1, "section": 0 }],
+                }
             })]
         );
     }
@@ -375,7 +382,10 @@ mod tests {
         app.change();
         app.change();
         let (reply, _) = run(r#"{"id":2,"cmd":"events.revision"}"#, &mut app, &mut session);
-        assert_eq!(reply["result"], json!({ "revision": 1, "document_revision": 2 }));
+        assert_eq!(
+            reply["result"],
+            json!({ "revision": 1, "document_revision": 2, "presentation_epoch": 0 })
+        );
         assert!(!session.is_subscribed());
     }
 
@@ -459,10 +469,16 @@ mod tests {
                 "connection_rejected",
                 "document_changed",
                 "document_replaced",
+                "edit_animation_completed",
+                "edit_animation_started",
                 "hello",
                 "mode_changed",
+                "presentation_started",
+                "presentation_stopped",
                 "selection_changed",
                 "shutdown",
+                "verb_finished",
+                "verb_started",
             ]
         );
         let commands: Vec<&str> = reply["result"]["commands"]

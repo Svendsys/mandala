@@ -616,11 +616,11 @@ fn test_a_rescan_that_found_a_font_keeps_the_feed_and_the_mode() {
         .expect("node 1");
     view.follow_mode(&InteractionMode::Reparent { sources: vec![a] });
     view.sync_for_test(&mut doc);
-    let before = view.pending_feed().len();
+    let before = view.pending_feed().changes.len();
     let revision = doc.create_root_for_test();
     view.faces_added_for_test(&mut doc, &["Nope Sans".to_string()]);
     assert!(
-        view.pending_feed()[before.min(view.pending_feed().len())..]
+        view.pending_feed().changes[before.min(view.pending_feed().changes.len())..]
             .iter()
             .any(|record| record.revision == revision),
         "the change made just before the rescan reaches the feed"

@@ -24,11 +24,13 @@
 use baumhard::arena::NodeId;
 use baumhard::document::element::{DocElement, DocKind};
 use baumhard::document::ids::{Document, NodeIdent};
+use baumhard::document::writer::feed::RemovedAddress;
 use baumhard::flow::Rect;
 use baumhard::gfx_structs::camera::Camera2D;
 use baumhard::gfx_structs::run::GlyphRunData;
 use baumhard::projection::{GlyphLayers, Layer, Projector};
 use glam::Vec2;
+use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
 
 use crate::application::renderer::content_bounds;
@@ -228,6 +230,116 @@ pub(crate) fn element_ref(doc: &Document, element: NodeId) -> Value {
         name.insert(word.to_string(), value);
     }
     Value::Object(name)
+}
+
+/// The name of a part of the map that belongs to no node, or `None` for
+/// a kind that does: `{"map": true}`, `{"theme": true}`, `{"defaults":
+/// true}`, `{"palette": <name>}`.
+fn map_part(kind: DocKind, palette: Option<&str>) -> Option<Value> {
+    match kind {
+        DocKind::Map => Some(serde_json::json!({ "map": true })),
+        DocKind::Theme => Some(serde_json::json!({ "theme": true })),
+        DocKind::Defaults => Some(serde_json::json!({ "defaults": true })),
+        DocKind::Palette => Some(serde_json::json!({ "palette": palette? })),
+        _ => None,
+    }
+}
+
+/// The name a removed element had ([module docs](self)), from the
+/// address the change feed kept of it: what [`ChangeNames`] would have
+/// called it before it left. O(1).
+pub(crate) fn removed_ref(address: &RemovedAddress) -> Option<Value> {
+    let Some(node) = address.node else {
+        return map_part(address.kind, address.palette.as_deref());
+    };
+    let mut name = Map::new();
+    name.insert("node".to_string(), Value::from(node.0));
+    for &(kind, rank) in address.path.iter().flatten() {
+        let (word, unique) = kind_word(kind)?;
+        let value = if unique {
+            Value::Bool(true)
+        } else {
+            Value::from(rank)
+        };
+        name.insert(word.to_string(), value);
+    }
+    Some(Value::Object(name))
+}
+
+/// The names of many elements of one document, each as [`element_ref`]
+/// names it, and the parts of the map that belong to no node by name
+/// too: what `document_changed` lists. It reads each parent's row once,
+/// up to its first child node, however many of its children are named.
+pub(crate) struct ChangeNames<'d> {
+    doc: &'d Document,
+    /// Per parent read, each child's place among its kind.
+    ranks: FxHashMap<NodeId, FxHashMap<NodeId, usize>>,
+}
+
+impl<'d> ChangeNames<'d> {
+    pub(crate) fn new(doc: &'d Document) -> Self {
+        ChangeNames {
+            doc,
+            ranks: FxHashMap::default(),
+        }
+    }
+
+    /// The name of `element`, or `None` for one the document no longer
+    /// holds. Cost: its depth within its node, and its ancestors' rows
+    /// not read before, each up to its child nodes.
+    pub(crate) fn name(&mut self, element: NodeId) -> Option<Value> {
+        let doc = self.doc;
+        let found = doc.get(element)?;
+        let palette = match found {
+            DocElement::Palette(palette) => Some(&*palette.name),
+            _ => None,
+        };
+        if let Some(part) = map_part(found.kind(), palette) {
+            return Some(part);
+        }
+        let node = doc.owning_node(element)?;
+        let ident = ident_of(doc, node)?;
+        let mut path = Vec::new();
+        let mut at = element;
+        while at != node {
+            let parent = doc.parent(at)?;
+            path.push((parent, at));
+            at = parent;
+        }
+        let mut name = Map::new();
+        name.insert("node".to_string(), Value::from(ident.0));
+        for &(parent, step) in path.iter().rev() {
+            let (word, unique) = kind_word(doc.get(step)?.kind())?;
+            let value = if unique {
+                Value::Bool(true)
+            } else {
+                Value::from(*self.row(parent).get(&step)?)
+            };
+            name.insert(word.to_string(), value);
+        }
+        Some(Value::Object(name))
+    }
+
+    /// `parent`'s children before its child nodes, each with its place
+    /// among its kind. A row is sorted kind first, child nodes last.
+    fn row(&mut self, parent: NodeId) -> &FxHashMap<NodeId, usize> {
+        let doc = self.doc;
+        self.ranks.entry(parent).or_insert_with(|| {
+            let mut counts: FxHashMap<DocKind, usize> = FxHashMap::default();
+            let mut ranks = FxHashMap::default();
+            for child in doc.children(parent) {
+                match doc.get(child).map(DocElement::kind) {
+                    Some(DocKind::Node) | None => break,
+                    Some(kind) => {
+                        let count = counts.entry(kind).or_default();
+                        ranks.insert(child, *count);
+                        *count += 1;
+                    }
+                }
+            }
+            ranks
+        })
+    }
 }
 
 /// The node a request names by its integer ident, or the message to

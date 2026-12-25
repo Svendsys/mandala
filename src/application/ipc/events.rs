@@ -9,13 +9,16 @@
 //! a console line and an IPC command are therefore all seen the same
 //! way, and a 200-step macro is one difference. The document's own
 //! revision (`Document::revision`) is what makes "the model changed" a
-//! comparison of two integers rather than a walk, and the change records
-//! the view drained since the last iteration ([`Observed::changes`],
-//! `view::MapView::pending_feed`) say who made it. Events built from the
-//! records themselves — what changed, element by element — are V1-E2's.
+//! comparison of two integers rather than a walk. **What changed is
+//! never worked out by comparing two documents**: `document_changed` is
+//! built from the change records (`ChangeRecord`), and the presentation,
+//! edit-animation and verb events from the logs their runtimes keep
+//! ([`Feed`], and what the document has not yet handed the view;
+//! [`super::payloads`]).
 //!
-//! **Two counters.** `document_revision` is the document's: committed
-//! model changes, untouched by a selection or the camera; a replaced
+//! **Three counters.** `document_revision` is the document's: committed
+//! model changes, untouched by a selection, the camera or a
+//! presentation; `presentation_epoch` is the presentation layer's; a replaced
 //! document starts its own, which `document_replaced` announces with the
 //! new document's generation. `revision` is this module's: it advances
 //! once per observation in which *any* event class had something to
@@ -28,27 +31,30 @@
 //! [`Event`]s in a [`Session`], and the transport offers them to the
 //! controller after the replies of the drain that produced them
 //! (`transport::IpcServer::drain`). Events never pause execution. A
-//! queue the controller is not draining is coalesced to the newest
-//! event per class rather than grown.
+//! queue the controller is not draining is coalesced rather than grown
+//! ([`Class::coalescing`]).
 
 use std::collections::VecDeque;
 
 use serde_json::{json, Value};
 
 use baumhard::arena::NodeId;
-use baumhard::document::writer::feed::ChangeRecord;
+use baumhard::document::writer::ChangeSource;
 use baumhard::gfx_structs::camera::Camera2D;
 
 use crate::application::app::InteractionMode;
 use crate::application::document::MindMapDocument;
+use crate::application::view::Feed;
 
 use super::envelope::{Event, Reply};
+use super::payloads;
 use super::space::camera_json;
 use super::wait::{PendingWait, Settling};
 
-/// Events a session holds back before the oldest is dropped. Only a
-/// `verbose` subscription can reach it: otherwise the queue holds at
-/// most one event per class.
+/// Events a session holds back before the oldest is dropped. A
+/// `verbose` subscription can reach it, and a client that stops reading
+/// while edit animations or verbs keep running, whose events are never
+/// folded into each other.
 const PENDING_CAP: usize = 4096;
 
 /// The three transport-level classes, with what `describe` says they
@@ -83,16 +89,42 @@ pub(crate) enum Class {
     SelectionChanged,
     CameraChanged,
     ModeChanged,
+    PresentationStarted,
+    PresentationStopped,
+    EditAnimationStarted,
+    EditAnimationCompleted,
+    VerbStarted,
+    VerbFinished,
+}
+
+/// What a queued event of a class does with a newer one of it, when the
+/// subscription is not `verbose`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Coalescing {
+    /// The newer event carries the whole state: it replaces the older.
+    Newest,
+    /// `touched` is unioned and `structural` ORed.
+    Union,
+    /// The `instances` of both are listed, the older first.
+    Deltas,
+    /// Each event is one start or end of one thing: both are kept.
+    Never,
 }
 
 impl Class {
     /// Every class, in `describe` order (by name).
-    pub(crate) const ALL: [Class; 5] = [
+    pub(crate) const ALL: [Class; 11] = [
         Class::CameraChanged,
         Class::DocumentChanged,
         Class::DocumentReplaced,
+        Class::EditAnimationCompleted,
+        Class::EditAnimationStarted,
         Class::ModeChanged,
+        Class::PresentationStarted,
+        Class::PresentationStopped,
         Class::SelectionChanged,
+        Class::VerbFinished,
+        Class::VerbStarted,
     ];
 
     /// The wire name.
@@ -103,6 +135,12 @@ impl Class {
             Class::SelectionChanged => "selection_changed",
             Class::CameraChanged => "camera_changed",
             Class::ModeChanged => "mode_changed",
+            Class::PresentationStarted => "presentation_started",
+            Class::PresentationStopped => "presentation_stopped",
+            Class::EditAnimationStarted => "edit_animation_started",
+            Class::EditAnimationCompleted => "edit_animation_completed",
+            Class::VerbStarted => "verb_started",
+            Class::VerbFinished => "verb_finished",
         }
     }
 
@@ -110,7 +148,7 @@ impl Class {
     pub(crate) const fn doc(self) -> &'static str {
         match self {
             Class::DocumentChanged => {
-                "A committed document change: data carries revision, document_revision and the source (action, console, ipc, input, edit, verb, undo or redo)."
+                "A committed document change: data carries revision, document_revision, the source (action, console, ipc, input, edit, verb, undo or redo), touched (the elements changed) and structural."
             }
             Class::DocumentReplaced => {
                 "An open or new replaced the document: data carries revision, document_revision, generation and the new path."
@@ -118,6 +156,51 @@ impl Class {
             Class::SelectionChanged => "The selection changed: data carries revision and the selection, as query.selection reports it.",
             Class::CameraChanged => "The camera moved or the surface resized: data carries revision and the camera, as query.camera reports it.",
             Class::ModeChanged => "The interaction mode changed: data carries revision and the mode, as query.mode reports its kind.",
+            Class::PresentationStarted => {
+                "Presentation instances began: data carries revision, presentation_epoch and instances, each {instance, presentation, nodes, play}."
+            }
+            Class::PresentationStopped => {
+                "Presentation instances have fully ended: the same data as presentation_started."
+            }
+            Class::EditAnimationStarted => {
+                "An animated edit began: data carries revision, edit (its id) and anchors (the node ids it runs at)."
+            }
+            Class::EditAnimationCompleted => {
+                "An animated edit was committed: the same data as edit_animation_started."
+            }
+            Class::VerbStarted => {
+                "A map verb was run: data carries revision, run, verb, self (a node id or null), held and cancelled (false)."
+            }
+            Class::VerbFinished => {
+                "A verb's run is over: the data of verb_started, with cancelled true when a held run was released with steps not yet run."
+            }
+        }
+    }
+
+    pub(crate) const fn coalescing(self) -> Coalescing {
+        match self {
+            Class::DocumentChanged => Coalescing::Union,
+            Class::DocumentReplaced | Class::SelectionChanged | Class::CameraChanged | Class::ModeChanged => {
+                Coalescing::Newest
+            }
+            Class::PresentationStarted | Class::PresentationStopped => Coalescing::Deltas,
+            Class::EditAnimationStarted
+            | Class::EditAnimationCompleted
+            | Class::VerbStarted
+            | Class::VerbFinished => Coalescing::Never,
+        }
+    }
+
+    /// The class whose queued event a newer one of this class must not be
+    /// moved across: a restart never reaches the client ahead of the stop
+    /// it follows, and nothing of one document is folded into what the
+    /// next one reports.
+    pub(crate) const fn barrier(self) -> Option<Class> {
+        match self {
+            Class::DocumentChanged => Some(Class::DocumentReplaced),
+            Class::PresentationStarted => Some(Class::PresentationStopped),
+            Class::PresentationStopped => Some(Class::PresentationStarted),
+            _ => None,
         }
     }
 
@@ -126,14 +209,14 @@ impl Class {
         Class::ALL.into_iter().find(|class| class.name() == word)
     }
 
-    const fn bit(self) -> u8 {
-        1 << self as u8
+    const fn bit(self) -> u16 {
+        1 << self as u16
     }
 }
 
 /// A set of [`Class`]es.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct Classes(u8);
+pub(crate) struct Classes(u16);
 
 impl Classes {
     pub(crate) fn is_empty(self) -> bool {
@@ -175,10 +258,10 @@ impl FromIterator<Class> for Classes {
 pub(crate) struct Observed<'a> {
     /// `None` before a document exists.
     pub(crate) document: Option<&'a MindMapDocument>,
-    /// The document's change records the view has drained since the
-    /// event loop last cleared them (`view::MapView::pending_feed`),
-    /// oldest first: who made the changes an observation sees.
-    pub(crate) changes: &'a [ChangeRecord],
+    /// What the view has drained from the document since the event loop
+    /// last cleared it (`view::MapView::pending_feed`). What the document
+    /// has not yet handed the view is read from the document itself.
+    pub(crate) feed: &'a Feed,
     pub(crate) camera: &'a Camera2D,
     pub(crate) mode: &'a InteractionMode,
 }
@@ -231,12 +314,15 @@ struct Seen {
     selection: Vec<NodeId>,
     camera: CameraKey,
     mode: InteractionMode,
+    /// How far into each of the lifecycle logs the tracker has read:
+    /// presentations, verbs, edits.
+    logged: [usize; 3],
 }
 
 /// One event an observation produced, before it is queued.
 pub(crate) struct Change {
-    class: Class,
-    data: Value,
+    pub(crate) class: Class,
+    pub(crate) data: Value,
 }
 
 /// Remembers what the app looked like at the last observation and
@@ -263,15 +349,17 @@ impl Tracker {
     /// only records a baseline: whatever the app already looked like
     /// is not a change.
     ///
-    /// Advances `revision` once if any class differs, and returns the
-    /// events for the classes in `wanted` that do, their payloads
-    /// stamped with the new revision. A class outside `wanted` still
-    /// counts toward `revision` and still updates what was seen: a
-    /// later subscription reports changes from then on, not the
-    /// history.
+    /// Advances `revision` once if any class has something to report,
+    /// and returns the events for the classes in `wanted` that do, their
+    /// payloads stamped with the new revision. A class outside `wanted`
+    /// still counts toward `revision` and is still marked seen: a later
+    /// subscription reports changes from then on, not the history. The
+    /// lifecycle logs' events keep the order their runtime logged them
+    /// in, one event per run of one class.
     ///
-    /// Cost: integer, selection, camera and mode comparisons. Allocates
-    /// only for a class that differs.
+    /// Cost: integer, selection, camera and mode comparisons, and the
+    /// records and notes not yet seen. Allocates only for a class that
+    /// differs.
     pub(crate) fn observe(
         &mut self,
         now: &Observed<'_>,
@@ -292,31 +380,37 @@ impl Tracker {
                 selection,
                 camera,
                 mode: now.mode.clone(),
+                logged: payloads::logged(now),
             });
             return (self.revisions(now), Vec::new());
         };
 
         let replaced = seen.generation != generation;
+        // A new document numbers its own logs from the start.
+        if replaced {
+            seen.logged = [0; 3];
+        }
         let document = !replaced && seen.document_revision != document_revision;
         let selected = replaced || seen.selection != selection;
         let moved = seen.camera != camera;
         let moded = seen.mode != *now.mode;
-        let any = replaced || document || selected || moved || moded;
+        let logged = payloads::logged(now);
+        let lifecycles = logged.iter().zip(seen.logged).any(|(&all, seen)| all > seen);
+        let any = replaced || document || selected || moved || moded || lifecycles;
         if !any {
+            seen.logged = logged;
             return (self.revisions(now), Vec::new());
         }
         self.revision += 1;
         let revision = self.revision;
-        let stamped = |mut payload: serde_json::Map<String, Value>| {
-            payload.insert("revision".into(), json!(revision));
-            Value::Object(payload)
-        };
         let mut changes = Vec::new();
         let mut push = |class: Class, payload: serde_json::Map<String, Value>| {
             if wanted.contains(class) {
+                let mut payload = payload;
+                payload.insert("revision".into(), json!(revision));
                 changes.push(Change {
                     class,
-                    data: stamped(payload),
+                    data: Value::Object(payload),
                 });
             }
         };
@@ -325,22 +419,22 @@ impl Tracker {
             _ => serde_json::Map::new(),
         };
 
-        if document {
+        if let (true, Some(doc), true) = (document, now.document, wanted.contains(Class::DocumentChanged)) {
+            let changed = payloads::document(doc, now.feed, seen.document_revision);
             let source = match driver {
-                Driver::Ipc => "ipc",
-                // The newest record of the map's own: a presentation
-                // playing on the map records what it shows after every
-                // change under it, and changes no document.
-                Driver::App => now
-                    .changes
-                    .iter()
-                    .rev()
-                    .find(|record| record.source != baumhard::document::writer::ChangeSource::Presentation)
-                    .map_or("input", |record| record.source.name()),
+                Driver::Ipc => ChangeSource::Ipc.name(),
+                Driver::App => changed
+                    .source
+                    .map_or(ChangeSource::Input.name(), ChangeSource::name),
             };
             push(
                 Class::DocumentChanged,
-                object(json!({ "document_revision": document_revision, "source": source })),
+                object(json!({
+                    "document_revision": document_revision,
+                    "source": source,
+                    "touched": changed.touched,
+                    "structural": changed.structural,
+                })),
             );
         }
         if replaced {
@@ -376,6 +470,11 @@ impl Tracker {
                 object(json!({ "mode": now.mode.to_ipc_json(now.document.map(MindMapDocument::doc)) })),
             );
         }
+        if let (true, Some(doc)) = (lifecycles, now.document) {
+            for (class, payload) in payloads::lifecycles(doc, now.feed, seen.logged, wanted) {
+                push(class, payload);
+            }
+        }
         seen.generation = generation;
         seen.document_revision = document_revision;
         if selected {
@@ -385,14 +484,8 @@ impl Tracker {
         if moded {
             seen.mode = now.mode.clone();
         }
-        (
-            Revisions {
-                revision,
-                document_revision,
-                presentation_epoch: now.document.map_or(0, |doc| doc.doc().presentation_epoch()),
-            },
-            changes,
-        )
+        seen.logged = logged;
+        (self.revisions(now), changes)
     }
 }
 
@@ -507,12 +600,22 @@ impl Session {
         }
     }
 
-    /// Queue `changes`: coalesced to the newest of each class unless
-    /// the subscription is `verbose`.
+    /// Queue `changes`, each folded into the newest queued event of its
+    /// class as [`Class::coalescing`] says, unless the subscription is
+    /// `verbose` or a [`Class::barrier`] was queued since.
     fn queue(&mut self, changes: Vec<Change>) {
-        for Change { class, data } in changes {
-            if !self.subscriptions.verbose {
-                self.pending.retain(|queued| queued.class != class);
+        for Change { class, mut data } in changes {
+            if !self.subscriptions.verbose && class.coalescing() != Coalescing::Never {
+                if let Some(at) = self.pending.iter().rposition(|queued| queued.class == class) {
+                    let barred = self
+                        .pending
+                        .iter()
+                        .skip(at + 1)
+                        .any(|queued| Some(queued.class) == class.barrier());
+                    if let Some(older) = (!barred).then(|| self.pending.remove(at)).flatten() {
+                        data = payloads::fold(class, older.event.into_data(), data);
+                    }
+                }
             }
             if self.pending.len() == PENDING_CAP {
                 self.pending.pop_front();
@@ -530,11 +633,23 @@ impl Session {
     }
 
     /// Put back an event the controller's queue had no room for, ahead
-    /// of everything that waited behind it — unless a newer event of
-    /// its class has queued meanwhile, which supersedes it.
+    /// of everything that waited behind it — unless an event of its class
+    /// has queued meanwhile, short of its [`Class::barrier`], which it is
+    /// then folded into as [`Class::coalescing`] says.
     pub(crate) fn requeue(&mut self, queued: Queued) {
-        if !self.subscriptions.verbose && self.pending.iter().any(|waiting| waiting.class == queued.class) {
-            return;
+        let class = queued.class;
+        if !self.subscriptions.verbose && class.coalescing() != Coalescing::Never {
+            let newer = self
+                .pending
+                .iter()
+                .position(|waiting| Some(waiting.class) == class.barrier() || waiting.class == class)
+                .filter(|&at| self.pending[at].class == class);
+            if let Some(waiting) = newer.and_then(|at| self.pending.get_mut(at)) {
+                let older = queued.event.into_data();
+                let held = std::mem::replace(&mut waiting.event, Event::change(class.name(), Value::Null));
+                waiting.event = Event::change(class.name(), payloads::fold(class, older, held.into_data()));
+                return;
+            }
         }
         self.pending.push_front(queued);
     }
@@ -561,13 +676,14 @@ pub(crate) mod fixture {
     use crate::application::ipc::{CommandTarget, Injected, SceneView, Screenshot, ShellState};
     use crate::application::keybinds::Action;
     use crate::application::macros::MacroStep;
+    use crate::application::view::Feed;
     use baumhard::gfx_structs::camera::Camera2D;
 
     pub(crate) struct EventsApp {
         pub(crate) doc: MindMapDocument,
-        /// The change records drained from `doc`, as the view keeps
-        /// them for an observation (`view::MapView::pending_feed`).
-        pub(crate) changes: Vec<baumhard::document::writer::feed::ChangeRecord>,
+        /// What was drained from `doc`, as the view keeps it for an
+        /// observation (`view::MapView::pending_feed`).
+        pub(crate) feed: Feed,
         pub(crate) camera: Camera2D,
         pub(crate) mode: InteractionMode,
         /// Whether the funnels reported a pixel change.
@@ -579,7 +695,7 @@ pub(crate) mod fixture {
         pub(crate) fn new() -> Self {
             EventsApp {
                 doc: MindMapDocument::new_blank(None, 50),
-                changes: Vec::new(),
+                feed: Feed::default(),
                 camera: Camera2D::new(800, 600),
                 mode: InteractionMode::Default,
                 changed: false,
@@ -593,7 +709,7 @@ pub(crate) mod fixture {
         /// them.
         pub(crate) fn change(&mut self) {
             self.doc.create_root_for_test();
-            self.changes.extend(self.doc.take_changes());
+            self.feed.changes.extend(self.doc.take_changes());
         }
     }
 
@@ -624,7 +740,7 @@ pub(crate) mod fixture {
                 self.change();
                 after_step(Observed {
                     document: Some(&self.doc),
-                    changes: &self.changes,
+                    feed: &self.feed,
                     camera: &self.camera,
                     mode: &self.mode,
                 });
@@ -635,7 +751,7 @@ pub(crate) mod fixture {
         fn observed(&self) -> Option<Observed<'_>> {
             Some(Observed {
                 document: Some(&self.doc),
-                changes: &self.changes,
+                feed: &self.feed,
                 camera: &self.camera,
                 mode: &self.mode,
             })
@@ -716,7 +832,7 @@ mod tests {
     /// it, a camera and a mode, that a test edits between observations.
     struct World {
         doc: MindMapDocument,
-        changes: Vec<ChangeRecord>,
+        feed: Feed,
         camera: Camera2D,
         mode: InteractionMode,
     }
@@ -725,7 +841,7 @@ mod tests {
         fn new() -> Self {
             World {
                 doc: MindMapDocument::new_blank(None, 50),
-                changes: Vec::new(),
+                feed: Feed::default(),
                 camera: Camera2D::new(800, 600),
                 mode: InteractionMode::Default,
             }
@@ -745,13 +861,13 @@ mod tests {
                     source,
                 )
                 .expect("applies");
-            self.changes.extend(self.doc.take_changes());
+            self.feed.changes.extend(self.doc.take_changes());
         }
 
         fn now(&self) -> Observed<'_> {
             Observed {
                 document: Some(&self.doc),
-                changes: &self.changes,
+                feed: &self.feed,
                 camera: &self.camera,
                 mode: &self.mode,
             }
@@ -826,7 +942,8 @@ mod tests {
             first,
             Revisions {
                 revision: 0,
-                document_revision: 0
+                document_revision: 0,
+                presentation_epoch: 0
             }
         );
         let (second, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
@@ -843,13 +960,20 @@ mod tests {
         assert_eq!(names(&changes), ["document_changed"]);
         assert_eq!(
             find(&changes, Class::DocumentChanged),
-            &json!({ "revision": 1, "document_revision": 1, "source": "console" })
+            &json!({
+                "revision": 1,
+                "document_revision": 1,
+                "source": "console",
+                "structural": true,
+                "touched": [{ "node": 1 }, { "node": 1, "section": 0 }],
+            })
         );
         assert_eq!(
             revisions,
             Revisions {
                 revision: 1,
-                document_revision: 1
+                document_revision: 1,
+                presentation_epoch: 0
             }
         );
     }
@@ -881,21 +1005,22 @@ mod tests {
         .expect("reads")
         .remove(0);
         world.doc.start_presentation(&dim, &[node], 0.0).expect("starts");
-        world.changes = world.doc.take_changes();
+        world.feed.changes = world.doc.take_changes();
         assert_eq!(
-            world.changes.last().map(|record| record.source),
+            world.feed.changes.last().map(|record| record.source),
             Some(ChangeSource::Presentation),
             "precondition: the start is on the feed, for the view"
         );
         let (revisions, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
-        assert!(changes.is_empty(), "{:?}", names(&changes));
+        assert_eq!(names(&changes), ["presentation_started"]);
         assert_eq!(
             revisions,
             Revisions {
-                revision: 0,
-                document_revision: 1
+                revision: 1,
+                document_revision: 1,
+                presentation_epoch: world.doc.doc().presentation_epoch()
             },
-            "neither counter moves for a presentation"
+            "a presentation commits nothing"
         );
 
         // The node moves under the presentation: the layer records what
@@ -917,8 +1042,8 @@ mod tests {
                 ChangeSource::Console,
             )
             .expect("applies");
-        world.changes = world.doc.take_changes();
-        let sources: Vec<ChangeSource> = world.changes.iter().map(|record| record.source).collect();
+        world.feed.changes = world.doc.take_changes();
+        let sources: Vec<ChangeSource> = world.feed.changes.iter().map(|record| record.source).collect();
         assert_eq!(
             sources,
             [ChangeSource::Console, ChangeSource::Presentation],
@@ -928,7 +1053,13 @@ mod tests {
         assert_eq!(names(&changes), ["document_changed"]);
         assert_eq!(
             find(&changes, Class::DocumentChanged),
-            &json!({ "revision": 1, "document_revision": 2, "source": "console" })
+            &json!({
+                "revision": 2,
+                "document_revision": 2,
+                "source": "console",
+                "structural": false,
+                "touched": [{ "node": 1 }],
+            })
         );
     }
 
@@ -972,7 +1103,8 @@ mod tests {
             revisions,
             Revisions {
                 revision: 1,
-                document_revision: 2
+                document_revision: 2,
+                presentation_epoch: 0
             }
         );
         assert_eq!(find(&changes, Class::DocumentChanged)["revision"], json!(1));
@@ -1000,7 +1132,8 @@ mod tests {
             revisions,
             Revisions {
                 revision: 1,
-                document_revision: 1
+                document_revision: 1,
+                presentation_epoch: 0
             }
         );
     }
@@ -1038,7 +1171,7 @@ mod tests {
         let generation = next.generation();
         assert_ne!(generation, world.doc.generation());
         world.doc = next;
-        world.changes.clear();
+        world.feed.changes.clear();
         let (revisions, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
         assert_eq!(
             names(&changes),

@@ -297,6 +297,12 @@ impl Event {
         }
     }
 
+    /// The payload, for a queued event a newer one of its class is
+    /// folded with.
+    pub(crate) fn into_data(self) -> Value {
+        self.data
+    }
+
     /// A subscribed change event: `class` is one of
     /// [`super::events::Class`]'s names and `data` its payload.
     pub(crate) fn change(class: &'static str, data: Value) -> Self {

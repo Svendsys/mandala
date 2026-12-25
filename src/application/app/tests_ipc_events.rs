@@ -1,0 +1,529 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! The IPC event stream over the app's own funnels (V1-E2, #254):
+//! what `document_changed` lists for a change, a theme switch and a
+//! delete; the presentation, edit-animation and verb events of the runs
+//! that start them, on an app clock the test moves; and how queued
+//! events are folded.
+
+use baumhard::arena::NodeId;
+use baumhard::document::element::DocKind;
+use baumhard::document::ids::NodeIdent;
+use baumhard::document::mutation::compose;
+use baumhard::document::mutation::ops::{DocMutation, NodeOp, ThemeOp};
+use baumhard::document::mutation::step::DocStep;
+use baumhard::document::writer::{ChangeSource, EditRequest};
+use baumhard::gfx_structs::camera::Camera2D;
+use serde_json::{json, Value};
+
+use crate::application::app::InteractionMode;
+use crate::application::clock::{AppClock, ClockMode};
+use crate::application::document::tests_common::{load_map, testament};
+use crate::application::document::MindMapDocument;
+use crate::application::edits::EditRegistry;
+use crate::application::ipc::events::{Change, Class, Classes, Driver, Observed, Session, Tracker};
+use crate::application::view::inspect::{element_ref, removed_ref};
+use crate::application::view::Feed;
+
+use super::animation;
+use super::dispatch::families::edits::{run_edit, Undrawn};
+use super::dispatch::families::verbs::Host;
+
+/// What the stream reads besides the document.
+struct Stage {
+    doc: MindMapDocument,
+    feed: Feed,
+    camera: Camera2D,
+    mode: InteractionMode,
+}
+
+impl Stage {
+    fn new(doc: MindMapDocument) -> Self {
+        Stage {
+            doc,
+            feed: Feed::default(),
+            camera: Camera2D::new(800, 600),
+            mode: InteractionMode::Default,
+        }
+    }
+
+    /// What the view does at a sync.
+    fn drain(&mut self) {
+        self.doc.drain_lifecycles(&mut self.feed.lifecycles);
+        self.feed.changes.extend(self.doc.take_changes());
+    }
+
+    fn now(&self) -> Observed<'_> {
+        Observed {
+            document: Some(&self.doc),
+            feed: &self.feed,
+            camera: &self.camera,
+            mode: &self.mode,
+        }
+    }
+
+    /// A tracker past its baseline.
+    fn tracker(&self) -> Tracker {
+        let mut tracker = Tracker::default();
+        let (_, changes) = tracker.observe(&self.now(), all(), Driver::App);
+        assert!(changes.is_empty(), "the first look is the baseline");
+        tracker
+    }
+
+    fn observe(&self, tracker: &mut Tracker) -> Vec<Change> {
+        tracker.observe(&self.now(), all(), Driver::App).1
+    }
+
+    fn apply(&mut self, steps: Vec<DocStep>) {
+        self.doc
+            .apply(
+                EditRequest {
+                    steps,
+                    label: "test".into(),
+                },
+                ChangeSource::Console,
+            )
+            .expect("applies");
+    }
+
+    fn node(&self, ident: u32) -> NodeId {
+        self.doc.doc().node_by_ident(NodeIdent(ident)).expect("a node")
+    }
+}
+
+fn all() -> Classes {
+    Class::ALL.into_iter().collect()
+}
+
+/// Each change as its class and its `data` without `revision`.
+fn events(changes: &[Change]) -> Vec<(&'static str, Value)> {
+    changes
+        .iter()
+        .map(|change| {
+            let mut data = change.data.clone();
+            data.as_object_mut().expect("an object").remove("revision");
+            (change.class.name(), data)
+        })
+        .collect()
+}
+
+fn names(events: &[(&'static str, Value)]) -> Vec<&'static str> {
+    events.iter().map(|(name, _)| *name).collect()
+}
+
+/// `touched` as strings, sorted.
+fn touched(data: &Value) -> Vec<String> {
+    let mut names: Vec<String> = data["touched"]
+        .as_array()
+        .expect("touched")
+        .iter()
+        .map(Value::to_string)
+        .collect();
+    names.sort();
+    names
+}
+
+/// One change of three nodes is one event that lists exactly those
+/// three, and moved no structure.
+#[test]
+fn test_a_change_of_several_nodes_is_one_event_listing_them() {
+    let mut stage = Stage::new(testament());
+    let nodes: Vec<NodeId> = {
+        let doc = stage.doc.doc();
+        doc.children(doc.root())
+            .flat_map(|top| std::iter::once(top).chain(doc.children(top)))
+            .filter(|&id| doc.get(id).is_some_and(|e| e.kind() == DocKind::Node))
+            .take(3)
+            .collect()
+    };
+    assert_eq!(nodes.len(), 3);
+    let mut tracker = stage.tracker();
+    let steps = compose::set(
+        stage.doc.doc(),
+        DocKind::Node,
+        vec![DocMutation::Node(NodeOp::SetOpacity(0.5))],
+        &nodes,
+    )
+    .expect("composes");
+    stage.apply(steps);
+    stage.drain();
+    let events = events(&stage.observe(&mut tracker));
+    assert_eq!(names(&events), ["document_changed"]);
+    let mut expected: Vec<String> = nodes
+        .iter()
+        .map(|&node| {
+            let ident = crate::application::view::inspect::ident_of(stage.doc.doc(), node).expect("ident");
+            json!({ "node": ident.0 }).to_string()
+        })
+        .collect();
+    expected.sort();
+    assert_eq!(touched(&events[0].1), expected);
+    assert_eq!(events[0].1["structural"], json!(false));
+    assert_eq!(events[0].1["source"], json!("console"));
+}
+
+/// Switching the theme variant lists the theme.
+#[test]
+fn test_a_theme_switch_lists_the_theme() {
+    let mut stage = Stage::new(load_map("theme_demo"));
+    let theme = {
+        let doc = stage.doc.doc();
+        doc.children(doc.root())
+            .find(|&id| doc.get(id).is_some_and(|e| e.kind() == DocKind::Theme))
+            .expect("a theme")
+    };
+    let mut tracker = stage.tracker();
+    let steps = compose::set(
+        stage.doc.doc(),
+        DocKind::Theme,
+        vec![DocMutation::Theme(ThemeOp::SetActive(1))],
+        &[theme],
+    )
+    .expect("composes");
+    stage.apply(steps);
+    stage.drain();
+    let events = events(&stage.observe(&mut tracker));
+    assert_eq!(names(&events), ["document_changed"]);
+    assert_eq!(events[0].1["touched"], json!([{ "theme": true }]));
+    assert_eq!(events[0].1["structural"], json!(false));
+}
+
+/// A deleted node is listed by the address it had, with `structural`,
+/// and everything removed with it by the name `element_ref` gave it
+/// before it left.
+#[test]
+fn test_a_delete_lists_the_removed_elements_by_the_addresses_they_had() {
+    let mut stage = Stage::new(testament());
+    // Every node with all it holds, one at a time: portals, spans and
+    // several channels among them.
+    let mut checked = 0;
+    let tops: Vec<NodeId> = {
+        let doc = stage.doc.doc();
+        doc.children(doc.root())
+            .filter(|&id| doc.get(id).is_some_and(|e| e.kind() == DocKind::Node))
+            .collect()
+    };
+    for node in tops {
+        // Every element of the map by name, as it stands: a delete also
+        // takes links other nodes hold to what it removes.
+        let doc = stage.doc.doc();
+        let mut all_elements = vec![doc.root()];
+        let mut at = 0;
+        while at < all_elements.len() {
+            all_elements.extend(doc.children(all_elements[at]));
+            at += 1;
+        }
+        let before: std::collections::HashSet<String> = all_elements
+            .iter()
+            .map(|&id| element_ref(doc, id))
+            .filter(|name| !name.is_null())
+            .map(|name| name.to_string())
+            .collect();
+        let deleted = element_ref(doc, node).to_string();
+        let mut tracker = stage.tracker();
+        let steps = compose::delete(stage.doc.doc(), &[node]).expect("composes");
+        stage.apply(steps);
+        stage.drain();
+        let pending: Vec<Value> = stage
+            .feed
+            .changes
+            .iter()
+            .flat_map(|record| record.removed.iter())
+            .filter_map(|(_, address)| removed_ref(address))
+            .collect();
+        for name in &pending {
+            assert!(
+                before.contains(&name.to_string()),
+                "{name} is not a name anything had"
+            );
+        }
+        let events = events(&stage.observe(&mut tracker));
+        assert_eq!(names(&events), ["document_changed"]);
+        assert_eq!(events[0].1["structural"], json!(true));
+        let listed = touched(&events[0].1);
+        for name in &pending {
+            assert!(listed.contains(&name.to_string()), "{name} of {listed:?}");
+        }
+        assert!(listed.contains(&deleted), "{deleted} of {listed:?}");
+        checked += pending.len();
+        stage.feed.changes.clear();
+    }
+    assert!(checked > 100, "only {checked} removed elements were checked");
+}
+
+/// A map whose node 1 holds `go` on its click and `lift` on its hover,
+/// with a held `while` presentation and an animated edit.
+const MAP: &str = r##"{"format":1,"name":"events",
+"edits":[{"id":"slow","name":"Slow","reach":"self","target":"node","mutations":[{"node":{"nudge":[0.0,100.0]}}],"animate":{"ms":1000}}],
+"presentations":[
+ {"id":"p","name":"P","play":"while","target":"node","mutations":[{"node":{"set_opacity":0.5}}],"animate":{"ms":100},"return":{"ms":200}}
+],
+"verbs":[
+ {"id":"go","name":"Go","steps":[{"present":"p","on":"self"}]},
+ {"id":"lift","name":"Lift","steps":[{"present":"p","on":"self"},{"wait":300},{"present":"p","on":{"nodes":[5]}}]}
+],
+"nodes":[
+ {"id":1,"position":[0,0],"on":{"hover":"lift"},"sections":[{"spans":[{"text":"one"}]}]},
+ {"id":5,"position":[900,0],"sections":[{"spans":[{"text":"five"}]}]}
+]}"##;
+
+fn map() -> MindMapDocument {
+    MindMapDocument::from_json_str(MAP, None, 50).expect("the test map loads")
+}
+
+fn clock() -> (AppClock, f64) {
+    let mut clock = AppClock::default();
+    clock.set_mode(ClockMode::Virtual);
+    let now = clock.now_ms();
+    (clock, now)
+}
+
+/// A presentation that goes in and is taken off is `presentation_started`
+/// and, once it has played its way out, `presentation_stopped`, in that
+/// order, each with the presentation epoch; `document_revision` does not
+/// move. The verb that started it is reported too.
+#[test]
+fn test_presentation_events_follow_the_instance_on_the_virtual_clock() {
+    let mut stage = Stage::new(map());
+    let mut tracker = stage.tracker();
+    let (mut clock, start) = clock();
+    let edits = EditRegistry::new(Vec::new(), Vec::new());
+    let one = stage.node(1);
+    Host {
+        doc: &mut stage.doc,
+        drawn: &mut Undrawn,
+        edits: &edits,
+    }
+    .invoke("go", Some(one), false, start)
+    .expect("runs");
+    let revision = stage.doc.revision();
+    let started = events(&stage.observe(&mut tracker));
+    assert_eq!(
+        names(&started),
+        ["verb_started", "verb_finished", "presentation_started"]
+    );
+    let instance = json!({ "instance": 0, "presentation": "p", "nodes": [1], "play": "while" });
+    let epoch = stage.doc.doc().presentation_epoch();
+    assert_eq!(
+        started[2].1,
+        json!({ "instances": [instance], "presentation_epoch": epoch })
+    );
+    assert_eq!(started[0].1["verb"], json!("go"));
+    assert_eq!(started[0].1["self"], json!(1));
+    assert_eq!(started[1].1["cancelled"], json!(false));
+
+    stage.doc.stop_presentation("p", &[one], start);
+    stage.drain();
+    assert!(
+        stage.observe(&mut tracker).is_empty(),
+        "leaving, it has not fully ended"
+    );
+    clock.advance_to(start + 1_000.0);
+    animation::tick(Some(&mut stage.doc), &mut Undrawn, &edits, &clock);
+    let stopped = events(&stage.observe(&mut tracker));
+    assert_eq!(names(&stopped), ["presentation_stopped"]);
+    assert_eq!(stopped[0].1["instances"], json!([instance]));
+    assert_eq!(stage.doc.revision(), revision, "a presentation commits nothing");
+}
+
+/// A hover's held run released before its `wait` is over is
+/// `verb_finished` with `cancelled: true`.
+#[test]
+fn test_a_held_verb_released_early_is_finished_cancelled() {
+    let mut stage = Stage::new(map());
+    let mut tracker = stage.tracker();
+    let edits = EditRegistry::new(Vec::new(), Vec::new());
+    let one = stage.node(1);
+    let hover = |stage: &mut Stage, on: Option<NodeId>| {
+        Host {
+            doc: &mut stage.doc,
+            drawn: &mut Undrawn,
+            edits: &edits,
+        }
+        .hover(on, 0.0)
+    };
+    hover(&mut stage, Some(one));
+    let started = events(&stage.observe(&mut tracker));
+    assert_eq!(names(&started), ["verb_started", "presentation_started"]);
+    assert_eq!(started[0].1["held"], json!(true));
+    assert_eq!(started[0].1["cancelled"], json!(false));
+    hover(&mut stage, None);
+    let finished = events(&stage.observe(&mut tracker));
+    assert_eq!(names(&finished), ["verb_finished"]);
+    assert_eq!(
+        finished[0].1,
+        json!({ "run": started[0].1["run"], "verb": "lift", "self": 1, "held": true, "cancelled": true })
+    );
+}
+
+/// An animated edit is `edit_animation_started` with the edit and the
+/// nodes it runs at, and `edit_animation_completed` when its time is
+/// up; drained into the feed between, each is reported once.
+#[test]
+fn test_an_animated_edit_reports_its_start_and_completion() {
+    let mut stage = Stage::new(map());
+    let mut tracker = stage.tracker();
+    let (mut clock, start) = clock();
+    let edits = EditRegistry::new(Vec::new(), Vec::new());
+    let one = stage.node(1);
+    run_edit(
+        &mut stage.doc,
+        &mut Undrawn,
+        &edits,
+        "slow",
+        Some(&[one]),
+        ChangeSource::Edit,
+        start,
+    )
+    .expect("starts");
+    let anchored = json!({ "edit": "slow", "anchors": [1] });
+    let started = events(&stage.observe(&mut tracker));
+    assert_eq!(started, [("edit_animation_started", anchored.clone())]);
+    stage.drain();
+    assert!(
+        stage.observe(&mut tracker).is_empty(),
+        "once, wherever the note is held"
+    );
+    clock.advance_to(start + 2_000.0);
+    animation::tick(Some(&mut stage.doc), &mut Undrawn, &edits, &clock);
+    let completed = events(&stage.observe(&mut tracker));
+    assert_eq!(
+        names(&completed),
+        ["document_changed", "edit_animation_completed"]
+    );
+    assert_eq!(completed[1].1, anchored);
+}
+
+/// The queued events of one class are one: `touched` unioned and
+/// `structural` ORed; presentation notes listed together, a restart
+/// staying behind the stop it follows.
+#[test]
+fn test_queued_events_fold_into_one_without_crossing_a_stop() {
+    let mut stage = Stage::new(map());
+    let mut session = Session::default();
+    session.subscribe(all(), false);
+    session.baseline(&stage.now());
+    let drained = |session: &mut Session| {
+        let mut out = Vec::new();
+        while let Some(queued) = session.pop_pending() {
+            let event = serde_json::to_value(&queued.event).expect("serializes");
+            out.push((
+                event["event"].as_str().expect("a class").to_string(),
+                event["data"].clone(),
+            ));
+        }
+        out
+    };
+
+    let (one, five) = (stage.node(1), stage.node(5));
+    let create = compose::create_root(stage.doc.doc(), glam::Vec2::new(10.0, 10.0)).expect("composes");
+    stage.apply(create);
+    stage.drain();
+    session.observe(&stage.now(), Driver::App);
+    stage.feed = Feed::default();
+    let steps = compose::set(
+        stage.doc.doc(),
+        DocKind::Node,
+        vec![DocMutation::Node(NodeOp::SetOpacity(0.5))],
+        &[one],
+    )
+    .expect("composes");
+    stage.apply(steps);
+    stage.drain();
+    session.observe(&stage.now(), Driver::App);
+    let events = drained(&mut session);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].1["structural"], json!(true), "the first was");
+    assert_eq!(events[0].1["document_revision"], json!(2), "the newest");
+    let listed = touched(&events[0].1);
+    assert!(listed.contains(&json!({ "node": 1 }).to_string()), "{listed:?}");
+    assert!(listed.len() > 1, "and the created node: {listed:?}");
+
+    let edits = EditRegistry::new(Vec::new(), Vec::new());
+    let start_on = |stage: &mut Stage, node: NodeId| {
+        Host {
+            doc: &mut stage.doc,
+            drawn: &mut Undrawn,
+            edits: &edits,
+        }
+        .invoke("go", Some(node), false, 0.0)
+        .expect("runs");
+    };
+    session.unsubscribe(None);
+    session.subscribe(
+        [Class::PresentationStarted, Class::PresentationStopped]
+            .into_iter()
+            .collect(),
+        false,
+    );
+    session.baseline(&stage.now());
+    start_on(&mut stage, one);
+    session.observe(&stage.now(), Driver::App);
+    start_on(&mut stage, five);
+    session.observe(&stage.now(), Driver::App);
+    let (mut clock, start) = clock();
+    stage.doc.stop_presentation("p", &[one], start);
+    clock.advance_to(start + 1_000.0);
+    animation::tick(Some(&mut stage.doc), &mut Undrawn, &edits, &clock);
+    session.observe(&stage.now(), Driver::App);
+    start_on(&mut stage, one);
+    session.observe(&stage.now(), Driver::App);
+    let events = drained(&mut session);
+    let shape: Vec<(&str, Vec<u64>)> = events
+        .iter()
+        .map(|(class, data)| {
+            let nodes = data["instances"]
+                .as_array()
+                .expect("instances")
+                .iter()
+                .map(|instance| instance["nodes"][0].as_u64().expect("a node"))
+                .collect();
+            (class.as_str(), nodes)
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            ("presentation_started", vec![1, 5]),
+            ("presentation_stopped", vec![1]),
+            ("presentation_started", vec![1]),
+        ]
+    );
+}
+
+/// An event the controller had no room for goes back in front, folded
+/// with a newer one of its class.
+#[test]
+fn test_a_requeued_change_is_folded_with_the_newer_one() {
+    let mut stage = Stage::new(map());
+    let mut session = Session::default();
+    session.subscribe(all(), false);
+    session.baseline(&stage.now());
+    let (one, five) = (stage.node(1), stage.node(5));
+    let change = |stage: &mut Stage, node: NodeId| {
+        let steps = compose::set(
+            stage.doc.doc(),
+            DocKind::Node,
+            vec![DocMutation::Node(NodeOp::SetOpacity(0.5))],
+            &[node],
+        )
+        .expect("composes");
+        stage.apply(steps);
+        stage.drain();
+    };
+    change(&mut stage, one);
+    session.observe(&stage.now(), Driver::App);
+    let held = session.pop_pending().expect("an event");
+    stage.feed = Feed::default();
+    change(&mut stage, five);
+    session.observe(&stage.now(), Driver::App);
+    session.requeue(held);
+    let first = session.pop_pending().expect("one event");
+    assert!(session.pop_pending().is_none());
+    let data = serde_json::to_value(&first.event).expect("serializes")["data"].clone();
+    assert_eq!(
+        touched(&data),
+        [json!({ "node": 1 }).to_string(), json!({ "node": 5 }).to_string()]
+    );
+    assert_eq!(data["document_revision"], json!(2));
+}

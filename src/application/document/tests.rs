@@ -31,6 +31,14 @@ fn create_root(doc: &MindMapDocument) -> EditRequest {
 /// Control: the same request applies before the transaction opens, and
 /// clears the status line when it does — so a writer that refused
 /// everything, or a helper that never set the status, fails here.
+/// What a test's animated edit is called.
+fn played() -> super::AnimatedAs {
+    super::AnimatedAs {
+        edit: "test".into(),
+        anchors: Vec::new(),
+    }
+}
+
 #[test]
 fn test_an_open_transaction_refuses_an_apply_and_says_so_on_the_status_line() {
     let mut doc = MindMapDocument::new_blank(None, 50);
@@ -157,7 +165,7 @@ fn test_an_interaction_begun_mid_animation_outlives_the_edits_end() {
         easing: baumhard::document::edit::Easing::Linear,
         snap: baumhard::engine::interpolate::Snap::End,
     };
-    doc.run_edit(nudge(50.0), Some(animate), ChangeSource::Edit, 0.0)
+    doc.run_edit(nudge(50.0), Some((animate, played())), ChangeSource::Edit, 0.0)
         .expect("the edit starts");
     doc.tick_animation(100.0);
     assert!(doc.is_animating());

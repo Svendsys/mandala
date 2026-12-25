@@ -731,6 +731,9 @@ mod tests_edits;
 
 // Presentations on the app clock (V1-D2).
 #[cfg(test)]
+#[cfg(test)]
+mod tests_ipc_events;
+
 #[cfg(not(target_arch = "wasm32"))]
 mod tests_presentations;
 

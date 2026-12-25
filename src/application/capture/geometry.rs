@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn test_the_sidecar_serializes_as_the_documented_shape() {
         let value = serde_json::to_value(Sidecar {
-            protocol: 1,
+            protocol: 2,
             document_revision: 42,
             surface: SurfaceInfo {
                 width: 1920,
