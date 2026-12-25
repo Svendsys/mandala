@@ -1485,10 +1485,15 @@ impl Projector {
     /// as the fewest so far; members that meet only along curves a halving
     /// moves may take every round, while they stay too near (#346). Portal
     /// ends: O(the members, log them) with no path leaving the node and no
-    /// end there with a `border_t`; with one, `held_clear`'s O(the members
-    /// × the free stretches²) at worst, and with a path an arc-length walk
-    /// of the outline and a nearest-point search of it for each sample of
-    /// each path's curves near it (`geometry::portal_walls`).
+    /// end there with a `border_t`; with one, `held_clear`'s: O(the members
+    /// × the walls) while the free stretches between them have room for the
+    /// ends facing them, and where one has not, O(the free stretches) for
+    /// each end it sheds and, for each time an end on a wall is given a
+    /// free place, at most twice an end, O(the members log² them) and O(the
+    /// members and the walls) for each end on a wall. With a path, an
+    /// arc-length walk of the outline and a nearest-point search of it for
+    /// each sample of each path's curves near it
+    /// (`geometry::portal_walls`).
     ///
     /// [`UNTANGLE_ROUNDS`]: geometry::UNTANGLE_ROUNDS
     fn refan(&mut self, key: JunctionKey, work: &mut PhaseWork) -> Vec<NodeId> {

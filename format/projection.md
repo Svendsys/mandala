@@ -178,7 +178,8 @@ them on, one at a time — its first end counterclockwise or its last
 clockwise — to the nearest stretch with room for the end, either way
 round, clockwise on a tie: a greedy rule, not the least moves overall.
 When neither way has room, the end goes to the stretch it overflows
-least, if that is less than it overflows where it is.
+least, if that is less than it overflows where it is. The stretches are
+gone round, clockwise, until none passes an end on.
 
 A stretch left overflowing has its ends packed tight, centered on it and
 over both its walls by as much. Since that may reach the ends past a
@@ -190,6 +191,15 @@ walls give way too, by the least in all. So, whenever the unset ends'
 widths fit the perimeter, an unset end may sit on a path or on a set
 end, never on another unset one, and one whose stretch has room for it
 sits on neither, unless the ends would overlap otherwise.
+
+No unset end is left on a path or on a set end while a whole place
+stands free for it, clear of both and of the other unset ends where they
+are. The end with the least way from the place it faces to its nearest
+such place (clockwise on a tie) joins the ends of the stretch that place
+is in, and the stretches pass ends on and are placed again as above;
+each end does so at most once. One left on a wall again after that is
+put at its nearest free place itself, and the others stay where they
+are, until no end has such a place.
 
 An end with `border_t` set is never moved by the others or by the
 paths: it is drawn where its `border_t` says, on a path, on another set

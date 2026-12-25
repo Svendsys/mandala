@@ -1928,11 +1928,14 @@ the layers to learn what the document is, and nothing flows back.
   (`geometry::held_clear`). A crowded stretch sheds ends, one at a time,
   to the nearest stretch with room either way round, clockwise on a tie;
   where neither way has room, to the one an end overflows least, if that
-  lowers the overflow. The ends of a stretch left overflowing may then
+  lowers the overflow; the stretches are gone round until none sheds.
+  The ends of a stretch left overflowing may then
   sit on a path or a set end; the ends of any other stay clear of both,
   and give way only where two unset ends would overlap otherwise, which
   they never do while their widths fit the perimeter
-  (`geometry::held_round`). A node's sides are
+  (`geometry::held_round`). No end is left on a path or a set end while
+  a whole free place for it stands open: it takes the nearest one, and
+  the stretches are gone round again. A node's sides are
   fanned before its portal ends are held, so the walls are the fans';
   its ends are held again whenever a side there is fanned, or a fan at
   a path's other end changes the path. Portal ends never move a path,

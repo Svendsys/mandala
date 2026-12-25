@@ -1108,6 +1108,184 @@ fn test_projection_held_clear_sheds_counterclockwise_to_the_nearer_room() {
     }
 }
 
+/// Which of `ends`, held at `held`, are over a wall though a whole free
+/// place for them stands open, clear of every wall and of every other end
+/// where it is held: found by trying each place just past an edge of
+/// each, the nearest to that edge of any free place along it.
+fn left_on_a_wall(ends: &[(f32, f32)], held: &[f32], walls: &[(f32, f32)], perimeter: f32) -> Vec<usize> {
+    let clear = |at: f32, width: f32, of: &[(f32, f32)], by: f32| {
+        of.iter()
+            .all(|&(there, other)| round(at, there, perimeter) >= 0.5 * (width + other) - by)
+    };
+    (0..ends.len())
+        .filter(|&k| {
+            let width = ends[k].1;
+            let mut blocked = walls.to_vec();
+            blocked.extend((0..ends.len()).filter(|&j| j != k).map(|j| (held[j], ends[j].1)));
+            // A place counts as free with a ten-thousandth to spare, so
+            // that what is one only by a rounding does not.
+            !clear(held[k], width, walls, 0.003)
+                && blocked.iter().any(|&(there, other)| {
+                    let off = 0.5 * (width + other) + 1e-4;
+                    clear(there + off, width, &blocked, 0.0) || clear(there - off, width, &blocked, 0.0)
+                })
+        })
+        .collect()
+}
+
+/// **No end is left on a wall while a whole free place for it stands
+/// open**: the third review's two layouts, and two more, round an outline
+/// 200 long, each held as worked out here.
+///
+/// In the first, one round of visits leaves three ends in a stretch 75.5
+/// long, the second over the wall at 88 by 15.75, though 117.5 is free; a
+/// second round takes it there. In the second, one round leaves both ends
+/// in the stretch 96 long, over a wall by a half each; a second takes the
+/// first to 148, and the second fits alone. In the third, no visit sheds
+/// more, and the third end, too wide for any stretch, pushes the first
+/// over the wall at 171 and the second over the one at 4, though 187.5 is
+/// free for the first: it goes there, and the rounds going on, the second
+/// is held clear. In the last, an end so taken is pushed over a wall
+/// again, and is put at a free place itself.
+///
+/// Controls: one round of visits is red at the second; no end taken to a
+/// free place's stretch at the third, every one put at it itself; none put
+/// at it itself at the last; one round and none of either at the first.
+#[test]
+fn test_projection_held_clear_leaves_no_end_on_a_wall_beside_a_free_place() {
+    type Row = (&'static [(f32, f32)], &'static [(f32, f32)], &'static [f32]);
+    let rows: [Row; 4] = [
+        (
+            &[(7.0, 24.0), (45.0, 25.0), (102.0, 58.0), (161.0, 30.0)],
+            &[(6.0, 6.0), (88.0, 7.0), (103.0, 4.0), (163.0, 5.0), (186.0, 7.0)],
+            &[75.75, 117.5, 34.75, 145.5],
+        ),
+        (
+            &[(33.0, 46.0), (137.0, 51.0)],
+            &[(18.0, 10.0), (122.0, 6.0), (176.0, 4.0)],
+            &[148.0, 48.5],
+        ),
+        (
+            &[(8.0, 28.0), (40.0, 66.0), (180.0, 73.0)],
+            &[(131.0, 6.0), (4.0, 5.0), (171.0, 4.0), (80.0, 2.0)],
+            &[187.5, 39.5, 109.0],
+        ),
+        (
+            &[
+                (122.9788, 146.92012),
+                (152.67297, 11.426931),
+                (164.98416, 18.527027),
+            ],
+            &[
+                (152.0562, 2.052255),
+                (191.32361, 2.886005),
+                (64.6406, 2.173685),
+                (99.6826, 2.867382),
+                (79.6492, 2.166251),
+                (36.2404, 2.13522),
+                (171.87181, 2.906027),
+                (178.1802, 2.495577),
+                (35.720802, 2.124242),
+                (114.231, 2.8519979),
+                (96.9678, 2.650344),
+                (10.2008, 2.380787),
+                (43.043, 2.059789),
+                (95.808205, 2.908876),
+            ],
+            &[142.6716, 57.8403, 25.3952],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (row, (ends, walls, want)) in rows.into_iter().enumerate() {
+        let held = held_clear(ends, walls, 200.0);
+        let left = left_on_a_wall(ends, &held, walls, 200.0);
+        if !left.is_empty() {
+            wrong.push(format!("row {row}: ends {left:?} are left on a wall: {held:?}"));
+        }
+        if held.iter().zip(want).any(|(&a, &b)| round(a, b, 200.0) > 1e-3) {
+            wrong.push(format!("row {row}: held at {held:?}, not {want:?}"));
+        }
+        all_clear(ends, &held, &[], 200.0).unwrap_or_else(|e| panic!("row {row}: {e}: {held:?}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
+}
+
+/// **Nor in any of 20 000 layouts**: one to seven ends round one to six
+/// walls, and one to twenty-four, many of them narrow, round one to
+/// sixteen, half of them facing one part of the outline, their widths a
+/// fifth to nine tenths of it. None is left on a wall beside a whole free
+/// place for it, and no two overlap.
+///
+/// Precondition: a quarter of the layouts leave some end on a wall, there
+/// being no such place.
+///
+/// Controls: one round of visits and none taken or put at a free place,
+/// 942 layouts; more rounds and none of either, 380; none put, 4.
+#[test]
+fn test_projection_held_clear_leaves_no_end_on_a_wall_beside_a_free_place_in_any_layout() {
+    let mut seed = 394_u32;
+    let mut unit = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed % 1_000_000) as f32 / 1_000_000.0
+    };
+    let perimeter = 200.0_f32;
+    let (mut left, mut walled) = (Vec::new(), 0);
+    for layout in 0..20_000 {
+        let crowded = layout % 2 == 1;
+        let (most_ends, most_walls, wall) = if crowded {
+            (24.0, 16.0, 1.0)
+        } else {
+            (7.0, 6.0, 8.0)
+        };
+        let n = 1 + (unit() * most_ends) as usize;
+        let walls: Vec<(f32, f32)> = (0..1 + (unit() * most_walls) as usize)
+            .map(|_| (perimeter * unit(), 2.0 + wall * unit()))
+            .collect();
+        let raw: Vec<f32> = (0..n)
+            .map(|_| {
+                if crowded && unit() < 0.6 {
+                    0.05 + 0.1 * unit()
+                } else {
+                    0.2 + unit()
+                }
+            })
+            .collect();
+        let (sum, fill) = (raw.iter().sum::<f32>(), 0.2 + 0.7 * unit());
+        let part = perimeter * unit();
+        let mut ends: Vec<(f32, f32)> = raw
+            .iter()
+            .map(|w| {
+                let at = if unit() < 0.5 {
+                    perimeter * unit()
+                } else {
+                    (part + 30.0 * unit()) % perimeter
+                };
+                (at, w * fill * perimeter / sum)
+            })
+            .collect();
+        ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let held = held_clear(&ends, &walls, perimeter);
+        all_clear(&ends, &held, &[], perimeter)
+            .unwrap_or_else(|e| panic!("layout {layout}: {e}: {ends:?} at {held:?}"));
+        walled += usize::from(over_walls(&ends, &held, &walls, perimeter) > 0.01);
+        if !left_on_a_wall(&ends, &held, &walls, perimeter).is_empty() {
+            left.push(layout);
+        }
+    }
+    assert!(
+        walled > 5_000,
+        "precondition: only {walled} layouts leave an end on a wall"
+    );
+    assert!(
+        left.is_empty(),
+        "{} layouts leave an end on a wall beside a free place, the first {:?}",
+        left.len(),
+        &left[..left.len().min(5)]
+    );
+}
+
 /// A rectangle 50 by 20 at the origin, its corners square.
 fn box_50_20() -> crate::flow::Outline {
     crate::flow::outline(
