@@ -533,8 +533,28 @@ impl Document {
             }
         }
         // One that is over as it starts — an instant `once` — played
-        // nothing, and is not kept.
-        layer.instances.retain(|instance| !instance.life.ended());
+        // nothing, and is not kept; its start and end are noted from
+        // `added`. One that was already listed can be over too — a stop
+        // or a restart settled it and no tick has run since — and leaves
+        // here, so its end is noted here.
+        let Presentations {
+            instances,
+            log,
+            epoch,
+            ..
+        } = layer;
+        let mut dropped = false;
+        instances.retain(|instance| {
+            let ended = instance.life.ended();
+            if ended && instance.id < first_new {
+                log.push(instance.note(true));
+                dropped = true;
+            }
+            !ended
+        });
+        if dropped {
+            *epoch += 1;
+        }
         Ok(StartPlan {
             ids,
             first_new,
