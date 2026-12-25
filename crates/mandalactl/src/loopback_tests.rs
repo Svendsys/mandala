@@ -1413,11 +1413,11 @@ fn test_subscribing_to_a_deleted_class_names_its_replacement() {
     let server = lenient();
     for (line, replacements) in [
         (
-            "events.subscribe animation_started",
+            "events.subscribe animation_started --count 1",
             ["`presentation_started`", "`edit_animation_started`"],
         ),
         (
-            "events.subscribe document_changed,animation_completed",
+            "events.subscribe document_changed,animation_completed --count 1",
             ["`presentation_stopped`", "`edit_animation_completed`"],
         ),
     ] {
