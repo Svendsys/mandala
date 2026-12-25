@@ -103,6 +103,44 @@ fn test_nearest_reads_back_each_place_on_each_kind_of_piece() {
     }
 }
 
+/// **`locate` and `nearest` give one answer on sides and arcs**, for a
+/// point of the outline: each place a hundredth of the way round a
+/// square-cornered box, a rounded one and a circle is found by both at
+/// one place, bit for bit; and so is the circle's center, which every
+/// point of it is as near, at the lowest place, the walk's start.
+///
+/// Control: an arc read at its center by the center's angle, `atan2(0,
+/// 0)`, as `locate` read it alone, is red at the center.
+#[test]
+fn test_nearest_and_locate_answer_alike_on_sides_and_arcs() {
+    let circle = boxed(40.0, 40.0, 100);
+    let rows = [
+        ("square corners", boxed(80.0, 30.0, 0)),
+        ("rounded corners", boxed(80.0, 30.0, 60)),
+        ("a circle", circle),
+    ];
+    for (name, shape) in rows {
+        let arc = walked(&shape);
+        for k in 0..100 {
+            let p = arc.at(arc.length() * k as f32 / 100.0).0;
+            let located = arc.locate(p).expect("a side or an arc answers");
+            assert_eq!(
+                located.rem_euclid(arc.length()).to_bits(),
+                arc.nearest(p).to_bits(),
+                "{name}: the point {k} hundredths round, {p}, is located at {located}, nearest {}",
+                arc.nearest(p)
+            );
+        }
+    }
+    let arc = walked(&circle);
+    let center = Vec2::splat(20.0);
+    assert_eq!(
+        (arc.locate(center), arc.nearest(center)),
+        (Some(0.0), 0.0),
+        "the circle's center is nearest the walk's start"
+    );
+}
+
 /// A small deterministic source of numbers in `0..1`.
 fn unit(mut seed: u32) -> impl FnMut() -> f32 {
     move || {

@@ -395,6 +395,50 @@ impl Stretch {
         }
     }
 
+    /// The place along a side or an arc nearest `p`, exactly, and the
+    /// point there: what [`ArcPath::nearest`] and [`ArcPath::locate`] both
+    /// read. `None` for a table, which has no such form.
+    ///
+    /// - A side: `p`'s projection on its line, held to its ends.
+    /// - An arc: `p`'s angle about its center, held to its ends — past
+    ///   them, the nearer end. Ties go to the lowest place: its start where
+    ///   both ends are as near, and where `p` is its center, which every
+    ///   point of it is as near.
+    ///
+    /// Cost: O(1).
+    fn nearest_on(&self, p: Vec2) -> Option<(f32, Vec2)> {
+        match self {
+            Stretch::Line { from, dir, len } => {
+                let t = (p - *from).dot(*dir).clamp(0.0, *len);
+                Some((t, *from + *dir * t))
+            }
+            Stretch::Arc {
+                center,
+                radius,
+                angle,
+                turn,
+                len,
+            } => {
+                let tau = std::f32::consts::TAU;
+                let t = if p == *center {
+                    0.0
+                } else {
+                    let a = (p.y - center.y).atan2(p.x - center.x);
+                    let swept = ((a - angle) * turn).rem_euclid(tau) * radius;
+                    if swept <= *len {
+                        swept
+                    } else if tau * radius - swept <= swept - len {
+                        0.0
+                    } else {
+                        *len
+                    }
+                };
+                Some((t, self.at(t).0))
+            }
+            Stretch::Table { .. } => None,
+        }
+    }
+
     /// The point `s` along the stretch and the unit direction of travel
     /// there.
     fn at(&self, s: f32) -> (Vec2, Vec2) {
@@ -1279,10 +1323,7 @@ impl ArcPath {
     /// within its ends — found stretch by stretch, the nearest of them
     /// kept, ties to the lowest place:
     ///
-    /// - a side, exactly: `p`'s projection on its line, held to its ends;
-    /// - an arc, exactly: `p`'s angle about its center, held to its ends —
-    ///   past them, the nearer end, its start on a tie, and its start for
-    ///   `p` at its center, which every point of it is as near;
+    /// - a side or an arc, exactly ([`Stretch::nearest_on`]);
     /// - a table (an ellipse's quarter, a Bézier), from its samples: each
     ///   sample no further from `p` than the nearest sample is and the
     ///   table's widest spacing, refined by a golden-section search
@@ -1294,15 +1335,18 @@ impl ArcPath {
     ///   finds the nearest point of a bracket where the distance from `p`
     ///   falls to one least value and rises after it within the bracket's
     ///   two spacings, as it does on a table sampled finer than its curve
-    ///   bends.
+    ///   bends. That is sufficient, and not shown to be necessary: at the
+    ///   tips of a thin ellipse the curve bends far more tightly than its
+    ///   samples lie apart, and this argument does not cover them.
     ///
     /// So a point by a thin outline is never found on its far side, as a
     /// sampling of the whole path at a fixed count found it where the
     /// samples lay further apart than the outline is thick. `0.0` for an
     /// empty path or a `p` that is not finite.
     ///
-    /// Cost: O(stretches), each table's samples, and [`NEAREST_ROUNDS`]
-    /// lookups for each sample searched.
+    /// Cost: O(stretches), each table's samples read twice, and
+    /// 2 × [`NEAREST_ROUNDS`] lookups for each sample searched; no
+    /// allocation.
     pub(crate) fn nearest(&self, p: Vec2) -> f32 {
         // A length that is not a number is no length either.
         if self.stretches.is_empty()
@@ -1311,82 +1355,58 @@ impl ArcPath {
         {
             return 0.0;
         }
-        let tau = std::f32::consts::TAU;
         // Measured so that a point further off than the root of the
         // largest `f32`, whose squared distances pass every `f32`, still
         // tells near from far.
         let distance = |q: Vec2| length_of(q - p);
         let mut best: Option<(f32, f32)> = None;
         let mut keep = |d: f32, s: f32| {
-            if best.is_none_or(|(near, _)| d < near) {
+            if best.is_none_or(|(near, at)| d < near || (d == near && s < at)) {
                 best = Some((d, s));
             }
         };
         for (stretch, &start) in self.stretches.iter().zip(&self.starts) {
-            match stretch {
-                Stretch::Line { from, dir, len } => {
-                    let t = (p - *from).dot(*dir).clamp(0.0, *len);
-                    keep(distance(*from + *dir * t), start + t);
+            if let Some((t, at)) = stretch.nearest_on(p) {
+                keep(distance(at), start + t);
+                continue;
+            }
+            let Stretch::Table {
+                param,
+                params,
+                distances,
+                ..
+            } = stretch
+            else {
+                continue;
+            };
+            let samples = || {
+                params
+                    .iter()
+                    .zip(distances)
+                    .map(|(&t, &s)| (distance(param.point(t)), s))
+            };
+            let least = samples().map(|(d, _)| d).fold(f32::INFINITY, f32::min);
+            let widest = distances.windows(2).map(|w| w[1] - w[0]).fold(0.0_f32, f32::max);
+            let ratio = 0.5 * (5.0_f32.sqrt() - 1.0);
+            for (j, (d, s)) in samples().enumerate() {
+                if d.total_cmp(&(least + widest)).is_gt() {
+                    continue;
                 }
-                Stretch::Arc {
-                    center,
-                    radius,
-                    angle,
-                    turn,
-                    len,
-                } => {
-                    let t = if p == *center {
-                        0.0
+                keep(d, start + s);
+                let mut low = distances[j.saturating_sub(1)];
+                let mut high = distances[(j + 1).min(distances.len() - 1)];
+                let along = |s: f32| distance(stretch.at(s).0);
+                for _ in 0..NEAREST_ROUNDS {
+                    let a = high - ratio * (high - low);
+                    let b = low + ratio * (high - low);
+                    if along(a) <= along(b) {
+                        high = b;
                     } else {
-                        let a = (p.y - center.y).atan2(p.x - center.x);
-                        let swept = ((a - angle) * turn).rem_euclid(tau) * radius;
-                        // Past the arc's end: its nearer end, its start on
-                        // a tie.
-                        if swept <= *len {
-                            swept
-                        } else if tau * radius - swept <= swept - len {
-                            0.0
-                        } else {
-                            *len
-                        }
-                    };
-                    keep(distance(stretch.at(t).0), start + t);
-                }
-                Stretch::Table {
-                    param,
-                    params,
-                    distances,
-                    ..
-                } => {
-                    let n = params.len().min(distances.len());
-                    if n == 0 {
-                        continue;
-                    }
-                    let near: Vec<f32> = (0..n).map(|j| distance(param.point(params[j]))).collect();
-                    let least = near.iter().copied().fold(f32::INFINITY, f32::min);
-                    let widest = distances.windows(2).map(|w| w[1] - w[0]).fold(0.0_f32, f32::max);
-                    let ratio = 0.5 * (5.0_f32.sqrt() - 1.0);
-                    for j in 0..n {
-                        if near[j].total_cmp(&(least + widest)).is_gt() {
-                            continue;
-                        }
-                        keep(near[j], start + distances[j]);
-                        let (mut low, mut high) =
-                            (distances[j.saturating_sub(1)], distances[(j + 1).min(n - 1)]);
-                        let along = |s: f32| distance(stretch.at(s).0);
-                        for _ in 0..NEAREST_ROUNDS {
-                            let a = high - ratio * (high - low);
-                            let b = low + ratio * (high - low);
-                            if along(a) <= along(b) {
-                                high = b;
-                            } else {
-                                low = a;
-                            }
-                        }
-                        let found = 0.5 * (low + high);
-                        keep(along(found), start + found);
+                        low = a;
                     }
                 }
+                let found = 0.5 * (low + high);
+                keep(along(found), start + found);
             }
         }
         let s = best.map_or(0.0, |(_, s)| s);
@@ -1400,14 +1420,15 @@ impl ArcPath {
     /// Where along the path the point `p` lies, for a point of the
     /// outline the path was built from — one its own geometry answers,
     /// such as a support point ([`Outline::support`]) — found from each
-    /// stretch's geometry: its projection on a side, its angle on a
-    /// corner or a circle, its parameter on an ellipse's table, held to
-    /// the stretch's ends; of the stretches, the one it lies nearest,
-    /// ties to the first. At no path lookup, where
-    /// [`nearest`](Self::nearest) samples the whole path (ruling R43).
-    /// `None` where a stretch has no such form — a Bézier's table — or
-    /// `p` is not finite, for `nearest` to answer instead; `0.0` for an
-    /// empty path, as `nearest` answers.
+    /// stretch's geometry: the nearest place of a side, a corner or a
+    /// circle, as [`nearest`](Self::nearest) finds it
+    /// ([`Stretch::nearest_on`]), and its parameter on an ellipse's table,
+    /// held to the table's ends; of the stretches, the one it lies nearest,
+    /// ties to the lowest place. At no path lookup (ruling R43), where
+    /// `nearest` walks each table's samples and searches between the
+    /// nearest of them. `None` where a stretch has no such form — a
+    /// Bézier's table — or `p` is not finite, for `nearest` to answer
+    /// instead; `0.0` for an empty path, as `nearest` answers.
     ///
     /// Cost: O(stretches), and a binary search of an ellipse's table.
     pub(crate) fn locate(&self, p: Vec2) -> Option<f32> {
@@ -1421,29 +1442,6 @@ impl ArcPath {
         let mut best: Option<(f32, f32)> = None;
         for (stretch, &start) in self.stretches.iter().zip(&self.starts) {
             let (local, at) = match stretch {
-                Stretch::Line { from, dir, len } => {
-                    let t = (p - *from).dot(*dir).clamp(0.0, *len);
-                    (t, *from + *dir * t)
-                }
-                Stretch::Arc {
-                    center,
-                    radius,
-                    angle,
-                    turn,
-                    len,
-                } => {
-                    let a = (p.y - center.y).atan2(p.x - center.x);
-                    let swept = ((a - angle) * turn).rem_euclid(tau) * radius;
-                    // Past the arc's end: its nearer end.
-                    let t = if swept <= *len {
-                        swept
-                    } else if tau * radius - swept < swept - len {
-                        0.0
-                    } else {
-                        *len
-                    };
-                    (t, stretch.at(t).0)
-                }
                 Stretch::Table {
                     param: Param::Ellipse { center, radii },
                     params,
@@ -1478,7 +1476,7 @@ impl ArcPath {
                     .point(t0 + (t1 - t0) * frac);
                     (local, point)
                 }
-                Stretch::Table { .. } => return None,
+                _ => stretch.nearest_on(p)?,
             };
             // Measured so that a point further off than the root of the
             // largest `f32`, whose squared distances pass every `f32`,
