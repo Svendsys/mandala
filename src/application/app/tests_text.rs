@@ -1482,7 +1482,9 @@ fn laid(
 /// a corner's arm not measured against the width, on the boxes a tenth and
 /// a third of a unit across; a cell or a row not kept within the strokes,
 /// refused where it would pass one (the code this replaced), which left
-/// the small bands' sides open; and the corners laid whether or not their
+/// the small bands' sides open; a corner's arm held to the width more
+/// strictly than the rows are counted, on the box an arm wide; and the
+/// corners laid whether or not their
 /// arms fit, on the two long, thin bands.
 #[test]
 fn test_an_outlines_sides_meet_its_corners() {
@@ -1528,6 +1530,16 @@ fn test_an_outlines_sides_meet_its_corners() {
                 };
                 rows.push((format!("{name} strokes {w}x{h}"), strokes));
             }
+            // As wide as a corner's arm, less what counting whole rows
+            // allows for rounding.
+            let arm = model.v_center.max(model.advance - model.v_center);
+            let strokes = Strokes {
+                top: 0.0,
+                bottom: model.pitch,
+                left: 0.0,
+                right: arm / 1.0009,
+            };
+            rows.push((format!("{name} an arm wide"), strokes));
         }
         for (row, s) in rows {
             let cornered = lay(&s, &model, style, &[])[0]

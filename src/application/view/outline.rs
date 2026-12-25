@@ -249,10 +249,16 @@ fn scale_of(strokes: &Strokes, model: &StrokeModel, sizing: Sizing) -> Option<f3
 }
 
 /// The whole number of cells that covers `cells`, at least one, which a
-/// rounding error past a whole number does not add one to. O(1).
+/// rounding error past a whole number, up to [`WHOLE`], does not add one
+/// to. O(1).
 fn whole(cells: f32) -> f32 {
-    (cells - 1e-3).ceil().max(1.0)
+    (cells - WHOLE).ceil().max(1.0)
 }
+
+/// How much of a cell more than a whole number of them is still that
+/// number, and so how much longer than its span, of its length, one that
+/// is taken to fit it may be.
+const WHOLE: f32 = 1e-3;
 
 /// `count` cells `step` long laid from `from` to `to`, their joints alike.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -434,7 +440,8 @@ pub(crate) fn lay(strokes: &Strokes, model: &StrokeModel, style: &OutlineStyle, 
     // How far a top corner's arm runs down from its stroke, and a bottom
     // corner's up: together one row.
     let (down, up) = ((model.pitch - model.h_center) * scale, model.h_center * scale);
-    let cornered = down.max(up) <= height + TOUCH && model.arm() * scale <= width + TOUCH;
+    let fits = |arm: f32, span: f32| arm <= span * (1.0 + WHOLE);
+    let cornered = fits(down.max(up), height) && fits(model.arm() * scale, width);
     let most = match style.sizing {
         Sizing::Fitted => usize::MAX,
         Sizing::Fixed => MAX_CELLS,
@@ -490,7 +497,7 @@ pub(crate) fn lay(strokes: &Strokes, model: &StrokeModel, style: &OutlineStyle, 
             // What the arms leave, and what whole rows run past it, shared
             // by the joints between them and the two with the arms.
             let (from, to) = (top + down, bottom - up);
-            let count = if to - from > 1e-3 * row {
+            let count = if to - from > WHOLE * row {
                 cells_in(to - from, row)
             } else {
                 0
