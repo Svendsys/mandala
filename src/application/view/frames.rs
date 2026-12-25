@@ -96,7 +96,8 @@ pub(crate) struct Frame {
 
 /// Where the strokes of a frame of `rect` run among `inks` — the boxes its
 /// node's rings' glyphs ink — around `text`, the box its own letters ink,
-/// for an outline drawn as `model` says.
+/// for an outline drawn as `model` says. The inks, the letters and the
+/// strokes are all measured from `rect`'s top left ([`Strokes`]).
 ///
 /// Each side's clearance is the distance from the box's edge to the
 /// nearest ring ink beyond that edge — the side a box whose center lies
@@ -119,7 +120,7 @@ pub(crate) struct Frame {
 pub(crate) fn place(rect: Rect, text: Option<Rect>, inks: &[Rect], model: &StrokeModel) -> Strokes {
     let standing = model.standing();
     let reach = standing.iter().copied().fold(0.0_f32, f32::max);
-    let (min, max) = (rect.origin, rect.max());
+    let (min, max) = (Vec2::ZERO, rect.size);
     let mut clearance = [f32::INFINITY; 4];
     for ink in inks {
         let (lo, hi) = (ink.origin, ink.max());
@@ -165,6 +166,7 @@ pub(crate) fn place(rect: Rect, text: Option<Rect>, inks: &[Rect], model: &Strok
         (c * 0.5).clamp(least, most)
     });
     Strokes {
+        origin: rect.origin,
         top: min.y - top,
         bottom: max.y + bottom,
         left: min.x - left,
@@ -172,8 +174,8 @@ pub(crate) fn place(rect: Rect, text: Option<Rect>, inks: &[Rect], model: &Strok
     }
 }
 
-/// The box the ink of `section`'s own letters covers, on the canvas: its
-/// laid glyphs' inks as the renderer draws them, by the rule the
+/// The box the ink of `section`'s own letters covers, from its box's top
+/// left: its laid glyphs' inks as the renderer draws them, by the rule the
 /// projector inks a ring's by (`baumhard::flow::laid_ink`), together — a
 /// letter's outline, and a bitmap emoji's box, which has none. `None` for
 /// a section that is not drawn or draws no ink.
@@ -186,7 +188,7 @@ pub(crate) fn text_ink(
     fonts: &mut FontSystemLease,
     swash: &mut glyphon::SwashCache,
 ) -> Option<Rect> {
-    let (origin, shaped) = projector.section_box(section)?;
+    let (_, shaped) = projector.section_box(section)?;
     let mut ink: Option<(Vec2, Vec2)> = None;
     for line in shaped.buffer.layout_runs() {
         let cell = (line.line_y - line.line_top, line.line_height);
@@ -194,7 +196,7 @@ pub(crate) fn text_ink(
             let Some(drawn) = laid_ink(fonts.fonts(), swash, glyph, cell) else {
                 continue;
             };
-            let at = origin + Vec2::new(glyph.x, line.line_y);
+            let at = Vec2::new(glyph.x, line.line_y);
             let (lo, hi) = (at + drawn.min, at + drawn.max);
             ink = Some(ink.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
         }
@@ -318,6 +320,7 @@ impl SectionFrames {
         let inks = ring_inks(doc, projector, node);
         let mut fonts = FontSystemLease::new("view::frames::wanted");
         let mut swash = glyphon::SwashCache::new();
+        let mut near = Vec::with_capacity(inks.len());
         sections
             .into_iter()
             .filter_map(|section| {
@@ -327,9 +330,14 @@ impl SectionFrames {
                 let focused = focus == Some(section);
                 let text = text_ink(projector, section, &mut fonts, &mut swash);
                 let model = &models[usize::from(focused)];
-                let strokes = place(rect, text, &inks, model);
+                near.clear();
+                near.extend(
+                    inks.iter()
+                        .map(|ink| Rect::new(ink.origin - rect.origin, ink.size)),
+                );
+                let strokes = place(rect, text, &near, model);
                 Some(Frame {
-                    lines: outline::lay(&strokes, model, style_of(focused), &inks),
+                    lines: outline::lay(&strokes, model, style_of(focused), &near),
                     focused,
                 })
             })

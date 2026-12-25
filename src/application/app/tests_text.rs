@@ -705,6 +705,7 @@ fn test_a_cell_alone_between_undrawn_ones_is_not_drawn() {
     use crate::application::view::frames::THIN;
     use crate::application::view::outline::{lay, Strokes};
     let strokes = Strokes {
+        origin: glam::Vec2::ZERO,
         top: 0.0,
         bottom: 96.0,
         left: 0.0,
@@ -870,6 +871,8 @@ fn test_section_frames_never_cross_their_rings_ink() {
                         inked(run, over.offset(), over.fade(), &mut fonts)
                     });
                     let text = text_ink(view.projector(), section, &mut fonts, &mut swash).expect("letters");
+                    let at = view.projector().section_rect(section).expect("drawn").origin;
+                    let text = Rect::new(at + text.origin, text.size);
                     frames.push((glyphs, text));
                 }
                 frames
@@ -964,16 +967,16 @@ fn test_a_sections_emoji_are_its_letters() {
         sections
             .iter()
             .map(|&section| {
-                let (origin, shaped) = view.projector().section_box(section).expect("drawn");
+                let (_, shaped) = view.projector().section_box(section).expect("drawn");
                 let line = shaped.buffer.layout_runs().next().expect("a line");
                 let glyph = &line.glyphs[0];
                 let outlined =
                     baumhard::font::fonts::glyph_outline_ink(fonts.fonts(), &mut swash, glyph).is_some();
                 let cell = Rect::new(
-                    origin + glam::Vec2::new(glyph.x, line.line_top),
+                    glam::Vec2::new(glyph.x, line.line_top),
                     glam::Vec2::new(glyph.w, line.line_height),
                 );
-                let end = line.glyphs.last().map_or(0.0, |last| origin.x + last.x + last.w);
+                let end = line.glyphs.last().map_or(0.0, |last| last.x + last.w);
                 let ink = text_ink(view.projector(), section, &mut fonts, &mut swash);
                 (cell, ink, end, outlined)
             })
@@ -993,13 +996,8 @@ fn test_a_sections_emoji_are_its_letters() {
         );
         // A ring's ink over the section's left edge: the stroke that hugs
         // stays clear of the emoji.
-        let section = Rect::new(cell.origin, glam::Vec2::new(end - cell.origin.x, cell.size.y));
-        let reaching = rect(
-            section.origin.x - 20.0,
-            section.origin.y,
-            section.origin.x + 6.0,
-            section.max().y,
-        );
+        let section = Rect::new(glam::Vec2::ZERO, glam::Vec2::new(end, cell.size.y));
+        let reaching = rect(-20.0, 0.0, 6.0, cell.size.y);
         let strokes = place(section, Some(ink), &[reaching], &model);
         assert!(
             strokes.left + model.v_half <= ink.origin.x,
@@ -1523,6 +1521,7 @@ fn test_an_outlines_sides_meet_its_corners() {
         if name != "band" {
             for (w, h) in [(0.1, 40.0), (0.35, 40.0), (5.0, 40.0), (90.0, 3.0), (90.0, 0.0)] {
                 let strokes = Strokes {
+                    origin: glam::Vec2::ZERO,
                     top: 0.0,
                     bottom: h,
                     left: 0.0,
@@ -1534,6 +1533,7 @@ fn test_an_outlines_sides_meet_its_corners() {
             // allows for rounding.
             let arm = model.v_center.max(model.advance - model.v_center);
             let strokes = Strokes {
+                origin: glam::Vec2::ZERO,
                 top: 0.0,
                 bottom: model.pitch,
                 left: 0.0,
@@ -1634,12 +1634,15 @@ fn test_an_outlines_sides_meet_its_corners() {
 ///   line, so what they overlap by is shared by the joints, none a
 ///   brighter patch than the next: less than a cell over the number of
 ///   them;
-/// - a frame's rows overlap nothing: whole rows span its height.
+/// - a frame's rows overlap nothing: whole rows span its height;
+/// - it is laid alike 300,000 units out and near the furthest a coordinate
+///   may lie: the same cells at the same size (fourth-round ruling 2).
 ///
 /// Controls, seen red: the sides fitted on their own, from what the
 /// corners' arms leave of the height, which laid them at down to half the
-/// edges' size; the size not held to 1; and the remainder all in the last
-/// cell (the band before this).
+/// edges' size; the size not held to 1; the remainder all in the last
+/// cell (the band before this); and the strokes measured from the canvas's
+/// origin, not their own, which lost the far ones their size.
 #[test]
 fn test_an_outline_has_one_weight_and_its_joints_are_alike() {
     use crate::application::view::band::BAND;
@@ -1656,6 +1659,7 @@ fn test_an_outline_has_one_weight_and_its_joints_are_alike() {
             );
             let (w, h) = (w + 1.0, if k % 30 == 0 { h + 0.01 } else { h });
             let s = Strokes {
+                origin: glam::Vec2::ZERO,
                 top: 0.0,
                 bottom: h.max(if name == "band" { OUTLINE_SIZE_PT } else { 0.0 }),
                 left: 0.0,
@@ -1669,6 +1673,22 @@ fn test_an_outline_has_one_weight_and_its_joints_are_alike() {
             }
             let size = lines[0].size;
             assert!(size <= OUTLINE_SIZE_PT, "{row}: laid at {size}");
+            for far in [300_000.0, 9.9e8] {
+                let origin = glam::Vec2::splat(far);
+                for (side, (there, here)) in lay(&Strokes { origin, ..s }, &model, style, &[])
+                    .iter()
+                    .zip(&lines)
+                    .enumerate()
+                {
+                    assert_eq!(there.size, here.size, "{row}, at {far}: side {side}'s size");
+                    assert_eq!(there.cells, here.cells, "{row}, at {far}: side {side}'s cells");
+                    assert!(
+                        (there.origin - origin - here.origin).abs().max_element() <= far * 1.3e-7,
+                        "{row}, at {far}: side {side} lies where it did: {}",
+                        there.origin
+                    );
+                }
+            }
             if name == "band" {
                 assert_eq!(size, OUTLINE_SIZE_PT, "{row}");
             }
@@ -1702,6 +1722,63 @@ fn test_an_outline_has_one_weight_and_its_joints_are_alike() {
                         "{row}: whole rows"
                     );
                 }
+            }
+        }
+    }
+}
+
+/// **A node's frames are laid alike wherever it is** (fourth-round ruling
+/// 2 on #249): three sections of 12 pt text, 40 units apart, on a node at
+/// the origin and at 300,000 units out — each side of each frame holds the
+/// same number of cells, at the same size to the rounding of a ring's inks
+/// there, which are read on the canvas. Near the furthest a coordinate may
+/// lie an ink is known to 64 units, so there the frames are only held to
+/// be finite.
+///
+/// Control, seen red: the rows a side holds counted again from where its
+/// corners' arms end, on the canvas (the code this replaced), which gave
+/// a frame there two rows a side for the one it has at the origin.
+#[test]
+fn test_a_nodes_frames_are_laid_alike_far_from_the_origin() {
+    let frames = |at: f32, ring: &str| {
+        let sections: Vec<String> = (0..3)
+            .map(|k| {
+                format!(
+                    r#"{{"offset":[0.0,{}.0],"spans":[{{"text":"Garden","size":12.0}}]}}"#,
+                    k * 40
+                )
+            })
+            .collect();
+        let map = format!(
+            r#"{{"format":1,"name":"far","nodes":[{{"id":1,"position":[{at:.1},{at:.1}],"sections":[{}]{ring}}}]}}"#,
+            sections.join(",")
+        );
+        let mut doc =
+            MindMapDocument::from_json_str(&map, None, baumhard::document::writer::DEFAULT_HISTORY_LIMIT)
+                .expect("the map loads");
+        let mut view = MapView::for_test(&doc);
+        view.follow_node_edit(&InteractionMode::NodeEdit { node: node(&doc, 1) });
+        view.sync_for_test(&mut doc).expect("the frames are drawn");
+        let shown: Vec<_> = view.frames().shown().iter().flatten().cloned().collect();
+        assert_eq!(shown.len(), 3, "precondition: three frames");
+        shown
+    };
+    let ring = r#","frame":{"rings":[{"size":0.1,"spans":[{"text":"roses, thyme and lavender"}]}]}"#;
+    for ring in ["", ring] {
+        let here = frames(0.0, ring);
+        for (k, (there, here)) in frames(300_000.0, ring).iter().zip(&here).enumerate() {
+            for (side, (there, here)) in there.lines.iter().zip(&here.lines).enumerate() {
+                assert_eq!(there.cells.len(), here.cells.len(), "frame {k}, side {side}");
+                assert!(
+                    (there.size - here.size).abs() < 0.1,
+                    "frame {k}, side {side}: its size"
+                );
+            }
+        }
+        for frame in frames(9.9e8, ring) {
+            for line in &frame.lines {
+                assert!(line.origin.is_finite() && line.size.is_finite(), "{line:?}");
+                assert!(line.cells.iter().all(|cell| cell.offset.is_finite()), "{line:?}");
             }
         }
     }

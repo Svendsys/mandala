@@ -188,10 +188,18 @@ impl StrokeModel {
 }
 
 /// Where an outline's four strokes run: the center lines of its top and
-/// bottom edges and of its left and right sides. [`lay`] lays its cells so
-/// the corner glyphs sit where the strokes meet.
+/// bottom edges and of its left and right sides, each from `origin`.
+/// [`lay`] lays its cells so the corner glyphs sit where the strokes meet.
+///
+/// From an origin, so that an outline is laid alike wherever it is: a
+/// canvas coordinate is rounded the more the further out it lies, by 1/32
+/// of a unit at 300,000 and by 64 at 1e9, and the distance between two of
+/// them by as much.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Strokes {
+    /// Where the four are measured from, on the canvas: the top left of
+    /// what they outline.
+    pub(crate) origin: Vec2,
     /// The top edge's center line.
     pub(crate) top: f32,
     /// The bottom edge's center line.
@@ -210,24 +218,35 @@ impl Strokes {
         expect(dead_code, reason = "the rubber band draws with it, which is native")
     )]
     pub(crate) fn around(rect: Rect, out: [f32; 4]) -> Strokes {
-        let (min, max) = (rect.origin, rect.max());
         let [top_out, bottom_out, left_out, right_out] = out;
         Strokes {
-            top: min.y - top_out,
-            bottom: max.y + bottom_out,
-            left: min.x - left_out,
-            right: max.x + right_out,
+            origin: rect.origin,
+            top: -top_out,
+            bottom: rect.size.y + bottom_out,
+            left: -left_out,
+            right: rect.size.x + right_out,
         }
     }
 }
 
-/// The size the glyphs of an outline on `strokes` are laid at, a multiple
-/// of [`OUTLINE_SIZE_PT`], as `sizing` says: one for all four of its
-/// lines. At most 1 when fitted, where the ink checks of [`lay`] take a
-/// stroke to be as thick as `model` measured it. `None` for an outline that
-/// is not drawn: strokes no distance apart, or, fitted, too near for the
-/// smallest size a run is laid at. O(1).
-fn scale_of(strokes: &Strokes, model: &StrokeModel, sizing: Sizing) -> Option<f32> {
+/// How large an outline's glyphs are laid, and how many rows of them its
+/// height holds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Scale {
+    /// Their size, a multiple of [`OUTLINE_SIZE_PT`].
+    of: f32,
+    /// The rows from its top stroke to its bottom one, the corners' two
+    /// arms together one of them. Counted here, once: a second count from
+    /// where the rows lie could come to one more by a rounding error.
+    rows: usize,
+}
+
+/// The size the glyphs of an outline on `strokes` are laid at, as `sizing`
+/// says: one for all four of its lines. At most 1 when fitted, where the
+/// ink checks of [`lay`] take a stroke to be as thick as `model` measured
+/// it. `None` for an outline that is not drawn: strokes no distance apart,
+/// or, fitted, too near for the smallest size a run is laid at. O(1).
+fn scale_of(strokes: &Strokes, model: &StrokeModel, sizing: Sizing) -> Option<Scale> {
     let (width, height) = (strokes.right - strokes.left, strokes.bottom - strokes.top);
     if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
         return None;
@@ -238,12 +257,19 @@ fn scale_of(strokes: &Strokes, model: &StrokeModel, sizing: Sizing) -> Option<f3
             let rows = whole(rows.max(rows * model.arm() / width));
             let scale = (height / (rows * model.pitch)).min(1.0);
             let size = OUTLINE_SIZE_PT * scale;
-            (clamp_font_size_pt(size) <= size).then_some(scale)
+            (clamp_font_size_pt(size) <= size).then_some(Scale {
+                of: scale,
+                rows: rows as usize,
+            })
         }
         Sizing::Fixed => {
             let most = MAX_CELLS as f32;
             let grown = (width / (most * model.advance)).max(height / (most * model.pitch));
-            Some(clamp_font_size_pt(OUTLINE_SIZE_PT * grown.max(1.0)) / OUTLINE_SIZE_PT)
+            let scale = clamp_font_size_pt(OUTLINE_SIZE_PT * grown.max(1.0)) / OUTLINE_SIZE_PT;
+            Some(Scale {
+                of: scale,
+                rows: (whole(height / (model.pitch * scale)) as usize).min(MAX_CELLS),
+            })
         }
     }
 }
@@ -386,7 +412,8 @@ pub(crate) fn overlaps(a: Rect, b: Rect) -> bool {
 const TOUCH: f32 = 1e-3;
 
 /// The four lines — top, bottom, left, right — of an outline on `strokes`
-/// in `style`, laid among `inks`, all at one size ([`Sizing`]).
+/// in `style`, laid among `inks` — boxes from the strokes' origin, as the
+/// strokes are — all at one size ([`Sizing`]).
 ///
 /// Each edge is its two corners and the cells between them, spread so the
 /// corners' strokes fall on the left and the right strokes; each side is
@@ -422,14 +449,15 @@ pub(crate) fn lay(strokes: &Strokes, model: &StrokeModel, style: &OutlineStyle, 
         )
     };
     let Strokes {
+        origin,
         top,
         bottom,
         left,
         right,
     } = *strokes;
-    let Some(scale) = scale_of(strokes, model, style.sizing) else {
+    let Some(Scale { of: scale, rows }) = scale_of(strokes, model, style.sizing) else {
         return [false, false, true, true].map(|upright| Line {
-            origin: Vec2::new(left, top),
+            origin,
             size: OUTLINE_SIZE_PT,
             cells: Vec::new(),
             upright,
@@ -486,7 +514,7 @@ pub(crate) fn lay(strokes: &Strokes, model: &StrokeModel, style: &OutlineStyle, 
             }
         });
         Line {
-            origin: Vec2::new(row.from, y - model.h_center * size),
+            origin: origin + Vec2::new(row.from, y - model.h_center * size),
             size: OUTLINE_SIZE_PT * size,
             cells: cells.collect(),
             upright: false,
@@ -494,20 +522,18 @@ pub(crate) fn lay(strokes: &Strokes, model: &StrokeModel, style: &OutlineStyle, 
     };
     let side_line = |x: f32| {
         let (size, laid) = if cornered {
-            // What the arms leave, and what whole rows run past it, shared
-            // by the joints between them and the two with the arms.
-            let (from, to) = (top + down, bottom - up);
-            let count = if to - from > WHOLE * row {
-                cells_in(to - from, row)
-            } else {
-                0
-            };
-            let lap = (count as f32 * row - (to - from)) / (count + 1) as f32;
-            (scale, Row::spread(from - lap, to + lap, row, count))
+            // The rows the arms leave, and what they all run past the
+            // height, shared by the joints between them and the two with
+            // the arms.
+            let lap = (rows as f32 * row - height) / rows as f32;
+            (
+                scale,
+                Row::spread(top + down - lap, bottom - up + lap, row, rows - 1),
+            )
         } else {
             let size = scale.min(height / model.pitch);
             let row = model.pitch * size;
-            (size, Row::spread(top, bottom, row, cells_in(height, row)))
+            (size, Row::spread(top, bottom, row, rows))
         };
         let cells = (0..laid.count).map(|k| {
             let (at, moved) = laid.place(k, (top, bottom));
@@ -518,7 +544,7 @@ pub(crate) fn lay(strokes: &Strokes, model: &StrokeModel, style: &OutlineStyle, 
             }
         });
         Line {
-            origin: Vec2::new(x - model.v_center * size, laid.from),
+            origin: origin + Vec2::new(x - model.v_center * size, laid.from),
             size: OUTLINE_SIZE_PT * size,
             cells: cells.collect(),
             upright: true,
