@@ -991,8 +991,9 @@ fn sections_inks(view: &MapView, doc: &MindMapDocument, at: NodeId) -> Vec<Rect>
 /// drawn, so the rule has something to hold: there a section's corners
 /// stick out past the outline.
 ///
-/// Controls, seen red: every cell drawn, and the corners checked by the
-/// arm along their edge alone.
+/// Control, seen red: every cell drawn. No corner here meets the ring by its
+/// arm down the side alone; that control is
+/// [`test_section_frames_cross_no_letter_of_another_section`]'s.
 #[test]
 fn test_section_frames_never_cross_their_rings_ink() {
     use crate::application::view::frames::ring_inks;
@@ -1062,9 +1063,10 @@ fn sections_map(sections: &[(&str, f32, [f32; 2], f32)]) -> MindMapDocument {
 /// Controls, seen red: the other sections' letters not among the inks (the
 /// code this replaced), on the first row, or among those a frame is placed
 /// by and not those it is laid among, on the fourth; the section's own not
-/// among the latter, on the seventh; and one box round a section's letters
-/// in their place, another's or its own, which left the cells over the wide
-/// gap undrawn.
+/// among the latter, on the seventh; one box round a section's letters in
+/// their place, another's or its own, which left the cells over the wide gap
+/// undrawn; and the corners checked by the arm along their edge alone, on the
+/// sixth.
 #[test]
 fn test_section_frames_cross_no_letter_of_another_section() {
     let wide = 100_000.0;
