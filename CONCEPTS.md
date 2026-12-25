@@ -2397,9 +2397,10 @@ the edited node, the picked one heavy, each stroke placed between the
 section's box and its rings' ink (`Projector::ring_inks`) — halfway, at
 most where the outline stood, hugging the box where there is no room but
 never on the section's own letters — with its corners where its strokes
-meet; a side, or part of one, that would still cross ring ink is left
-undrawn; **its dim**
-(`view::overlay::Dim`) fades the glyphs of every other node — except
+meet, all of it laid at one size, taken from its height, so it is as
+heavy all round; a side, or part of one, that would still cross ring ink
+is left undrawn; **its dim** (`view::overlay::Dim`) fades the glyphs of
+every other node — except
 one another overlay tints, so no two overlays share a run — to half
 their alpha through the glyph layers' `fade` override channel
 (`RunOverrideOp::Fade`, neutral at `1.0`, multiplied into alpha at

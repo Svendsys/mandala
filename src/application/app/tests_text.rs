@@ -577,7 +577,8 @@ fn frames_fixture() -> MindMapDocument {
 ///
 /// Controls, seen red: no middle line, the depth of an empty section
 /// unbounded, puts the last row's top at 14.5 and its bottom at 5.5; no
-/// check of the cells draws the top of "over", "no room" and "part".
+/// check of the cells draws the top of "over", "no room" and "part". The
+/// last row's outline has no height, so no line of it is laid.
 #[test]
 fn test_a_frames_strokes_stand_between_its_section_and_its_rings_ink() {
     use crate::application::view::frames::{place, THIN};
@@ -644,20 +645,25 @@ fn test_a_frames_strokes_stand_between_its_section_and_its_rings_ink() {
             "{row}: no stroke passes the one across from it: {strokes:?}"
         );
         let lines = lay(&strokes, &model, &THIN, &inks);
-        let drawn = |side: usize| lines[side].cells.iter().filter(|cell| cell.drawn).count();
-        let cells = lines[0].cells.len();
+        // The top's cells between its corners: where each begins, and
+        // whether it is drawn. The ink reaches no corner's arm.
+        let step = lines[0].size / 14.0 * model.advance;
+        let inner: Vec<(f32, bool)> = (1..lines[0].cells.len().max(1) - 1)
+            .map(|k| {
+                let cell = &lines[0].cells[k];
+                (lines[0].origin.x + k as f32 * step + cell.offset.x, cell.drawn)
+            })
+            .collect();
+        let drawn = inner.iter().filter(|cell| cell.1).count();
         match top_drawn {
-            Some(true) => {
-                // Between strokes too near for its corners' arms an
-                // outline draws no corners.
-                let corners = if row == "empty" { 2 } else { 0 };
-                assert_eq!(drawn(0), cells - corners, "{row}: the top is drawn");
-            }
-            Some(false) => assert_eq!(drawn(0), 0, "{row}: the top is not drawn"),
+            Some(true) => assert_eq!(drawn, inner.len(), "{row}: the top is drawn"),
+            Some(false) => assert_eq!(drawn, 0, "{row}: the top is not drawn"),
             None => {
-                let undrawn = lines[0].cells.iter().take_while(|cell| !cell.drawn).count();
-                assert_eq!(undrawn + drawn(0), cells, "{row}: one part of it is not drawn");
-                let from = strokes.left - 4.0 + undrawn as f32 * 8.0;
+                assert!(
+                    inner.is_sorted_by_key(|cell| cell.1) && drawn > 0,
+                    "{row}: one part of it is not drawn: {inner:?}"
+                );
+                let from = inner[inner.len() - drawn].0;
                 assert!(
                     (33.0..=33.0 + 9.0).contains(&from),
                     "{row}: the top is drawn from the first cell clear of the ink: {from}"
@@ -666,10 +672,8 @@ fn test_a_frames_strokes_stand_between_its_section_and_its_rings_ink() {
         }
         if !row.starts_with("empty") {
             for side in [1, 2, 3] {
-                let arms = usize::from(side == 1 && drawn(1) + 2 == lines[1].cells.len()) * 2;
-                assert_eq!(
-                    drawn(side) + arms,
-                    lines[side].cells.len(),
+                assert!(
+                    lines[side].cells.iter().all(|cell| cell.drawn),
                     "{row}: side {side} is drawn"
                 );
             }
@@ -1355,29 +1359,36 @@ fn laid(
 /// **An outline's sides meet its corners, and nothing of it runs past
 /// one** (reviews of #399), in the frames' thin and heavy glyphs and the
 /// rubber band's, on boxes from less than a glyph to a hundred thousand
-/// units across, each glyph inked from the font:
+/// units across — every half unit of height and of width up to thirty
+/// among them, where a lone row or cell lies over the corners' arms — each
+/// glyph inked from the font:
 ///
 /// - **the corners stand where the strokes meet**: an edge's first and
 ///   last glyph reach out to the left and the right strokes' outer sides;
-/// - **no overrun**: no drawn glyph reaches past any of the four strokes
-///   — but for the hair a box-drawing glyph reaches past its cell to meet
-///   the next one, a seventieth of its size — whatever size the clamp to
-///   the smallest font size leaves it;
-/// - **no gap**: between two neighbors of an edge or a side, and between a
-///   side and the corners at its ends, less than a dash's gap is left.
+///   only a band past the cap along one axis and short along the other has
+///   none;
+/// - **no overrun**: no glyph reaches past any of the four strokes — but
+///   for the hair a box-drawing glyph reaches past its cell to meet the
+///   next one, a seventieth of its size;
+/// - **no gap**: along each stroke, its own glyphs and the corners at its
+///   ends together leave no more than a dash's gap anywhere, from the
+///   stroke across it at one end to the one at the other;
+/// - only a frame whose glyphs would be smaller than a run is laid at is
+///   not drawn.
 ///
 /// Controls, seen red: the sides' rows counted by the point size rather
-/// than the line height they are laid at (the code this replaced), which
-/// left each side a fifth longer than its edges; the clamp to the smallest
-/// size not checked, on the box a tenth of a unit across; a corner's arm
-/// not measured against the strokes, on the flat one; the remainder not
-/// taken off the band's last cells; and the one dash of the smallest band
-/// drawn past its first corner.
+/// than the line height they are laid at, which left each side a fifth
+/// longer than its edges; the clamp to the smallest size not checked, and
+/// a corner's arm not measured against the width, on the boxes a tenth and
+/// a third of a unit across; a cell or a row not kept within the strokes,
+/// refused where it would pass one (the code this replaced), which left
+/// the small bands' sides open; and the corners laid whether or not their
+/// arms fit, on the two long, thin bands.
 #[test]
 fn test_an_outlines_sides_meet_its_corners() {
     use crate::application::view::band::BAND;
     use crate::application::view::frames::{HEAVY, THIN};
-    use crate::application::view::outline::{StrokeModel, Strokes, OUTLINE_SIZE_PT};
+    use crate::application::view::outline::{lay, StrokeModel, Strokes, OUTLINE_SIZE_PT};
     // Shaped and inked under the lease and asserted once it is given back,
     // so a failure does not poison the font system for the tests beside it.
     let mut fonts = baumhard::font::fonts::FontSystemLease::new("test");
@@ -1386,8 +1397,7 @@ fn test_an_outlines_sides_meet_its_corners() {
         let model = StrokeModel::of(style, &mut fonts);
         // Strokes at the distances an outline stands at, round boxes; and
         // for the frames, which may hug, strokes nearer than any box's.
-        let mut rows: Vec<(String, Strokes)> = [
-            (0.0, 0.0),
+        let mut boxes = vec![
             (1.0, 1.0),
             (3.0, 2.0),
             (9.0, 9.0),
@@ -1395,16 +1405,20 @@ fn test_an_outlines_sides_meet_its_corners() {
             (40.0, 10.0),
             (102.5, 28.8),
             (300.0, 120.0),
-            (100_000.0, 60_000.0),
-        ]
-        .into_iter()
-        .map(|(w, h)| {
-            let strokes = Strokes::around(rect(0.0, 0.0, w, h), model.standing());
-            (format!("{name} {w}x{h}"), strokes)
-        })
-        .collect();
+        ];
+        let halves = (0..60).map(|k| k as f32 * 0.5);
+        boxes.extend(halves.flat_map(|short| [(short, 100.0), (100.0, short)]));
+        if name == "band" {
+            boxes.extend([(100_000.0, 60_000.0), (100_000.0, 2.0), (1.0, 100_000.0)]);
+        }
+        let mut rows: Vec<(String, Strokes)> = boxes
+            .into_iter()
+            .map(|(w, h)| {
+                let strokes = Strokes::around(rect(0.0, 0.0, w, h), model.standing());
+                (format!("{name} {w}x{h}"), strokes)
+            })
+            .collect();
         if name != "band" {
-            rows.pop();
             for (w, h) in [(0.1, 40.0), (0.35, 40.0), (5.0, 40.0), (90.0, 3.0), (90.0, 0.0)] {
                 let strokes = Strokes {
                     top: 0.0,
@@ -1416,16 +1430,23 @@ fn test_an_outlines_sides_meet_its_corners() {
             }
         }
         for (row, s) in rows {
+            let cornered = lay(&s, &model, style, &[])[0]
+                .cells
+                .first()
+                .map(|cell| cell.glyph == style.corners[0]);
             let lines = laid(&s, &model, style, &mut fonts);
-            outlines.push((row, s, model, lines));
+            outlines.push((row, s, model, cornered, lines));
         }
     }
     drop(fonts);
-    for (row, s, model, lines) in outlines {
-        let (width, height) = (s.right - s.left, s.bottom - s.top);
+    for (row, s, model, cornered, lines) in outlines {
+        let undrawn = row.ends_with("strokes 0.1x40") || row.ends_with("strokes 90x0");
+        assert_eq!(cornered.is_none(), undrawn, "{row}: whether it is drawn");
+        let long = row == "band 100000x2" || row == "band 1x100000";
+        assert_eq!(cornered == Some(false), long, "{row}: whether it has corners");
         // What a run's glyph positions, each the sum of the advances before
         // it, are off by this far out.
-        let rounding = 6e-6 * width.max(height);
+        let rounding = 6e-6 * (s.right - s.left).max(s.bottom - s.top);
         for (side, (glyphs, size)) in lines.iter().enumerate() {
             let hair = size / 70.0 + rounding;
             // Smaller glyphs have thinner strokes, and the larger ones past
@@ -1433,7 +1454,8 @@ fn test_an_outlines_sides_meet_its_corners() {
             let scale = size / OUTLINE_SIZE_PT;
             let (h, v) = (model.h_half * scale + hair, model.v_half * scale + hair);
             let out = rect(s.left - v, s.top - h, s.right + v, s.bottom + h);
-            for glyph in glyphs.iter().filter(|glyph| glyph.drawn) {
+            for glyph in glyphs {
+                assert!(glyph.drawn, "{row}: side {side}: with no ink about all is drawn");
                 let (lo, hi) = (glyph.ink.origin, glyph.ink.max());
                 assert!(
                     lo.cmpge(out.origin).all() && hi.cmple(out.max()).all(),
@@ -1441,27 +1463,10 @@ fn test_an_outlines_sides_meet_its_corners() {
                     glyph.ink
                 );
             }
-            // The most two neighbors leave between them: a dash's gap, or
-            // in the smallest bands, where the one dash or row between two
-            // corners would run past a stroke, half a cell.
-            let axis = if side < 2 { 0 } else { 1 };
-            let whole = glyphs.iter().all(|glyph| glyph.drawn);
-            let most = size * if whole { 0.12 } else { 0.31 } + rounding;
-            let drawn: Vec<&Inked> = glyphs.iter().filter(|glyph| glyph.drawn).collect();
-            for pair in drawn.windows(2) {
-                let left = pair[1].ink.origin[axis] - pair[0].ink.max()[axis];
-                assert!(
-                    left <= most,
-                    "{row}: side {side} has a gap of {left}, more than {most}"
-                );
-            }
         }
-        if width <= 1.0 || height < OUTLINE_SIZE_PT - 0.01 {
-            continue;
-        }
-        for (glyphs, size) in &lines[..2] {
+        let Some(cornered) = cornered else { continue };
+        for (glyphs, size) in lines[..2].iter().filter(|_| cornered) {
             let (first, last) = (&glyphs[0], &glyphs[glyphs.len() - 1]);
-            assert!(first.drawn && last.drawn, "{row}: its corners are drawn");
             let thick = model.v_half * size / OUTLINE_SIZE_PT;
             let slack = 0.02 * (size / OUTLINE_SIZE_PT).max(1.0) + rounding;
             assert!(
@@ -1472,24 +1477,120 @@ fn test_an_outlines_sides_meet_its_corners() {
                 last.ink
             );
         }
-        for side in [2, 3] {
-            let corner = |edge: usize| {
-                let glyphs = &lines[edge].0;
-                glyphs[if side == 2 { 0 } else { glyphs.len() - 1 }].ink
+        for (side, (glyphs, size)) in lines.iter().enumerate() {
+            let axis = if side < 2 { 0 } else { 1 };
+            let mut inks: Vec<Rect> = glyphs.iter().map(|glyph| glyph.ink).collect();
+            let (mut from, to) = if side < 2 {
+                (s.left, s.right)
+            } else {
+                (s.top, s.bottom)
             };
-            let (above, below) = (corner(0).max().y, corner(1).origin.y);
-            let rows: Vec<&Inked> = lines[side].0.iter().filter(|glyph| glyph.drawn).collect();
-            // Where no row is drawn the two corners' arms are all there is.
-            let (from, to) = match (rows.first(), rows.last()) {
-                (Some(first), Some(last)) => (first.ink.origin.y, last.ink.max().y),
-                _ => (below, below),
-            };
-            let size = lines[side].1.max(lines[0].1);
-            let most = size * if rows.is_empty() { 0.61 } else { 0.12 } + rounding;
+            if side >= 2 && cornered {
+                for edge in [0, 1] {
+                    let ends = &lines[edge].0;
+                    inks.push(ends[if side == 2 { 0 } else { ends.len() - 1 }].ink);
+                }
+            }
+            inks.sort_by(|a, b| a.origin[axis].total_cmp(&b.origin[axis]));
+            // A side with no rows is its corners' arms alone.
+            let size = if glyphs.is_empty() { lines[0].1 } else { *size };
+            let most = size * 0.12 + rounding;
+            for ink in inks {
+                let gap = ink.origin[axis] - from;
+                assert!(
+                    gap <= most,
+                    "{row}: side {side} has a gap of {gap} at {from}, more than {most}"
+                );
+                from = from.max(ink.max()[axis]);
+            }
             assert!(
-                from - above <= most && below - to <= most,
-                "{row}: side {side} meets its corners: {from}..{to} between {above} and {below}"
+                from >= to - most,
+                "{row}: side {side} ends at {from}, short of {to}"
             );
+        }
+    }
+}
+
+/// **An outline has one weight, and its joints are alike** (third-round
+/// rulings 1 and 2 on #249), over boxes of three hundred sizes, thin,
+/// heavy and the band:
+///
+/// - its four lines are laid at one size, so its edges, corners and sides
+///   are as thick as each other; a frame's is at most 14 pt, whose strokes
+///   are as thick as the ink checks take them to be, and the band's 14;
+/// - each cell begins as far after the one before it as any other in its
+///   line, so what they overlap by is shared by the joints, none a
+///   brighter patch than the next: less than a cell over the number of
+///   them;
+/// - a frame's rows overlap nothing: whole rows span its height.
+///
+/// Controls, seen red: the sides fitted on their own, from what the
+/// corners' arms leave of the height, which laid them at down to half the
+/// edges' size; the size not held to 1; and the remainder all in the last
+/// cell (the band before this).
+#[test]
+fn test_an_outline_has_one_weight_and_its_joints_are_alike() {
+    use crate::application::view::band::BAND;
+    use crate::application::view::frames::{HEAVY, THIN};
+    use crate::application::view::outline::{lay, StrokeModel, Strokes, OUTLINE_SIZE_PT};
+    for (name, style) in [("thin", &THIN), ("heavy", &HEAVY), ("band", &BAND)] {
+        let model = StrokeModel::of(style, &mut baumhard::font::fonts::FontSystemLease::new("test"));
+        for k in 0..300 {
+            // The heights in thousandths past a whole number of rows too,
+            // which rounding could lay at more than their size.
+            let (w, h) = (
+                k as f32 * 1.7,
+                model.pitch * (k / 30) as f32 + (k % 30) as f32 * 0.55,
+            );
+            let (w, h) = (w + 1.0, if k % 30 == 0 { h + 0.01 } else { h });
+            let s = Strokes {
+                top: 0.0,
+                bottom: h.max(if name == "band" { OUTLINE_SIZE_PT } else { 0.0 }),
+                left: 0.0,
+                right: w.max(if name == "band" { model.advance } else { 0.0 }),
+            };
+            let row = format!("{name} {s:?}");
+            let lines = lay(&s, &model, style, &[]);
+            if lines[0].cells.is_empty() {
+                assert!(name != "band" && h < 1.0, "{row}: only a flat frame is not drawn");
+                continue;
+            }
+            let size = lines[0].size;
+            assert!(size <= OUTLINE_SIZE_PT, "{row}: laid at {size}");
+            if name == "band" {
+                assert_eq!(size, OUTLINE_SIZE_PT, "{row}");
+            }
+            for (side, line) in lines.iter().enumerate() {
+                if line.cells.is_empty() {
+                    // A side with no rows is its corners' arms alone.
+                    continue;
+                }
+                assert_eq!(line.size, size, "{row}: side {side} is as heavy as the top");
+                let axis = if side < 2 { 0 } else { 1 };
+                let step = size / OUTLINE_SIZE_PT * if side < 2 { model.advance } else { model.pitch };
+                let joints = if side < 2 {
+                    line.cells.len() - 1
+                } else {
+                    line.cells.len() + 1
+                };
+                let share = step / joints as f32 + 0.02;
+                let laps: Vec<f32> = line
+                    .cells
+                    .windows(2)
+                    .map(|pair| pair[0].offset[axis] - pair[1].offset[axis])
+                    .collect();
+                for lap in &laps {
+                    assert!(
+                        (-0.02..=share).contains(lap) && (lap - laps[0]).abs() < 0.02,
+                        "{row}: side {side}: a joint overlaps {lap}, of {share} at most and {} at the first",
+                        laps[0]
+                    );
+                    assert!(
+                        side < 2 || name == "band" || lap.abs() < 0.02,
+                        "{row}: whole rows"
+                    );
+                }
+            }
         }
     }
 }
@@ -1497,11 +1598,12 @@ fn test_an_outlines_sides_meet_its_corners() {
 /// **The rubber band's glyphs keep one size, and their number is capped**
 /// (second-round ruling 4 on #249): on every box whose edges hold no more
 /// than [`MAX_CELLS`](crate::application::view::outline::MAX_CELLS) cells
-/// all four lines are laid at 14 pt; on larger ones a line holds the cap,
-/// larger.
+/// all four lines are laid at 14 pt; on larger ones the longest, counted
+/// in cells, holds the cap, larger, and the others no more — past the
+/// largest font size there is too.
 ///
 /// Controls, seen red: the band laid [`Sizing::Fitted`], whose sizes
-/// follow the box; and no cap on the count.
+/// follow the box; no cap on the count; and none past the largest size.
 ///
 /// [`Sizing::Fitted`]: crate::application::view::outline::Sizing::Fitted
 #[test]
@@ -1517,10 +1619,24 @@ fn test_the_rubber_bands_glyphs_keep_one_size_and_are_capped() {
             assert_eq!(line.size, OUTLINE_SIZE_PT, "{w}x{h}: side {side}");
         }
     }
-    let far = lay(&around(1.0e6, 1.0e6), &model, &BAND, &[]);
-    for (side, line) in far.iter().enumerate() {
-        let corners = if side < 2 { 1 } else { 0 };
-        assert_eq!(line.cells.len(), MAX_CELLS + corners, "side {side} holds the cap");
-        assert!(line.size > OUTLINE_SIZE_PT, "side {side} is laid larger");
+    for (w, h, full) in [
+        (1.0e6, 1.0e6, 0),
+        (1.0e4, 1.0e6, 2),
+        (1.0e6, 10.0, 0),
+        (1.0e8, 1.0e8, 0),
+    ] {
+        let far = lay(&around(w, h), &model, &BAND, &[]);
+        for (side, line) in far.iter().enumerate() {
+            let beside_a_corner = usize::from(line.cells[0].glyph == BAND.corners[0]);
+            let cells = line.cells.len() - beside_a_corner;
+            assert!(cells <= MAX_CELLS + 1, "{w}x{h}: side {side} holds {cells}");
+            if side == full {
+                assert!(
+                    cells + 2 > MAX_CELLS,
+                    "{w}x{h}: side {side} holds the cap: {cells}"
+                );
+                assert!(line.size > OUTLINE_SIZE_PT, "{w}x{h}: side {side} is laid larger");
+            }
+        }
     }
 }
