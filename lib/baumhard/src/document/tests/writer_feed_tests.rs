@@ -115,6 +115,47 @@ pub fn do_writer_feed_reports_input_kinds_and_undo_and_redo_report_them_again() 
     assert_eq!(kinds(&records[0]), expected, "and so does the redo");
 }
 
+/// A record says whether it is a committed change: an apply, a commit,
+/// an undo and a redo are; a stage, an apply into a base and a cancel are
+/// not, though a stage after an apply carries the same revision.
+///
+/// Control, seen red: with every record marked committed, the stage's is.
+#[test]
+fn test_writer_feed_says_which_records_committed() {
+    let (mut doc, ids) = built();
+    let recolor = || color_spans(vec![ids.a_title_span], Rgba::opaque(1, 2, 3));
+    let other = || color_spans(vec![ids.b_span], Rgba::opaque(4, 5, 6));
+    let committed = |doc: &mut crate::document::ids::Document| -> Vec<bool> {
+        doc.take_changes().iter().map(|record| record.committed).collect()
+    };
+    doc.apply(recolor(), ChangeSource::Action).unwrap();
+    let tx = doc
+        .begin(ChangeSource::Input, TransactionKind::Interactive)
+        .unwrap();
+    doc.stage(&tx, other()).unwrap();
+    let records = doc.take_changes();
+    assert_eq!(records[0].revision, records[1].revision, "precondition");
+    assert_eq!(
+        records.iter().map(|record| record.committed).collect::<Vec<_>>(),
+        [true, false]
+    );
+    doc.apply_in(&tx, recolor()).unwrap();
+    assert!(committed(&mut doc).iter().all(|&c| !c), "into the base");
+    doc.cancel(tx);
+    assert!(committed(&mut doc).iter().all(|&c| !c), "the cancel");
+    let tx = doc
+        .begin(ChangeSource::Input, TransactionKind::Interactive)
+        .unwrap();
+    doc.stage(&tx, other()).unwrap();
+    doc.take_changes();
+    assert!(doc.commit(tx).is_some());
+    assert_eq!(committed(&mut doc), [true]);
+    doc.undo().unwrap();
+    assert_eq!(committed(&mut doc), [true]);
+    doc.redo().unwrap();
+    assert_eq!(committed(&mut doc), [true]);
+}
+
 #[test]
 fn test_writer_feed_a_stage_replacing_a_stage_reports_both_journals() {
     do_writer_feed_a_stage_replacing_a_stage_reports_both_journals();

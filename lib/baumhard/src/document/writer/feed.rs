@@ -48,6 +48,12 @@ pub struct ChangeRecord {
     /// cancel and a base call leave it where it was; an apply, a commit,
     /// an undo and a redo advance it.
     pub revision: Revision,
+    /// Whether this records a committed change of the map: an apply, a
+    /// commit, an undo or a redo. `false` for a stage, an apply into an
+    /// open transaction's base, a cancel and a presentation's write. The
+    /// revision cannot say it: a stage carries the current one, which a
+    /// commit earlier in the same span of records may have advanced.
+    pub committed: bool,
     /// Every element the change touched, with what happened to it, in the
     /// direction the change went: an element an undo takes out of the
     /// tree is [`Touch::Removed`], one it puts back
@@ -332,6 +338,12 @@ fn address_path(
         depth += 1;
         here = parent;
     }
+    // A climb that stopped short of the node would leave a path that
+    // looks like a name and is not the element's.
+    debug_assert!(
+        kind_of(here) == Some(DocKind::Node),
+        "a climb from {id} ended below its node"
+    );
     path[..depth].reverse();
     path
 }
