@@ -255,11 +255,13 @@ fn report_ring(what: &str, map: &str) {
 ///
 /// The finding's input and its map are each checked once on the compiled
 /// faces, and each is skipped there, outside the bound — `SKIPPED` rises
-/// by one at each — and on this host's faces each is checked, projected
-/// where the host's faces admit it and skipped, with a note, where they do
-/// not. A `Repeat` ring of spans alone, of the same code points, shapes
-/// nothing as it lays ([`plain_repeat_map`]): the bound counts it no pass,
-/// no reshape is charged, and it lays fewer steps than one pass costs.
+/// by one at each. The same map with text one compiled face draws in place
+/// of the two code points is inside the bound and projected, on every host;
+/// and on this host's faces the finding's input and map are each skipped
+/// exactly where outside it. A `Repeat` ring of spans alone, of the same
+/// code points, shapes nothing as it lays ([`plain_repeat_map`]): the bound
+/// counts it no pass, no reshape is charged, and it lays fewer steps than
+/// one pass costs.
 ///
 /// Controls, each run and seen red: no frame excluded (`text_frames_fit`
 /// not reading `frame_may_shape_notdef`), each frame inside the bound, and
@@ -272,12 +274,15 @@ fn report_ring(what: &str, map: &str) {
 /// reshape's charge, red on every directional ring, and on Galatia SIL's
 /// twenty U+1EB0 — 63 glyphs of 23 characters — 101,200 where the
 /// reshape charged 137,829; the gate in front of the count dropped, the
-/// ring of text one face draws counted its whole charge, 562.
+/// ring of text one face draws counted its whole charge, 562. With
+/// the tabbed text's reshapes read as `.notdef` passes whatever draws it,
+/// the map of drawn text outside the bound; every map skipped, that map
+/// not projected.
 #[test]
 fn test_every_lay_that_may_pay_a_notdef_pass_is_excluded_or_counted() {
     let name = this_test!();
     if std::env::var(CHILD).as_deref() == Ok("rings") {
-        report_hosts();
+        let _any = report_hosts();
         for (what, map, _) in blind_spot_maps() {
             report_ring(what, &map);
         }
@@ -394,18 +399,49 @@ fn test_every_lay_that_may_pay_a_notdef_pass_is_excluded_or_counted() {
             .any(|r| r == "CHECKS structured Ok(()) skipped 1 projects Ok(()) skipped 1"),
         "the finding's input and its map, each skipped once, outside the bound: {reports:#?}"
     );
-    // And on this host's faces, whatever it has.
+    // The same map of text one compiled face draws, beside its tab: inside
+    // the bound and projected, on every host.
+    let drawn = std::str::from_utf8(FINDING)
+        .unwrap()
+        .replace("\\u0001", "a")
+        .replace('\u{20e3}', "\u{301}");
+    let doc = load(&drawn).expect("the finding's map of drawn text loads");
+    assert!(
+        within_bound(&doc),
+        "the finding's map of drawn text is inside the bound on every host"
+    );
+    assert_eq!(
+        checked(|| check_projects(&doc)),
+        (1, 0, 0),
+        "the finding's map of drawn text, projected and not skipped"
+    );
+    // And the finding itself on this host's faces, which may draw what the
+    // compiled ones do not: skipped exactly where they leave it outside the
+    // bound.
+    let _any = crate::util::test_faces::any_face();
     let doc = load(std::str::from_utf8(FINDING).unwrap()).expect("the finding loads");
-    crate::document::tests::format_fuzz::check_structured(FINDING_CHOICES)
-        .unwrap_or_else(|why| panic!("the finding's input on this host: {why}"));
-    check_projects(&doc).unwrap_or_else(|why| panic!("the finding's map on this host: {why}"));
-    if within_bound(&doc) {
-        eprintln!("the finding's map on this host's faces: inside the bound, projected and checked");
-    } else {
-        crate::util::test_skip::note_skipped(
-            "the finding's map on this host's faces: outside the bound, so its check there is a skip",
+    let outside = usize::from(!within_bound(&doc));
+    for (what, (_, skipped, _)) in [
+        (
+            "input",
+            checked(|| crate::document::tests::format_fuzz::check_structured(FINDING_CHOICES)),
+        ),
+        ("map", checked(|| check_projects(&doc))),
+    ] {
+        assert_eq!(
+            skipped, outside,
+            "the finding's {what} on this host's faces, skipped exactly where outside the bound"
         );
     }
+}
+
+/// How many maps `check` projected, skipped and cut short
+/// ([`projection_counts`]); panics where it finds a property broken.
+fn checked(check: impl FnOnce() -> Result<(), String>) -> (usize, usize, usize) {
+    let before = projection_counts();
+    check().unwrap_or_else(|why| panic!("{why}"));
+    let after = projection_counts();
+    (after.0 - before.0, after.1 - before.1, after.2 - before.2)
 }
 
 /// What a frame of [`test_a_frame_that_may_shape_a_notdef_again_is_excluded`]
@@ -529,7 +565,7 @@ fn test_a_frame_that_may_shape_a_notdef_again_is_excluded() {
         ),
     ];
     if std::env::var(CHILD).as_deref() == Ok("frames") {
-        report_hosts();
+        let _any = report_hosts();
         for (what, map, _) in &cases {
             let doc = load(map).unwrap_or_else(|why| panic!("{what}: does not load: {why}"));
             let (_, ring) = the_ring(&doc);
@@ -602,7 +638,7 @@ fn test_one_face_must_map_a_whole_text_for_it_to_lay_no_notdef() {
         ("\u{13000}\u{301}", true),
     ];
     if std::env::var(CHILD).as_deref() == Ok("faces") {
-        report_hosts();
+        let _any = report_hosts();
         let metrics = face_metrics();
         for (text, _) in cases {
             let mapped = text
@@ -663,7 +699,7 @@ fn test_the_shaper_hides_every_code_point_the_bound_reads_as_hidden() {
         '\u{1BCA3}',
     ];
     if std::env::var(CHILD).as_deref() == Ok("hidden") {
-        report_hosts();
+        let _any = report_hosts();
         let style = ResolvedText {
             font: AppFont::Any.into(),
             size: FontSize::Pt(16.0),
