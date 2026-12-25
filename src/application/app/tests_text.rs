@@ -681,6 +681,80 @@ fn test_a_frames_strokes_stand_between_its_section_and_its_rings_ink() {
     }
 }
 
+/// **A cell left alone between two undrawn ones is not drawn**
+/// (third-round ruling 3 on #249): it would read as a speck, not as part
+/// of a frame. On an outline 96 by 96 of cells 8 wide and rows 16 high,
+/// its left corners' arms reaching to 4 along the edges and to 8 down the
+/// side, row by row: the ink on its top edge or its left side, and which
+/// cells of that line are left — of the edge's, corners among them, or the
+/// side's rows.
+///
+/// - **lone**: ink on both sides of one free cell of the top edge — it
+///   stays undrawn, and the corners, each with ink beside it, are drawn;
+/// - **two**: room for two between the inks — both are drawn;
+/// - **beside a corner**: a cell with only the drawn corner beside it is
+///   drawn; with ink on that corner too, it is not;
+/// - **a side's**: the same of a side's rows, its corners being its end
+///   rows' neighbors.
+///
+/// Control, seen red: the lone cells kept, which drew cell 6 of the first
+/// row's edge between eleven undrawn ones; and a side's end rows taken to
+/// have no neighbor beyond them, which dropped the row beside its corner.
+#[test]
+fn test_a_cell_alone_between_undrawn_ones_is_not_drawn() {
+    use crate::application::view::frames::THIN;
+    use crate::application::view::outline::{lay, Strokes};
+    let strokes = Strokes {
+        top: 0.0,
+        bottom: 96.0,
+        left: 0.0,
+        right: 96.0,
+    };
+    let along = |from: f32, to: f32| rect(from, -2.0, to, 2.0);
+    let down = |from: f32, to: f32| rect(-2.0, from, 2.0, to);
+    let rows: [(&str, usize, Vec<Rect>, Vec<usize>); 8] = [
+        ("lone", 0, vec![along(5.0, 43.0), along(53.0, 91.0)], vec![0, 12]),
+        (
+            "two",
+            0,
+            vec![along(5.0, 43.0), along(61.0, 91.0)],
+            vec![0, 6, 7, 12],
+        ),
+        ("beside a corner", 0, vec![along(13.0, 91.0)], vec![0, 1, 12]),
+        (
+            "beside an undrawn corner",
+            0,
+            vec![along(-2.0, 2.0), along(13.0, 91.0)],
+            vec![12],
+        ),
+        (
+            "a side's lone",
+            2,
+            vec![down(9.0, 39.0), down(57.0, 87.0)],
+            vec![],
+        ),
+        (
+            "a side's two",
+            2,
+            vec![down(9.0, 39.0), down(73.0, 87.0)],
+            vec![2, 3],
+        ),
+        ("a side's, beside a corner", 2, vec![down(25.0, 87.0)], vec![0]),
+        (
+            "a side's, beside an undrawn corner",
+            2,
+            vec![down(1.0, 2.0), down(25.0, 87.0)],
+            vec![],
+        ),
+    ];
+    for (row, side, inks, want) in rows {
+        let line = &lay(&strokes, &round_model(), &THIN, &inks)[side];
+        assert_eq!(line.size, 14.0, "precondition: laid at the model's size");
+        let drawn: Vec<usize> = (0..line.cells.len()).filter(|&k| line.cells[k].drawn).collect();
+        assert_eq!(drawn, want, "{row}, of {} cells", line.cells.len());
+    }
+}
+
 /// One glyph of an outline as the renderer draws it: which of its run's
 /// glyphs it is, the box of its ink, and whether it is drawn at all.
 struct Inked {
@@ -754,8 +828,8 @@ fn strokes_of(glyphs: &[Inked], edge: Option<usize>, thick: f32) -> Vec<(Rect, b
 /// every glyph the chrome holds for a frame, inked here from the font:
 ///
 /// - one that is drawn touches no ink of the ring, corners by their arms;
-/// - one that is not would have: its ink, or a corner's arm, comes within
-///   a stroke's width of the ring's;
+/// - one that is not would have — its ink, or a corner's arm, comes within
+///   a stroke's width of the ring's — or stands alone between two such;
 /// - none of them, drawn, crosses the section's own letters.
 ///
 /// Precondition: on the rounded rectangle or the ellipse some glyph is not
@@ -800,11 +874,11 @@ fn test_section_frames_never_cross_their_rings_ink() {
                 }
                 frames
             };
-            for (k, (glyphs, text)) in frames.iter().enumerate() {
+            for (k, (all, text)) in frames.iter().enumerate() {
                 let at = format!("node {ident}, section {k}, focus {focus:?}");
                 // An edge's stroke's thickness, which no upright's exceeds.
-                let thick = glyphs[0][1].ink.size.y;
-                for (side, glyphs) in glyphs.iter().enumerate() {
+                let thick = all[0][1].ink.size.y;
+                for (side, glyphs) in all.iter().enumerate() {
                     for (stroke, drawn) in strokes_of(glyphs, (side < 2).then_some(side), thick) {
                         assert!(
                             !drawn || !inks.iter().any(|ink| crosses(stroke, *ink)),
@@ -815,12 +889,38 @@ fn test_section_frames_never_cross_their_rings_ink() {
                             "{at}: side {side} crosses its own letters: {stroke:?}"
                         );
                     }
-                    for glyph in glyphs.iter().filter(|glyph| !glyph.drawn) {
+                    // Whether the glyph beside `k`, or the corner beside a
+                    // side's end row, is drawn.
+                    let corner = |edge: usize| {
+                        let ends = &all[edge];
+                        ends[if side == 2 { 0 } else { ends.len() - 1 }].drawn
+                    };
+                    let beside = |k: Option<usize>, edge: usize| match k.and_then(|k| glyphs.get(k)) {
+                        Some(glyph) => glyph.drawn,
+                        None => side >= 2 && corner(edge),
+                    };
+                    for (k, glyph) in glyphs.iter().enumerate() {
+                        let alone = !beside(k.checked_sub(1), 0) && !beside(Some(k + 1), 1);
+                        let is_corner = side < 2 && (k == 0 || k + 1 == glyphs.len());
+                        if glyph.drawn {
+                            assert!(!alone || is_corner, "{at}: glyph {k} of side {side} is alone");
+                            continue;
+                        }
                         undrawn[ident as usize - 1] += 1;
-                        let (lo, hi) = (glyph.ink.origin, glyph.ink.max());
-                        let near = rect(lo.x - thick, lo.y - thick, hi.x + thick, hi.y + thick);
+                        let crowded = |glyph: &Inked| {
+                            let (lo, hi) = (glyph.ink.origin, glyph.ink.max());
+                            let near = rect(lo.x - thick, lo.y - thick, hi.x + thick, hi.y + thick);
+                            inks.iter().any(|ink| crosses(near, *ink))
+                        };
+                        let between = || {
+                            let mut beside = [k.checked_sub(1), Some(k + 1)]
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|k| glyphs.get(k));
+                            alone && !is_corner && beside.all(crowded)
+                        };
                         assert!(
-                            inks.iter().any(|ink| crosses(near, *ink)),
+                            crowded(glyph) || between(),
                             "{at}: a glyph of side {side} is undrawn though there was room: {:?}",
                             glyph.ink
                         );

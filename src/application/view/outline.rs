@@ -24,7 +24,8 @@
 //! and whether it is drawn — with no font; [`Line::mutations`] shapes a
 //! line and says so to its run. A cell that would touch one of the inks
 //! an outline is laid among is there and not drawn, corners by their
-//! arms, so what is drawn touches none.
+//! arms, so what is drawn touches none; nor is one left alone between two
+//! such cells, which would read as a speck.
 
 use baumhard::document::bounds::clamp_font_size_pt;
 use baumhard::document::resolve::ResolvedText;
@@ -305,7 +306,8 @@ pub(crate) struct Cell {
     pub(crate) glyph: char,
     /// How far from its place in the line it is drawn.
     pub(crate) offset: Vec2,
-    /// Whether it is drawn: whether it touches none of the inks.
+    /// Whether it is drawn: whether it touches none of the inks, and is
+    /// not alone between two cells that do.
     pub(crate) drawn: bool,
 }
 
@@ -394,7 +396,9 @@ const TOUCH: f32 = 1e-3;
 /// corner, by either of its arms. Each is tested where it is drawn, and
 /// along its stroke is taken to reach half a stroke's thickness past its
 /// ends, which covers what a box-drawing glyph reaches past its cell to
-/// meet the next one.
+/// meet the next one. A cell left drawn between two that are not is not
+/// drawn either ([`drop_lone`]), a side's end rows having its corners
+/// beside them; a corner is not dropped so.
 ///
 /// Cost: O(the cells × the inks); O(the cells) with no inks.
 pub(crate) fn lay(strokes: &Strokes, model: &StrokeModel, style: &OutlineStyle, inks: &[Rect]) -> [Line; 4] {
@@ -514,12 +518,38 @@ pub(crate) fn lay(strokes: &Strokes, model: &StrokeModel, style: &OutlineStyle, 
         }
     };
     let [top_left, top_right, bottom_left, bottom_right] = style.corners;
-    [
+    let mut lines = [
         edge_line(top, [top_left, top_right], (top, top + down)),
         edge_line(bottom, [bottom_left, bottom_right], (bottom - up, bottom)),
         side_line(left),
         side_line(right),
-    ]
+    ];
+    if cornered {
+        let last = lines[0].cells.len() - 1;
+        let corners = [0, last].map(|end| [0, 1].map(|edge: usize| lines[edge].cells[end].drawn));
+        let [above, below, left_side, right_side] = &mut lines;
+        for edge in [above, below] {
+            let ends = [edge.cells[0].drawn, edge.cells[last].drawn];
+            drop_lone(&mut edge.cells[1..last], ends);
+        }
+        drop_lone(&mut left_side.cells, corners[0]);
+        drop_lone(&mut right_side.cells, corners[1]);
+    }
+    lines
+}
+
+/// Leave undrawn every one of `cells` that stands alone: drawn, with
+/// neither of its neighbors drawn as they were laid. `ends` is whether
+/// the corners before the first and after the last are drawn. O(the
+/// cells).
+fn drop_lone(cells: &mut [Cell], ends: [bool; 2]) {
+    let mut before = ends[0];
+    for k in 0..cells.len() {
+        let drawn = cells[k].drawn;
+        let after = cells.get(k + 1).map_or(ends[1], |cell| cell.drawn);
+        cells[k].drawn = drawn && (before || after);
+        before = drawn;
+    }
 }
 
 /// One box run of `text` at `origin`, in the selection's cyan at `alpha`.
