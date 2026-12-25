@@ -9,13 +9,16 @@
 //! a console line and an IPC command are therefore all seen the same
 //! way, and a 200-step macro is one difference. The document's own
 //! revision (`Document::revision`) is what makes "the model changed" a
-//! comparison of two integers rather than a walk, and the change records
-//! the view drained since the last iteration ([`Observed::changes`],
-//! `view::MapView::pending_feed`) say who made it. Events built from the
-//! records themselves — what changed, element by element — are V1-E2's.
+//! comparison of two integers rather than a walk. **What changed is
+//! never worked out by comparing two documents**: `document_changed` is
+//! built from the change records (`ChangeRecord`), and the presentation,
+//! edit-animation and verb events from the logs their runtimes keep
+//! ([`Feed`], and what the document has not yet handed the view;
+//! [`super::payloads`]).
 //!
-//! **Two counters.** `document_revision` is the document's: committed
-//! model changes, untouched by a selection or the camera; a replaced
+//! **Three counters.** `document_revision` is the document's: committed
+//! model changes, untouched by a selection, the camera or a
+//! presentation; `presentation_epoch` is the presentation layer's; a replaced
 //! document starts its own, which `document_replaced` announces with the
 //! new document's generation. `revision` is this module's: it advances
 //! once per observation in which *any* event class had something to
@@ -28,28 +31,37 @@
 //! [`Event`]s in a [`Session`], and the transport offers them to the
 //! controller after the replies of the drain that produced them
 //! (`transport::IpcServer::drain`). Events never pause execution. A
-//! queue the controller is not draining is coalesced to the newest
-//! event per class rather than grown.
+//! queue the controller is not draining is coalesced rather than grown
+//! ([`Class::coalescing`]).
 
 use std::collections::VecDeque;
 
+use rustc_hash::FxHashSet;
 use serde_json::{json, Value};
 
 use baumhard::arena::NodeId;
-use baumhard::document::writer::feed::ChangeRecord;
+use baumhard::document::writer::ChangeSource;
 use baumhard::gfx_structs::camera::Camera2D;
 
 use crate::application::app::InteractionMode;
 use crate::application::document::MindMapDocument;
+use crate::application::view::Feed;
 
 use super::envelope::{Event, Reply};
+use super::payloads;
 use super::space::camera_json;
 use super::wait::{PendingWait, Settling};
 
-/// Events a session holds back before the oldest is dropped. Only a
-/// `verbose` subscription can reach it: otherwise the queue holds at
-/// most one event per class.
+/// Events a session holds back before the oldest is dropped. A
+/// `verbose` subscription can reach it, and a client that stops reading
+/// while edit animations or verbs keep running, whose events are never
+/// folded into each other. What is dropped can be of any class.
 const PENDING_CAP: usize = 4096;
+
+/// Things the events held back name among them
+/// ([`payloads::named`]) before the oldest is dropped, beside
+/// [`PENDING_CAP`].
+const PENDING_NAMES: usize = 65_536;
 
 /// The three transport-level classes, with what `describe` says they
 /// mean: never subscription-gated, and not [`Class`]es.
@@ -83,16 +95,42 @@ pub(crate) enum Class {
     SelectionChanged,
     CameraChanged,
     ModeChanged,
+    PresentationStarted,
+    PresentationStopped,
+    EditAnimationStarted,
+    EditAnimationCompleted,
+    VerbStarted,
+    VerbFinished,
+}
+
+/// What a queued event of a class does with a newer one of it, when the
+/// subscription is not `verbose`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Coalescing {
+    /// The newer event carries the whole state: it replaces the older.
+    Newest,
+    /// `touched` is unioned and `structural` ORed.
+    Union,
+    /// The `instances` of both are listed, the older first.
+    Deltas,
+    /// Each event is one start or end of one thing: both are kept.
+    Never,
 }
 
 impl Class {
     /// Every class, in `describe` order (by name).
-    pub(crate) const ALL: [Class; 5] = [
+    pub(crate) const ALL: [Class; 11] = [
         Class::CameraChanged,
         Class::DocumentChanged,
         Class::DocumentReplaced,
+        Class::EditAnimationCompleted,
+        Class::EditAnimationStarted,
         Class::ModeChanged,
+        Class::PresentationStarted,
+        Class::PresentationStopped,
         Class::SelectionChanged,
+        Class::VerbFinished,
+        Class::VerbStarted,
     ];
 
     /// The wire name.
@@ -103,6 +141,12 @@ impl Class {
             Class::SelectionChanged => "selection_changed",
             Class::CameraChanged => "camera_changed",
             Class::ModeChanged => "mode_changed",
+            Class::PresentationStarted => "presentation_started",
+            Class::PresentationStopped => "presentation_stopped",
+            Class::EditAnimationStarted => "edit_animation_started",
+            Class::EditAnimationCompleted => "edit_animation_completed",
+            Class::VerbStarted => "verb_started",
+            Class::VerbFinished => "verb_finished",
         }
     }
 
@@ -110,14 +154,58 @@ impl Class {
     pub(crate) const fn doc(self) -> &'static str {
         match self {
             Class::DocumentChanged => {
-                "A committed document change: data carries revision, document_revision and the source (action, console, ipc, input, edit, verb, undo or redo)."
+                "A committed document change: data carries revision, document_revision, the source (action, console, ipc, input, edit, verb, undo or redo), touched (the elements changed), structural and truncated."
             }
             Class::DocumentReplaced => {
                 "An open or new replaced the document: data carries revision, document_revision, generation and the new path."
             }
-            Class::SelectionChanged => "The selection changed: data carries revision and the selection, as query.selection reports it.",
+            Class::SelectionChanged => "The selection changed: data carries revision, the selection, as query.selection reports it but with a long element list left out, and truncated.",
             Class::CameraChanged => "The camera moved or the surface resized: data carries revision and the camera, as query.camera reports it.",
-            Class::ModeChanged => "The interaction mode changed: data carries revision and the mode, as query.mode reports its kind.",
+            Class::ModeChanged => "The interaction mode changed: data carries revision, the mode, as query.mode reports its kind, and truncated.",
+            Class::PresentationStarted => {
+                "Presentation instances began: data carries revision, presentation_epoch and instances, each {instance, presentation, nodes, play}, and truncated."
+            }
+            Class::PresentationStopped => {
+                "Presentation instances have fully ended: the same data as presentation_started."
+            }
+            Class::EditAnimationStarted => {
+                "An animated edit began: data carries revision, edit (its id), anchors (the node ids it runs at) and truncated."
+            }
+            Class::EditAnimationCompleted => {
+                "An animated edit was committed: the same data as edit_animation_started."
+            }
+            Class::VerbStarted => {
+                "A map verb was run: data carries revision, run, verb, self (a node id or null), held and cancelled (false)."
+            }
+            Class::VerbFinished => {
+                "A verb's run is over: the data of verb_started, with cancelled true when a held run was released with steps not yet run."
+            }
+        }
+    }
+
+    pub(crate) const fn coalescing(self) -> Coalescing {
+        match self {
+            Class::DocumentChanged => Coalescing::Union,
+            Class::DocumentReplaced | Class::SelectionChanged | Class::CameraChanged | Class::ModeChanged => {
+                Coalescing::Newest
+            }
+            Class::PresentationStarted | Class::PresentationStopped => Coalescing::Deltas,
+            Class::EditAnimationStarted
+            | Class::EditAnimationCompleted
+            | Class::VerbStarted
+            | Class::VerbFinished => Coalescing::Never,
+        }
+    }
+
+    /// The class whose queued event a newer one of this class must not be
+    /// moved across: a restart never reaches the client ahead of the stop
+    /// it follows. No fold crosses a document swap either, which is the
+    /// queue's to hold, by each event's generation.
+    pub(crate) const fn barrier(self) -> Option<Class> {
+        match self {
+            Class::PresentationStarted => Some(Class::PresentationStopped),
+            Class::PresentationStopped => Some(Class::PresentationStarted),
+            _ => None,
         }
     }
 
@@ -126,14 +214,14 @@ impl Class {
         Class::ALL.into_iter().find(|class| class.name() == word)
     }
 
-    const fn bit(self) -> u8 {
-        1 << self as u8
+    const fn bit(self) -> u16 {
+        1 << self as u16
     }
 }
 
 /// A set of [`Class`]es.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct Classes(u8);
+pub(crate) struct Classes(u16);
 
 impl Classes {
     pub(crate) fn is_empty(self) -> bool {
@@ -175,10 +263,10 @@ impl FromIterator<Class> for Classes {
 pub(crate) struct Observed<'a> {
     /// `None` before a document exists.
     pub(crate) document: Option<&'a MindMapDocument>,
-    /// The document's change records the view has drained since the
-    /// event loop last cleared them (`view::MapView::pending_feed`),
-    /// oldest first: who made the changes an observation sees.
-    pub(crate) changes: &'a [ChangeRecord],
+    /// What the view has drained from the document since the event loop
+    /// last cleared it (`view::MapView::pending_feed`). What the document
+    /// has not yet handed the view is read from the document itself.
+    pub(crate) feed: &'a Feed,
     pub(crate) camera: &'a Camera2D,
     pub(crate) mode: &'a InteractionMode,
 }
@@ -191,6 +279,9 @@ pub(crate) struct Revisions {
     pub(crate) revision: u64,
     /// The document's counter (`MindMapDocument::revision`).
     pub(crate) document_revision: u64,
+    /// The presentation layer's counter
+    /// (`Document::presentation_epoch`).
+    pub(crate) presentation_epoch: u64,
 }
 
 /// Who is driving the app at an observation. Decides the `source` a
@@ -228,12 +319,17 @@ struct Seen {
     selection: Vec<NodeId>,
     camera: CameraKey,
     mode: InteractionMode,
+    /// How far into each of the lifecycle logs the tracker has read:
+    /// presentations, verbs, edits.
+    logged: [usize; 3],
 }
 
 /// One event an observation produced, before it is queued.
 pub(crate) struct Change {
-    class: Class,
-    data: Value,
+    pub(crate) class: Class,
+    /// The generation of the document it was observed on.
+    pub(crate) generation: u64,
+    pub(crate) data: Value,
 }
 
 /// Remembers what the app looked like at the last observation and
@@ -252,6 +348,7 @@ impl Tracker {
         Revisions {
             revision: self.revision,
             document_revision: now.document.map_or(0, |doc| doc.revision().0),
+            presentation_epoch: now.document.map_or(0, |doc| doc.doc().presentation_epoch()),
         }
     }
 
@@ -259,15 +356,17 @@ impl Tracker {
     /// only records a baseline: whatever the app already looked like
     /// is not a change.
     ///
-    /// Advances `revision` once if any class differs, and returns the
-    /// events for the classes in `wanted` that do, their payloads
-    /// stamped with the new revision. A class outside `wanted` still
-    /// counts toward `revision` and still updates what was seen: a
-    /// later subscription reports changes from then on, not the
-    /// history.
+    /// Advances `revision` once if any class has something to report,
+    /// and returns the events for the classes in `wanted` that do, their
+    /// payloads stamped with the new revision. A class outside `wanted`
+    /// still counts toward `revision` and is still marked seen: a later
+    /// subscription reports changes from then on, not the history. The
+    /// lifecycle logs' events keep the order their runtime logged them
+    /// in, one event per run of one class.
     ///
-    /// Cost: integer, selection, camera and mode comparisons. Allocates
-    /// only for a class that differs.
+    /// Cost: integer, selection, camera and mode comparisons, and the
+    /// records and notes not yet seen. Allocates only for a class that
+    /// differs.
     pub(crate) fn observe(
         &mut self,
         now: &Observed<'_>,
@@ -288,31 +387,40 @@ impl Tracker {
                 selection,
                 camera,
                 mode: now.mode.clone(),
+                logged: payloads::logged(now),
             });
             return (self.revisions(now), Vec::new());
         };
 
         let replaced = seen.generation != generation;
+        // A new document numbers its own logs from the start.
+        if replaced {
+            seen.logged = [0; 3];
+        }
         let document = !replaced && seen.document_revision != document_revision;
         let selected = replaced || seen.selection != selection;
         let moved = seen.camera != camera;
         let moded = seen.mode != *now.mode;
-        let any = replaced || document || selected || moved || moded;
+        let logged = payloads::logged(now);
+        let lifecycles = logged.iter().zip(seen.logged).any(|(&all, seen)| all > seen);
+        let any = replaced || document || selected || moved || moded || lifecycles;
         if !any {
+            seen.logged = logged;
             return (self.revisions(now), Vec::new());
         }
         self.revision += 1;
         let revision = self.revision;
-        let stamped = |mut payload: serde_json::Map<String, Value>| {
-            payload.insert("revision".into(), json!(revision));
-            Value::Object(payload)
-        };
         let mut changes = Vec::new();
         let mut push = |class: Class, payload: serde_json::Map<String, Value>| {
             if wanted.contains(class) {
+                let mut payload = payload;
+                payload.insert("revision".into(), json!(revision));
+                let mut data = Value::Object(payload);
+                payloads::bound(class, &mut data);
                 changes.push(Change {
                     class,
-                    data: stamped(payload),
+                    generation,
+                    data,
                 });
             }
         };
@@ -321,22 +429,22 @@ impl Tracker {
             _ => serde_json::Map::new(),
         };
 
-        if document {
+        if let (true, Some(doc), true) = (document, now.document, wanted.contains(Class::DocumentChanged)) {
+            let changed = payloads::document(doc, now.feed, seen.document_revision);
             let source = match driver {
-                Driver::Ipc => "ipc",
-                // The newest record of the map's own: a presentation
-                // playing on the map records what it shows after every
-                // change under it, and changes no document.
-                Driver::App => now
-                    .changes
-                    .iter()
-                    .rev()
-                    .find(|record| record.source != baumhard::document::writer::ChangeSource::Presentation)
-                    .map_or("input", |record| record.source.name()),
+                Driver::Ipc => ChangeSource::Ipc.name(),
+                Driver::App => changed
+                    .source
+                    .map_or(ChangeSource::Input.name(), ChangeSource::name),
             };
             push(
                 Class::DocumentChanged,
-                object(json!({ "document_revision": document_revision, "source": source })),
+                object(json!({
+                    "document_revision": document_revision,
+                    "source": source,
+                    "touched": changed.touched,
+                    "structural": changed.structural,
+                })),
             );
         }
         if replaced {
@@ -349,15 +457,17 @@ impl Tracker {
                 })),
             );
         }
-        if selected {
+        if selected && wanted.contains(Class::SelectionChanged) {
+            // A selection too long to list is not named at all.
+            let listed = selection.len() <= payloads::EVENT_NAMES;
+            let report = match now.document {
+                None => json!({"count": 0, "elements": []}),
+                Some(doc) if listed => doc.ipc_selection_json(),
+                Some(_) => json!({"count": selection.len(), "elements": null}),
+            };
             push(
                 Class::SelectionChanged,
-                object(json!({
-                    "selection": now.document.map_or_else(
-                        || json!({"count": 0, "elements": []}),
-                        MindMapDocument::ipc_selection_json,
-                    )
-                })),
+                object(json!({ "selection": report, "truncated": !listed })),
             );
         }
         if moved {
@@ -372,6 +482,11 @@ impl Tracker {
                 object(json!({ "mode": now.mode.to_ipc_json(now.document.map(MindMapDocument::doc)) })),
             );
         }
+        if let (true, Some(doc)) = (lifecycles, now.document) {
+            for (class, payload) in payloads::lifecycles(doc, now.feed, seen.logged, wanted) {
+                push(class, payload);
+            }
+        }
         seen.generation = generation;
         seen.document_revision = document_revision;
         if selected {
@@ -381,13 +496,8 @@ impl Tracker {
         if moded {
             seen.mode = now.mode.clone();
         }
-        (
-            Revisions {
-                revision,
-                document_revision,
-            },
-            changes,
-        )
+        seen.logged = logged;
+        (self.revisions(now), changes)
     }
 }
 
@@ -402,8 +512,19 @@ pub(crate) struct Subscriptions {
 
 /// An event waiting for the controller's queue to have room.
 pub(crate) struct Queued {
-    pub(crate) class: Class,
     pub(crate) event: Event,
+    pub(crate) tag: Tag,
+}
+
+/// What the queue knows of a waiting event beside its frame.
+pub(crate) struct Tag {
+    pub(super) class: Class,
+    /// The generation of its document: events of two are never folded.
+    pub(super) generation: u64,
+    /// How many things it names ([`payloads::named`]).
+    pub(super) named: usize,
+    /// The names in its `touched`, once a fold has needed them.
+    pub(super) names: Option<FxHashSet<String>>,
 }
 
 /// One IPC connection's state, owned by the transport and lent to each
@@ -416,7 +537,41 @@ pub(crate) struct Session {
     tracker: Tracker,
     subscriptions: Subscriptions,
     pending: VecDeque<Queued>,
+    /// The things `pending` names, all told.
+    named: usize,
     wait: Option<PendingWait>,
+    /// The queue's bounds, `(events, names)`, where a harness narrows
+    /// them to reach them.
+    #[cfg(any(test, fuzzing))]
+    narrowed: Option<(usize, usize)>,
+    /// What the queue has done, for a harness to ask after.
+    #[cfg(any(test, fuzzing))]
+    pub(crate) tally: Tally,
+}
+
+/// Counts of what a [`Session`]'s queue did with what waited in it.
+#[cfg(any(test, fuzzing))]
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Tally {
+    /// Events folded into one.
+    pub(crate) folded: usize,
+    /// Events dropped past a bound.
+    pub(crate) dropped: usize,
+}
+
+#[cfg(any(test, fuzzing))]
+impl Session {
+    /// Hold the queue to `events` events naming `names` things.
+    pub(crate) fn narrow(&mut self, events: usize, names: usize) {
+        self.narrowed = Some((events, names));
+    }
+
+    /// How many events wait, the things they are counted as naming, and
+    /// that count taken over them.
+    pub(crate) fn held(&self) -> (usize, usize, usize) {
+        let each = self.pending.iter().map(|queued| queued.tag.named).sum();
+        (self.pending.len(), self.named, each)
+    }
 }
 
 impl Session {
@@ -426,6 +581,7 @@ impl Session {
     pub(crate) fn reset_controller(&mut self) {
         self.subscriptions = Subscriptions::default();
         self.pending.clear();
+        self.named = 0;
         self.wait = None;
     }
 
@@ -471,7 +627,8 @@ impl Session {
     pub(crate) fn unsubscribe(&mut self, classes: Option<Classes>) {
         let dropped = classes.unwrap_or(self.subscriptions.classes);
         self.subscriptions.classes.remove(dropped);
-        self.pending.retain(|queued| !dropped.contains(queued.class));
+        self.pending.retain(|queued| !dropped.contains(queued.tag.class));
+        self.named = self.pending.iter().map(|queued| queued.tag.named).sum();
         if self.subscriptions.classes.is_empty() {
             self.subscriptions.verbose = false;
         }
@@ -502,36 +659,119 @@ impl Session {
         }
     }
 
-    /// Queue `changes`: coalesced to the newest of each class unless
-    /// the subscription is `verbose`.
+    /// Queue `changes`, each folded into the newest queued event of its
+    /// class as [`Class::coalescing`] says, unless the subscription is
+    /// `verbose`, that event is of another document or a
+    /// [`Class::barrier`] was queued since.
     fn queue(&mut self, changes: Vec<Change>) {
-        for Change { class, data } in changes {
-            if !self.subscriptions.verbose {
-                self.pending.retain(|queued| queued.class != class);
-            }
-            if self.pending.len() == PENDING_CAP {
-                self.pending.pop_front();
-            }
-            self.pending.push_back(Queued {
-                class,
+        for Change {
+            class,
+            generation,
+            data,
+        } in changes
+        {
+            let mut queued = Queued {
+                tag: Tag {
+                    class,
+                    generation,
+                    named: payloads::named(class, &data),
+                    names: None,
+                },
                 event: Event::change(class.name(), data),
-            });
+            };
+            if !self.subscriptions.verbose && class.coalescing() != Coalescing::Never {
+                if let Some(at) = self.pending.iter().rposition(|older| older.tag.class == class) {
+                    let barred = self.pending[at].tag.generation != generation
+                        || self
+                            .pending
+                            .iter()
+                            .skip(at + 1)
+                            .any(|since| Some(since.tag.class) == class.barrier());
+                    if let Some(older) = (!barred).then(|| self.take(at)).flatten() {
+                        queued = payloads::fold(older, queued);
+                        #[cfg(any(test, fuzzing))]
+                        {
+                            self.tally.folded += 1;
+                        }
+                    }
+                }
+            }
+            self.named += queued.tag.named;
+            self.pending.push_back(queued);
+            self.trim();
         }
+    }
+
+    /// Take the waiting event at `at` out of the queue.
+    fn take(&mut self, at: usize) -> Option<Queued> {
+        let queued = self.pending.remove(at)?;
+        self.named -= queued.tag.named;
+        Some(queued)
+    }
+
+    /// Drop the oldest events past [`PENDING_CAP`] of them, or past
+    /// [`PENDING_NAMES`] things named.
+    fn trim(&mut self) {
+        let (events, names) = self.bounds();
+        while self.pending.len() > events || self.named > names {
+            if self.pop_pending().is_none() {
+                return;
+            }
+            #[cfg(any(test, fuzzing))]
+            {
+                self.tally.dropped += 1;
+            }
+        }
+    }
+
+    /// The most events the queue holds, and the most things they name.
+    fn bounds(&self) -> (usize, usize) {
+        #[cfg(any(test, fuzzing))]
+        if let Some(narrowed) = self.narrowed {
+            return narrowed;
+        }
+        (PENDING_CAP, PENDING_NAMES)
     }
 
     /// The oldest waiting event, for the transport to offer.
     pub(crate) fn pop_pending(&mut self) -> Option<Queued> {
-        self.pending.pop_front()
+        self.take(0)
     }
 
     /// Put back an event the controller's queue had no room for, ahead
-    /// of everything that waited behind it — unless a newer event of
-    /// its class has queued meanwhile, which supersedes it.
+    /// of everything that waited behind it — unless an event of its class
+    /// and document has queued meanwhile, short of its
+    /// [`Class::barrier`], which it is then folded into as
+    /// [`Class::coalescing`] says.
     pub(crate) fn requeue(&mut self, queued: Queued) {
-        if !self.subscriptions.verbose && self.pending.iter().any(|waiting| waiting.class == queued.class) {
-            return;
+        let class = queued.tag.class;
+        let newer = (!self.subscriptions.verbose && class.coalescing() != Coalescing::Never)
+            .then(|| {
+                self.pending.iter().position(|waiting| {
+                    Some(waiting.tag.class) == class.barrier() || waiting.tag.class == class
+                })
+            })
+            .flatten()
+            .filter(|&at| {
+                let tag = &self.pending[at].tag;
+                tag.class == class && tag.generation == queued.tag.generation
+            });
+        match newer.and_then(|at| self.take(at).map(|newer| (at, newer))) {
+            Some((at, newer)) => {
+                let folded = payloads::fold(queued, newer);
+                #[cfg(any(test, fuzzing))]
+                {
+                    self.tally.folded += 1;
+                }
+                self.named += folded.tag.named;
+                self.pending.insert(at, folded);
+            }
+            None => {
+                self.named += queued.tag.named;
+                self.pending.push_front(queued);
+            }
         }
-        self.pending.push_front(queued);
+        self.trim();
     }
 }
 
@@ -556,13 +796,14 @@ pub(crate) mod fixture {
     use crate::application::ipc::{CommandTarget, Injected, SceneView, Screenshot, ShellState};
     use crate::application::keybinds::Action;
     use crate::application::macros::MacroStep;
+    use crate::application::view::Feed;
     use baumhard::gfx_structs::camera::Camera2D;
 
     pub(crate) struct EventsApp {
         pub(crate) doc: MindMapDocument,
-        /// The change records drained from `doc`, as the view keeps
-        /// them for an observation (`view::MapView::pending_feed`).
-        pub(crate) changes: Vec<baumhard::document::writer::feed::ChangeRecord>,
+        /// What was drained from `doc`, as the view keeps it for an
+        /// observation (`view::MapView::pending_feed`).
+        pub(crate) feed: Feed,
         pub(crate) camera: Camera2D,
         pub(crate) mode: InteractionMode,
         /// Whether the funnels reported a pixel change.
@@ -574,7 +815,7 @@ pub(crate) mod fixture {
         pub(crate) fn new() -> Self {
             EventsApp {
                 doc: MindMapDocument::new_blank(None, 50),
-                changes: Vec::new(),
+                feed: Feed::default(),
                 camera: Camera2D::new(800, 600),
                 mode: InteractionMode::Default,
                 changed: false,
@@ -588,7 +829,7 @@ pub(crate) mod fixture {
         /// them.
         pub(crate) fn change(&mut self) {
             self.doc.create_root_for_test();
-            self.changes.extend(self.doc.take_changes());
+            self.feed.changes.extend(self.doc.take_changes());
         }
     }
 
@@ -619,7 +860,7 @@ pub(crate) mod fixture {
                 self.change();
                 after_step(Observed {
                     document: Some(&self.doc),
-                    changes: &self.changes,
+                    feed: &self.feed,
                     camera: &self.camera,
                     mode: &self.mode,
                 });
@@ -630,7 +871,7 @@ pub(crate) mod fixture {
         fn observed(&self) -> Option<Observed<'_>> {
             Some(Observed {
                 document: Some(&self.doc),
-                changes: &self.changes,
+                feed: &self.feed,
                 camera: &self.camera,
                 mode: &self.mode,
             })
@@ -711,7 +952,7 @@ mod tests {
     /// it, a camera and a mode, that a test edits between observations.
     struct World {
         doc: MindMapDocument,
-        changes: Vec<ChangeRecord>,
+        feed: Feed,
         camera: Camera2D,
         mode: InteractionMode,
     }
@@ -720,7 +961,7 @@ mod tests {
         fn new() -> Self {
             World {
                 doc: MindMapDocument::new_blank(None, 50),
-                changes: Vec::new(),
+                feed: Feed::default(),
                 camera: Camera2D::new(800, 600),
                 mode: InteractionMode::Default,
             }
@@ -740,13 +981,13 @@ mod tests {
                     source,
                 )
                 .expect("applies");
-            self.changes.extend(self.doc.take_changes());
+            self.feed.changes.extend(self.doc.take_changes());
         }
 
         fn now(&self) -> Observed<'_> {
             Observed {
                 document: Some(&self.doc),
-                changes: &self.changes,
+                feed: &self.feed,
                 camera: &self.camera,
                 mode: &self.mode,
             }
@@ -821,7 +1062,8 @@ mod tests {
             first,
             Revisions {
                 revision: 0,
-                document_revision: 0
+                document_revision: 0,
+                presentation_epoch: 0
             }
         );
         let (second, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
@@ -838,13 +1080,21 @@ mod tests {
         assert_eq!(names(&changes), ["document_changed"]);
         assert_eq!(
             find(&changes, Class::DocumentChanged),
-            &json!({ "revision": 1, "document_revision": 1, "source": "console" })
+            &json!({
+                "revision": 1,
+                "document_revision": 1,
+                "source": "console",
+                "structural": true,
+                "truncated": false,
+                "touched": [{ "node": 1 }, { "node": 1, "section": 0 }],
+            })
         );
         assert_eq!(
             revisions,
             Revisions {
                 revision: 1,
-                document_revision: 1
+                document_revision: 1,
+                presentation_epoch: 0
             }
         );
     }
@@ -876,21 +1126,22 @@ mod tests {
         .expect("reads")
         .remove(0);
         world.doc.start_presentation(&dim, &[node], 0.0).expect("starts");
-        world.changes = world.doc.take_changes();
+        world.feed.changes = world.doc.take_changes();
         assert_eq!(
-            world.changes.last().map(|record| record.source),
+            world.feed.changes.last().map(|record| record.source),
             Some(ChangeSource::Presentation),
             "precondition: the start is on the feed, for the view"
         );
         let (revisions, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
-        assert!(changes.is_empty(), "{:?}", names(&changes));
+        assert_eq!(names(&changes), ["presentation_started"]);
         assert_eq!(
             revisions,
             Revisions {
-                revision: 0,
-                document_revision: 1
+                revision: 1,
+                document_revision: 1,
+                presentation_epoch: world.doc.doc().presentation_epoch()
             },
-            "neither counter moves for a presentation"
+            "a presentation commits nothing"
         );
 
         // The node moves under the presentation: the layer records what
@@ -912,8 +1163,8 @@ mod tests {
                 ChangeSource::Console,
             )
             .expect("applies");
-        world.changes = world.doc.take_changes();
-        let sources: Vec<ChangeSource> = world.changes.iter().map(|record| record.source).collect();
+        world.feed.changes = world.doc.take_changes();
+        let sources: Vec<ChangeSource> = world.feed.changes.iter().map(|record| record.source).collect();
         assert_eq!(
             sources,
             [ChangeSource::Console, ChangeSource::Presentation],
@@ -923,7 +1174,14 @@ mod tests {
         assert_eq!(names(&changes), ["document_changed"]);
         assert_eq!(
             find(&changes, Class::DocumentChanged),
-            &json!({ "revision": 1, "document_revision": 2, "source": "console" })
+            &json!({
+                "revision": 2,
+                "document_revision": 2,
+                "source": "console",
+                "structural": false,
+                "truncated": false,
+                "touched": [{ "node": 1 }],
+            })
         );
     }
 
@@ -967,7 +1225,8 @@ mod tests {
             revisions,
             Revisions {
                 revision: 1,
-                document_revision: 2
+                document_revision: 2,
+                presentation_epoch: 0
             }
         );
         assert_eq!(find(&changes, Class::DocumentChanged)["revision"], json!(1));
@@ -995,7 +1254,8 @@ mod tests {
             revisions,
             Revisions {
                 revision: 1,
-                document_revision: 1
+                document_revision: 1,
+                presentation_epoch: 0
             }
         );
     }
@@ -1033,7 +1293,7 @@ mod tests {
         let generation = next.generation();
         assert_ne!(generation, world.doc.generation());
         world.doc = next;
-        world.changes.clear();
+        world.feed.changes.clear();
         let (revisions, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
         assert_eq!(
             names(&changes),
@@ -1085,7 +1345,7 @@ mod tests {
         let mut out = Vec::new();
         while let Some(queued) = session.pop_pending() {
             out.push((
-                queued.class.name(),
+                queued.tag.class.name(),
                 serde_json::to_value(&queued.event).expect("serializes")["data"].clone(),
             ));
         }
@@ -1223,5 +1483,103 @@ mod tests {
             json!(PENDING_CAP + 10),
             "the oldest were dropped, not the newest"
         );
+    }
+
+    /// A `document_changed` as observed on the first document, naming
+    /// the nodes `ids`.
+    fn changed(ids: std::ops::Range<u32>) -> Change {
+        let touched: Vec<Value> = ids.map(|id| json!({ "node": id })).collect();
+        let mut data = json!({ "touched": touched, "structural": false });
+        payloads::bound(Class::DocumentChanged, &mut data);
+        Change {
+            class: Class::DocumentChanged,
+            generation: 0,
+            data,
+        }
+    }
+
+    /// A `presentation_started` of the instances of the nodes `ids`.
+    fn started(ids: std::ops::Range<u32>) -> Change {
+        let instances: Vec<Value> = ids.map(|id| json!({ "instance": id, "nodes": [id] })).collect();
+        let mut data = json!({ "instances": instances });
+        payloads::bound(Class::PresentationStarted, &mut data);
+        Change {
+            class: Class::PresentationStarted,
+            generation: 0,
+            data,
+        }
+    }
+
+    fn payloads_of(session: &mut Session) -> Vec<Value> {
+        drain(session).into_iter().map(|(_, data)| data).collect()
+    }
+
+    /// A fold that passes the most one event names leaves the list out,
+    /// and so does every fold into it, or of it, after.
+    #[test]
+    fn test_a_fold_past_the_limit_is_truncated_and_stays_so() {
+        for (build, key) in [
+            (changed as fn(std::ops::Range<u32>) -> Change, "touched"),
+            (started, "instances"),
+        ] {
+            let mut session = Session::default();
+            session.queue(vec![build(0..3_000)]);
+            session.queue(vec![build(3_000..4_096)]);
+            let held = session.pop_pending().expect("one");
+            assert_eq!(held.tag.named, 4_096, "{key}");
+            assert_eq!(
+                serde_json::to_value(&held.event).expect("serializes")["data"]["truncated"],
+                json!(false)
+            );
+            session.requeue(held);
+            session.queue(vec![build(4_096..4_097)]);
+            session.queue(vec![build(0..1)]);
+            let data = payloads_of(&mut session);
+            assert_eq!(data.len(), 1);
+            assert_eq!(data[0][key], Value::Null, "{key}");
+            assert_eq!(data[0]["truncated"], json!(true), "{key}");
+
+            // Held back and then joined to a newer one, it is truncated
+            // still.
+            session.queue(vec![build(0..4_097)]);
+            let held = session.pop_pending().expect("one");
+            session.queue(vec![build(0..1)]);
+            session.requeue(held);
+            let data = payloads_of(&mut session);
+            assert_eq!(data.len(), 1);
+            assert_eq!(data[0][key], Value::Null, "{key}");
+        }
+    }
+
+    /// A fold adds the newer event's names to the set the older keeps: a
+    /// name both have is listed once.
+    #[test]
+    fn test_a_fold_keeps_the_names_of_the_waiting_event() {
+        let mut session = Session::default();
+        session.queue(vec![changed(0..3)]);
+        session.queue(vec![changed(2..4)]);
+        session.queue(vec![changed(0..5)]);
+        let held = session.pop_pending().expect("one");
+        assert_eq!(held.tag.names.as_ref().map(|names| names.len()), Some(5));
+        assert_eq!(held.tag.named, 5);
+        let data = serde_json::to_value(&held.event).expect("serializes")["data"].clone();
+        assert_eq!(data["touched"].as_array().map(Vec::len), Some(5));
+    }
+
+    /// The waiting events name [`PENDING_NAMES`] things at most among
+    /// them: past it the oldest is dropped.
+    #[test]
+    fn test_the_queue_is_bounded_by_the_names_in_it() {
+        let mut session = Session::default();
+        session.subscribe(ALL(), true);
+        for event in 0..16 {
+            session.queue(vec![changed(event * 4_096..(event + 1) * 4_096)]);
+        }
+        assert_eq!(session.pending.len(), 16, "16 x 4096 is the bound");
+        session.queue(vec![changed(0..1)]);
+        let data = payloads_of(&mut session);
+        assert_eq!(data.len(), 16);
+        assert_eq!(data[0]["touched"][0], json!({ "node": 4_096 }), "the oldest went");
+        assert_eq!(session.named, 0);
     }
 }

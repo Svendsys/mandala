@@ -35,6 +35,7 @@ mod commands;
 mod envelope;
 pub(crate) mod events;
 pub(crate) mod injected;
+mod payloads;
 mod registry;
 pub(crate) mod space;
 mod target;
@@ -43,6 +44,8 @@ mod transport;
 mod wait;
 
 pub(crate) use envelope::PROTOCOL_VERSION;
+#[cfg(any(test, fuzzing))]
+pub(crate) use envelope::{decode_line, Decoded, INBOUND_LINE_CAP};
 pub(crate) use registry::execute;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use target::Screenshot;
@@ -56,6 +59,8 @@ pub(crate) use target::{CanvasCapture, CanvasOutcome};
 pub(crate) use registry::tests::run_attached;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use transport::IpcServer;
+#[cfg(all(any(test, fuzzing), not(target_arch = "wasm32")))]
+pub(crate) use transport::{read_capped_line, LineRead};
 pub(crate) use wait::Settling;
 // Read by the one-shot capture's settle wait (`app/capture_flow.rs`),
 // a native launch; the browser's waits name their `Until` inside `wait`.

@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn test_the_sidecar_serializes_as_the_documented_shape() {
         let value = serde_json::to_value(Sidecar {
-            protocol: 1,
+            protocol: 2,
             document_revision: 42,
             surface: SurfaceInfo {
                 width: 1920,
@@ -335,7 +335,7 @@ mod tests {
         assert_eq!(
             value,
             serde_json::json!({
-                "protocol": 1,
+                "protocol": 2,
                 "document_revision": 42,
                 "surface": {"width": 1920, "height": 1080, "scale": 1.0},
                 "camera": {"center_x": 12.0, "center_y": -340.5, "zoom": 0.75},

@@ -375,11 +375,44 @@ fn prepare(
             tokens,
         });
     };
+    let params = build_params(&Signature::of(verb), &tokens, cwd)?;
+    if command == WATCHING_COMMAND {
+        refuse_deleted_classes(&params)?;
+    }
     Ok(Prepared::Typed {
         command: command.to_string(),
-        params: build_params(&Signature::of(verb), &tokens, cwd)?,
+        params,
         render: verb.render,
     })
+}
+
+/// The event classes protocol 2 deleted, each with what took its place.
+const DELETED_CLASSES: [(&str, &str); 2] = [
+    (
+        "animation_started",
+        "`presentation_started` or `edit_animation_started`",
+    ),
+    (
+        "animation_completed",
+        "`presentation_stopped` or `edit_animation_completed`",
+    ),
+];
+
+/// Refuse a subscription to a deleted class by naming its replacement,
+/// which the app's own refusal, a list of what it serves, would not.
+fn refuse_deleted_classes(params: &Map<String, Value>) -> Result<(), String> {
+    let classes = params.get("classes").and_then(Value::as_array);
+    for class in classes.into_iter().flatten() {
+        if let Some((name, now)) = DELETED_CLASSES
+            .iter()
+            .find(|(name, _)| class.as_str() == Some(name))
+        {
+            return Err(format!(
+                "protocol 2 has no `{name}` event class: subscribe to {now}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `--wait-settled` on a command the table knows only reads: refused,

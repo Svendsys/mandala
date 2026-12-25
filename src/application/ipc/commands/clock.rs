@@ -318,7 +318,7 @@ mod tests {
         fn observed(&self) -> Option<Observed<'_>> {
             Some(Observed {
                 document: Some(&self.doc),
-                changes: &[],
+                feed: &crate::application::view::EMPTY_FEED,
                 camera: &self.camera,
                 mode: &self.mode,
             })

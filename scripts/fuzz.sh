@@ -20,6 +20,9 @@
 #                          lib/baumhard/src/flow/tests/fuzz_findings
 #     glyph_mutation_raw   lib/baumhard/src/gfx_structs/tests/fuzz_findings
 #
+# The ipc_* targets compile the app (`src/application`) as well as
+# baumhard; their seeds are the frames in fuzz/seeds/ipc_*.
+#
 # Each input is held to a time and a memory budget: `-timeout` (seconds
 # per input) and `-rss_limit_mb`, and a length ceiling `-max_len` per
 # surface. A crash, a timeout or the memory limit writes the input to
@@ -37,10 +40,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TARGETS=(load_raw load_structured flow_raw flow_structured flow_structured_every_face glyph_mutation_raw glyph_mutation_structured projection_edits edits_raw edits_structured presentations_raw presentations_structured verbs_raw verbs_structured)
+TARGETS=(load_raw load_structured flow_raw flow_structured flow_structured_every_face glyph_mutation_raw glyph_mutation_structured projection_edits edits_raw edits_structured presentations_raw presentations_structured verbs_raw verbs_structured ipc_frames ipc_dispatch)
 
 usage() {
-  sed -n '2,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 if [ "${1:-}" = "--list" ]; then
@@ -107,6 +110,9 @@ case "$TARGET" in
   # bound after expansion (ruling D3.1 on #252), a few hundred bytes.
   verbs_raw) MAX_LEN=65536 ;;
   verbs_structured) MAX_LEN=4096 ;;
+  # Frames of an IPC connection, at most 32 of them read.
+  ipc_frames) MAX_LEN=65536 ;;
+  ipc_dispatch) MAX_LEN=16384 ;;
 esac
 
 EXTRA=()
@@ -114,6 +120,10 @@ if [ "$TARGET" = load_raw ]; then
   # The format's keys and spellings, spliced whole by the mutator.
   EXTRA+=("-dict=$ROOT/fuzz/dicts/mandala_json.dict")
 fi
+case "$TARGET" in
+  # The protocol's commands, parameters and values, spliced whole.
+  ipc_*) EXTRA+=("-dict=$ROOT/fuzz/dicts/ipc.dict") ;;
+esac
 
 CORPORA=("fuzz/corpus/$TARGET" "fuzz/seeds/$TARGET")
 case "$TARGET" in

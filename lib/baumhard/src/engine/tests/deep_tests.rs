@@ -608,7 +608,9 @@ fn test_engine_deep_settle_leaves_only_children_in_place() {
 /// spellings `engine_depth_cost_calls` reads) only in the memoized
 /// `Membership::contains`, `Presence::top` and `resolve`, the walker's
 /// one-off `state_above`, and the document's `tops_climbing`,
-/// `state_of` and `find_binding`. Any of them written anywhere else in
+/// `state_of`, `find_binding` and `address_path` — the last bounded by
+/// `ADDRESS_STEPS` parents per removed element, not by the document's
+/// depth. Any of them written anywhere else in
 /// the shipped code of `engine/` or `document/` is a cost the counts
 /// below could not see, so it is refused by name.
 #[test]
@@ -616,8 +618,8 @@ fn test_the_engine_climbs_only_where_it_may() {
     let costs = crate::util::source_scan::engine_depth_cost_calls();
     let unused: Vec<_> = costs.allowed.iter().filter(|(_, &calls)| calls == 0).collect();
     assert!(
-        unused.is_empty() && costs.allowed.len() == 9,
-        "precondition: each of the nine allowed functions makes a call the scan reads; \
+        unused.is_empty() && costs.allowed.len() == 10,
+        "precondition: each of the ten allowed functions makes a call the scan reads; \
          unused: {unused:?}"
     );
     let found = costs.found;

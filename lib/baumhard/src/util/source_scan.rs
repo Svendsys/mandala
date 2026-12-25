@@ -740,7 +740,7 @@ pub(crate) fn relative_to_repo(path: &Path) -> String {
 /// (counted), the journal's `Presence::top` (counted) and its
 /// `resolve` — and the walker's `state_above`, the one-off climb an
 /// anchored walk makes to its anchor's parent; in the document, the
-/// three named in `ALLOWED_PARENT_LOOPS`. The scan reads the engine and
+/// four named in `ALLOWED_PARENT_LOOPS`. The scan reads the engine and
 /// the document model built on it, its format modules included. So a
 /// climb planted once per element anywhere else shows here, and one
 /// planted through those functions shows in their step counts (§20
@@ -755,15 +755,19 @@ pub(crate) fn engine_depth_cost_calls() -> EngineDepthCosts {
         ("engine/journal.rs", "top"),
         ("engine/journal.rs", "resolve"),
         ("engine/walker.rs", "state_above"),
-        // The document's three: B3's memoized climb over a selection,
+        // The document's four: B3's memoized climb over a selection,
         // which climbs each ancestor once however many nodes are given
         // (and counts it); the inherited-state fold up to the nearest
         // node, which the shape rules bound at five elements; and a
         // resolution's palette-binding search, a one-off per resolution,
-        // O(distance to the binding) (ruling R16.3 on #282).
+        // O(distance to the binding) (ruling R16.3 on #282); and the
+        // change feed's climb from a removed element to its owning node,
+        // which the shape rules bound at `ADDRESS_STEPS` parents, whatever
+        // depth that node sits at (and counts it).
         ("document/mutation/compose.rs", "tops_climbing"),
         ("document/mutation/inherited.rs", "state_of"),
         ("document/resolve.rs", "find_binding"),
+        ("document/writer/feed.rs", "address_path"),
     ];
     const CALLS: &[&str] = &[
         ".ancestors(",

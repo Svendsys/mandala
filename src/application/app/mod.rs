@@ -734,6 +734,16 @@ mod tests_edits;
 #[cfg(not(target_arch = "wasm32"))]
 mod tests_presentations;
 
+/// The IPC fuzz properties, which `fuzz/` compiles this crate's modules
+/// to reach, and `./test.sh` replays.
+#[cfg(all(any(test, fuzzing), not(target_arch = "wasm32")))]
+pub(crate) mod ipc_fuzz;
+
+// The event stream over the app's funnels (V1-E2).
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod tests_ipc_events;
+
 // Map verbs, their triggers and links (V1-D3).
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]

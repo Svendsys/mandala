@@ -30,7 +30,13 @@ const REVISION: ResultSpec = ResultSpec::new(
 const DOCUMENT_REVISION: ResultSpec = ResultSpec::new(
     "document_revision",
     ParamType::Integer,
-    "The document's revision: committed model changes, monotonic across open and new.",
+    "The document's revision: committed model changes, untouched by presentations. A replaced document starts its own.",
+);
+const PRESENTATION_EPOCH: ResultSpec = ResultSpec::new(
+    "presentation_epoch",
+    ParamType::Integer,
+    "The presentation layer's counter: advances on every start, stop and move of an instance. A replaced document \
+     starts its own.",
 );
 
 pub(super) const FAMILY: Family = Family {
@@ -59,6 +65,7 @@ pub(super) const FAMILY: Family = Family {
                 ResultSpec::new("verbose", ParamType::Boolean, "Whether the verbose level is on."),
                 REVISION,
                 DOCUMENT_REVISION,
+                PRESENTATION_EPOCH,
             ],
             support: Support::Everywhere,
             run: subscribe,
@@ -80,7 +87,7 @@ pub(super) const FAMILY: Family = Family {
             name: "events.revision",
             summary: "Read the revision counters without subscribing to anything.",
             params: &[],
-            result: &[REVISION, DOCUMENT_REVISION],
+            result: &[REVISION, DOCUMENT_REVISION, PRESENTATION_EPOCH],
             support: Support::Everywhere,
             run: revision,
         },
@@ -126,6 +133,7 @@ fn revision(call: &mut Call<'_>) -> Reply {
         Some(revisions) => call.ok(json!({
             "revision": revisions.revision,
             "document_revision": revisions.document_revision,
+            "presentation_epoch": revisions.presentation_epoch,
         })),
         None => call.no_document(),
     }
@@ -153,6 +161,7 @@ fn subscribe(call: &mut Call<'_>) -> Reply {
         "verbose": verbose,
         "revision": revisions.revision,
         "document_revision": revisions.document_revision,
+        "presentation_epoch": revisions.presentation_epoch,
     }))
 }
 
@@ -259,6 +268,7 @@ mod tests {
                 "verbose": false,
                 "revision": 0,
                 "document_revision": 0,
+                "presentation_epoch": 0,
             })
         );
         let reply = subscribe(&mut app, &mut session, r#"["camera_changed"]"#);
@@ -328,7 +338,14 @@ mod tests {
             events,
             [json!({
                 "event": "document_changed",
-                "data": { "revision": 1, "document_revision": 1, "source": "ipc" }
+                "data": {
+                    "revision": 1,
+                    "document_revision": 1,
+                    "source": "ipc",
+                    "structural": true,
+                    "truncated": false,
+                    "touched": [{ "node": 1 }, { "node": 1, "section": 0 }],
+                }
             })]
         );
     }
@@ -366,7 +383,10 @@ mod tests {
         app.change();
         app.change();
         let (reply, _) = run(r#"{"id":2,"cmd":"events.revision"}"#, &mut app, &mut session);
-        assert_eq!(reply["result"], json!({ "revision": 1, "document_revision": 2 }));
+        assert_eq!(
+            reply["result"],
+            json!({ "revision": 1, "document_revision": 2, "presentation_epoch": 0 })
+        );
         assert!(!session.is_subscribed());
     }
 
@@ -450,10 +470,16 @@ mod tests {
                 "connection_rejected",
                 "document_changed",
                 "document_replaced",
+                "edit_animation_completed",
+                "edit_animation_started",
                 "hello",
                 "mode_changed",
+                "presentation_started",
+                "presentation_stopped",
                 "selection_changed",
                 "shutdown",
+                "verb_finished",
+                "verb_started",
             ]
         );
         let commands: Vec<&str> = reply["result"]["commands"]

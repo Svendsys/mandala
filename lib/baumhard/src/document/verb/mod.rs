@@ -22,7 +22,7 @@
 pub(crate) mod load;
 pub mod run;
 
-pub use run::{Performer, RunId, Runs, VerbError};
+pub use run::{Performer, RunId, RunNote, Runs, VerbError};
 
 use crate::arena::NodeId;
 use crate::document::edit::reach::elements;

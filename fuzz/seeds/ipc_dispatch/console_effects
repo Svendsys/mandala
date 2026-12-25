@@ -1,0 +1,11 @@
+{"id":1,"cmd":"act.console","line":"edit apply flower 1"}
+{"id":2,"cmd":"act.console","line":"present start lift 2"}
+{"id":3,"cmd":"act.console","line":"present stop lift 2"}
+{"id":4,"cmd":"act.console","line":"verb run glow 1"}
+{"id":5,"cmd":"act.action","action":"Undo"}
+{"id":6,"cmd":"act.action","action":"Undo"}
+{"id":7,"cmd":"act.console","line":"mode default"}
+
+{"id":8,"cmd":"act.console","line":"new"}
+{"id":9,"cmd":"act.console","line":"node shape=ellipse"}
+{"id":10,"cmd":"query.document"}

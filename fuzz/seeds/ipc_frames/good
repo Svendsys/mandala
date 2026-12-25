@@ -1,0 +1,3 @@
+{"id":1,"cmd":"ping"}
+
+{"id":"two","cmd":"describe","command":"query.undo"}

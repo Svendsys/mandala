@@ -13,10 +13,11 @@
 use crate::arena::NodeId;
 use crate::document::element::{DocElement, DocKind, LinkData};
 use crate::document::mutation::compose::{create_root, delete, remove_links};
-use crate::document::tests::test_support::{path_data, DocumentBuilder};
+use crate::document::shape::cardinality;
+use crate::document::tests::test_support::{example, path_data, DocumentBuilder};
 use crate::document::tests::writer_support::{assert_consistent, children_of};
 use crate::document::values::LinkKind;
-use crate::document::writer::feed::steps;
+use crate::document::writer::feed::{steps, ADDRESS_STEPS};
 use crate::document::writer::transaction::TransactionKind;
 use crate::document::writer::{ChangeSource, EditRequest};
 use crate::engine::journal::tests_support::row_steps;
@@ -72,19 +73,21 @@ fn test_writer_feed_walks_a_long_run_once() {
     });
     assert!(applied <= bound, "the apply: {applied}");
     let records = doc.take_changes();
-    let ranks: Vec<Option<usize>> = links
+    let ranks: Vec<Option<(DocKind, u32)>> = links
         .iter()
         .map(|link| {
             records[0]
                 .removed
                 .iter()
                 .find(|(id, _)| id == link)
-                .and_then(|(_, address)| address.index)
+                .and_then(|(_, address)| address.path[0])
         })
         .collect();
     assert_eq!(
         ranks,
-        (0..WIDE).map(Some).collect::<Vec<_>>(),
+        (0..WIDE as u32)
+            .map(|rank| Some((DocKind::Link, rank)))
+            .collect::<Vec<_>>(),
         "each link's own rank"
     );
     doc.undo().unwrap();
@@ -117,6 +120,90 @@ fn test_writer_feed_walks_a_long_run_once() {
     assert_consistent(&doc, "after the long runs");
 }
 
+/// The elements of the longest chain the shape rules let hang below a
+/// node, its child nodes aside: asked of [`cardinality`] for one sample
+/// element of each kind, and of each kind of link.
+fn longest_chain_below_a_node() -> usize {
+    let (builder, ids) = example();
+    let tree = builder.tree();
+    let samples: Vec<&DocElement> = tree.descendants().map(|id| tree.arena()[id].get()).collect();
+    fn below(parent: &DocElement, samples: &[&DocElement]) -> usize {
+        DocKind::ALL
+            .into_iter()
+            .filter(|&kind| kind != DocKind::Node)
+            .filter(|&kind| {
+                cardinality(parent, true, kind).is_some() || cardinality(parent, false, kind).is_some()
+            })
+            .flat_map(|kind| {
+                let of_kind = samples.iter().filter(move |sample| sample.kind() == kind);
+                // A link's row depends on whether it is a line or a
+                // portal, so both are asked.
+                of_kind.take(if kind == DocKind::Link { usize::MAX } else { 1 })
+            })
+            .map(|child| 1 + below(child, samples))
+            .max()
+            .unwrap_or(0)
+    }
+    below(tree.arena()[ids.a].get(), &samples)
+}
+
+/// A removed element's address climbs to its owning node and no
+/// further: one parent read per step of its path, at most
+/// [`ADDRESS_STEPS`], with the node a thousand child nodes down. No
+/// element can be deeper below its node than an address holds, so none
+/// is cut short; the deepest, a span in a portal end's label, is among
+/// those removed here.
+#[test]
+fn test_writer_feed_climbs_to_the_owning_node_only() {
+    assert_eq!(longest_chain_below_a_node(), ADDRESS_STEPS);
+
+    let mut builder = DocumentBuilder::new();
+    let root = builder.root();
+    let target = builder.node(root);
+    let mut deep = builder.node(root);
+    for _ in 0..WIDE {
+        deep = builder.node(deep);
+    }
+    let portal = builder.link(deep, target, LinkKind::Portal);
+    let end = portal.children(builder.tree().arena()).next().unwrap();
+    builder.span(end, "marker");
+    let label = builder.add(end, DocElement::Label(Default::default()));
+    let label_span = builder.span(label, "label");
+    let mut doc = builder.build().unwrap();
+
+    let before = steps::parents();
+    doc.apply(
+        EditRequest::new(vec![remove_links(vec![portal])], "unlink"),
+        ChangeSource::Action,
+    )
+    .unwrap();
+    let read = steps::parents() - before;
+
+    let records = doc.take_changes();
+    let lengths: Vec<usize> = records[0]
+        .removed
+        .iter()
+        .map(|(_, address)| address.path.iter().flatten().count())
+        .collect();
+    let deepest = records[0]
+        .removed
+        .iter()
+        .find(|(id, _)| *id == label_span)
+        .map(|(_, address)| address.path);
+    assert_eq!(
+        deepest,
+        Some([
+            Some((DocKind::Link, 0)),
+            Some((DocKind::PortalEnd, 0)),
+            Some((DocKind::Label, 0)),
+            Some((DocKind::Span, 0)),
+        ])
+    );
+    // The link, its two ends, the marker span, the label and its span.
+    assert_eq!(lengths.iter().sum::<usize>(), 1 + 2 + 2 + 3 + 3 + 4);
+    assert_eq!(read, lengths.iter().sum::<usize>(), "one parent read per step");
+}
+
 /// A map of [`WIDE`] root nodes, the first of which holds [`WIDE`]
 /// sections and one link to the second.
 fn wide() -> (crate::document::ids::Document, Vec<NodeId>, NodeId) {
@@ -135,6 +222,60 @@ fn wide() -> (crate::document::ids::Document, Vec<NodeId>, NodeId) {
         }),
     );
     (builder.build().unwrap(), nodes, link)
+}
+
+/// Ranking an element of a node whose row holds a thousand child nodes
+/// steps over none of them: they come after everything the node draws
+/// (ruling E2.1 on #254). The second of two links behind [`SECTIONS`]
+/// sections reads its neighbor and the section before the links' run,
+/// neither a section more nor a child node.
+#[test]
+fn test_writer_feed_never_walks_a_nodes_child_nodes() {
+    const SECTIONS: usize = 64;
+    let mut builder = DocumentBuilder::new();
+    let root = builder.root();
+    let holder = builder.node(root);
+    let target = builder.node(root);
+    for channel in 0..SECTIONS {
+        builder.section(holder, channel);
+    }
+    let links: Vec<NodeId> = (0..2)
+        .map(|_| {
+            builder.add(
+                holder,
+                DocElement::Link(LinkData {
+                    to: target,
+                    kind: LinkKind::Line,
+                    path: path_data(),
+                }),
+            )
+        })
+        .collect();
+    for _ in 0..WIDE {
+        builder.node(holder);
+    }
+    let mut doc = builder.build().unwrap();
+    assert_eq!(
+        children_of(&doc, holder, DocKind::Node).len(),
+        WIDE,
+        "precondition"
+    );
+
+    let removed = steps_of(|| {
+        doc.apply(
+            EditRequest::new(vec![remove_links(vec![links[1]])], "unlink"),
+            ChangeSource::Action,
+        )
+        .unwrap();
+    });
+    assert!(removed <= 2, "the links' own run: {removed}");
+    let records = doc.take_changes();
+    let address = records[0]
+        .removed
+        .iter()
+        .find(|(id, _)| *id == links[1])
+        .map(|(_, address)| address.path[0]);
+    assert_eq!(address, Some(Some((DocKind::Link, 1))));
 }
 
 /// Deleting one of a thousand root nodes, undoing the create of another,
@@ -186,7 +327,11 @@ fn test_writer_feed_reads_the_run_not_the_row() {
     let address = records
         .last()
         .and_then(|record| record.removed.iter().find(|(id, _)| *id == link))
-        .map(|(_, address)| address.index);
-    assert_eq!(address, Some(Some(0)), "and its rank is still found");
+        .map(|(_, address)| address.path[0]);
+    assert_eq!(
+        address,
+        Some(Some((DocKind::Link, 0))),
+        "and its rank is still found"
+    );
     assert_consistent(&doc, "after the wide changes");
 }

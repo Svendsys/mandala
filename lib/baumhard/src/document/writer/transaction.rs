@@ -329,7 +329,7 @@ impl Document {
         let removed = addresses(&self.tree, removed_by(&journal), Arrangement::Before(&journal));
         self.account(&journal, Direction::Forward);
         done.wrote(&journal, false);
-        done.removed.extend(removed.iter().copied());
+        done.removed.extend(removed.iter().cloned());
         if let Some(open) = self.open_mut() {
             open.label = label;
             if into_base {
@@ -421,7 +421,10 @@ impl Document {
     /// Commit the open transaction: see [`Document::commit`].
     pub(super) fn commit_open(&mut self) -> Option<Revision> {
         let mut open = self.writer.open.take()?;
-        let mut done = Done::default();
+        let mut done = Done {
+            committed: true,
+            ..Done::default()
+        };
         let mut journals = std::mem::take(&mut open.base);
         let mut removed = std::mem::take(&mut open.base_removed);
         if let Some(mut stage) = open.stage.take() {

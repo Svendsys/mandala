@@ -1,0 +1,6 @@
+{"id":1,"cmd":"act.console","line":"node shape=ellipse"}
+{"id":2,"cmd":"act.console","line":"color text=#ff0000"}
+{"id":3,"cmd":"act.action","action":"Undo"}
+{"id":4,"cmd":"query.undo","limit":2}
+{"id":5,"cmd":"act.action","action":"Redo"}
+{"id":6,"cmd":"act.console","line":"theme variant light"}

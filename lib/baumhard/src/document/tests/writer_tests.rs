@@ -695,15 +695,15 @@ pub fn do_writer_feed_names_what_each_change_touched() {
         removed
             .iter()
             .find(|(r, _)| *r == id)
-            .map(|(_, address)| *address)
+            .map(|(_, address)| address.clone())
     };
     assert_eq!(
         address(ids.d),
         Some(RemovedAddress {
             node: d_ident,
             kind: DocKind::Node,
-            channel: 0,
-            index: None,
+            path: [None; 4],
+            palette: None,
         }),
         "d, named by its id"
     );
@@ -712,8 +712,8 @@ pub fn do_writer_feed_names_what_each_change_touched() {
         Some(RemovedAddress {
             node: a_ident,
             kind: DocKind::Link,
-            channel: 0,
-            index: Some(1),
+            path: path_of(&[(DocKind::Link, 1)]),
+            palette: None,
         }),
         "the portal, a's second link"
     );
@@ -722,8 +722,8 @@ pub fn do_writer_feed_names_what_each_change_touched() {
         Some(RemovedAddress {
             node: a_ident,
             kind: DocKind::PortalEnd,
-            channel: 1,
-            index: Some(0),
+            path: path_of(&[(DocKind::Link, 1), (DocKind::PortalEnd, 1)]),
+            palette: None,
         }),
         "inside it, the target end"
     );
@@ -758,14 +758,14 @@ pub fn do_writer_feed_names_what_each_change_touched() {
         .removed
         .iter()
         .find(|(id, _)| *id == new)
-        .map(|(_, a)| *a);
+        .map(|(_, a)| a.clone());
     assert_eq!(
         gone,
         Some(RemovedAddress {
             node: new_ident,
             kind: DocKind::Node,
-            channel: 0,
-            index: None,
+            path: [None; 4],
+            palette: None,
         }),
         "the undone node, named by its id"
     );
@@ -783,13 +783,22 @@ pub fn do_writer_feed_names_what_each_change_touched() {
             .removed
             .iter()
             .find(|(r, _)| *r == id)
-            .and_then(|(_, address)| address.index)
+            .and_then(|(_, address)| address.path[0])
     };
     assert_eq!(
         (rank(ids.line), rank(ids.portal)),
-        (Some(0), Some(1)),
+        (Some((DocKind::Link, 0)), Some((DocKind::Link, 1))),
         "the ranks the links had before either left"
     );
+}
+
+/// The path of an address: `steps`, from the node down.
+fn path_of(steps: &[(DocKind, u32)]) -> [Option<(DocKind, u32)>; 4] {
+    let mut path = [None; 4];
+    for (slot, step) in path.iter_mut().zip(steps) {
+        *slot = Some(*step);
+    }
+    path
 }
 
 #[test]

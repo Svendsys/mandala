@@ -1500,8 +1500,9 @@ and a request cannot declare them). Nothing outside `document` holds a
 - **The change feed** (`take_changes`) is one `ChangeRecord` per change
   — its source, the revision, every element it touched with how
   (`Touch`), and the address (`RemovedAddress`: the owning node's
-  ident, the kind, the channel, the index among its siblings) of each
-  element it took out of the tree. Beside them, read from the journals
+  ident, the kind, the way down from that node as each step's kind and
+  its rank among the siblings of that kind, and a palette's name) of
+  each element it took out of the tree. Beside them, read from the journals
   the change wrote and never from the document (ruling B7.2 on #241):
   the resolution input kinds each element it changed touched
   (`ChangeRecord::inputs`, `inputs_changed` of the element's two
@@ -2494,8 +2495,11 @@ the polling ([IPC server](#ipc-server-ipcserver)), need a number. The
 revision is the writer's (`Document::revision`). It restarts with each
 loaded document, and the event stream reports a `generation` beside it
 so a client can tell documents apart (`format/ipc.md`). A selection and
-the camera advance nothing. The source of the last record on the
-change feed is the `source` a `document_changed` event reports.
+the camera advance nothing. The committed change records say what a
+`document_changed` event lists (`touched`, `structural`) and, from the
+newest, its `source`; each record says itself whether it committed. A
+list too long for one event is left out and the event says so
+(`truncated`, `format/ipc.md` §"Long lists").
 
 ### FPS overlay
 
@@ -2632,15 +2636,21 @@ event. An `ipc::events::Tracker` is handed a read-only `Observed`
 view (document, camera, interaction mode) after every command and,
 while anything is subscribed, once per loop iteration, and reports
 what differs from the last look; the document's revision is what
-makes "the model changed" an integer comparison. So a keystroke, a
+makes "the model changed" an integer comparison. What changed is never
+found by comparing two documents: the change records the view drained
+(`view::Feed`) say which elements, and the logs the presentation and
+verb runtimes and the animated edit keep say what began and ended
+(`take_instance_log`, `Runs::take_log`, `EditNote`), drained at every
+sync whether or not anyone is subscribed. So a keystroke, a
 drag, an animation commit and an agent's command are seen alike, and
 a 200-step macro is one `document_changed` (`verbose` observes
 between its steps through `MacroDispatchTarget::step_finished`).
 Events queue on the main thread, leave behind the replies of their
-drain, never pause execution, and under a slow reader coalesce to
-the newest per class. Every reply carries `revision` (advances once
-per observation with something to report, view changes included)
-and `document_revision`.
+drain, never pause execution, and under a slow reader coalesce by
+class (a state to the newest, `touched` to the union). Every reply
+carries `revision` (advances once per observation with something to
+report, view changes included), `document_revision` and
+`presentation_epoch`.
 
 **Vision:** the families after `capture` (clock) each add one
 module and one line to the registry's family table; recording

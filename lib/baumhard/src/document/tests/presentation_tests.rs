@@ -1541,6 +1541,63 @@ fn test_a_refused_start_leaves_a_restarted_instance_drawn_as_it_was() {
     assert_eq!(first_span(&doc, 2), "two");
 }
 
+/// The notes `doc` has to hand out, as `(ended, instance)`.
+fn instance_notes(doc: &mut Document) -> Vec<(bool, u64)> {
+    doc.take_instance_log()
+        .into_iter()
+        .map(|note| (note.ended, note.instance.0))
+        .collect()
+}
+
+/// **An instance that is over but still listed gets its end noted by the
+/// start that drops it**, a refused start included. A `once` stopped at
+/// the end of its way in and back is over before any tick, so the next
+/// start is what removes it from the list.
+///
+/// Control, seen red: with the start's `retain` noting nothing, instance
+/// 0 begins and never ends.
+#[test]
+fn test_a_start_notes_the_end_of_an_instance_it_drops() {
+    let once = presentation(
+        r#"{"id":"o","name":"O","play":"once","target":"spans","mutations":[{"span":{"set_text":"x"}}],
+"animate":{"ms":50},"return":{"ms":50}}"#,
+    );
+    let wide = presentation(
+        r#"{"id":"w","name":"W","play":"hold","target":"spans","mutations":[{"span":{"set_text":"0123456789"}}]}"#,
+    );
+    for refused in [false, true] {
+        let mut doc = map();
+        let text = doc.derived().budget.text;
+        doc.set_limits(Limits {
+            bytes: Some(text),
+            elements: None,
+        });
+        let two = n(&doc, 2);
+        doc.start_presentation(&once, &[two], 0.0).unwrap();
+        assert_eq!(doc.stop_presentation("o", &[two], 100.0), 1);
+        assert_eq!(doc.presentations().count(), 1, "precondition: still listed");
+        assert_eq!(instance_notes(&mut doc), [(false, 0)]);
+        let epoch = doc.presentation_epoch();
+        if refused {
+            assert!(matches!(
+                doc.start_presentation(&wide, &[two], 100.0),
+                Err(PresentError::Refused { .. })
+            ));
+            assert_eq!(doc.presentations().count(), 0);
+            assert_eq!(instance_notes(&mut doc), [(true, 0)], "refused");
+        } else {
+            doc.start_presentation(&once, &[n(&doc, 4)], 100.0).unwrap();
+            assert_eq!(instance_notes(&mut doc), [(true, 0), (false, 1)]);
+        }
+        assert!(doc.presentation_epoch() > epoch, "the list changed");
+        doc.tick_presentations(1_000.0);
+        assert!(
+            instance_notes(&mut doc).iter().all(|&(_, id)| id != 0),
+            "noted once"
+        );
+    }
+}
+
 /// A glyph-layer instance lives in the layer and writes nothing to the
 /// document: it is listed with its elements and its run mutations, its
 /// progress moves with the clock and a frame in which it moved owes a

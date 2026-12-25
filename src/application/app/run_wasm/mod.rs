@@ -184,8 +184,8 @@ impl Borrowed<'_> {
     }
 
     /// The app as the IPC event stream reads it ([`Observed`]): the
-    /// document, the change records the view synced since the stream
-    /// last looked, the camera and the interaction mode.
+    /// document, what the view drained from it since the stream last
+    /// looked, the camera and the interaction mode.
     pub(super) fn observed(&self) -> Observed<'_> {
         self.input.observed(self.renderer)
     }
@@ -251,7 +251,10 @@ impl WasmInputState {
     fn observed<'s>(&'s self, renderer: &'s Renderer) -> Observed<'s> {
         Observed {
             document: Some(&self.document),
-            changes: self.view.as_ref().map_or(&[], |view| view.pending_feed()),
+            feed: self
+                .view
+                .as_ref()
+                .map_or(&crate::application::view::EMPTY_FEED, |view| view.pending_feed()),
             camera: renderer.camera(),
             mode: &self.interaction_mode,
         }

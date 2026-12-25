@@ -35,6 +35,7 @@ use crate::application::ipc::{
 use crate::application::keybinds::Action;
 use crate::application::macros::MacroStep;
 use crate::application::source_tier::SourceTier;
+use crate::application::view::EMPTY_FEED;
 
 use super::capture_flow::{self, CaptureScene};
 use super::console_input::exec::execute_console_line;
@@ -109,7 +110,7 @@ impl InitState {
     pub(super) fn observed(&self) -> Observed<'_> {
         Observed {
             document: self.document.as_ref(),
-            changes: self.view.as_ref().map_or(&[], |view| view.pending_feed()),
+            feed: self.view.as_ref().map_or(&EMPTY_FEED, |view| view.pending_feed()),
             camera: self.renderer.camera(),
             mode: &self.interaction_mode,
         }

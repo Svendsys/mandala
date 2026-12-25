@@ -400,7 +400,7 @@ mandalactl capture.screenshot                                   # no path: a fil
 image actually shows, with rects **in image pixels**:
 
 ```json
-{"protocol":1,"document_revision":0,"surface":{"width":800,"height":600,"scale":1.0},
+{"protocol":2,"document_revision":0,"surface":{"width":800,"height":600,"scale":1.0},
  "camera":{"center_x":1160.6841,"center_y":4843.0986,"zoom":0.05},
  "nodes":[{"id":"1.0","rect":{"x":373.7439,"y":41.888306,"w":24.060888,"h":22.31579},
            "clipped":false,"sections":[{"index":0,"rect":{…}}]}, …]}

@@ -264,6 +264,7 @@ impl Document {
             let removed = addresses(&doc.tree, removed_by(&journal), Arrangement::Before(&journal));
             doc.account(&journal, Direction::Forward);
             let mut change = Change {
+                committed: true,
                 touched: journal.touched().collect(),
                 removed,
                 ..Change::default()
@@ -299,7 +300,10 @@ impl Document {
                 Settled::Nothing | Settled::Committed => {}
             }
             let mut entry = doc.writer.history.take_applied()?;
-            let mut change = Change::default();
+            let mut change = Change {
+                committed: true,
+                ..Change::default()
+            };
             for (i, journal) in entry.journals.iter().enumerate().rev() {
                 let leaving = addresses(&doc.tree, inserted_by(journal), Arrangement::Current);
                 if let Err(error) = journal.revert(&mut doc.tree) {
@@ -352,7 +356,10 @@ impl Document {
             let Some(mut entry) = doc.writer.history.take_undone() else {
                 return (settled == Settled::Committed).then(|| doc.revision());
             };
-            let mut change = Change::default();
+            let mut change = Change {
+                committed: true,
+                ..Change::default()
+            };
             for (i, journal) in entry.journals.iter().enumerate() {
                 let leaving = addresses(&doc.tree, removed_by(journal), Arrangement::Current);
                 if let Err(error) = journal.replay(&mut doc.tree) {
@@ -521,6 +528,7 @@ impl Document {
     /// touched nothing. O(1).
     pub(in crate::document) fn push_change(&mut self, source: ChangeSource, change: Change) {
         let Change {
+            committed,
             touched,
             removed,
             inputs,
@@ -535,6 +543,7 @@ impl Document {
         self.writer.feed.push(ChangeRecord {
             source,
             revision: self.revision(),
+            committed,
             touched,
             removed,
             inputs,
@@ -547,6 +556,8 @@ impl Document {
 /// [`ChangeRecord`] carries beside its source and revision.
 #[derive(Debug, Default)]
 pub(in crate::document) struct Change {
+    /// [`ChangeRecord::committed`].
+    pub(in crate::document) committed: bool,
     /// [`ChangeRecord::touched`].
     pub(in crate::document) touched: Vec<(NodeId, Touch)>,
     /// [`ChangeRecord::removed`].

@@ -616,15 +616,47 @@ fn test_a_rescan_that_found_a_font_keeps_the_feed_and_the_mode() {
         .expect("node 1");
     view.follow_mode(&InteractionMode::Reparent { sources: vec![a] });
     view.sync_for_test(&mut doc);
-    let before = view.pending_feed().len();
+    let before = view.pending_feed().changes.len();
     let revision = doc.create_root_for_test();
     view.faces_added_for_test(&mut doc, &["Nope Sans".to_string()]);
     assert!(
-        view.pending_feed()[before.min(view.pending_feed().len())..]
+        view.pending_feed().changes[before.min(view.pending_feed().changes.len())..]
             .iter()
             .any(|record| record.revision == revision),
         "the change made just before the rescan reaches the feed"
     );
     assert_eq!(view.sources(), [a], "the mode's sources survive");
     assert!(view.mode_line.is_some(), "and its status line");
+}
+
+/// A sync takes the document's lifecycle logs into the feed whether or
+/// not anyone reads them, so a log holds no more than what happened
+/// since the last sync; clearing the feed drops them and counts them.
+#[test]
+fn test_a_sync_drains_the_lifecycle_logs() {
+    let mut doc = MindMapDocument::from_json_str(
+        r#"{"format":1,"name":"f","nodes":[{"id":1,"position":[0.0,0.0]}]}"#,
+        None,
+        50,
+    )
+    .expect("the map loads");
+    let mut view = MapView::for_test(&doc);
+    let node = doc
+        .doc()
+        .node_by_ident(baumhard::document::ids::NodeIdent(1))
+        .expect("node 1");
+    let dim = baumhard::document::presentation::parse_presentations(
+        r#"{"presentations":[{"id":"dim","name":"Dim","play":"hold","target":"node",
+        "mutations":[{"node":{"set_opacity":0.5}}]}]}"#,
+    )
+    .expect("reads")
+    .remove(0);
+    doc.start_presentation(&dim, &[node], 0.0).expect("starts");
+    assert_eq!(doc.doc().instance_log().len(), 1);
+    view.sync_for_test(&mut doc);
+    assert!(doc.doc().instance_log().is_empty());
+    assert_eq!(view.pending_feed().lifecycles.instances.len(), 1);
+    view.clear_feed();
+    assert!(view.pending_feed().lifecycles.instances.is_empty());
+    assert_eq!(view.pending_feed().cleared, [1, 0, 0]);
 }
