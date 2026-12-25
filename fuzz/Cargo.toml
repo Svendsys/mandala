@@ -64,6 +64,11 @@ rustix = { version = "1.1.5", features = ["process"] }
 
 [workspace]
 
+# `cargo fuzz` builds with `--cfg fuzzing`, which compiles the app's IPC
+# fuzz properties.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
 # The root manifest's patch, repeated: cargo reads `[patch]` from the
 # workspace root only, and this crate is a workspace of its own. The
 # fuzzed baumhard shapes with the same cosmic-text as the app (V1-B14,
