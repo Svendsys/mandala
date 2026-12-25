@@ -536,10 +536,15 @@ fn test_the_node_edit_line_is_built_only_when_what_it_says_changes() {
 /// 7 on #249): with NodeEdit's frames and a rubber band out, both placed by
 /// strokes measured wrong — what a face replaced by another would have left
 /// — a rescan that found a font leaves each as a fresh view lays it, its
-/// runs written again; and without one a pass leaves them alone.
+/// runs written again; and without one a pass leaves them alone. With both
+/// measured right, what a face that draws the same glyphs in the same
+/// places leaves (third-round ruling 5), the frames stay where
+/// they are and every run of them is shaped again all the same: the face it
+/// was shaped in may not be the one that draws it now.
 ///
-/// Control, seen red: the models kept when faces are added, the frames'
-/// and then the band's.
+/// Controls, seen red: the models kept when faces are added, the frames'
+/// and then the band's; and the frames that did not move left as they were
+/// shaped (`SectionFrames::update` asking `same` alone).
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn test_faces_added_measure_the_outlines_again() {
@@ -575,7 +580,7 @@ fn test_faces_added_measure_the_outlines_again() {
         view.band
             .map(|id| view.chrome.arena()[id].get().glyph_run().expect("a run").origin())
     };
-    let right = drawn(&mut doc, None);
+    let mut right = drawn(&mut doc, None);
     let mut view = drawn(&mut doc, Some(wrong));
     assert!(
         view.frames.shown() != right.frames.shown() && origins(&view) != origins(&right),
@@ -595,4 +600,17 @@ fn test_faces_added_measure_the_outlines_again() {
         assert!(report.chrome.contains(run), "each run is shaped again");
     }
     assert!(view.sync_for_test(&mut doc).is_none(), "once");
+
+    let laid = right.frames.shown().to_vec();
+    assert!(laid.iter().flatten().count() == 3, "precondition: three frames");
+    let report = right
+        .faces_added_for_test(&mut doc, &["Nope Sans".to_string()])
+        .expect("the outlines are shaped again");
+    assert!(right.frames.shown() == laid, "nothing of the frames moved");
+    for run in right.frames.runs().iter().flatten() {
+        assert!(
+            report.chrome.contains(run),
+            "each run is shaped again, moved or not"
+        );
+    }
 }

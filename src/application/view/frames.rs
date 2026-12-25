@@ -12,12 +12,14 @@
 //! has slots grows it by structural inserts under the group, journaled
 //! like every chrome write (`MapView::sync`), and a slot it no longer
 //! needs is hidden, never removed. Each slot is four runs, replaced
-//! (`RunSet`) only when what it outlines moves.
+//! (`RunSet`) only when what it outlines moves or faces were added.
 //!
 //! **Updated only when what it is built from changes**: the active node
-//! or the focused section, or a sync pass that may have moved the node's
-//! geometry, its sections' or its rings' (`Projector::geometry_moved`). A
-//! pan or a zoom changes none of them and writes nothing.
+//! or the focused section; a sync pass that may have moved the node's
+//! geometry, its sections' or its rings' (`Projector::geometry_moved`); or
+//! faces added, in which every frame is measured, laid and shaped again
+//! ([`SectionFrames::remeasure`]). A pan or a zoom changes none of them and
+//! writes nothing.
 //!
 //! **Never across the rings' inks** (rulings on #249): a frame never
 //! crosses the text of its node's rings, read as the projector inked it
@@ -25,22 +27,23 @@
 //! box and the nearest ring ink beyond that side, never further out than
 //! the outline stood before ([`StrokeModel::standing`]); with no room it
 //! hugs the box ([`place`]). Corners sit where the strokes meet
-//! ([`outline::lay`]).
+//! ([`outline::lay`]). It keeps clear of the rings as projected: a
+//! glyph-layer presentation that moves a ring's letters (`target: "rings"`)
+//! moves no ink of the projector's, and no frame follows it.
 //!
 //! **A side, or part of one, with no room is left undrawn**: where hugging
 //! the box would cross ring ink, or come within a stroke's width of the
-//! section's own letters, never crossing ring ink takes precedence, and
-//! the cells of the side that would touch the ink are not drawn, nor one
-//! left alone between two of them. On a
-//! sharp outline laid outward with `inset 0` and `gap 0` this should be
-//! rare: every ink of the ring clears the outline (`format/schema.md`, "A
-//! frame's text sits on one curve"), the outline is the node's rectangle,
-//! and that holds every section's box, so ring ink should not enter one;
-//! where it does it is a defect of the projection (#400). On a rounded
-//! rectangle and on an ellipse it can be legitimate, and the check is
-//! needed whatever becomes of #400: the outline cuts inside the node's
-//! rectangle at its corners, so a section's corners can stick out past it,
-//! into the ring.
+//! section's own letters, never crossing ring ink takes precedence, and the
+//! cells of the side that would touch the ink are not drawn, nor one left
+//! alone between two of them. On a sharp outline laid outward with `inset
+//! 0` and `gap 0` this should be rare: every ink of the ring clears the
+//! outline (`format/schema.md`, "A frame's text sits on one curve"), the
+//! outline is the node's rectangle, and that holds every section's box, so
+//! ring ink should not enter one; where it does it is a defect of the
+//! projection (#400). On a rounded rectangle and on an ellipse it can be
+//! legitimate, and the check is needed whatever becomes of #400: the
+//! outline cuts inside the node's rectangle at its corners, so a section's
+//! corners can stick out past it, into the ring.
 
 use baumhard::arena::NodeId;
 use baumhard::document::element::DocKind;
@@ -376,9 +379,9 @@ impl SectionFrames {
 
     /// The chrome mutators that show `want` — slot by slot, replacing the
     /// four runs of every slot whose frame changed, or of every frame after
-    /// faces were added, and hiding the slots no frame needs — and take `node` and `focus` as what it shows. The
-    /// pool must hold a slot per frame ([`Self::grow`]); a frame past it is
-    /// left out.
+    /// faces were added, and hiding the slots no frame needs — and take
+    /// `node` and `focus` as what it shows. The pool must hold a slot per
+    /// frame ([`Self::grow`]); a frame past it is left out.
     ///
     /// Cost: four box shapings per slot that changed.
     pub(crate) fn update(
