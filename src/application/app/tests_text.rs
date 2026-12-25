@@ -669,7 +669,7 @@ fn test_section_frames_never_cross_their_rings_ink() {
     let a = node(&doc, 1);
     view.follow_node_edit(&InteractionMode::NodeEdit { node: a });
     view.sync_for_test(&mut doc).expect("the frames are drawn");
-    let inks = ring_inks(doc.doc(), view.projector(), view.layers(), a);
+    let inks = ring_inks(doc.doc(), view.projector(), a);
     assert!(!inks.is_empty(), "precondition: the ring inks");
     let sections: Vec<NodeId> = children_of_kind(doc.doc(), a, DocKind::Section).collect();
     let mut swash = glyphon::SwashCache::new();
@@ -721,6 +721,44 @@ fn test_section_frames_never_cross_their_rings_ink() {
     doc.selection.select_only(sections[1]);
     view.sync_for_test(&mut doc).expect("the focus moved");
     check(&view, "heavy");
+}
+
+/// **A frame keeps every side the ring's letters leave it room for**
+/// (second-round ruling 1 on #249): on `fixtures/frames.mandala.json` the
+/// ring's cells reach units into its node's section boxes and its letters
+/// hardly at all, so all four sides of all three frames are drawn, end to
+/// end, thin and heavy.
+///
+/// Control, seen red: `frames::ring_inks` answering each letter's cell,
+/// advance by line height — the fallback this replaced.
+#[test]
+fn test_section_frames_keep_the_sides_real_ink_leaves_room_for() {
+    let path = format!(
+        "{}/src/application/app/dispatch/families/fixtures/frames.mandala.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut doc = MindMapDocument::load(&path, baumhard::document::writer::DEFAULT_HISTORY_LIMIT)
+        .expect("the fixture loads");
+    let mut view = MapView::for_test(&doc);
+    let a = node(&doc, 1);
+    view.follow_node_edit(&InteractionMode::NodeEdit { node: a });
+    let sections: Vec<NodeId> = children_of_kind(doc.doc(), a, DocKind::Section).collect();
+    assert_eq!(sections.len(), 3, "precondition: three frames");
+    for focus in [None, Some(0), Some(1), Some(2)] {
+        if let Some(k) = focus {
+            doc.selection.select_only(sections[k]);
+        }
+        view.sync_for_test(&mut doc).expect("the frames are drawn");
+        for (k, frame) in view.frames().shown().iter().flatten().enumerate() {
+            let s = frame.strokes;
+            assert_eq!(frame.shown, [true; 4], "section {k}, focus {focus:?}");
+            assert_eq!(
+                frame.reach,
+                [(s.top, s.bottom); 2],
+                "section {k}, focus {focus:?}"
+            );
+        }
+    }
 }
 
 /// **The section frames outline a node of several sections, the focused

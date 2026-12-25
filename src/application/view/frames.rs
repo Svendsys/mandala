@@ -43,9 +43,8 @@ use baumhard::flow::Rect;
 use baumhard::font::fonts::FontSystemLease;
 use baumhard::gfx_structs::element::GfxElement;
 use baumhard::gfx_structs::mutator::{GfxMutation, GfxMutator};
-use baumhard::gfx_structs::run::RunShape;
 use baumhard::gfx_structs::tree::{GfxMutatorTree, GfxTree};
-use baumhard::projection::{GlyphLayers, Projector, RUN_CHANNEL};
+use baumhard::projection::{Projector, RUN_CHANNEL};
 use glam::Vec2;
 
 use super::outline::{self, OutlineStyle, StrokeModel, Strokes};
@@ -257,51 +256,18 @@ fn overlaps(a: Rect, b: Rect) -> bool {
         && b.origin.y < a.max().y - TOUCH
 }
 
-/// The boxes the glyphs of `node`'s rings ink, on the canvas: each placed
-/// glyph's outline ink where its run read it, else its advance by the
-/// line height, as the projection boxes a glyph it reads no ink of; a
-/// blank glyph inks nothing.
+/// The boxes the glyphs of `node`'s rings ink, on the canvas, as the
+/// projector inked them (`Projector::ring_inks`): the letters
+/// themselves, not their cells, and nothing inked again here.
 ///
-/// Cost: O(the node's ring glyphs).
-pub(crate) fn ring_inks(
-    doc: &Document,
-    projector: &Projector,
-    layers: &GlyphLayers,
-    node: NodeId,
-) -> Vec<Rect> {
-    let mut inks = Vec::new();
-    let rings = doc
-        .children(node)
+/// Cost: O(the node's ring glyphs), copied into one list.
+pub(crate) fn ring_inks(doc: &Document, projector: &Projector, node: NodeId) -> Vec<Rect> {
+    doc.children(node)
         .filter(|&child| kind_of(doc, child) == Some(DocKind::Frame))
         .flat_map(|frame| doc.children(frame))
-        .filter(|&ring| kind_of(doc, ring) == Some(DocKind::Ring));
-    for ring in rings {
-        for (layer, glyph) in projector.glyphs_of(ring) {
-            let Some(run) = layers.tree(layer).get(glyph).and_then(|n| n.get().glyph_run()) else {
-                continue;
-            };
-            let RunShape::Path { run: shaped, placed } = run.shaped() else {
-                continue;
-            };
-            for g in &placed.glyphs {
-                let Some(metrics) = shaped.glyphs.get(g.glyph as usize) else {
-                    continue;
-                };
-                if metrics.blank {
-                    continue;
-                }
-                let at = run.origin() + g.pos;
-                inks.push(match metrics.ink {
-                    Some(ink) => Rect::new(
-                        at + Vec2::new(0.0, shaped.baseline()) + ink.min,
-                        ink.max - ink.min,
-                    ),
-                    None => Rect::new(at, Vec2::new(metrics.advance, shaped.line_height)),
-                });
-            }
-        }
-    }
-    inks
+        .filter(|&ring| kind_of(doc, ring) == Some(DocKind::Ring))
+        .flat_map(|ring| projector.ring_inks(ring).iter().copied())
+        .collect()
 }
 
 /// The section frames in the chrome. See the [module docs](self).
@@ -367,7 +333,6 @@ impl SectionFrames {
         &mut self,
         doc: &Document,
         projector: &Projector,
-        layers: &GlyphLayers,
         node: Option<NodeId>,
         focus: Option<NodeId>,
     ) -> Vec<Frame> {
@@ -382,7 +347,7 @@ impl SectionFrames {
             return Vec::new();
         }
         let models = self.models();
-        let inks = ring_inks(doc, projector, layers, node);
+        let inks = ring_inks(doc, projector, node);
         let mut fonts = FontSystemLease::new("view::frames::wanted");
         let mut swash = glyphon::SwashCache::new();
         sections

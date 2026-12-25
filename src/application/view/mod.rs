@@ -395,9 +395,7 @@ impl MapView {
                     })
             });
         if self.frames.due(node, focus, follow_frames) {
-            let want = self
-                .frames
-                .wanted(doc.doc(), &self.projector, &self.layers, node, focus);
+            let want = self.frames.wanted(doc.doc(), &self.projector, node, focus);
             let grow = self.frames.grow(want.len());
             if !grow.is_empty() {
                 for (mutator, anchors) in &grow {
