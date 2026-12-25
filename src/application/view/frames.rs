@@ -35,9 +35,9 @@
 //! the box would cross ring ink, or come within a stroke's width of the
 //! section's own letters, never crossing ring ink takes precedence, and the
 //! cells of the side that would touch the ink are not drawn, nor one left
-//! alone between two of them. On a sharp outline laid outward with `inset
-//! 0` and `gap 0` this should be rare: every ink of the ring clears the
-//! outline (`format/schema.md`, "A frame's text sits on one curve"), the
+//! alone between two of them. On a sharp outline laid outward with
+//! `inset 0` and `gap 0` this should be rare: every ink of the ring clears
+//! the outline (`format/schema.md`, "A frame's text sits on one curve"), the
 //! outline is the node's rectangle, and that holds every section's box, so
 //! ring ink should not enter one; where it does it is a defect of the
 //! projection (#400). On a rounded rectangle and on an ellipse it can be
