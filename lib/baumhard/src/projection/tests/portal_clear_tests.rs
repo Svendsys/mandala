@@ -7,7 +7,8 @@
 //! (`geometry::portal_walls`, `geometry::held_clear`), and an end whose
 //! `border_t` is set sits where it says. Read from what the projector
 //! placed — glyph inks from the placed runs' metrics — and every
-//! projector test ends on the oracle.
+//! projector test ends on the oracle — the sweep of the angles once in
+//! eight of its layouts.
 
 use glam::Vec2;
 use serde_json::{json, Value};
@@ -1151,7 +1152,8 @@ fn end_ink(p: &Projected, portal: NodeId) -> Vec<Rect> {
 /// side of node 2's direction, so they face the side its connector
 /// leaves; on node 1 drawn as a rectangle and as an ellipse. In every
 /// layout no marker's ink, and no label's box, touches the connector's
-/// ink, and the two ends' inks do not touch each other.
+/// ink, and the two ends' inks do not touch each other; and every eighth
+/// layout, each skew among them, is checked against the oracle.
 ///
 /// Precondition: where they face, some end's marker would touch the
 /// connector's ink in some layout.
@@ -1162,6 +1164,7 @@ fn end_ink(p: &Projected, portal: NodeId) -> Vec<Rect> {
 #[test]
 fn test_projection_portal_ends_swept_round_their_node_keep_clear_of_its_path_and_each_other() {
     let mut faced_touch = false;
+    let mut layout = 0;
     for shape in [json!(null), json!("ellipse")] {
         for step in 0..16 {
             for skew in [-0.3_f32, 0.0, 0.3] {
@@ -1177,7 +1180,7 @@ fn test_projection_portal_ends_swept_round_their_node_keep_clear_of_its_path_and
                 if !shape.is_null() {
                     one["shape"] = shape.clone();
                 }
-                let p = Projected::new(load_map(json!({"nodes": [
+                let mut p = Projected::new(load_map(json!({"nodes": [
                     node(1, None, one),
                     node(2, Some(1), json!({"position": at(0.0, 260.0), "sections": [text_section("Two")]})),
                     node(3, None, json!({"position": at(skew, 600.0), "sections": [text_section("Three")]})),
@@ -1206,6 +1209,10 @@ fn test_projection_portal_ends_swept_round_their_node_keep_clear_of_its_path_and
                         "{row}: an end at node 1 touches the connector's ink"
                     );
                 }
+                if layout % 8 == 0 {
+                    p.check().unwrap_or_else(|e| panic!("{row}: {e}"));
+                }
+                layout += 1;
             }
         }
     }
@@ -1213,4 +1220,158 @@ fn test_projection_portal_ends_swept_round_their_node_keep_clear_of_its_path_and
         faced_touch,
         "precondition: where they face, some end would touch the connector's ink"
     );
+}
+
+/// One layout of the crowded sweep: node 1, with a child in each of the
+/// directions `paths`, 400 away, and a portal toward each of `portals`,
+/// 900 away, in degrees; and, before those, when `set` is one, a portal
+/// whose end at node 1 is set there. `over` are the portals, numbered as
+/// in `portals`, whose ends there is no room for clear of the paths and
+/// the set end.
+struct Crowd {
+    shape: &'static str,
+    text: &'static str,
+    paths: &'static [f32],
+    portals: &'static [f32],
+    set: Option<f32>,
+    over: &'static [usize],
+}
+
+impl Crowd {
+    /// The layout, projected.
+    fn projected(&self) -> Projected {
+        let at = |degrees: f32, far: f32| {
+            let d = Vec2::from_angle(degrees.to_radians()) * far;
+            json!([d.x, d.y])
+        };
+        let mut links: Vec<Value> = self
+            .set
+            .iter()
+            .map(|border_t| json!({"to": 100, "kind": "portal", "ends": [{"border_t": border_t}, {}]}))
+            .collect();
+        links.extend(
+            (100..)
+                .zip(self.portals)
+                .map(|(id, _)| json!({"to": id, "kind": "portal"})),
+        );
+        let mut one = json!({"sections": [text_section(self.text)], "links": links});
+        if self.shape != "rectangle" {
+            one["shape"] = json!(self.shape);
+        }
+        let mut nodes = vec![node(1, None, one)];
+        nodes.extend((2..).zip(self.paths).map(|(id, &a)| {
+            node(
+                id,
+                Some(1),
+                json!({"position": at(a, 400.0), "sections": [text_section("C")]}),
+            )
+        }));
+        nodes.extend((100..).zip(self.portals).map(|(id, &a)| {
+            node(
+                id,
+                None,
+                json!({"position": at(a, 900.0), "sections": [text_section("P")]}),
+            )
+        }));
+        Projected::new(load_map(json!({"nodes": nodes})))
+    }
+}
+
+/// **Where the paths and a set end leave some ends no room, the others
+/// stay clear of them, and no two ends touch**: on a rectangle and an
+/// ellipse, with and without an end whose `border_t` is set, exactly the
+/// ends each row names touch the ink of a path or of the set end, which
+/// is what makes the row crowded; every row ends on the oracle.
+///
+/// Controls, by row: the fallback holding every end unbounded, as plain
+/// `held_apart`, puts an end no row names on a path in rows 0, 1, 3 and
+/// 5; no fallback leaves two ends touching in rows 0, 2, 4 and 5.
+#[test]
+fn test_projection_portal_ends_crowded_round_their_node_stay_clear_where_there_is_room() {
+    let rows = [
+        Crowd {
+            shape: "rectangle",
+            text: "The hub of it",
+            paths: &[150.0, 105.0, 300.0, 0.0, 180.0],
+            portals: &[105.0, 110.0, 30.0, 345.0, 15.0],
+            set: None,
+            over: &[0, 2],
+        },
+        Crowd {
+            shape: "rectangle",
+            text: "The hub",
+            paths: &[300.0, 330.0, 120.0],
+            portals: &[300.0, 0.0, 270.0],
+            set: Some(0.1),
+            over: &[0],
+        },
+        Crowd {
+            shape: "rectangle",
+            text: "The hub",
+            paths: &[120.0, 15.0, 105.0, 270.0],
+            portals: &[75.0, 80.0, 30.0, 165.0],
+            set: Some(0.45),
+            over: &[0, 2],
+        },
+        Crowd {
+            shape: "ellipse",
+            text: "The hub",
+            paths: &[90.0, 315.0, 255.0],
+            portals: &[270.0, 270.0, 315.0],
+            set: None,
+            over: &[1],
+        },
+        Crowd {
+            shape: "ellipse",
+            text: "The hub of it",
+            paths: &[345.0, 90.0],
+            portals: &[300.0, 305.0, 75.0, 270.0, 135.0],
+            set: None,
+            over: &[0],
+        },
+        Crowd {
+            shape: "ellipse",
+            text: "The hub of all of it",
+            paths: &[45.0, 315.0],
+            portals: &[45.0, 50.0, 55.0, 315.0, 120.0, 135.0, 270.0],
+            set: Some(0.9),
+            over: &[2, 5],
+        },
+    ];
+    let mut wrong = Vec::new();
+    for (row, crowd) in rows.iter().enumerate() {
+        let mut p = crowd.projected();
+        let mut taken = Vec::new();
+        for id in (2..).take(crowd.paths.len()) {
+            let connector = kid(&p.doc, ident(&p.doc, id), DocKind::Connector);
+            let UnitBody::Line(line) = &p.projector.units[&connector].body else {
+                panic!("a connector");
+            };
+            taken.extend(line.flows.iter().filter_map(|f| f.placed.as_ref()).flat_map(inks));
+        }
+        let mut ends: Vec<Vec<Rect>> = kids(&p.doc, ident(&p.doc, 1), DocKind::Link)
+            .into_iter()
+            .map(|portal| end_ink(&p, portal))
+            .collect();
+        if crowd.set.is_some() {
+            taken.extend(ends.remove(0));
+        }
+        assert_eq!(ends.len(), crowd.portals.len(), "row {row}: an end a portal");
+        for a in 0..ends.len() {
+            for b in a + 1..ends.len() {
+                if touch(&ends[a], &ends[b]) {
+                    wrong.push(format!("row {row}: ends {a} and {b} touch"));
+                }
+            }
+        }
+        let over: Vec<usize> = (0..ends.len()).filter(|&k| touch(&ends[k], &taken)).collect();
+        if over != crowd.over {
+            wrong.push(format!(
+                "row {row}: ends {over:?} touch a path or the set end, not {:?}",
+                crowd.over
+            ));
+        }
+        p.check().unwrap_or_else(|e| panic!("row {row}: {e}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
 }
