@@ -595,7 +595,7 @@ pub const VERBS: &[Verb] = &[
     },
     Verb {
         name: "events.revision",
-        summary: "The revision counters: revision (any change) and document_revision (the model's), no subscription.",
+        summary: "The three counters: revision (any observed change), document_revision (the map's) and presentation_epoch (what plays on it); no subscription.",
         params: &[],
         positional: &[],
         effect: Effect::Reads,

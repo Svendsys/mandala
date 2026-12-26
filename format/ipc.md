@@ -2732,7 +2732,7 @@ observation that produced it.
 | `document_replaced` | `document_revision`, `generation`, `path` | an `open` or `new` replaced the document; `path` is the new file path, `null` when unbound |
 | `selection_changed` | `selection` (as `query.selection` reports it, except that a long element list is left out, [below](#long-lists)), `truncated` | the selection differs |
 | `camera_changed` | `camera` (as `query.camera` reports it) | the camera's center, zoom or surface size differs |
-| `mode_changed` | `mode` (the interaction mode, as `query.mode` reports it under `interaction_mode`, with the same exception for its `sources`), `truncated` | the interaction mode differs |
+| `mode_changed` | `mode` (the interaction mode, as `query.mode` reports it under `interaction_mode`, with the same exception for its `sources`): `kind` `Default`, `Reparent` or `Connect` with their `sources`, `Resize` with its `target`, `NodeEdit` with the `node` whose sections a click picks; `truncated` | the interaction mode differs |
 | `presentation_started` | `presentation_epoch`, `instances`: `[{instance, presentation, nodes, play}]`, `truncated` | presentation instances began; `instance` is the number `query.animations` calls `id`, `presentation` the presentation's id, `nodes` the integer ids of the nodes it plays on (one per instance) and `play` its lifecycle. Starting a presentation that is already playing on a node begins nothing |
 | `presentation_stopped` | the same as `presentation_started` | instances have fully ended: after their way out, or when the change that took their node out of the map can no longer be undone. Removing the node stops nothing by itself: the instance is shown nowhere, its time runs on, and an undo that brings the node back shows it again |
 | `edit_animation_started` | `edit` (its id), `anchors` (the integer ids of the nodes it runs at), `truncated` | an animated edit began |
@@ -2763,8 +2763,8 @@ read from the same committed records.
 `ChangeSource` the document's writer recorded with it — `action` (a key
 binding, a gesture, a macro `Action` step), `console` (a console verb),
 `edit` (an edit), `verb` (a verb), `undo`, `redo`, or `input` (direct
-manipulation, and the default when the app's own handlers changed
-nothing the records name) — or `ipc`, for any change made while an
+manipulation, a text editor's commit among it, and the default when the
+app's own handlers changed nothing the records name) — or `ipc`, for any change made while an
 agent's command was executing. An undo reached through `Action::Undo`
 reports `undo`; an agent's `act.action` reports `ipc`. An `open` or
 `new` typed at the console is `console`.

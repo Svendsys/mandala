@@ -15,6 +15,7 @@ use baumhard::document::mutation::step::DocStep;
 use baumhard::document::writer::transaction::TransactionKind;
 use baumhard::document::writer::{ChangeSource, EditRequest};
 use baumhard::gfx_structs::camera::Camera2D;
+use glam::Vec2;
 use serde_json::{json, Value};
 
 use crate::application::app::InteractionMode;
@@ -24,12 +25,15 @@ use crate::application::document::{Interaction, MindMapDocument};
 use crate::application::edits::EditRegistry;
 use crate::application::ipc::event_work as work;
 use crate::application::ipc::events::{Change, Class, Classes, Driver, Observed, Session, Tracker};
+use crate::application::platform::input::{Key, SmolStr};
 use crate::application::view::inspect::{address_ref, children_of_kind, element_ref};
 use crate::application::view::Feed;
 
 use super::animation;
 use super::dispatch::families::edits::{run_edit, Undrawn};
 use super::dispatch::families::verbs::Host;
+use super::text_edit::tests::text_fixture;
+use super::text_edit::TextSession;
 
 /// What the stream reads besides the document.
 struct Stage {
@@ -1278,4 +1282,172 @@ fn test_an_observation_nobody_hears_builds_and_reads_nothing() {
         }
         assert!(stage.observe(&mut tracker).is_empty(), "seen, heard or not");
     }
+}
+
+/// The `document_changed` events `stage` owes `tracker`; it reports
+/// nothing else but a selection.
+fn changed(stage: &Stage, tracker: &mut Tracker) -> Vec<Value> {
+    events(&stage.observe(tracker))
+        .into_iter()
+        .filter(|(name, _)| *name != "selection_changed")
+        .map(|(name, data)| {
+            assert_eq!(name, "document_changed");
+            data
+        })
+        .collect()
+}
+
+/// **An editor's commit is a change of the document, by the user**: a new
+/// node typed into and committed is one `document_changed`, source
+/// `input`, that lists the node. Its open, every stage of its text and a
+/// cancel report nothing.
+///
+/// Controls, each seen red: with a cancel that commits, it is reported;
+/// with the session's source `edit`, the event says so.
+#[test]
+fn test_a_new_nodes_editor_reports_its_commit_alone() {
+    for commit in [true, false] {
+        let mut stage = Stage::new(text_fixture());
+        let mut tracker = stage.tracker();
+        let mut session = TextSession::open_orphan(&mut stage.doc, Vec2::new(40.0, 40.0)).expect("opens");
+        assert!(
+            changed(&stage, &mut tracker).is_empty(),
+            "opening commits nothing"
+        );
+        for text in ["a", "b"] {
+            session.type_key(None, &Key::Character(SmolStr::new(text)));
+            assert!(session.stage(&mut stage.doc));
+            assert!(changed(&stage, &mut tracker).is_empty(), "nor does a stage");
+        }
+        let node = element_ref(stage.doc.doc(), session.node());
+        if commit {
+            session.commit(&mut stage.doc).expect("commits");
+        } else {
+            session.cancel(&mut stage.doc);
+        }
+        let changed = changed(&stage, &mut tracker);
+        if !commit {
+            assert_eq!(changed, Vec::<Value>::new());
+            continue;
+        }
+        let [event] = changed.as_slice() else {
+            panic!("one event: {changed:?}");
+        };
+        assert_eq!(event["source"], json!("input"));
+        assert_eq!(event["structural"], json!(true));
+        assert!(
+            event["touched"].as_array().expect("a list").contains(&node),
+            "{event}"
+        );
+    }
+}
+
+/// The same for the single-line editor, on a label that was not there: a
+/// path has none, and the editor inserts it. The commit lists the label;
+/// the open, the stages and a cancel report nothing.
+///
+/// Controls, each seen red: the same two.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_a_new_labels_editor_reports_its_commit_alone() {
+    use super::single_line_edit::{LineSession, SingleLineTarget};
+
+    for commit in [true, false] {
+        let mut stage = Stage::new(text_fixture());
+        let mut tracker = stage.tracker();
+        let one = stage.node(1);
+        let host = children_of_kind(stage.doc.doc(), one, DocKind::Link)
+            .find(|&link| {
+                matches!(
+                    SingleLineTarget::label_of(stage.doc.doc(), link),
+                    Ok(SingleLineTarget::NewLabel { .. })
+                )
+            })
+            .expect("a line link with no label");
+        let mut session =
+            LineSession::open(&mut stage.doc, SingleLineTarget::NewLabel { host }, false).expect("opens");
+        assert!(session.created_label());
+        assert!(
+            changed(&stage, &mut tracker).is_empty(),
+            "opening commits nothing"
+        );
+        for text in ["a", "b"] {
+            session.type_key(&Key::Character(SmolStr::new(text)));
+            assert!(session.stage(&mut stage.doc));
+            assert!(changed(&stage, &mut tracker).is_empty(), "nor does a stage");
+        }
+        let label = element_ref(stage.doc.doc(), session.owner());
+        if commit {
+            session.commit(&mut stage.doc).expect("commits");
+        } else {
+            session.cancel(&mut stage.doc);
+        }
+        let changed = changed(&stage, &mut tracker);
+        if !commit {
+            assert_eq!(changed, Vec::<Value>::new());
+            continue;
+        }
+        let [event] = changed.as_slice() else {
+            panic!("one event: {changed:?}");
+        };
+        assert_eq!(event["source"], json!("input"));
+        assert_eq!(event["structural"], json!(true));
+        assert!(
+            event["touched"].as_array().expect("a list").contains(&label),
+            "{event}"
+        );
+    }
+}
+
+/// `mode_changed` carries the mode as `query.mode` does, in every one of
+/// its forms; `NodeEdit` names its node, and none once the node is gone.
+///
+/// Control, seen red: with `NodeEdit` projected without its `node`.
+#[test]
+fn test_mode_changed_carries_each_mode() {
+    let mut stage = Stage::new(map());
+    let mut tracker = stage.tracker();
+    let (one, five) = (stage.node(1), stage.node(5));
+    let sources = vec![five, one];
+    let resized = InteractionMode::Resize {
+        target: super::ResizeTarget::Node(five),
+    };
+    let resized_json = resized.to_ipc_json(Some(stage.doc.doc()));
+    assert_eq!(resized_json["kind"], json!("Resize"));
+    for (mode, expected) in [
+        (
+            InteractionMode::NodeEdit { node: five },
+            json!({ "kind": "NodeEdit", "node": 5 }),
+        ),
+        (
+            InteractionMode::NodeEdit { node: one },
+            json!({ "kind": "NodeEdit", "node": 1 }),
+        ),
+        (
+            InteractionMode::Reparent {
+                sources: sources.clone(),
+            },
+            json!({ "kind": "Reparent", "sources": [5, 1] }),
+        ),
+        (
+            InteractionMode::Connect { sources },
+            json!({ "kind": "Connect", "sources": [5, 1] }),
+        ),
+        (resized, resized_json),
+        (InteractionMode::Default, json!({ "kind": "Default" })),
+    ] {
+        stage.mode = mode;
+        assert_eq!(stage.mode.to_ipc_json(Some(stage.doc.doc())), expected);
+        let reported = events(&stage.observe(&mut tracker));
+        assert_eq!(names(&reported), ["mode_changed"]);
+        assert_eq!(reported[0].1, json!({ "mode": expected, "truncated": false }));
+        assert!(stage.observe(&mut tracker).is_empty(), "reported once");
+    }
+
+    let steps = compose::delete(stage.doc.doc(), &[one]).expect("composes");
+    stage.apply(steps);
+    stage.mode = InteractionMode::NodeEdit { node: one };
+    let reported = events(&stage.observe(&mut tracker));
+    assert_eq!(names(&reported), ["document_changed", "mode_changed"]);
+    assert_eq!(reported[1].1["mode"], json!({ "kind": "NodeEdit", "node": null }));
 }
