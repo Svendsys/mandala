@@ -4432,18 +4432,20 @@ fn test_flow_halves_a_frames_budget_is_3000_glyph_steps_a_glyph() {
 /// where its side arcs meet them. Measured from the placement alone
 /// ([`band_residual`]: the x-height shaped in each span's style, the
 /// distance from the outline's nearest point): over the aspect sweep's
-/// 360 frames, 30,219 anchors, the most 0.0054 off its frame's curve and
+/// 360 frames, 30,237 anchors, the most 0.0054 off its frame's curve and
 /// the most a frame's spread 0.0108; over the demo maps' five frames,
 /// 0.0049 and 0.0098; within [`BAND_RESIDUAL`], 0.05, each.
 ///
 /// **Outward, the least offset that clears every ink.** The curve lies
 /// as near the outline as lets every ink of the frame, its side copies'
-/// included, clear it (ruling B15.1; review 5801763546): the most any ink
-/// reaches toward the outline from its anchor, as the engine models it
-/// ([`band_residual`]), is the frame's offset, within
-/// [`REACH_TOLERANCE`] — past it an ink crosses into the frame's gap,
-/// short of it the whole frame floats. Over the sweep's outward frames
-/// it lies from 0.0054 short of the offset to 0.0039 past it.
+/// included, clear it (ruling B15.1; review 5801763546): the box of the
+/// ink nearest the outline touches it, within [`REACH_TOLERANCE`],
+/// measured against the outline's plain geometry and nothing the engine
+/// reckons with ([`clearance`], #400, ruling B52.1; the ellipse in the
+/// box, as the engine took an ink, until then) — nearer, and it crosses
+/// into the frame's gap; further, and the whole frame floats. Over the
+/// sweep's outward frames it lies from 0.0087 off the outline to 0.0079
+/// into it.
 ///
 /// **Where the curve folds** (ruling B15.4). Inward round the 50:1
 /// ellipse, 600 × 12, the Ecclesiastes line `Once` at span whole lies on
@@ -4465,7 +4467,10 @@ fn test_flow_halves_a_frames_budget_is_3000_glyph_steps_a_glyph() {
 /// center read at the cap height, an `H` in place of the `x` (every
 /// frame, 4.91 at the most); the offset laid 5 further out than its inks
 /// want (the nearest inks 5.005 short of it), and 2 nearer (an ink 2.004
-/// past it). (No `do_*` twin: it reads the sweep and the demo maps.)
+/// past it); each ink's reach taken as its box's ellipse's (an ink 2.15
+/// past it, round a circle, #400); and the clearance grown afresh at each
+/// offset, not held (`Layout::clear_at`, #400: a line past its part at
+/// whole). (No `do_*` twin: it reads the sweep and the demo maps.)
 #[test]
 fn test_flow_halves_every_glyph_lies_on_its_frames_one_band_curve() {
     let sweep = the_sweep();

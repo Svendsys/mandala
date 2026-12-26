@@ -632,15 +632,18 @@ fn test_far_sides_a_frame_at_half_span_lays_its_sides_wherever_its_coordinates_h
 /// stop, onto a count whose solve the stop cut short, and kept nothing.
 /// Precondition: some budget keeps an arc short, and so stops its search.
 ///
-/// As it stands, 40,000 to 52,000 leave both junctions empty, 53,000 to
-/// 67,000 keep the first short, and 68,000 to 70,000 lay the first whole;
-/// each leaves the second empty.
+/// As it stands, 20,000 to 24,000 leave both junctions empty, 25,000 to
+/// 44,000 keep the first short, and 45,000 to 50,000 lay the first whole;
+/// each leaves the second empty. (Until #400, whose frames find their
+/// offsets in other work, it was held round the ellipse 2,000 × 1,200, at
+/// budgets from 40,000 to 70,000: no such budget keeps an arc short there
+/// now.)
 ///
 /// Control: with the search keeping the count it stands at — the block in
 /// `SideArc::fill` that moves a stopped search to the count it solved
 /// whole nearest the target switched off, its condition read as `false &&
-/// self.stopped.get() && …` — red at 58,000 and 67,000, both junctions
-/// left empty, where 53,000 kept copies on the first: both budgets in the
+/// self.stopped.get() && …` — red at 27,000 and 28,000, both junctions
+/// left empty, where 25,000 kept copies on the first: both budgets in the
 /// message.
 #[test]
 fn test_far_sides_a_larger_budget_keeps_the_copies_a_smaller_one_does() {

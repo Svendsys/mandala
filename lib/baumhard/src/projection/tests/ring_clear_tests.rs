@@ -84,7 +84,7 @@ fn corner_map(frame: &Value, rings: usize) -> (Vec<Value>, u32) {
 /// section's box in it, which the rectangle holds.
 ///
 /// Control: the band curve laid 1 nearer the outline than its inks want
-/// (`offset_from`), red: an ink 1.0 into the node.
+/// (`offset_from`), red: an ink 0.84 into the node.
 #[test]
 fn test_projection_the_frames_fixture_keeps_its_ring_off_its_sharp_node() {
     let doc = crate::document::format::load(include_str!(
@@ -134,10 +134,10 @@ fn test_projection_the_frames_fixture_keeps_its_ring_off_its_sharp_node() {
 /// floating the frame.
 ///
 /// Control: each ink's reach taken as its box's ellipse's again
-/// (`Reach::of`, its `bends` read as `None`), red: an `H` 1.5 into the
-/// node 90 × 90. Control: the offsets tried 4 times at most and the last
-/// kept (`CLEAR_OFFSET_ROUNDS` as `OFFSET_ROUNDS`, and `settles_nearer`
-/// answering `true`), red: a bracket 3.9 into it.
+/// (`Reach::of`, its `bends` read as `None`), red: a letter 1.39 into the
+/// node 400 × 300. Control: the clearance grown afresh at each offset
+/// tried and the last lay kept (`Layout::clear_at` as it was before
+/// #400), red: a `●` 9.8 into it.
 #[test]
 fn test_projection_a_text_frame_turns_a_sharp_corner_clear_of_it() {
     for (frame, rings) in [
@@ -205,7 +205,7 @@ fn test_projection_a_letter_turning_a_sharp_corner_draws_nothing_in_the_node() {
     let laid: Vec<_> = flow.run.layout_glyphs().collect();
     let mut cache = SwashCache::new();
     let mut fonts = super::support::fonts();
-    let (mut points, mut letters) = (0, 0);
+    let (mut points, mut letters) = (Vec::new(), 0);
     for g in &flow.placed.glyphs {
         let glyph = laid[g.glyph as usize];
         let flags = glyph.cache_key_flags | CacheKeyFlags::DISABLE_HINTING;
@@ -221,7 +221,7 @@ fn test_projection_a_letter_turning_a_sharp_corner_draws_nothing_in_the_node() {
         let Some(commands) = cache.get_outline_commands(fonts.fonts(), key) else {
             continue;
         };
-        letters += u32::from(!commands.is_empty());
+        letters += usize::from(!commands.is_empty());
         for command in commands {
             // An `H` is drawn of straight lines alone, so its corners are
             // its outline's extremes.
@@ -230,20 +230,23 @@ fn test_projection_a_letter_turning_a_sharp_corner_draws_nothing_in_the_node() {
                 Command::Close => continue,
                 curve => panic!("precondition: an H has no curve ({curve:?})"),
             };
-            let at = pen + Vec2::new(to.x, -to.y);
-            let off = clearance(&sharp(rect), (at, at));
-            assert!(
-                off >= -REACH_TOLERANCE,
-                "an H's outline is {} into the node at {at}",
-                -off
-            );
-            points += 1;
+            points.push(pen + Vec2::new(to.x, -to.y));
         }
     }
+    drop(fonts);
     assert!(
-        letters >= 10 && points >= 12 * letters,
-        "precondition: the frame draws its letters ({letters}, {points} points)"
+        letters >= 10 && points.len() >= 12 * letters,
+        "precondition: the frame draws its letters ({letters}, {} points)",
+        points.len()
     );
+    for at in points {
+        let off = clearance(&sharp(rect), (at, at));
+        assert!(
+            off >= -REACH_TOLERANCE,
+            "an H's outline is {} into the node at {at}",
+            -off
+        );
+    }
 }
 
 /// The curve a frame's text needs moves with its node's size, its inset
@@ -253,11 +256,11 @@ fn test_projection_a_letter_turning_a_sharp_corner_draws_nothing_in_the_node() {
 /// stands off the outline.
 ///
 /// Control: the ring's place stage marking neither its geometry nor its
-/// node's reach changed (`ring_place`), red: the connector's glyphs
-/// against a full projection's.
+/// node's reach changed (`ring_place`), red at the ring's new text: the
+/// connector has 164 glyphs, where a full projection places 165.
 #[test]
 fn test_projection_a_moved_band_curve_reaches_what_it_hides_and_what_stops_at_it() {
-    use crate::document::mutation::ops::{DocMutation, NodeOp};
+    use crate::document::mutation::ops::{DocMutation, FrameOp, NodeOp, SpanOp};
     use crate::document::tests::writer_support::{request, single};
     let framed = json!({
         "position": [0.0, 0.0], "min_size": [90.0, 90.0], "sections": [text_section("a")],
@@ -273,23 +276,47 @@ fn test_projection_a_moved_band_curve_reaches_what_it_hides_and_what_stops_at_it
         "nodes": [node(1, None, framed), node(2, Some(1), away)]
     })));
     let id = ident(&p.doc, 1);
-    let inks = |p: &Projected| {
-        let ring = kids(&p.doc, kids(&p.doc, id, DocKind::Frame)[0], DocKind::Ring)[0];
-        p.projector.ring_inks(ring).to_vec()
-    };
+    let frame = kids(&p.doc, id, DocKind::Frame)[0];
+    let ring = kids(&p.doc, frame, DocKind::Ring)[0];
+    let span = kids(&p.doc, ring, DocKind::Span)[0];
+    let inks = |p: &Projected| p.projector.ring_inks(ring).to_vec();
     let mut before = inks(&p);
-    for side in [120.0, 60.0, 90.0] {
+    let resized = |side: f32| {
         let size = Vec2::new(side, 90.0);
-        p.apply(request(
+        (
+            id,
             single(DocKind::Node, DocMutation::Node(NodeOp::SetMinSize(Some(size)))),
-            vec![id],
-            "resize",
-        ))
-        .expect("a node takes a size");
-        p.check().unwrap_or_else(|why| panic!("{side} wide: {why}"));
-        rings_clear_their_outlines(&p).unwrap_or_else(|why| panic!("{side} wide: {why}"));
+        )
+    };
+    // The last two move the ring and no node: what stops at it hears of it
+    // from the ring alone.
+    for (what, (target, edit)) in [
+        ("120 wide", resized(120.0)),
+        ("60 wide", resized(60.0)),
+        (
+            "another text",
+            (
+                span,
+                single(
+                    DocKind::Span,
+                    DocMutation::Span(SpanOp::SetText("MMMMMMMM".into())),
+                ),
+            ),
+        ),
+        (
+            "an inset",
+            (
+                frame,
+                single(DocKind::Frame, DocMutation::Frame(FrameOp::SetInset(Some(7.0)))),
+            ),
+        ),
+    ] {
+        p.apply(request(edit, vec![target], what))
+            .unwrap_or_else(|why| panic!("{what}: {why:?}"));
+        p.check().unwrap_or_else(|why| panic!("{what}: {why}"));
+        rings_clear_their_outlines(&p).unwrap_or_else(|why| panic!("{what}: {why}"));
         let now = inks(&p);
-        assert_ne!(now, before, "precondition: {side} wide: the ring is laid again");
+        assert_ne!(now, before, "precondition: {what}: the ring is laid again");
         before = now;
     }
 }
