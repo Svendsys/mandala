@@ -1768,21 +1768,28 @@ pub(crate) fn rings_within_their_work(p: &Projected, most: usize) -> Result<usiz
 ///
 /// Cost: O(1) an ink.
 pub(crate) fn rings_clear_their_outlines(p: &Projected) -> Result<usize, String> {
+    use crate::document::element::DocKind;
     use crate::flow::tests::halves_tests::{clearance, REACH_TOLERANCE};
     use crate::flow::Outline;
     use crate::projection::state::UnitBody;
+    use crate::projection::tests::maps::kids;
     let mut held = 0;
-    for node in p.projector.nodes.values() {
+    for (id, node) in &p.projector.nodes {
         if !matches!(node.outline, Outline::RoundedRect { .. }) {
             continue;
         }
-        // The line heights of the rings inside this one, and how many.
+        // The line heights of the rings inside this one, and how many: in
+        // the document's order, which `node.units`, a ring inserted since
+        // at its end, need not hold.
         let mut inside = (0.0_f32, 0_u32);
-        for ring in &node.units {
-            let Some(UnitBody::Ring(state)) = p.projector.units.get(ring).map(|unit| &unit.body) else {
+        let rings = kids(&p.doc, *id, DocKind::Frame)
+            .into_iter()
+            .flat_map(|frame| kids(&p.doc, frame, DocKind::Ring));
+        for ring in rings {
+            let Some(UnitBody::Ring(state)) = p.projector.units.get(&ring).map(|unit| &unit.body) else {
                 continue;
             };
-            let (heights, rings) = inside;
+            let (heights, inner) = inside;
             inside = state.extent.unwrap_or(inside);
             let Some(resolved) = &state.resolved else {
                 continue;
@@ -1790,8 +1797,8 @@ pub(crate) fn rings_clear_their_outlines(p: &Projected) -> Result<usize, String>
             if matches!(resolved.ring.fit, FitMode::Repeat) {
                 continue;
             }
-            let set_off = resolved.frame.inset + heights + rings as f32 * resolved.frame.gap;
-            for ink in p.projector.ring_inks(*ring) {
+            let set_off = resolved.frame.inset + heights + inner as f32 * resolved.frame.gap;
+            for ink in p.projector.ring_inks(ring) {
                 let far = ink.origin.abs().max(ink.max().abs()).max_element() + set_off;
                 let off = clearance(&node.outline, (ink.origin, ink.max())) - set_off;
                 if off < -(REACH_TOLERANCE + CLEAR_STEPS * f32::EPSILON * far) {
