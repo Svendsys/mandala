@@ -880,9 +880,9 @@ impl MindMapDocument {
         self.doc.tick_presentations(now_ms)
     }
 
-    /// Whether a presentation instance is on its way in or out: what
-    /// keeps the frame loop ticking beside an animated edit. O(the
-    /// instances).
+    /// Whether a presentation instance owes another frame
+    /// (`Document::presentations_moving`): what keeps the frame loop
+    /// ticking beside an animated edit. O(the instances).
     pub fn presentations_moving(&self) -> bool {
         self.doc.presentations_moving()
     }
@@ -918,7 +918,7 @@ impl MindMapDocument {
     }
 
     /// Whether an animation is moving: an animated edit is running, a
-    /// presentation instance is on its way in or out, or a verb run waits
+    /// presentation instance owes another frame, or a verb run waits
     /// on the clock to go on with its steps. What `clock.wait
     /// until=animations_complete` waits out. O(the instances and the
     /// runs).
