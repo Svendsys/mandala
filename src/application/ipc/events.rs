@@ -163,7 +163,7 @@ impl Class {
             Class::CameraChanged => "The camera moved or the surface resized: data carries revision and the camera, as query.camera reports it.",
             Class::ModeChanged => "The interaction mode changed: data carries revision, the mode, as query.mode reports its kind, and truncated.",
             Class::PresentationStarted => {
-                "Presentation instances began: data carries revision, presentation_epoch and instances, each {instance, presentation, nodes, play}, and truncated."
+                "Presentation instances began: data carries revision, presentation_epoch, instances (each {instance, presentation, nodes, play}) and truncated."
             }
             Class::PresentationStopped => {
                 "Presentation instances have fully ended: the same data as presentation_started."

@@ -1507,7 +1507,8 @@ The events that report the same things as they begin and end, and how
 their fields match: an entry of `presentations` is an `instances` entry
 of `presentation_started` (`id` there is `instance`, `node` there is the
 one element of `nodes`), and leaves the list when
-`presentation_stopped` names it; `edit` is running between
+`presentation_stopped` names it (one whose `node` is `null` is still
+listed and has not stopped); `edit` is running between
 `edit_animation_started` and `edit_animation_completed`; an entry of
 `verbs` is running between the `verb_started` and `verb_finished` of its
 `id` (there `run`, and `node` there is `self`).
@@ -2722,7 +2723,7 @@ observation that produced it.
 | `camera_changed` | `camera` (as `query.camera` reports it) | the camera's center, zoom or surface size differs |
 | `mode_changed` | `mode` (the interaction mode, as `query.mode` reports it under `interaction_mode`, with the same exception for its `sources`), `truncated` | the interaction mode differs |
 | `presentation_started` | `presentation_epoch`, `instances`: `[{instance, presentation, nodes, play}]`, `truncated` | presentation instances began; `instance` is the number `query.animations` calls `id`, `presentation` the presentation's id, `nodes` the integer ids of the nodes it plays on (one per instance) and `play` its lifecycle. Starting a presentation that is already playing on a node begins nothing |
-| `presentation_stopped` | the same as `presentation_started` | instances have fully ended: after their way out, or at once when an edit takes their node away |
+| `presentation_stopped` | the same as `presentation_started` | instances have fully ended: after their way out, or when the change that took their node out of the map can no longer be undone. Removing the node stops nothing by itself: the instance is shown nowhere, its time runs on, and an undo that brings the node back shows it again |
 | `edit_animation_started` | `edit` (its id), `anchors` (the integer ids of the nodes it runs at), `truncated` | an animated edit began |
 | `edit_animation_completed` | the same as `edit_animation_started` | it was committed: run to its end, or finished early by whatever came next |
 | `verb_started` | `run`, `verb` (its id), `self` (a node id, or `null`), `held`, `cancelled` (`false`) | a map verb was run |
@@ -2753,11 +2754,11 @@ agent's command was executing. An undo reached through `Action::Undo`
 reports `undo`; an agent's `act.action` reports `ipc`. An `open` or
 `new` typed at the console is `console`.
 
-A swap fires `document_replaced`, and `selection_changed`, not
-`document_changed`. A replaced document
-takes its presentations, its animated edit and its verb runs with it:
-`document_replaced` is all that says so, and no `presentation_stopped`,
-`edit_animation_completed` or `verb_finished` follows for them.
+A swap fires `document_replaced` and `selection_changed`, not
+`document_changed`. A replaced document takes its presentations, its
+animated edit and its verb runs with it: `document_replaced` is all
+that says so, and no `presentation_stopped`, `edit_animation_completed`
+or `verb_finished` follows for them.
 
 The six presentation, edit-animation and verb classes report what began
 and what ended. Each family's events leave in the order those things
@@ -2816,13 +2817,12 @@ cap, an id of megabytes, cannot be sent; the app logs it.)
   queue has no room, the event stays queued on the main thread and is
   folded with a newer event of its class as above (a state class's newer
   event replaces it), so a client that is slow to read loses *stale*
-  events, never its session; the outbound thread wakes the loop when there is
-  room.
+  events, never its session; the outbound thread wakes the loop when
+  there is room.
 - **The waiting events are bounded** at 4,096 of them, and at 65,536
   things [named](#long-lists) among them. Past either the oldest is
   dropped, so a client that does not keep up can lose an event of any
-  class.
-  Events already in the queue are not recalled.
+  class. Events already in the controller's queue are not recalled.
 - No subscription, no observation between commands: the event loop's
   tap is a branch on the empty subscription set.
 

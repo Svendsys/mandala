@@ -102,19 +102,21 @@ pub(super) struct Changed {
 /// and `source` read none of them.
 ///
 /// An element a record names and a later one removed is listed by the
-/// address the removal kept.
+/// address the removal kept, a stage's removal included: the stage may be
+/// canceled, and then no later event would name the element.
 ///
 /// Cost: the records' elements, each named once (`ChangeNames`) until
-/// more than [`EVENT_NAMES`] are, and only read for `structural` after.
+/// more than [`EVENT_NAMES`] are, and only read for `structural` after;
+/// the removals of the uncommitted records too, when an element named is
+/// not in the map.
 pub(super) fn document(doc: &MindMapDocument, feed: &Feed, since: u64) -> Changed {
-    let records = feed
-        .changes
-        .iter()
-        .chain(doc.pending_changes())
-        .filter(|record| record.committed && record.revision.0 > since);
+    let all = || feed.changes.iter().chain(doc.pending_changes());
+    let records = all().filter(|record| record.committed && record.revision.0 > since);
     let mut names = ChangeNames::new(doc.doc());
     let mut listed = FxHashSet::default();
     let mut list = Vec::new();
+    // The elements changed that the map does not hold now.
+    let mut absent = FxHashSet::default();
     let mut structural = false;
     let mut by = None;
     for record in records {
@@ -128,12 +130,27 @@ pub(super) fn document(doc: &MindMapDocument, feed: &Feed, since: u64) -> Change
         for &(element, touch) in touched {
             structural |= touch != Touch::Field;
             if touch != Touch::Removed && list.len() <= EVENT_NAMES {
-                add(&mut listed, &mut list, names.name(element));
+                let name = names.name(element);
+                if name.is_none() {
+                    absent.insert(element);
+                }
+                add(&mut listed, &mut list, name);
             }
         }
-        for (_, address) in removed {
+        for (element, address) in removed {
             structural = true;
+            absent.remove(element);
             if list.len() <= EVENT_NAMES {
+                add(&mut listed, &mut list, removed_ref(address));
+            }
+        }
+    }
+    if !absent.is_empty() {
+        let staged_out = all()
+            .filter(|record| !record.committed)
+            .flat_map(|record| &record.removed);
+        for (element, address) in staged_out {
+            if list.len() <= EVENT_NAMES && absent.remove(element) {
                 add(&mut listed, &mut list, removed_ref(address));
             }
         }
@@ -175,7 +192,9 @@ pub(super) fn logged(now: &Observed<'_>) -> [usize; 3] {
 }
 
 /// The events for the notes past `seen` in each log, in each log's own
-/// order: a run of presentation notes of one class is one event.
+/// order: a run of presentation notes of one class is one event, whose
+/// entries stop one past [`EVENT_NAMES`], which is enough for [`bound`]
+/// to leave the list out.
 pub(super) fn lifecycles(
     doc: &MindMapDocument,
     feed: &Feed,
@@ -259,17 +278,24 @@ pub(super) fn lifecycles(
             close(open.take(), &mut events);
             continue;
         }
-        let entry = json!({
-            "instance": note.instance.0,
-            "presentation": note.presentation,
-            "nodes": [note.node.0],
-            "play": note.play.spelling(),
-        });
+        let entry = || {
+            json!({
+                "instance": note.instance.0,
+                "presentation": note.presentation,
+                "nodes": [note.node.0],
+                "play": note.play.spelling(),
+            })
+        };
         match open.as_mut() {
-            Some((run, entries)) if *run == class => entries.push(entry),
+            // Each entry names one node.
+            Some((run, entries)) if *run == class => {
+                if entries.len() <= EVENT_NAMES {
+                    entries.push(entry());
+                }
+            }
             _ => {
                 close(open.take(), &mut events);
-                open = Some((class, vec![entry]));
+                open = Some((class, vec![entry()]));
             }
         }
     }

@@ -12,6 +12,7 @@ use baumhard::document::ids::NodeIdent;
 use baumhard::document::mutation::compose;
 use baumhard::document::mutation::ops::{DocMutation, NodeOp, ThemeOp};
 use baumhard::document::mutation::step::DocStep;
+use baumhard::document::writer::transaction::TransactionKind;
 use baumhard::document::writer::{ChangeSource, EditRequest};
 use baumhard::gfx_structs::camera::Camera2D;
 use serde_json::{json, Value};
@@ -19,7 +20,7 @@ use serde_json::{json, Value};
 use crate::application::app::InteractionMode;
 use crate::application::clock::{AppClock, ClockMode};
 use crate::application::document::tests_common::{load_map, testament};
-use crate::application::document::MindMapDocument;
+use crate::application::document::{Interaction, MindMapDocument};
 use crate::application::edits::EditRegistry;
 use crate::application::ipc::events::{Change, Class, Classes, Driver, Observed, Session, Tracker};
 use crate::application::view::inspect::{element_ref, removed_ref};
@@ -582,6 +583,49 @@ fn test_a_stage_in_the_same_observation_is_not_listed() {
     assert_eq!(names(&events), ["document_changed", "edit_animation_started"]);
     assert_eq!(events[0].1["touched"], json!([{ "node": 1 }]));
     assert_eq!(events[0].1["source"], json!("console"));
+}
+
+/// A committed change to an element an open transaction has staged out
+/// of the map is listed still, by the address the stage kept: the stage
+/// may yet be canceled, and then nothing else would name the element.
+///
+/// Control, seen red: with the address looked for in committed records
+/// only, `touched` is empty.
+#[test]
+fn test_a_change_to_an_element_staged_out_of_the_map_is_listed() {
+    let mut stage = Stage::new(map());
+    let mut tracker = stage.tracker();
+    let five = stage.node(5);
+    let steps = compose::set(
+        stage.doc.doc(),
+        DocKind::Node,
+        vec![DocMutation::Node(NodeOp::SetOpacity(0.5))],
+        &[five],
+    )
+    .expect("composes");
+    stage.apply(steps);
+    assert!(stage.doc.begin(
+        ChangeSource::Input,
+        TransactionKind::Interactive,
+        Interaction::Drag
+    ));
+    let steps = compose::delete(stage.doc.doc(), &[five]).expect("composes");
+    stage
+        .doc
+        .stage(
+            Interaction::Drag,
+            EditRequest {
+                steps,
+                label: "test".into(),
+            },
+        )
+        .expect("stages");
+    let changed = events(&stage.observe(&mut tracker));
+    assert_eq!(names(&changed), ["document_changed"]);
+    assert_eq!(changed[0].1["touched"], json!([{ "node": 5 }]));
+    assert_eq!(changed[0].1["structural"], json!(false), "the stage's is not");
+    assert!(stage.doc.cancel(Interaction::Drag));
+    assert!(stage.observe(&mut tracker).is_empty(), "a cancel is no change");
 }
 
 /// A verb that stops an instance already at its end, then starts another

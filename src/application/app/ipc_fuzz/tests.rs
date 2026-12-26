@@ -47,11 +47,14 @@ fn reached(name: &str) -> Reached {
 ///
 /// Controls, seen red: the queue drained after every request, the bounds
 /// left at the session's own, a step that runs no heartbeat, no wait
-/// asked for, and the effect dropped.
+/// asked for, the effect dropped, a refused event put back behind the
+/// newer ones, and a `revision` that restarts with a replaced document.
 #[test]
 fn test_the_dispatch_seeds_reach_folding_the_bounds_time_and_effects() {
     let folding = reached("folding");
     assert!(folding.folded > 0 && folding.put_back > 0, "{folding:?}");
+    let first = reached("put_back_first");
+    assert!(first.folded == 0 && first.put_back == 1, "{first:?}");
     let bounds = reached("queue_bounds");
     assert!(bounds.dropped > 0, "{bounds:?}");
     let time = reached("time");

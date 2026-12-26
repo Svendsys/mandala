@@ -16,8 +16,9 @@
 //! - **bounded time per frame**, which the harness's per-input timeout
 //!   checks;
 //! - **the event stream keeps its promises**: every event is a class the
-//!   registry reserves, `revision` never goes back, and every
-//!   `document_changed` lists elements by name.
+//!   registry reserves, `revision` never goes back, in the replies or in
+//!   the events as they are read, a replaced document included, and
+//!   every `document_changed` lists elements by name.
 //!
 //! The commands run against [`FuzzApp`]: a real document, loaded from the
 //! format's fullest fixture, with no renderer. A console line runs its
@@ -187,13 +188,15 @@ pub(crate) fn check_dispatch(bytes: &[u8]) -> Result<Reached, String> {
     session.subscribe(Class::ALL.into_iter().collect(), false);
     session.baseline(&app.now());
     let mut revision = 0;
+    let mut heard = 0;
     let mut held: Option<Queued> = None;
     let mut put_back = 0;
     let mut resumed = 0;
     for (index, line) in bytes.split(|&b| b == b'\n').take(MAX_FRAMES).enumerate() {
         let request = match decode_line(line, index as u64, 1) {
             Decoded::Blank if line.is_empty() => {
-                read_events(&mut session, &mut held).map_err(|why| format!("frame {index}: {why}"))?;
+                read_events(&mut session, &mut held, &mut heard)
+                    .map_err(|why| format!("frame {index}: {why}"))?;
                 continue;
             }
             Decoded::Blank => {
@@ -210,15 +213,10 @@ pub(crate) fn check_dispatch(bytes: &[u8]) -> Result<Reached, String> {
             Decoded::Request(request) => request,
         };
         app.changed = false;
-        let replaced = app.replaced();
         if let Some(reply) = execute(&request, Some(&mut app), &mut session).reply {
             let reply = reply_value(&reply)?;
             if !reply["ok"].is_boolean() {
                 return Err(format!("frame {index}: a reply with no `ok`: {reply}"));
-            }
-            // A document that took another's place counts from its own.
-            if app.replaced() != replaced {
-                revision = 0;
             }
             if let Some(at) = reply["revision"].as_u64() {
                 if at < revision {
@@ -248,7 +246,7 @@ pub(crate) fn check_dispatch(bytes: &[u8]) -> Result<Reached, String> {
             ));
         }
     }
-    read_events(&mut session, &mut held)?;
+    read_events(&mut session, &mut held, &mut heard)?;
     Ok(Reached {
         folded: session.tally.folded,
         dropped: session.tally.dropped,
@@ -260,26 +258,30 @@ pub(crate) fn check_dispatch(bytes: &[u8]) -> Result<Reached, String> {
 }
 
 /// The controller takes every event that waits for it, the one its queue
-/// had refused first.
-fn read_events(session: &mut Session, held: &mut Option<Queued>) -> Result<(), String> {
+/// had refused first. `heard` is the `revision` of the last one it read.
+fn read_events(session: &mut Session, held: &mut Option<Queued>, heard: &mut u64) -> Result<(), String> {
     if let Some(queued) = held.take() {
         session.requeue(queued);
     }
     while let Some(queued) = session.pop_pending() {
-        check_event(&reply_value(&queued.event)?)?;
+        check_event(&reply_value(&queued.event)?, heard)?;
     }
     Ok(())
 }
 
-fn check_event(event: &Value) -> Result<(), String> {
+fn check_event(event: &Value, heard: &mut u64) -> Result<(), String> {
     let name = event["event"].as_str().unwrap_or_default();
     let Some(class) = Class::parse(name) else {
         return Err(format!("an event of no class: {event}"));
     };
     let data = &event["data"];
-    if !data["revision"].is_u64() {
+    let Some(revision) = data["revision"].as_u64() else {
         return Err(format!("an event with no `revision`: {event}"));
+    };
+    if revision < *heard {
+        return Err(format!("an event behind `revision` {heard}: {event}"));
     }
+    *heard = revision;
     if class == Class::DocumentChanged {
         let named = match data["truncated"].as_bool() {
             Some(true) => data["touched"].is_null(),
@@ -343,11 +345,6 @@ impl FuzzApp {
             animating: self.doc.animations_moving(),
             looping: false,
         }
-    }
-
-    /// How many documents have taken another's place.
-    fn replaced(&self) -> usize {
-        self.effects.iter().filter(|&&effect| effect == "replace").count()
     }
 
     fn now(&self) -> Observed<'_> {
