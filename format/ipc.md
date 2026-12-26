@@ -1029,7 +1029,7 @@ classes and every subscribable class, in name order.
      ]}
   ],
   "events": [
-    {"name": "document_changed", "doc": "A committed document change: data carries revision, document_revision, the source (action, console, ipc, input, edit, verb, undo or redo), touched (the elements changed, by their names in the committed map), structural and truncated (true when touched passed a limit and is null)."}
+    {"name": "document_changed", "doc": "A committed document change: data carries revision, document_revision, the source (action, console, ipc, input, edit, verb, undo or redo), touched (the elements changed, by their names in the committed map), structural (true when elements were inserted, removed or given another place: a section, span or link number in touched may then be out of date, so read the whole node again; its id stays good) and truncated (true when touched passed a limit and is null)."}
     // … the full event catalog; abbreviated here
   ]
 }}
@@ -2750,14 +2750,34 @@ true}`, …), and the parts of the map that belong to no node as
 committed map's**: what a drag or an editor has staged but not
 committed, and what a presentation shows, changes neither the name of an
 element nor whether it is listed, though the other commands name
-elements in the map as it is drawn. An element that was
-removed is listed by the name it had. `structural` is `true` when any
-element was inserted, removed or moved to another parent. The list comes
+elements in the map as it is drawn. The list comes
 from the document writer's record of each change, never from comparing
 two documents, and holds committed changes only: the stages of a drag
 or of a text editor and a canceled one add nothing, the commit names
 what it changed. A presentation adds nothing. `structural` and `source` are
 read from the same committed records.
+
+**Which committed map a name is of**, and when to trust it:
+
+1. A name is the one the element has in the committed map at the
+   observation that listed it. An element that was removed is listed by
+   the name it had in the committed map **before the transaction that
+   removed it** — before the whole of it, however many parts a drag, an
+   editor session, its undo or its redo has. One that a transaction both
+   put in and took out was in no committed map and is not listed.
+2. A folded event ([below](#delivery-discipline)) keeps the names each of
+   its parts had. So a name can be out of date at the
+   `document_revision` the event states: section 2 changed, then section
+   0 removed, is `{"node": 1, "section": 2}` in the one event of two
+   observations, and `{"node": 1, "section": 1}` in the event of one.
+3. Whenever that can be so, `structural` is `true`: it says that an
+   element was inserted, removed, moved to another parent or given
+   another place among its siblings. The places in a name (`section`,
+   `span`, `link`, …) may then have shifted, so a client reads the whole
+   node again and does not trust the place. The integer id of the node
+   stays good: it names that node, and never another, for the life of the
+   document. While `structural` is `false`, every name listed is the
+   element's at the stated `document_revision`.
 
 `source` says who declared the newest change the observation saw: the
 `ChangeSource` the document's writer recorded with it — `action` (a key

@@ -35,6 +35,8 @@ use super::dispatch::families::verbs::Host;
 use super::text_edit::tests::text_fixture;
 use super::text_edit::TextSession;
 
+mod oracle;
+
 /// What the stream reads besides the document.
 struct Stage {
     doc: MindMapDocument,
@@ -717,6 +719,165 @@ fn test_a_committed_change_is_named_in_the_committed_map() {
     }
 }
 
+/// `steps` as a request.
+fn request(steps: Vec<DocStep>) -> EditRequest {
+    EditRequest {
+        steps,
+        label: "test".into(),
+    }
+}
+
+/// The map of [`SECTIONS`], its node 1 and that node's sections.
+fn sections() -> (Stage, NodeId, Vec<NodeId>) {
+    let stage = Stage::new(MindMapDocument::from_json_str(SECTIONS, None, 50).expect("loads"));
+    let one = stage.node(1);
+    let sections = children_of_kind(stage.doc.doc(), one, DocKind::Section).collect();
+    (stage, one, sections)
+}
+
+/// **A transaction is one change**: what left the map in any part of it
+/// is listed by the name it had before all of it, by the commit and by a
+/// redo, and what one part put in and a later one took out is listed by
+/// neither.
+///
+/// Controls, each seen red: with each part's removals named before that
+/// part, section 1 is not listed; with what no committed map held kept,
+/// the added section is.
+#[test]
+fn test_a_transaction_of_several_parts_names_its_removals_before_it() {
+    let interaction = Interaction::Drag;
+    let begin = |stage: &mut Stage| {
+        assert!(stage
+            .doc
+            .begin(ChangeSource::Input, TransactionKind::Interactive, interaction));
+    };
+    let remove = |stage: &Stage, own: &[NodeId]| {
+        request(compose::remove(stage.doc.doc(), DocKind::Section, own).expect("composes"))
+    };
+    let told = |stage: &Stage, tracker: &mut Tracker| {
+        let events = events(&stage.observe(tracker));
+        assert_eq!(names(&events), ["document_changed"]);
+        assert_eq!(events[0].1["structural"], json!(true));
+        touched(&events[0].1)
+    };
+
+    let (mut stage, _, own) = sections();
+    let mut tracker = stage.tracker();
+    begin(&mut stage);
+    let first = remove(&stage, &own[..1]);
+    stage.doc.apply_in(interaction, first).expect("applies");
+    let second = remove(&stage, &own[1..2]);
+    stage.doc.stage(interaction, second).expect("stages");
+    stage.doc.commit(interaction).expect("commits");
+    let removed = [
+        r#"{"node":1,"section":0,"span":0}"#,
+        r#"{"node":1,"section":0}"#,
+        r#"{"node":1,"section":1,"span":0}"#,
+        r#"{"node":1,"section":1,"span":1}"#,
+        r#"{"node":1,"section":1}"#,
+    ];
+    assert_eq!(told(&stage, &mut tracker), removed);
+    stage.doc.undo().expect("undoes");
+    assert_eq!(told(&stage, &mut tracker), removed, "put back where they were");
+    stage.doc.redo().expect("redoes");
+    assert_eq!(told(&stage, &mut tracker), removed);
+
+    let (mut stage, one, own) = sections();
+    let mut tracker = stage.tracker();
+    begin(&mut stage);
+    let add = compose::add_section(stage.doc.doc(), one, Some(own[2]), &[]).expect("composes");
+    stage.doc.apply_in(interaction, request(add)).expect("applies");
+    let added = children_of_kind(stage.doc.doc(), one, DocKind::Section)
+        .nth(3)
+        .expect("the added section");
+    let taken = remove(&stage, &[added, own[2]]);
+    stage.doc.stage(interaction, taken).expect("stages");
+    stage.doc.commit(interaction).expect("commits");
+    let removed = [r#"{"node":1,"section":2,"span":0}"#, r#"{"node":1,"section":2}"#];
+    assert_eq!(told(&stage, &mut tracker), removed);
+    stage.doc.undo().expect("undoes");
+    assert_eq!(told(&stage, &mut tracker), removed, "put back where it was");
+    stage.doc.redo().expect("redoes");
+    assert_eq!(told(&stage, &mut tracker), removed);
+}
+
+/// **A name that may be out of date says so.** Section 2 is changed, and
+/// then something shifts the sections: one before it is removed, moved
+/// behind it, or added. One observation of both names it as it stands;
+/// an observation each, folded, keeps the name it had at the first. The
+/// event is `structural` either way, at the newer revision, and the node
+/// it names is the same one. Where the second change shifts nothing, no
+/// name is out of date and the event is not `structural`.
+///
+/// Controls, each seen red: with `structural` read from the kinds of
+/// touch, a section moved behind the others is not; with the older
+/// event's `structural` alone kept by a fold, none is.
+#[test]
+fn test_a_name_that_may_be_out_of_date_comes_with_structural() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Then {
+        Remove,
+        Behind,
+        Add,
+        InPlace,
+    }
+    for (then, now_at) in [
+        (Then::Remove, 1),
+        (Then::Behind, 1),
+        (Then::Add, 3),
+        (Then::InPlace, 2),
+    ] {
+        for folded in [false, true] {
+            let case = format!("{then:?}, folded: {folded}");
+            let (mut stage, one, own) = sections();
+            let mut session = Session::default();
+            session.subscribe([Class::DocumentChanged].into_iter().collect(), false);
+            session.baseline(&stage.now());
+            let section = |stage: &Stage, op: SectionOp, on: NodeId| {
+                compose::set(
+                    stage.doc.doc(),
+                    DocKind::Section,
+                    vec![DocMutation::Section(op)],
+                    &[on],
+                )
+                .expect("composes")
+            };
+            let steps = section(&stage, SectionOp::Nudge(Vec2::ONE), own[2]);
+            stage.apply(steps);
+            if folded {
+                session.observe(&stage.now(), Driver::App);
+            }
+            let doc = stage.doc.doc();
+            let steps = match then {
+                Then::Remove => compose::remove(doc, DocKind::Section, &own[..1]).expect("composes"),
+                Then::Behind => section(&stage, SectionOp::SetChannel(9), own[0]),
+                Then::Add => compose::add_section(doc, one, None, &[]).expect("composes"),
+                Then::InPlace => section(&stage, SectionOp::Nudge(Vec2::ONE), own[0]),
+            };
+            stage.apply(steps);
+            session.observe(&stage.now(), Driver::App);
+            let queued = session.pop_pending().expect("an event");
+            assert!(session.pop_pending().is_none(), "{case}: one event");
+            let data = serde_json::to_value(&queued.event).expect("serializes")["data"].clone();
+            let now = element_ref(stage.doc.doc(), own[2]);
+            assert_eq!(
+                now,
+                json!({ "node": 1, "section": now_at }),
+                "precondition: {case}"
+            );
+            let named = if folded {
+                json!({ "node": 1, "section": 2 })
+            } else {
+                now
+            };
+            assert!(touched(&data).contains(&named.to_string()), "{case}: {data}");
+            assert_eq!(data["structural"], json!(then != Then::InPlace), "{case}");
+            assert_eq!(data["document_revision"], json!(2), "{case}");
+            assert_eq!(stage.node(1), one, "{case}");
+        }
+    }
+}
+
 /// A verb that stops an instance already at its end, then starts another
 /// before a tick, reports both ends and starts.
 #[test]
@@ -1156,7 +1317,7 @@ fn test_the_events_that_wait_are_bounded_in_bytes() {
     assert!(runs.is_sorted());
 }
 
-/// The items built for lists, and the records and notes read, while `f`
+/// The items made for lists, and the records and notes read, while `f`
 /// runs.
 fn work_of(f: impl FnOnce()) -> (usize, usize) {
     let before = work::so_far();
@@ -1171,8 +1332,12 @@ fn work_of(f: impl FnOnce()) -> (usize, usize) {
 /// found as it is built stops at the item that passes the limit: the
 /// elements of a change, instances, counted in names and in bytes.
 ///
-/// Controls, each seen red: with a list's count not asked first, and with
-/// items built after the list is closed, of instances and of elements.
+/// What is counted is the items made, not those a list was handed.
+///
+/// Controls, each seen red: with a list's count not asked first; with
+/// items made after the list is closed, of instances and of elements; and
+/// with a mode's `sources`, a selection's `elements` or an edit's
+/// `anchors` gathered whole and handed over after.
 #[test]
 fn test_no_list_is_built_past_its_limit() {
     let edits = EditRegistry::new(Vec::new(), Vec::new());

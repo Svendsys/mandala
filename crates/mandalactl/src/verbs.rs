@@ -576,7 +576,7 @@ pub const VERBS: &[Verb] = &[
     Verb {
         name: "events.subscribe",
         summary:
-            "Subscribe to change events and stay connected, printing each as it happens; --count N stops after N.",
+            "Subscribe to change events and stay connected, printing each as it happens; --count N stops after N. Where document_changed says structural, a section, span or link number in touched may be out of date: read the whole node again by its id.",
         params: &[param("classes", ARRAY, true), param("verbose", BOOLEAN, false)],
         positional: &["classes"],
         effect: Effect::Reads,

@@ -47,6 +47,16 @@ fn list_path(class: Class) -> Option<&'static str> {
     }
 }
 
+/// `name`, one item of an event's list, just made. Every item is made
+/// through here, in the closure or loop that turns a node, an element or
+/// a note into its JSON, so that what a test counts is the items made and
+/// not those that reached a [`Listing`].
+pub(crate) fn item(name: Value) -> Value {
+    #[cfg(test)]
+    work::count_made();
+    name
+}
+
 /// A list an event carries, held to [`EVENT_NAMES`] and [`EVENT_BYTES`]
 /// **as it is built**: the item that passes a limit empties the list and
 /// closes it, and whoever fills it stops there. So no event is built
@@ -101,8 +111,6 @@ impl Listing {
     /// Append `item`, or leave the list out when it would pass a limit.
     /// Nothing for a list left out already.
     pub(super) fn push(&mut self, item: Value) {
-        #[cfg(test)]
-        work::count_listed();
         if self.over {
             return;
         }
@@ -217,7 +225,8 @@ pub(super) fn without_its_list(class: Class, data: &Value) -> Option<Value> {
 pub(super) struct Changed {
     /// Every element they name, once, by its wire name.
     pub(super) touched: Listing,
-    /// Whether they inserted, removed or re-parented anything.
+    /// Whether they rearranged any row of the map, so that an element's
+    /// place may have shifted (`ChangeRecord::rearranged`).
     pub(super) structural: bool,
     /// Who made the newest of them.
     pub(super) source: Option<ChangeSource>,
@@ -230,12 +239,14 @@ pub(super) struct Changed {
 ///
 /// An element is listed by its name in the committed map
 /// (`Document::committed_addresses`): what an open transaction has staged
-/// changes neither the name nor the presence of a committed change. One a
-/// record names and a later one removed is listed by the address the
-/// removal kept.
+/// changes neither the name nor the presence of a committed change. One
+/// that a record removed is listed by the address the record kept, the
+/// one it had in the committed map before that change.
 ///
-/// Cost: the records' elements, each named once until the list passes a
-/// limit ([`Listing`]), and only read for `structural` after.
+/// Cost: per record, the elements it touched and removed. Each is named
+/// once **for each record that touches it** — the names are compared, so
+/// that it is listed once — until the list passes a limit ([`Listing`]);
+/// after that a record costs O(1).
 pub(super) fn document(doc: &MindMapDocument, feed: &Feed, since: u64) -> Changed {
     let records = feed
         .changes
@@ -252,23 +263,27 @@ pub(super) fn document(doc: &MindMapDocument, feed: &Feed, since: u64) -> Change
             source,
             touched,
             removed,
+            rearranged,
             ..
         } = record;
         #[cfg(test)]
         work::count_read();
         by = Some(*source);
+        structural |= rearranged;
         for &(element, touch) in touched {
-            structural |= touch != Touch::Field;
-            if touch != Touch::Removed && !list.over {
+            if list.over {
+                break;
+            }
+            if touch != Touch::Removed {
                 let name = names.address(element).as_ref().and_then(address_ref);
-                add(&mut listed, &mut list, name);
+                add(&mut listed, &mut list, name.map(item));
             }
         }
         for (_, address) in removed {
-            structural = true;
-            if !list.over {
-                add(&mut listed, &mut list, address_ref(address));
+            if list.over {
+                break;
             }
+            add(&mut listed, &mut list, address_ref(address).map(item));
         }
     }
     Changed {
@@ -361,7 +376,7 @@ pub(super) fn lifecycles(
                 let played = &*note.played;
                 let anchors = Listing::of(
                     played.anchors.len(),
-                    played.anchors.iter().copied().map(Value::from),
+                    played.anchors.iter().map(|&node| item(Value::from(node))),
                 );
                 out(
                     class,
@@ -400,12 +415,12 @@ pub(super) fn lifecycles(
                 .as_mut()
                 .filter(|(class, list)| wanted.contains(*class) && !list.over)
             {
-                list.push(json!({
+                list.push(item(json!({
                     "instance": note.instance.0,
                     "presentation": &*note.presentation,
                     "nodes": [note.node.0],
                     "play": note.play.spelling(),
-                }));
+                })));
             }
         }
         close(run);
@@ -468,13 +483,13 @@ pub(crate) mod work {
     use std::cell::Cell;
 
     thread_local! {
-        static LISTED: Cell<usize> = const { Cell::new(0) };
+        static MADE: Cell<usize> = const { Cell::new(0) };
         static READ: Cell<usize> = const { Cell::new(0) };
     }
 
-    /// One more item built for an event's list.
-    pub(super) fn count_listed() {
-        LISTED.with(|cell| cell.set(cell.get() + 1));
+    /// One more item made for an event's list ([`super::item`]).
+    pub(super) fn count_made() {
+        MADE.with(|cell| cell.set(cell.get() + 1));
     }
 
     /// One more change record or lifecycle note read.
@@ -482,8 +497,8 @@ pub(crate) mod work {
         READ.with(|cell| cell.set(cell.get() + 1));
     }
 
-    /// The items built and the records and notes read so far.
+    /// The items made and the records and notes read so far.
     pub(crate) fn so_far() -> (usize, usize) {
-        (LISTED.with(Cell::get), READ.with(Cell::get))
+        (MADE.with(Cell::get), READ.with(Cell::get))
     }
 }

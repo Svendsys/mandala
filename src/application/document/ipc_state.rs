@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 
 use baumhard::document::format;
 
+use crate::application::ipc::event_item;
 use crate::application::view::inspect::element_ref;
 
 use super::selection::every_node;
@@ -110,7 +111,7 @@ impl MindMapDocument {
         list: impl FnOnce(usize, &mut dyn Iterator<Item = Value>) -> Value,
     ) -> Value {
         let selected = self.selection.items();
-        let mut elements = selected.iter().map(|&id| element_ref(&self.doc, id));
+        let mut elements = selected.iter().map(|&id| event_item(element_ref(&self.doc, id)));
         let count = selected.len();
         json!({ "count": count, "elements": list(count, &mut elements) })
     }

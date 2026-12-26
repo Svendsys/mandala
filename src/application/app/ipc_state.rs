@@ -34,6 +34,7 @@ use crate::application::color_picker::{ColorPickerState, OpenPicker, PickerGestu
 #[cfg(not(target_arch = "wasm32"))]
 use crate::application::console::{ConsoleLine, ConsoleState};
 #[cfg(not(target_arch = "wasm32"))]
+use crate::application::ipc::event_item;
 use crate::application::view::inspect::f32_json;
 
 use super::InteractionMode;
@@ -82,7 +83,10 @@ impl InteractionMode {
                 .map_or(Value::Null, |ident| json!(ident.0))
         };
         let ids = |sources: &[baumhard::arena::NodeId]| {
-            list(sources.len(), &mut sources.iter().map(|&node| id(node)))
+            list(
+                sources.len(),
+                &mut sources.iter().map(|&node| event_item(id(node))),
+            )
         };
         match self {
             InteractionMode::Default => json!({ "kind": "Default" }),
