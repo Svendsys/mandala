@@ -144,8 +144,8 @@ impl MindMapDocument {
         })
     }
 
-    /// The animations as `query.animations` reports them: whether time
-    /// moves what is drawn, the presentation epoch, the animated edit
+    /// The animations as `query.animations` reports them: whether one
+    /// owes a frame ([`Self::animations_moving`]), the presentation epoch, the animated edit
     /// running (where it is at `now_ms`, the app clock's reading), and
     /// every presentation instance playing, in start order — its
     /// presentation, its node by id (`null` for a node an edit took out

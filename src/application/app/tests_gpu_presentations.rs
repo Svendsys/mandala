@@ -1213,6 +1213,60 @@ fn test_animations_complete_waits_for_an_edit_and_names_a_loop() {
     assert_eq!(over["count"], 0);
 }
 
+/// **An instance that is over owes a frame, which keeps no `settled` wait
+/// waiting.** A `once` drawn on its way out at 75 ms and stopped at
+/// 100 ms, its time up, with no frame between, is listed until the next
+/// frame, at rest. `query.animations` says a frame is owed though no
+/// instance moves, `animations_complete` waits for it, and on a virtual
+/// clock only a step runs it. `settled`, which `--wait-settled` asks for,
+/// holds all the while: at this instant there is nothing more to draw.
+///
+/// Controls, each seen red: with an instance that is over not counted,
+/// nothing owes the frame that reports it stopped; with an animation
+/// keeping the loop awake on a virtual clock, `settled` does not hold.
+#[test]
+fn test_an_instance_that_is_over_never_keeps_a_stepped_app_unsettled() {
+    let Some(mut app) = headless_app(&fixture()) else {
+        return;
+    };
+    let init = &mut app.init;
+    init.input_context().drain_frame(Beat::Loop);
+    let once = parse_presentations(
+        r#"{"presentations":[{"id":"o","name":"O","play":"once","target":"node",
+        "mutations":[{"node":{"set_opacity":0.5}}],"animate":{"ms":50},"return":{"ms":50}}]}"#,
+    )
+    .expect("reads")
+    .remove(0);
+    let now = init.clock.now_ms();
+    let doc = document_mut(init);
+    let nodes: Vec<NodeId> = every_node(doc.doc()).take(1).collect();
+    doc.start_presentation(&once, &nodes, now).expect("starts");
+    doc.tick_presentations(now + 75.0);
+    assert_eq!(doc.stop_presentation("o", &nodes, now + 100.0), 1);
+    let over = result(init, json!({"id": 1, "cmd": "query.animations"}));
+    assert_eq!(
+        (
+            &over["count"],
+            &over["presentations"][0]["moving"],
+            &over["moving"]
+        ),
+        (&json!(1), &json!(false), &json!(true)),
+        "{over}"
+    );
+    init.request_redraw();
+    init.draw_frame();
+    let settling = init.settling();
+    assert!(
+        settling.virtual_clock && settling.holds(Until::Settled),
+        "{settling:?}"
+    );
+    assert!(!at_rest(init), "{settling:?}");
+    result(init, json!({"id": 1, "cmd": "clock.step", "frames": 1}));
+    let gone = result(init, json!({"id": 1, "cmd": "query.animations"}));
+    assert_eq!((&gone["count"], &gone["moving"]), (&json!(0), &json!(false)));
+    assert!(at_rest(init) && init.settling().holds(Until::Settled));
+}
+
 /// The Action funnel's guard (`dispatch::the_map::OnTheMap`) puts the
 /// presentation layer back when it is dropped — at the end of its scope,
 /// on an early return, and while a panic unwinds — and one made for an

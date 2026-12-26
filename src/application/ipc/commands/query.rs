@@ -314,9 +314,10 @@ pub(super) const FAMILY: Family = Family {
                 ResultSpec::new(
                     "moving",
                     ParamType::Boolean,
-                    "Whether time moves what is drawn: an edit is animating, an instance is on its way in or \
-                     out, or a map verb waits on the clock to go on with its steps. False is what clock.wait \
-                     until=animations_complete waits for.",
+                    "Whether a frame is still owed: an edit is animating, an instance is on its way in or out, \
+                     a map verb waits on the clock to go on with its steps, or an instance is over and the \
+                     next frame has yet to take it off (then no instance listed is moving). False is what \
+                     clock.wait until=animations_complete waits for.",
                 ),
                 ResultSpec::new(
                     "epoch",

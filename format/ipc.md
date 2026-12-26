@@ -1507,7 +1507,7 @@ running (`format/verbs.md` "Running").
 
 | result field | type | meaning |
 |---|---|---|
-| `moving` | boolean | Whether time moves what is drawn: an edit is animating, an instance is on its way in or out, or a verb waits on the clock to go on with its steps. An instance that holds — a `hold` or a `while` fully in — is playing and not moving. `false` is what `clock.wait until=animations_complete` waits for. |
+| `moving` | boolean | Whether a frame is still owed, by the clock moving on: an edit is animating, an instance is on its way in or out, a verb waits on the clock to go on with its steps, or an instance is over and the next frame has yet to take it off the list (one stopped once its time was up, before a frame drew that). In the last case it is `true` while every instance listed has `moving: false`. An instance that holds — a `hold` or a `while` fully in — is playing and owes nothing. `false` is what `clock.wait until=animations_complete` waits for. |
 | `epoch` | integer | The presentation epoch, the reply's `presentation_epoch`: it advances with every start, stop and move of an instance, and with an instance's end, never with an edit's own writes — an edit that frees the node an instance waits on ends that instance, and that advances it. (The document's `revision` is the other way round: it never moves for a presentation.) |
 | `edit` | object | The animated edit running — `{"elapsed_ms", "t", "ms", "delay_ms", "easing"}`: how long ago it began by the app clock, its eased progress in `[0, 1]`, and its timing as the edit spells it — or `null`. |
 | `count` | integer | How many instances are playing. |
@@ -2607,12 +2607,14 @@ Wait conditions, defined against the frame (above) and CONCEPTS §5
   source), so `settled` does not wait for it — capture with the
   overlay off for byte-identical frames.
 
-- **`animations_complete`** — at an evaluation point: no animated edit
-  is running, and no presentation instance is moving
-  (`query.animations`' `moving` is `false`). An instance that holds
+- **`animations_complete`** — at an evaluation point: nothing that
+  animates still owes a frame (`query.animations`' `moving` is
+  `false`): no animated edit is running, no verb waits on the clock, no
+  presentation instance is on its way in or out, and none that is over
+  is still listed for the next frame to take off. An instance that holds
   where it is — a `hold`, a `while` fully in — does not keep it from
   holding: nothing more will move until something starts or stops. It
-  says nothing about frames: a client that wants the last frame of an
+  says nothing about what is drawn: a client that wants the last frame of an
   animation drawn waits for `settled` after it. Two cases time out by
   design, and the `timeout` message names which:
 
@@ -2620,13 +2622,18 @@ Wait conditions, defined against the frame (above) and CONCEPTS §5
     wait cannot hold until `present stop` is sent — "a looping
     presentation is playing, which ends only when it is stopped
     (`present stop`)";
-  - **the clock is virtual**: time stands still between steps, so an
-    animation that is moving stays moving — "an animation was still
-    moving, and the clock is virtual: only `clock.step` moves it".
-    Step past its end instead (`query.animations` gives an edit's
-    `ms` and `delay_ms`), and the wait holds at once.
+  - **the clock is virtual**: time stands still between steps, so what
+    owes a frame owes it until a `clock.step` runs one — "an animation
+    or a verb still owed a frame, and the clock is virtual: only
+    `clock.step` runs one". That holds for an animation that is moving,
+    and for an instance that is over and still listed, with no instance
+    listed as moving. Step past the end instead (`query.animations` gives
+    an edit's `ms` and `delay_ms`; one frame, `frames: 1`, takes off an
+    instance that is over), and the wait holds at once.
 
-  Under a virtual clock `settled` does not wait for animations — it
+  Under a virtual clock `settled` does not wait for animations, nor for
+  an instance to be taken off, so neither it nor `mandalactl`'s
+  `--wait-settled` times out for them — it
   means "at this instant", as above — which is why this second
   condition exists: `settled` alone cannot say an animation has
   finished.

@@ -100,8 +100,10 @@ pub(super) const FAMILY: Family = Family {
                     ParamType::String,
                     true,
                     "\"settled\": the rendered scene is the final consequence of every command sent so far. \
-                     \"animations_complete\": no animated edit is running and no presentation instance is on \
-                     its way in or out; a looping presentation keeps it from holding.",
+                     \"animations_complete\": no animated edit, presentation instance or waiting verb owes a \
+                     frame (query.animations' moving is false); a looping presentation keeps it from holding, \
+                     and under a virtual clock what owes a frame, an instance that is over among it, owes it \
+                     until a clock.step.",
                 ),
                 ParamSpec::new(
                     "timeout_ms",

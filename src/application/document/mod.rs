@@ -920,8 +920,9 @@ impl MindMapDocument {
         MapItself { doc: self }
     }
 
-    /// Whether an animation is moving: an animated edit is running, a
-    /// presentation instance owes another frame, or a verb run waits
+    /// Whether something that animates owes a frame: an animated edit is
+    /// running, a presentation instance is on its way or is over and still
+    /// to be taken off, or a verb run waits
     /// on the clock to go on with its steps. What `clock.wait
     /// until=animations_complete` waits out. O(the instances and the
     /// runs).
