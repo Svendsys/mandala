@@ -1034,7 +1034,11 @@ impl<'j, E: TreeElement> ArrangementBefore<'j, E> {
         let arena = &tree.arena;
         let mut row: Vec<NodeId> = parent
             .children(arena)
-            .take_while(|&child| arena.get(child).is_some_and(|node| in_front(node.get())))
+            .take_while(|&child| {
+                #[cfg(test)]
+                tests_support::count_row_step();
+                arena.get(child).is_some_and(|node| in_front(node.get()))
+            })
             .collect();
         let Some(rearranged) = self.rearranged.get(&parent) else {
             return row;
@@ -1044,6 +1048,8 @@ impl<'j, E: TreeElement> ArrangementBefore<'j, E> {
         for Rearranged { journal, stood } in rearranged.iter().rev() {
             let journal = self.journals[*journal];
             let changed_position = |node: NodeId| {
+                #[cfg(test)]
+                tests_support::count_row_step();
                 journal
                     .index
                     .get(&node)
@@ -1441,6 +1447,15 @@ impl<E: TreeElement> Journal<E> {
             None => self.entries.is_empty(),
             Some(touched) => touched.is_empty(),
         }
+    }
+
+    /// Whether the journal's two arrangements differ: it put a node into
+    /// the tree, took one out, hung one from another parent or moved one
+    /// among its siblings. A key change that leaves its element where it
+    /// stood is no difference. While this is `false`, every node of the
+    /// tree has the same place in both. O(1).
+    pub fn rearranges(&self) -> bool {
+        !self.out.is_empty()
     }
 
     /// Every node the journal changed, with what happened to it
@@ -1871,7 +1886,8 @@ pub(in crate::engine) fn move_among_siblings<E: TreeElement>(
 
 /// What the tests read of a journal's work: how many steps the climbs
 /// of [`Presence`] have taken on this thread, and how many siblings
-/// [`RowsBefore::prev`] has passed. Compiled for tests only.
+/// [`RowsBefore::prev`] has passed and [`ArrangementBefore::row_front`]
+/// has read. Compiled for tests only.
 #[cfg(test)]
 pub(crate) mod tests_support {
     use std::cell::Cell;
@@ -1881,13 +1897,15 @@ pub(crate) mod tests_support {
         static ROW_STEPS: Cell<usize> = const { Cell::new(0) };
     }
 
-    /// One more sibling passed inside `RowsBefore::prev`: a moved one
-    /// skipped, or one of a moved run followed.
+    /// One more sibling passed inside `RowsBefore::prev` — a moved one
+    /// skipped, or one of a moved run followed — or read by
+    /// `ArrangementBefore::row_front`, once in the tree and once per
+    /// journal that rearranged its row.
     pub(super) fn count_row_step() {
         ROW_STEPS.with(|cell| cell.set(cell.get() + 1));
     }
 
-    /// The siblings every `RowsBefore::prev` on this thread has passed.
+    /// The siblings every such reader on this thread has passed.
     pub(crate) fn row_steps() -> usize {
         ROW_STEPS.with(Cell::get)
     }

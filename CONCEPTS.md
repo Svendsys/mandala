@@ -1502,12 +1502,15 @@ and a request cannot declare them). Nothing outside `document` holds a
   (`Touch`), and the address (`ElementAddress`: the owning node's
   ident, the kind, the way down from that node as each step's kind and
   its rank among the siblings of that kind, and a palette's name) of
-  each element it took out of the tree. Beside them, read from the journals
+  each element it took out of the tree, a transaction's as they were
+  before the whole of it. Beside them, read from the journals
   the change wrote and never from the document (ruling B7.2 on #241):
   the resolution input kinds each element it changed touched
   (`ChangeRecord::inputs`, `inputs_changed` of the element's two
-  images in the change's direction), and every parent whose children
-  row it rearranged (`ChangeRecord::rows`). The projector (V1-B7) and
+  images in the change's direction), every parent whose children
+  row it rearranged (`ChangeRecord::rows`), and whether any element's
+  place may have shifted (`ChangeRecord::rearranged`, the event
+  stream's `structural`). The projector (V1-B7) and
   IPC's event stream (V1-E2) read it; neither diffs anything.
 - **One funnel.** Every call that changes the tree runs through one
   private method, `mutate`, where the

@@ -5,14 +5,17 @@
 //! siblings of its own key, so the work follows the journal and the run
 //! the element stood in, never the length of a row, and each sibling is
 //! walked through once however many of its run leave together (rule 5,
-//! rulings R36 and R37 on #238). Reads the `cfg(test)` step counters of
-//! `document::writer::feed` and of `RowsBefore::prev`'s inner loops, so
+//! rulings R36 and R37 on #238). A transaction's commit reads the front
+//! of a row instead, what stands before the child nodes, once per part
+//! that rearranged it. Reads the `cfg(test)` step counters of
+//! `document::writer::feed`, of `RowsBefore::prev`'s inner loops and of
+//! `ArrangementBefore::row_front`, so
 //! these are plain tests (TEST_CONVENTIONS §T2.2, a `cfg(test)` sibling
 //! carries no bench row).
 
 use crate::arena::NodeId;
 use crate::document::element::{DocElement, DocKind, LinkData};
-use crate::document::mutation::compose::{create_root, delete, remove_links};
+use crate::document::mutation::compose::{create_root, delete, remove, remove_links};
 use crate::document::shape::cardinality;
 use crate::document::tests::test_support::{example, path_data, DocumentBuilder};
 use crate::document::tests::writer_support::{assert_consistent, children_of};
@@ -27,7 +30,7 @@ use glam::Vec2;
 const WIDE: usize = 1_000;
 
 /// The siblings `f` made the feed read, and the siblings the reads
-/// passed inside `RowsBefore::prev`.
+/// passed inside `RowsBefore::prev` and `ArrangementBefore::row_front`.
 fn steps_of(f: impl FnOnce()) -> usize {
     let before = steps::taken() + row_steps();
     f();
@@ -334,4 +337,59 @@ fn test_writer_feed_reads_the_run_not_the_row() {
         "and its rank is still found"
     );
     assert_consistent(&doc, "after the wide changes");
+}
+
+/// Committing a transaction whose base call and stage each took sections
+/// out of one node names all of them from one read of what that node's
+/// row holds before its thousand child nodes: that front as it stands,
+/// and once more per part. Its undo removes nothing and its redo walks
+/// back through the sections. None steps over a child node.
+///
+/// Control, seen red: with the row read whole, the commit steps over
+/// three thousand.
+#[test]
+fn test_writer_feed_a_commits_removals_read_a_rows_front_once() {
+    const SECTIONS: usize = 64;
+    let mut builder = DocumentBuilder::new();
+    let root = builder.root();
+    let holder = builder.node(root);
+    let sections: Vec<NodeId> = (0..SECTIONS)
+        .map(|channel| builder.section(holder, channel))
+        .collect();
+    for _ in 0..WIDE {
+        builder.node(holder);
+    }
+    let mut doc = builder.build().unwrap();
+    let take = |doc: &crate::document::ids::Document, own: &[NodeId]| {
+        EditRequest::new(remove(doc, DocKind::Section, own).unwrap(), "remove")
+    };
+    let tx = doc
+        .begin(ChangeSource::Input, TransactionKind::Interactive)
+        .unwrap();
+    doc.apply_in(&tx, take(&doc, &sections[..10])).unwrap();
+    doc.stage(&tx, take(&doc, &sections[20..30])).unwrap();
+    doc.take_changes();
+    let commit = steps_of(|| {
+        doc.commit(tx).unwrap();
+    });
+    assert!(commit <= 3 * (SECTIONS + 1), "the commit: {commit}");
+    let mut named: Vec<Option<(DocKind, u32)>> = doc.take_changes()[0]
+        .removed
+        .iter()
+        .map(|(_, address)| address.path[0])
+        .collect();
+    named.sort_by_key(|step| step.map(|(_, rank)| rank));
+    let expected: Vec<Option<(DocKind, u32)>> = (0..10)
+        .chain(20..30)
+        .map(|rank| Some((DocKind::Section, rank)))
+        .collect();
+    assert_eq!(named, expected);
+    let undone = steps_of(|| {
+        doc.undo().unwrap();
+    });
+    assert_eq!(undone, 0, "the undo takes nothing out");
+    let redone = steps_of(|| {
+        doc.redo().unwrap();
+    });
+    assert!(redone <= SECTIONS, "the redo: {redone}");
 }

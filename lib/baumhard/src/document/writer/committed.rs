@@ -11,6 +11,10 @@
 //! in the arrangement before all of it, through the journals that hold
 //! it ([`ArrangementBefore`](crate::engine::journal::ArrangementBefore)),
 //! and never from the tree as it stands.
+//!
+//! The commit itself reads through it too: a transaction is one change,
+//! so what it removed is named in the arrangement before all of its parts
+//! ([`removed_from_the_map`]).
 
 use crate::arena::NodeId;
 use crate::document::element::{DocElement, DocKind};
@@ -18,7 +22,8 @@ use crate::document::ids::Document;
 use crate::document::writer::feed::{
     address_path, ident_of, owned_by_the_map, ElementAddress, ADDRESS_STEPS,
 };
-use crate::engine::journal::ArrangementBefore;
+use crate::document::writer::transaction::removed_by;
+use crate::engine::journal::{ArrangementBefore, Journal};
 use crate::engine::tree::Tree;
 use log::error;
 use rustc_hash::FxHashMap;
@@ -42,15 +47,45 @@ impl Document {
     /// instances rearranged; O(their count) when they rearranged nothing.
     pub fn committed_addresses(&self) -> CommittedAddresses<'_> {
         let open = self.writer.open.iter().flat_map(|open| open.journals());
-        CommittedAddresses {
-            tree: &self.tree,
-            committed: ArrangementBefore::new(open.chain(self.presentations.journals())),
-            ranks: FxHashMap::default(),
-        }
+        CommittedAddresses::before(&self.tree, open.chain(self.presentations.journals()))
     }
 }
 
-impl CommittedAddresses<'_> {
+/// What `journals`, the parts of the transaction being committed, oldest
+/// first and all written to `tree`, took out of the committed map: each
+/// element once, with the address it had there before the first of them.
+/// One that a part put in and a later part took out was never in it and
+/// is left out (ruling E2.3 §1 on #254).
+///
+/// Cost: the journals' touches, and for each element removed
+/// [`CommittedAddresses::address`]'s: the rows of its owning node and of
+/// what lies between them, each read once, up to its first child node.
+pub(super) fn removed_from_the_map(
+    tree: &Tree<DocElement>,
+    journals: &[Journal<DocElement>],
+) -> Vec<(NodeId, ElementAddress)> {
+    let mut names = CommittedAddresses::before(tree, journals);
+    journals
+        .iter()
+        .flat_map(removed_by)
+        .filter_map(|id| Some((id, names.address(id)?)))
+        .collect()
+}
+
+impl<'d> CommittedAddresses<'d> {
+    /// A reader of the addresses in the arrangement before `journals`,
+    /// as [`ArrangementBefore::new`] takes them.
+    fn before(
+        tree: &'d Tree<DocElement>,
+        journals: impl IntoIterator<Item = &'d Journal<DocElement>>,
+    ) -> Self {
+        CommittedAddresses {
+            tree,
+            committed: ArrangementBefore::new(journals),
+            ranks: FxHashMap::default(),
+        }
+    }
+
     /// The address of `element`, or `None` for one the committed map does
     /// not hold: removed by a committed change, or put in by one that is
     /// not committed.

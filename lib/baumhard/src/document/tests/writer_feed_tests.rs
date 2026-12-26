@@ -18,7 +18,7 @@ use crate::arena::NodeId;
 use crate::document::deps::InputKind;
 use crate::document::element::{DocElement, DocKind};
 use crate::document::ids::Document;
-use crate::document::mutation::compose::{create_root, delete, remove, reparent};
+use crate::document::mutation::compose::{add_section, create_root, delete, remove, reparent};
 use crate::document::mutation::ops::{DocMutation, NodeOp, SectionOp, SpanOp, TextOp};
 use crate::document::presentation::parse_presentations;
 use crate::document::tests::writer_support::{built, children_of, request, single};
@@ -487,4 +487,122 @@ pub fn do_writer_feed_addresses_are_of_the_committed_map() {
     }
     doc.cancel(tx);
     assert_eq!(holds(&doc, &committed, "canceled"), 0);
+}
+
+#[test]
+fn test_writer_feed_a_transactions_removals_are_named_before_it() {
+    do_writer_feed_a_transactions_removals_are_named_before_it();
+}
+
+/// A transaction of several parts is one change of the map, so its
+/// commit's record names what left by the address it had **before the
+/// transaction**, not before the part that took it out; so do its redo
+/// and, from the other side, its undo. What one part put in and a later
+/// one took out was in no committed map, and none of the three names it.
+/// Checked against the addresses counted in the map on either side.
+///
+/// Each record says it rearranged rows, which a commit that changes a
+/// value alone, and one that moves a section to a channel that keeps its
+/// place, do not.
+///
+/// Controls, each seen red: with each part's removals named before that
+/// part, the second section is listed as the first; with what the map did
+/// not hold kept, the added section is listed; with an undo's removals
+/// named journal by journal, it is listed too; with a redo's, the second
+/// section is listed as the first; with `rearranged` read from the kinds
+/// of touch, a section moved behind another rearranges nothing.
+pub fn do_writer_feed_a_transactions_removals_are_named_before_it() {
+    type Part = fn(&Document, [NodeId; 3], &[NodeId]) -> EditRequest;
+    let remove_one: Part =
+        |doc, own, _| EditRequest::new(remove(doc, DocKind::Section, &[own[0]]).unwrap(), "remove one");
+    let remove_two: Part =
+        |doc, own, _| EditRequest::new(remove(doc, DocKind::Section, &[own[1]]).unwrap(), "remove two");
+    let behind: Part = |_, own, _| channel_step(own[0], 8);
+    let add: Part = |doc, own, _| EditRequest::new(add_section(doc, own[2], None, &[]).unwrap(), "add");
+    let remove_added: Part = |doc, _, added| {
+        EditRequest::new(
+            remove(doc, DocKind::Section, &[added[0]]).unwrap(),
+            "remove the new",
+        )
+    };
+    let delete_node: Part = |doc, own, _| EditRequest::new(delete(doc, &[own[2]]).unwrap(), "delete");
+    // The base calls and, last, the stage; and how many elements the
+    // commit and the undo each remove from the map.
+    let cases: [(&[Part], [usize; 2]); 7] = [
+        (&[remove_one, remove_two], [4, 0]),
+        (&[behind, remove_two], [2, 0]),
+        (&[add, remove_added], [0, 0]),
+        (&[add, remove_one], [2, 1]),
+        (&[add, add], [0, 2]),
+        (&[add, remove_added, remove_one, remove_two], [4, 0]),
+        (&[remove_one, delete_node], [33, 0]),
+    ];
+    for (at, (parts, leaving)) in cases.into_iter().enumerate() {
+        let (mut doc, ids) = built();
+        let own = [ids.a_title, ids.a_body, ids.a];
+        let mut committed = counted_addresses(&doc);
+        let first = committed.clone();
+        doc.take_changes();
+        let tx = doc
+            .begin(ChangeSource::Input, TransactionKind::Interactive)
+            .unwrap();
+        for (i, part) in parts.iter().enumerate() {
+            let added: Vec<NodeId> = children_of(&doc, ids.a, DocKind::Section)
+                .into_iter()
+                .filter(|id| !first.iter().any(|(known, _)| known == id))
+                .collect();
+            let req = part(&doc, own, &added);
+            if i + 1 < parts.len() {
+                doc.apply_in(&tx, req).unwrap();
+            } else {
+                doc.stage(&tx, req).unwrap();
+            }
+        }
+        doc.take_changes();
+        doc.commit(tx).unwrap();
+        let mut step = |doc: &mut Document, what: &str| {
+            let after = counted_addresses(doc);
+            let held: FxHashSet<NodeId> = after.iter().map(|&(id, _)| id).collect();
+            let expected: FxHashMap<NodeId, ElementAddress> = std::mem::replace(&mut committed, after)
+                .into_iter()
+                .filter(|(id, _)| !held.contains(id))
+                .collect();
+            let records = doc.take_changes();
+            assert_eq!(records.len(), 1, "case {at}: {what}");
+            assert!(records[0].rearranged, "case {at}: {what}");
+            let listed = records[0].removed.len();
+            let removed: FxHashMap<NodeId, ElementAddress> = records[0].removed.iter().cloned().collect();
+            assert_eq!(removed, expected, "case {at}: {what}");
+            assert_eq!(listed, expected.len(), "case {at}: {what}: each once");
+            listed
+        };
+        let removed = step(&mut doc, "the commit");
+        assert_eq!(removed, leaving[0], "precondition: case {at}");
+        doc.undo().unwrap();
+        assert_eq!(step(&mut doc, "the undo"), leaving[1], "precondition: case {at}");
+        doc.redo().unwrap();
+        assert_eq!(step(&mut doc, "the redo"), removed, "case {at}");
+    }
+
+    let (mut doc, ids) = built();
+    for (req, rearranged) in [
+        (color_spans(vec![ids.a_title_span], Rgba::opaque(1, 2, 3)), false),
+        (channel_step(ids.a_body, 6), false),
+        (channel_step(ids.a_title, 7), true),
+    ] {
+        let tx = doc
+            .begin(ChangeSource::Input, TransactionKind::Interactive)
+            .unwrap();
+        doc.stage(&tx, req).unwrap();
+        doc.commit(tx).unwrap();
+        doc.undo().unwrap();
+        doc.redo().unwrap();
+        let records = doc.take_changes();
+        let committed: Vec<bool> = records
+            .iter()
+            .filter(|record| record.committed)
+            .map(|record| record.rearranged)
+            .collect();
+        assert_eq!(committed, [rearranged; 3]);
+    }
 }

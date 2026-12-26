@@ -2014,6 +2014,9 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("writer_feed_addresses_are_of_the_committed_map", |b| {
         b.iter(do_writer_feed_addresses_are_of_the_committed_map)
     });
+    c.bench_function("writer_feed_a_transactions_removals_are_named_before_it", |b| {
+        b.iter(do_writer_feed_a_transactions_removals_are_named_before_it)
+    });
     c.bench_function("writer_holds_edits_to_the_platform_budget", |b| {
         b.iter(do_writer_holds_edits_to_the_platform_budget)
     });

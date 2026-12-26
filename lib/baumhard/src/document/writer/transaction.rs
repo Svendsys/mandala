@@ -38,14 +38,14 @@
 use crate::arena::NodeId;
 use crate::document::element::DocElement;
 use crate::document::ids::Document;
+use crate::document::writer::committed::removed_from_the_map;
 use crate::document::writer::error::ApplyError;
-use crate::document::writer::feed::{
-    addresses, effects, field_inputs, reversed, Arrangement, ElementAddress,
-};
+use crate::document::writer::feed::{addresses, field_inputs, Arrangement, ElementAddress};
 use crate::document::writer::upkeep::Direction;
 use crate::document::writer::{Change, ChangeSource, EditRequest, Revision};
 use crate::engine::interpolate::Snap;
 use crate::engine::journal::{Journal, Touch};
+use crate::engine::tree::Tree;
 use log::error;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -98,8 +98,6 @@ pub(super) struct Open {
     label: String,
     /// The base calls, oldest first.
     base: Vec<Journal<DocElement>>,
-    /// What the base calls took out of the tree, with their addresses.
-    base_removed: Vec<(NodeId, ElementAddress)>,
     /// The current stage.
     stage: Option<Staged>,
 }
@@ -123,8 +121,6 @@ impl Open {
 #[derive(Clone, Debug)]
 struct Staged {
     journal: Journal<DocElement>,
-    /// What it took out of the tree, with their addresses.
-    removed: Vec<(NodeId, ElementAddress)>,
     /// How far it is written: `1` for a stage as applied.
     t: f32,
     /// The snap its last part-way write used.
@@ -136,19 +132,6 @@ struct Staged {
 
 /// What a change has done so far, for its record.
 type Done = Change;
-
-impl Done {
-    /// `journal` written forward, or backward when `back`: its touches,
-    /// and what they changed for the readers ([`effects`]).
-    fn wrote(&mut self, journal: &Journal<DocElement>, back: bool) {
-        self.touched.extend(
-            journal
-                .touched()
-                .map(|(id, touch)| (id, if back { reversed(touch) } else { touch })),
-        );
-        effects(journal, back, &mut self.inputs, &mut self.rows);
-    }
-}
 
 impl Document {
     /// Open a transaction for `source`, of `kind`.
@@ -171,7 +154,6 @@ impl Document {
                 kind,
                 label: String::new(),
                 base: Vec::new(),
-                base_removed: Vec::new(),
                 stage: None,
             });
             Ok(Transaction { serial, kind })
@@ -334,19 +316,20 @@ impl Document {
         if let Some((stage, _)) = previous {
             stage.journal.discard(&mut self.tree);
         }
-        let removed = addresses(&self.tree, removed_by(&journal), Arrangement::Before(&journal));
+        done.removed.extend(addresses(
+            &self.tree,
+            removed_by(&journal),
+            Arrangement::Before(&journal),
+        ));
         self.account(&journal, Direction::Forward);
         done.wrote(&journal, false);
-        done.removed.extend(removed.iter().cloned());
         if let Some(open) = self.open_mut() {
             open.label = label;
             if into_base {
                 open.base.push(journal);
-                open.base_removed.extend(removed);
             } else {
                 open.stage = Some(Staged {
                     journal,
-                    removed,
                     t: 1.0,
                     snap: Snap::End,
                     after: true,
@@ -434,14 +417,12 @@ impl Document {
             ..Done::default()
         };
         let mut journals = std::mem::take(&mut open.base);
-        let mut removed = std::mem::take(&mut open.base_removed);
         if let Some(mut stage) = open.stage.take() {
             if stage.t < 1.0 || !stage.after {
                 let snap = stage.snap;
                 self.write_stage(&mut stage, 1.0, snap, &mut Done::default());
             }
             journals.push(stage.journal);
-            removed.extend(stage.removed);
         }
         let (kept, empty): (Vec<_>, Vec<_>) = journals.into_iter().partition(|journal| !journal.is_empty());
         for journal in empty {
@@ -453,7 +434,9 @@ impl Document {
         for journal in &kept {
             done.wrote(journal, false);
         }
-        done.removed = removed;
+        // The transaction's journals are all that stands on the committed
+        // map here: what plays on top of it is written back out.
+        done.removed = removed_from_the_map(&self.tree, &kept);
         let revision = self.advance();
         self.writer
             .history
@@ -538,6 +521,20 @@ impl Document {
     fn record(&mut self, source: ChangeSource, done: Done) {
         self.push_change(source, done);
     }
+}
+
+/// Each of `taken` that is in `tree`, with its address there: what an
+/// undo or a redo of an entry is about to take out of the committed map,
+/// read before the first of the entry's journals is written. `taken` is
+/// what they take out among them, so an element that one of them puts in
+/// first is not in the tree yet and is left out.
+///
+/// Cost: [`addresses`]'s.
+pub(super) fn leaving(
+    tree: &Tree<DocElement>,
+    taken: impl Iterator<Item = NodeId>,
+) -> Vec<(NodeId, ElementAddress)> {
+    addresses(tree, taken.filter(|&id| tree.contains(id)), Arrangement::Current)
 }
 
 /// The elements `journal` takes out of the tree, written forward.

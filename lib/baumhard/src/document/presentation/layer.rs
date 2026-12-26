@@ -1356,6 +1356,7 @@ fn touch_all(tree: &Tree<DocElement>, applied: &Applied, change: &mut Change) {
 /// Note every element of an application's `journal` that is in the tree
 /// in `change`.
 fn touch_journal(tree: &Tree<DocElement>, journal: &Journal<DocElement>, change: &mut Change) {
+    change.rearranged |= journal.rearranges();
     for (element, _) in journal.touched() {
         if tree.contains(element) {
             change.touched.push((element, Touch::Field));

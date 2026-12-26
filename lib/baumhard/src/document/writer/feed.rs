@@ -62,9 +62,19 @@ pub struct ChangeRecord {
     /// of a transaction, a stage that replaces an earlier one — can name
     /// it more than once.
     pub touched: Vec<(NodeId, Touch)>,
-    /// Every element the change took out of the tree, with the address it
-    /// had there.
+    /// Every element the change took out of the tree, each once, with the
+    /// address it had there. A committed change is one change however many
+    /// parts it was made in — a transaction's commit, its undo, its redo —
+    /// so its removals are named in the committed map **before all of
+    /// it**, and an element one part put in and a later part took out is
+    /// in no committed map and not named.
     pub removed: Vec<(NodeId, ElementAddress)>,
+    /// Whether the change rearranged any row
+    /// ([`Journal::rearranges`]): it inserted, removed or re-parented an
+    /// element, or gave one another place among its siblings. While this
+    /// is `false`, every [`ElementAddress`] read before the change is
+    /// still its element's after it.
+    pub rearranged: bool,
     /// For every element the change left in the tree with both images —
     /// changed in place ([`Touch::Field`]) or re-parented
     /// ([`Touch::Moved`]), which can change its fields in the same journal
