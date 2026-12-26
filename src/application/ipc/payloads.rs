@@ -13,7 +13,7 @@ use rustc_hash::FxHashSet;
 use serde_json::{json, Map, Value};
 
 use crate::application::document::MindMapDocument;
-use crate::application::view::inspect::{removed_ref, ChangeNames};
+use crate::application::view::inspect::address_ref;
 use crate::application::view::Feed;
 
 use super::events::{Class, Classes, Coalescing, Observed, Queued};
@@ -101,22 +101,23 @@ pub(super) struct Changed {
 /// presentation's write are not committed, and `touched`, `structural`
 /// and `source` read none of them.
 ///
-/// An element a record names and a later one removed is listed by the
-/// address the removal kept, a stage's removal included: the stage may be
-/// canceled, and then no later event would name the element.
+/// An element is listed by its name in the committed map
+/// (`Document::committed_addresses`): what an open transaction has staged
+/// changes neither the name nor the presence of a committed change. One a
+/// record names and a later one removed is listed by the address the
+/// removal kept.
 ///
-/// Cost: the records' elements, each named once (`ChangeNames`) until
-/// more than [`EVENT_NAMES`] are, and only read for `structural` after;
-/// the removals of the uncommitted records too, when an element named is
-/// not in the map.
+/// Cost: the records' elements, each named once until more than
+/// [`EVENT_NAMES`] are, and only read for `structural` after.
 pub(super) fn document(doc: &MindMapDocument, feed: &Feed, since: u64) -> Changed {
-    let all = || feed.changes.iter().chain(doc.pending_changes());
-    let records = all().filter(|record| record.committed && record.revision.0 > since);
-    let mut names = ChangeNames::new(doc.doc());
+    let records = feed
+        .changes
+        .iter()
+        .chain(doc.pending_changes())
+        .filter(|record| record.committed && record.revision.0 > since);
+    let mut names = doc.doc().committed_addresses();
     let mut listed = FxHashSet::default();
     let mut list = Vec::new();
-    // The elements changed that the map does not hold now.
-    let mut absent = FxHashSet::default();
     let mut structural = false;
     let mut by = None;
     for record in records {
@@ -130,28 +131,14 @@ pub(super) fn document(doc: &MindMapDocument, feed: &Feed, since: u64) -> Change
         for &(element, touch) in touched {
             structural |= touch != Touch::Field;
             if touch != Touch::Removed && list.len() <= EVENT_NAMES {
-                let name = names.name(element);
-                if name.is_none() {
-                    absent.insert(element);
-                }
+                let name = names.address(element).as_ref().and_then(address_ref);
                 add(&mut listed, &mut list, name);
             }
         }
-        for (element, address) in removed {
+        for (_, address) in removed {
             structural = true;
-            absent.remove(element);
             if list.len() <= EVENT_NAMES {
-                add(&mut listed, &mut list, removed_ref(address));
-            }
-        }
-    }
-    if !absent.is_empty() {
-        let staged_out = all()
-            .filter(|record| !record.committed)
-            .flat_map(|record| &record.removed);
-        for (element, address) in staged_out {
-            if list.len() <= EVENT_NAMES && absent.remove(element) {
-                add(&mut listed, &mut list, removed_ref(address));
+                add(&mut listed, &mut list, address_ref(address));
             }
         }
     }

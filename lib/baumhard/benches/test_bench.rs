@@ -2011,6 +2011,9 @@ fn criterion_benchmark(c: &mut Criterion) {
         "writer_feed_a_move_and_a_restyle_in_one_request_report_the_style",
         |b| b.iter(do_writer_feed_a_move_and_a_restyle_in_one_request_report_the_style),
     );
+    c.bench_function("writer_feed_addresses_are_of_the_committed_map", |b| {
+        b.iter(do_writer_feed_addresses_are_of_the_committed_map)
+    });
     c.bench_function("writer_holds_edits_to_the_platform_budget", |b| {
         b.iter(do_writer_holds_edits_to_the_platform_budget)
     });
@@ -3046,6 +3049,10 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("journal_rows_before_name_each_siblings_predecessor", |b| {
         b.iter(do_journal_rows_before_name_each_siblings_predecessor)
     });
+    c.bench_function(
+        "journal_arrangement_before_reads_back_through_several_journals",
+        |b| b.iter(do_journal_arrangement_before_reads_back_through_several_journals),
+    );
     c.bench_function("journal_builder_names_what_it_recorded_and_created", |b| {
         b.iter(do_journal_builder_names_what_it_recorded_and_created)
     });

@@ -1499,7 +1499,7 @@ and a request cannot declare them). Nothing outside `document` holds a
   or makes an animated one its own entry and goes on. `save_json` writes the committed state.
 - **The change feed** (`take_changes`) is one `ChangeRecord` per change
   — its source, the revision, every element it touched with how
-  (`Touch`), and the address (`RemovedAddress`: the owning node's
+  (`Touch`), and the address (`ElementAddress`: the owning node's
   ident, the kind, the way down from that node as each step's kind and
   its rank among the siblings of that kind, and a palette's name) of
   each element it took out of the tree. Beside them, read from the journals
@@ -2573,7 +2573,9 @@ loaded document, and the event stream reports a `generation` beside it
 so a client can tell documents apart (`format/ipc.md`). A selection and
 the camera advance nothing. The committed change records say what a
 `document_changed` event lists (`touched`, `structural`) and, from the
-newest, its `source`; each record says itself whether it committed. A
+newest, its `source`; each record says itself whether it committed. The
+elements are named in the committed map (`Document::committed_addresses`),
+not in what a stage or a presentation makes of it. A
 list too long for one event is left out and the event says so
 (`truncated`, `format/ipc.md` §"Long lists").
 

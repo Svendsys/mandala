@@ -40,7 +40,7 @@ use crate::document::element::DocElement;
 use crate::document::ids::Document;
 use crate::document::writer::error::ApplyError;
 use crate::document::writer::feed::{
-    addresses, effects, field_inputs, reversed, Arrangement, RemovedAddress,
+    addresses, effects, field_inputs, reversed, Arrangement, ElementAddress,
 };
 use crate::document::writer::upkeep::Direction;
 use crate::document::writer::{Change, ChangeSource, EditRequest, Revision};
@@ -99,7 +99,7 @@ pub(super) struct Open {
     /// The base calls, oldest first.
     base: Vec<Journal<DocElement>>,
     /// What the base calls took out of the tree, with their addresses.
-    base_removed: Vec<(NodeId, RemovedAddress)>,
+    base_removed: Vec<(NodeId, ElementAddress)>,
     /// The current stage.
     stage: Option<Staged>,
 }
@@ -109,6 +109,14 @@ impl Open {
     pub(super) fn kind(&self) -> TransactionKind {
         self.kind
     }
+
+    /// The journals it has written to the tree, oldest first: its base
+    /// calls', then its stage's.
+    pub(super) fn journals(&self) -> impl Iterator<Item = &Journal<DocElement>> {
+        self.base
+            .iter()
+            .chain(self.stage.as_ref().map(|stage| &stage.journal))
+    }
 }
 
 /// A stage, and where it stands.
@@ -116,7 +124,7 @@ impl Open {
 struct Staged {
     journal: Journal<DocElement>,
     /// What it took out of the tree, with their addresses.
-    removed: Vec<(NodeId, RemovedAddress)>,
+    removed: Vec<(NodeId, ElementAddress)>,
     /// How far it is written: `1` for a stage as applied.
     t: f32,
     /// The snap its last part-way write used.

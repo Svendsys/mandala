@@ -7,27 +7,32 @@
 //! and every parent whose children row it rearranged
 //! ([`ChangeRecord::rows`](crate::document::writer::feed::ChangeRecord::rows)).
 //! Both are read from the journals the change wrote, in the direction
-//! it went.
+//! it went. And the address the feed's reader names a committed change by
+//! ([`Document::committed_addresses`]), with changes that are not
+//! committed on top.
 //!
 //! Follows the `do_*()` / `test_*()` split (§T2.2): every `do_*` body
 //! has a bench entry in `benches/test_bench.rs`.
 
 use crate::arena::NodeId;
 use crate::document::deps::InputKind;
-use crate::document::element::DocKind;
-use crate::document::mutation::compose::reparent;
-use crate::document::mutation::ops::{DocMutation, NodeOp, SpanOp, TextOp};
-use crate::document::tests::writer_support::{built, request, single};
+use crate::document::element::{DocElement, DocKind};
+use crate::document::ids::Document;
+use crate::document::mutation::compose::{create_root, delete, remove, reparent};
+use crate::document::mutation::ops::{DocMutation, NodeOp, SectionOp, SpanOp, TextOp};
+use crate::document::presentation::parse_presentations;
+use crate::document::tests::writer_support::{built, children_of, request, single};
 use crate::document::values::{ColorRef, Rgba};
-use crate::document::writer::feed::ChangeRecord;
+use crate::document::writer::feed::{ChangeRecord, ElementAddress, ADDRESS_STEPS};
 use crate::document::writer::transaction::TransactionKind;
 use crate::document::writer::{ChangeSource, EditRequest};
+use crate::engine::interpolate::Snap;
 use crate::engine::journal::Touch;
 use crate::engine::key::BranchKey;
 use crate::engine::mutator::Mutator;
 use crate::engine::structure::StructOp;
 use glam::Vec2;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The request that colors every span of `spans` `rgba`.
 fn color_spans(spans: Vec<NodeId>, rgba: Rgba) -> EditRequest {
@@ -332,4 +337,154 @@ pub fn do_writer_feed_a_move_and_a_restyle_in_one_request_report_the_style() {
         "a move alone changes no style of c: {:?}",
         records[0].inputs
     );
+}
+
+/// The address of every element of `doc`, counted out from the root of a
+/// document with nothing open and nothing playing: what an address is,
+/// read from nothing the reader under test uses.
+fn counted_addresses(doc: &Document) -> Vec<(NodeId, ElementAddress)> {
+    let mut out = Vec::new();
+    let no_path: Vec<(DocKind, u32)> = Vec::new();
+    let mut pending = vec![(doc.root(), None, no_path)];
+    while let Some((id, node, path)) = pending.pop() {
+        let mut counts: FxHashMap<DocKind, u32> = FxHashMap::default();
+        for child in doc.children(id) {
+            let element = doc.get(child).unwrap();
+            let count = counts.entry(element.kind()).or_default();
+            let (node, path) = match (element, node) {
+                (DocElement::Node(data), _) => (Some(data.ident), Vec::new()),
+                (_, None) => (None, Vec::new()),
+                (_, Some(_)) => {
+                    let mut path = path.clone();
+                    path.push((element.kind(), *count));
+                    (node, path)
+                }
+            };
+            *count += 1;
+            pending.push((child, node, path));
+        }
+        let mut steps = [None; ADDRESS_STEPS];
+        for (at, &step) in path.iter().enumerate() {
+            steps[at] = Some(step);
+        }
+        let element = doc.get(id).unwrap();
+        let address = ElementAddress {
+            node,
+            kind: element.kind(),
+            path: steps,
+            palette: match element {
+                DocElement::Palette(palette) => Some(palette.name.to_string()),
+                _ => None,
+            },
+        };
+        out.push((id, address));
+    }
+    out
+}
+
+/// The steps that put the section `id` on `channel`.
+fn channel_step(id: NodeId, channel: usize) -> EditRequest {
+    request(
+        single(
+            DocKind::Section,
+            DocMutation::Section(SectionOp::SetChannel(channel)),
+        ),
+        vec![id],
+        "channel",
+    )
+}
+
+#[test]
+fn test_writer_feed_addresses_are_of_the_committed_map() {
+    do_writer_feed_addresses_are_of_the_committed_map();
+}
+
+/// Every element of the map keeps the address it has in the committed
+/// map while a transaction and a presentation rearrange the tree on top
+/// of it: a base call that puts the first section behind the second and
+/// one that removes the second, a stage that moves a node with its links
+/// to another parent and creates a node, an animated stage of a delete on
+/// both sides of its snap, a presentation that moves the section `a_body`
+/// before `a_title`, and them together. An element that is not committed
+/// has no address. Once committed, the addresses are those of the new
+/// arrangement, and the removed ones have none.
+///
+/// Controls, each seen red: with the base calls, the stage or the
+/// presentations left out of the reader; with the newest journal read
+/// back last.
+pub fn do_writer_feed_addresses_are_of_the_committed_map() {
+    let (mut doc, ids) = built();
+    let committed = counted_addresses(&doc);
+    assert_eq!(
+        committed.len(),
+        doc.root().descendants(doc.tree().arena()).count()
+    );
+    let holds = |doc: &Document, committed: &[(NodeId, ElementAddress)], case: &str| {
+        let mut names = doc.committed_addresses();
+        for (id, address) in committed {
+            assert_eq!(names.address(*id).as_ref(), Some(address), "{case}: {id}");
+        }
+        let known: FxHashSet<NodeId> = committed.iter().map(|&(id, _)| id).collect();
+        let mut more = 0;
+        for id in doc.root().descendants(doc.tree().arena()) {
+            if !known.contains(&id) {
+                assert_eq!(names.address(id), None, "{case}: {id} is not committed");
+                more += 1;
+            }
+        }
+        more
+    };
+    assert_eq!(holds(&doc, &committed, "as loaded"), 0);
+
+    let turn = parse_presentations(
+        r#"{"presentations":[{"id":"turn","name":"T","play":"hold","target":"sections",
+"filter":{"fields":[[{"channel":0},{"Equals":false}]]},"mutations":[{"section":{"set_channel":7}}]}]}"#,
+    )
+    .unwrap()
+    .remove(0);
+    doc.start_presentation(&turn, &[ids.a], 0.0).unwrap();
+    assert_eq!(
+        children_of(&doc, ids.a, DocKind::Section),
+        [ids.a_body, ids.a_title],
+        "precondition: the presentation turned the sections round"
+    );
+    assert_eq!(holds(&doc, &committed, "a presentation"), 0);
+
+    let tx = doc
+        .begin(ChangeSource::Input, TransactionKind::Interactive)
+        .unwrap();
+    doc.apply_in(&tx, channel_step(ids.a_title, 5)).unwrap();
+    holds(&doc, &committed, "a base call");
+    let steps = remove(&doc, DocKind::Section, &[ids.a_body]).unwrap();
+    doc.apply_in(&tx, EditRequest::new(steps, "remove")).unwrap();
+    holds(&doc, &committed, "two base calls");
+    let mut steps = reparent(&doc, &[ids.b], ids.d).unwrap();
+    steps.extend(create_root(&doc, Vec2::ZERO).unwrap());
+    doc.stage(&tx, EditRequest::new(steps, "move")).unwrap();
+    assert!(
+        holds(&doc, &committed, "a stage on them") > 0,
+        "precondition: the stage put elements in"
+    );
+    doc.stop_presentation("turn", &[ids.a], 1.0);
+    doc.tick_presentations(1.0);
+    holds(&doc, &committed, "the transaction alone");
+    doc.commit(tx).unwrap();
+    let after = counted_addresses(&doc);
+    assert_ne!(after, committed, "precondition: the commit rearranged the map");
+    assert_eq!(holds(&doc, &after, "committed"), 0);
+    let mut names = doc.committed_addresses();
+    assert_eq!(names.address(ids.a_body), None, "removed for good");
+    assert_eq!(names.address(ids.a_body_span), None, "and what it held");
+
+    doc.undo().unwrap();
+    let tx = doc.begin(ChangeSource::Edit, TransactionKind::Animated).unwrap();
+    let steps = delete(&doc, &[ids.c, ids.d]).unwrap();
+    doc.stage(&tx, EditRequest::new(steps, "delete")).unwrap();
+    for (t, removed) in [(0.5, false), (1.0, true), (0.25, false)] {
+        doc.stage_progress(&tx, t, Snap::End).unwrap();
+        assert_eq!(!doc.tree().contains(ids.portal), removed, "precondition: at {t}");
+        assert_eq!(holds(&doc, &committed, "an animated stage"), 0);
+    }
+    doc.cancel(tx);
+    assert_eq!(holds(&doc, &committed, "canceled"), 0);
 }

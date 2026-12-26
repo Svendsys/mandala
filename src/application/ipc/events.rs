@@ -154,7 +154,7 @@ impl Class {
     pub(crate) const fn doc(self) -> &'static str {
         match self {
             Class::DocumentChanged => {
-                "A committed document change: data carries revision, document_revision, the source (action, console, ipc, input, edit, verb, undo or redo), touched (the elements changed), structural and truncated."
+                "A committed document change: data carries revision, document_revision, the source (action, console, ipc, input, edit, verb, undo or redo), touched (the elements changed, by their names in the committed map), structural and truncated."
             }
             Class::DocumentReplaced => {
                 "An open or new replaced the document: data carries revision, document_revision, generation and the new path."

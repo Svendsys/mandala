@@ -34,6 +34,8 @@
 //! `util::document_surface` holds every `pub` item under it to returning
 //! no `&mut` into them (§8.4).
 
+/// The addresses elements have in the committed map.
+pub mod committed;
 /// Why the writer refused a change.
 pub mod error;
 /// The change feed's records.
@@ -56,7 +58,7 @@ use crate::document::ids::Document;
 use crate::document::mutation::step::DocStep;
 use crate::document::writer::error::ApplyError;
 use crate::document::writer::feed::{
-    addresses, effects, reversed, Arrangement, ChangeRecord, RemovedAddress,
+    addresses, effects, reversed, Arrangement, ChangeRecord, ElementAddress,
 };
 use crate::document::writer::history::History;
 use crate::document::writer::transaction::{inserted_by, removed_by, Open, TransactionKind};
@@ -561,7 +563,7 @@ pub(in crate::document) struct Change {
     /// [`ChangeRecord::touched`].
     pub(in crate::document) touched: Vec<(NodeId, Touch)>,
     /// [`ChangeRecord::removed`].
-    pub(in crate::document) removed: Vec<(NodeId, RemovedAddress)>,
+    pub(in crate::document) removed: Vec<(NodeId, ElementAddress)>,
     /// [`ChangeRecord::inputs`].
     pub(in crate::document) inputs: Vec<(NodeId, crate::document::deps::InputKind)>,
     /// [`ChangeRecord::rows`].

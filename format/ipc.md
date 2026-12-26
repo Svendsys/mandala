@@ -1029,7 +1029,7 @@ classes and every subscribable class, in name order.
      ]}
   ],
   "events": [
-    {"name": "document_changed", "doc": "A committed document change: data carries revision, document_revision, the source (action, console, ipc, input, edit, verb, undo or redo), touched (the elements changed), structural and truncated."}
+    {"name": "document_changed", "doc": "A committed document change: data carries revision, document_revision, the source (action, console, ipc, input, edit, verb, undo or redo), touched (the elements changed, by their names in the committed map), structural and truncated."}
     // … the full event catalog; abbreviated here
   ]
 }}
@@ -2746,7 +2746,11 @@ element's name in the other commands (`{"node": 7}`, `{"node": 7,
 "section": 0}`, `{"node": 7, "link": 1}`, `{"node": 7, "connector":
 true}`, …), and the parts of the map that belong to no node as
 `{"map": true}` (its name or background), `{"theme": true}`,
-`{"defaults": true}` and `{"palette": "<name>"}`. An element that was
+`{"defaults": true}` and `{"palette": "<name>"}`. **A name is the
+committed map's**: what a drag or an editor has staged but not
+committed, and what a presentation shows, changes neither the name of an
+element nor whether it is listed, though the other commands name
+elements in the map as it is drawn. An element that was
 removed is listed by the name it had. `structural` is `true` when any
 element was inserted, removed or moved to another parent. The list comes
 from the document writer's record of each change, never from comparing

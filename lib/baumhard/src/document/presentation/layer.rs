@@ -248,6 +248,15 @@ pub(in crate::document) struct Presentations {
 }
 
 impl Presentations {
+    /// The journals the instances have written to the tree, oldest first:
+    /// in start order.
+    pub(in crate::document) fn journals(&self) -> impl Iterator<Item = &Journal<DocElement>> {
+        self.instances
+            .iter()
+            .filter_map(|instance| instance.applied.as_ref())
+            .map(|applied| &applied.journal)
+    }
+
     /// Drop the instances that are over, noting each one's end.
     fn drop_ended(&mut self) {
         let Presentations { instances, log, .. } = self;

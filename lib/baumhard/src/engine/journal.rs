@@ -784,19 +784,10 @@ fn structural_touches<E>(
 }
 
 /// `parent`'s children in the arrangement before a journal, front to
-/// back, into `row`: its children now that kept their position, in the
-/// order they keep, with every node that stood under `parent` before
-/// and changed position put back after its recorded previous sibling —
-/// the restore [`Journal::revert`] makes, read without writing.
-/// `before_parent` names the nodes that changed position; `moved_from`
-/// holds them by the parent they stood under before; `follows` is
-/// scratch, cleared first.
-///
-/// The moved nodes are indexed once by the sibling they follow, and the
-/// row is then built in one pass: each kept child, then the run of
-/// moved nodes that follow it. Returns the number of steps taken — one
-/// per moved node indexed, per kept child and per moved node placed —
-/// so that its cost can be checked: O(row + moved), and no work list.
+/// back, into `row` ([`restored_row`]). `before_parent` names the nodes
+/// that changed position; `moved_from` holds them by the parent they
+/// stood under before; `follows` is scratch, cleared first. Returns the
+/// steps taken, so that its cost can be checked: O(row + moved).
 pub(in crate::engine) fn children_before<E>(
     arena: &Arena<E>,
     parent: NodeId,
@@ -805,19 +796,45 @@ pub(in crate::engine) fn children_before<E>(
     follows: &mut FxHashMap<Option<NodeId>, NodeId>,
     row: &mut Vec<NodeId>,
 ) -> usize {
+    restored_row(
+        parent,
+        parent
+            .children(arena)
+            .filter(|child| !before_parent.contains_key(child)),
+        moved_from.get(&parent).into_iter().flatten().copied(),
+        follows,
+        row,
+    )
+}
+
+/// The row a restore would leave under `parent`, front to back, into
+/// `row`: `kept`, its children that kept their position, in the order
+/// they keep, with every node of `moved` — one that stood under `parent`
+/// before and changed position — put back after the sibling recorded with
+/// it, as [`Journal::revert`] puts it back, read without writing.
+/// `follows` is scratch, cleared first.
+///
+/// The moved nodes are indexed once by the sibling they follow, and the
+/// row is then built in one pass: each kept child, then the run of
+/// moved nodes that follow it. Returns the number of steps taken — one
+/// per moved node indexed, per kept child and per moved node placed: no
+/// scan of the row per moved node, and no work list.
+fn restored_row(
+    parent: NodeId,
+    kept: impl Iterator<Item = NodeId>,
+    moved: impl Iterator<Item = (NodeId, Option<NodeId>)> + Clone,
+    follows: &mut FxHashMap<Option<NodeId>, NodeId>,
+    row: &mut Vec<NodeId>,
+) -> usize {
     row.clear();
     follows.clear();
     let mut steps = 0;
-    let moved: &[(NodeId, Option<NodeId>)] = moved_from.get(&parent).map_or(&[], Vec::as_slice);
-    for &(node, prev) in moved {
+    for (node, prev) in moved.clone() {
         follows.insert(prev, node);
         steps += 1;
     }
     place_run(follows, None, row, &mut steps);
-    for child in parent.children(arena) {
-        if before_parent.contains_key(&child) {
-            continue;
-        }
+    for child in kept {
         steps += 1;
         row.push(child);
         place_run(follows, Some(child), row, &mut steps);
@@ -827,12 +844,7 @@ pub(in crate::engine) fn children_before<E>(
         // in it. Should one not be, listing it anyway beats losing it.
         error!("engine: a journal's recorded positions under {parent} do not chain");
         let left: FxHashSet<NodeId> = follows.values().copied().collect();
-        row.extend(
-            moved
-                .iter()
-                .map(|&(node, _)| node)
-                .filter(|node| left.contains(node)),
-        );
+        row.extend(moved.map(|(node, _)| node).filter(|node| left.contains(node)));
         follows.clear();
     }
     steps
@@ -899,6 +911,157 @@ impl<E: TreeElement> RowsBefore<'_, E> {
             last = Some(next);
         }
         last
+    }
+}
+
+/// The arrangement of a tree before a run of journals that are all
+/// written to it, read without restoring it: which nodes the tree held,
+/// where each hung, and a row as it stood. What a caller that names an
+/// element by its place needs while changes that may yet be taken back
+/// stand on top of the arrangement the name is of.
+///
+/// A journal whose structure stands on its before side — after a revert,
+/// or a [`Journal::write_interpolated`] short of the snap point — is read
+/// back like the rest: it says where things stand already.
+pub struct ArrangementBefore<'j, E: TreeElement> {
+    /// The journals that rearranged something, oldest first.
+    journals: Vec<&'j Journal<E>>,
+    /// Whether the tree held each node one of them put in or took out.
+    held: FxHashMap<NodeId, bool>,
+    /// Where each node one of them moved hung; `None` for one that hung
+    /// nowhere.
+    parents: FxHashMap<NodeId, Option<NodeId>>,
+    /// Per row one of them rearranged, what each that did took out of it
+    /// or moved in it, oldest first.
+    rearranged: FxHashMap<NodeId, Vec<Rearranged>>,
+}
+
+/// What one journal did to one row: the nodes that stood in it before
+/// the journal and changed position, each with the sibling it followed.
+struct Rearranged {
+    /// The journal, by its place in [`ArrangementBefore::journals`].
+    journal: usize,
+    stood: Vec<(NodeId, Option<NodeId>)>,
+}
+
+impl<'j, E: TreeElement> ArrangementBefore<'j, E> {
+    /// The arrangement before `journals`, given oldest first: each was
+    /// written on top of the one before it, the tree is as the newest
+    /// left it, and nothing else has rearranged it since the oldest.
+    ///
+    /// Cost: one pass over the touches of the journals that inserted,
+    /// removed or re-parented something, and over the entries of every
+    /// journal whose position changed. Allocates that index.
+    pub fn new(journals: impl IntoIterator<Item = &'j Journal<E>>) -> Self {
+        let mut before = ArrangementBefore {
+            journals: journals
+                .into_iter()
+                .filter(|journal| !journal.out.is_empty())
+                .collect(),
+            held: FxHashMap::default(),
+            parents: FxHashMap::default(),
+            rearranged: FxHashMap::default(),
+        };
+        for (at, journal) in before.journals.iter().enumerate() {
+            // The oldest journal that put a node in, or took it out,
+            // found the tree without it, or with it.
+            for &(node, touch) in journal.touched.iter().flatten() {
+                match touch {
+                    Touch::Inserted => before.held.entry(node).or_insert(false),
+                    Touch::Removed => before.held.entry(node).or_insert(true),
+                    Touch::Field | Touch::Moved => continue,
+                };
+            }
+            for &i in &journal.out {
+                let entry = &journal.entries[i];
+                let Some(position) = entry.position else {
+                    continue;
+                };
+                before
+                    .parents
+                    .entry(entry.node)
+                    .or_insert(position.before.map(|place| place.parent));
+                let mut row = |parent: NodeId| {
+                    let row = before.rearranged.entry(parent).or_default();
+                    if row.last().is_none_or(|last| last.journal != at) {
+                        row.push(Rearranged {
+                            journal: at,
+                            stood: Vec::new(),
+                        });
+                    }
+                    row.len() - 1
+                };
+                if let Some(place) = position.after {
+                    row(place.parent);
+                }
+                if let Some(place) = position.before {
+                    let last = row(place.parent);
+                    before.rearranged.get_mut(&place.parent).expect("just made")[last]
+                        .stood
+                        .push((entry.node, place.prev));
+                }
+            }
+        }
+        before
+    }
+
+    /// Whether the tree held `node`. O(1).
+    pub fn contains(&self, tree: &Tree<E>, node: NodeId) -> bool {
+        self.held
+            .get(&node)
+            .copied()
+            .unwrap_or_else(|| tree.contains(node))
+    }
+
+    /// The parent `node` hung from, or `None` for the root and for a node
+    /// that hung nowhere. O(1).
+    pub fn parent(&self, tree: &Tree<E>, node: NodeId) -> Option<NodeId> {
+        match self.parents.get(&node) {
+            Some(&parent) => parent,
+            None => tree.arena.node(node)?.parent(),
+        }
+    }
+
+    /// The front of `parent`'s row as it stood: the children `in_front`
+    /// holds for, front to back. They must come before every other child
+    /// in every arrangement — a kind that sorts first, by the key's
+    /// leading part — so that the row is read no further than them.
+    ///
+    /// Cost: the front as it is now, and per journal that rearranged the
+    /// row, the front once more and what it moved there. Allocates the
+    /// result, and with such a journal its scratch.
+    pub fn row_front(&self, tree: &Tree<E>, parent: NodeId, in_front: impl Fn(&E) -> bool) -> Vec<NodeId> {
+        let arena = &tree.arena;
+        let mut row: Vec<NodeId> = parent
+            .children(arena)
+            .take_while(|&child| arena.get(child).is_some_and(|node| in_front(node.get())))
+            .collect();
+        let Some(rearranged) = self.rearranged.get(&parent) else {
+            return row;
+        };
+        let mut follows = FxHashMap::default();
+        let mut before = Vec::new();
+        for Rearranged { journal, stood } in rearranged.iter().rev() {
+            let journal = self.journals[*journal];
+            let changed_position = |node: NodeId| {
+                journal
+                    .index
+                    .get(&node)
+                    .is_some_and(|&i| journal.entries[i].position.is_some())
+            };
+            restored_row(
+                parent,
+                row.iter().copied().filter(|&child| !changed_position(child)),
+                stood
+                    .iter()
+                    .copied()
+                    .filter(|&(node, _)| journal.before(node).is_some_and(&in_front)),
+                &mut follows,
+                &mut before,
+            );
+            std::mem::swap(&mut row, &mut before);
+        }
+        row
     }
 }
 

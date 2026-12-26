@@ -8,7 +8,7 @@
 //! how — and nothing about values: whoever reads the feed reads the
 //! document as it now stands for each touched element (the projector,
 //! V1-B7). An element that left the tree cannot be read any more, so a
-//! record also carries the [address](crate::document::writer::feed::RemovedAddress)
+//! record also carries the [address](crate::document::writer::feed::ElementAddress)
 //! each removed element had, captured when it left; that is what the IPC
 //! event stream reports it by (V1-E2).
 //!
@@ -29,7 +29,7 @@
 use crate::arena::NodeId;
 use crate::document::deps::{inputs_changed, InputKind};
 use crate::document::element::{DocElement, DocKind};
-use crate::document::ids::{owning_node, NodeIdent};
+use crate::document::ids::NodeIdent;
 use crate::document::writer::{ChangeSource, Revision};
 use crate::engine::journal::{Journal, Touch};
 use crate::engine::tree::Tree;
@@ -64,7 +64,7 @@ pub struct ChangeRecord {
     pub touched: Vec<(NodeId, Touch)>,
     /// Every element the change took out of the tree, with the address it
     /// had there.
-    pub removed: Vec<(NodeId, RemovedAddress)>,
+    pub removed: Vec<(NodeId, ElementAddress)>,
     /// For every element the change left in the tree with both images —
     /// changed in place ([`Touch::Field`]) or re-parented
     /// ([`Touch::Moved`]), which can change its fields in the same journal
@@ -143,15 +143,19 @@ pub(in crate::document) fn field_inputs(
 /// of its portal ends, that end's label, a span of it.
 pub const ADDRESS_STEPS: usize = 4;
 
-/// Where an element was before it left the tree, as its names go: the
-/// node it belonged to, and the way down from that node to it.
+/// Where an element is, as its names go: the node it belongs to, and the
+/// way down from that node to it. A record keeps the one each removed
+/// element had before it left; [`Document::committed_addresses`] reads
+/// the one an element has in the committed map.
+///
+/// [`Document::committed_addresses`]: crate::document::ids::Document::committed_addresses
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct RemovedAddress {
-    /// The id of the node it belonged to — for a node, its own id;
+pub struct ElementAddress {
+    /// The id of the node it belongs to — for a node, its own id;
     /// `None` for an element of the map's own row (the theme, a palette,
     /// the defaults).
     pub node: Option<NodeIdent>,
-    /// What it was.
+    /// What it is.
     pub kind: DocKind,
     /// The elements on the way down from the node to it, itself last:
     /// each one's kind and its place among the siblings of that kind
@@ -159,8 +163,37 @@ pub struct RemovedAddress {
     /// for a node and for an element of the map's own row (ruling E2.1
     /// on #254).
     pub path: [Option<(DocKind, u32)>; ADDRESS_STEPS],
-    /// A removed palette's name; `None` for every other kind.
+    /// A palette's name; `None` for every other kind.
     pub palette: Option<String>,
+}
+
+impl ElementAddress {
+    /// The address of `element`, reached from the node `node` names by
+    /// `path`.
+    pub(super) fn new(
+        element: &DocElement,
+        node: Option<NodeIdent>,
+        path: [Option<(DocKind, u32)>; ADDRESS_STEPS],
+    ) -> Self {
+        ElementAddress {
+            node,
+            kind: element.kind(),
+            path,
+            palette: match element {
+                DocElement::Palette(palette) => Some(palette.name.to_string()),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// Whether an element of `kind` stands in the map's own row, or is the
+/// map: no node owns it.
+pub(super) fn owned_by_the_map(kind: DocKind) -> bool {
+    matches!(
+        kind,
+        DocKind::Map | DocKind::Theme | DocKind::Palette | DocKind::Defaults
+    )
 }
 
 /// Where the rows that removed elements are read from.
@@ -178,23 +211,22 @@ pub(super) enum Arrangement<'j> {
 /// them — in that arrangement, the ranks of the element's ancestors
 /// within its node read there too.
 ///
-/// Cost: per element, the node it belongs to is carried down from its
-/// parent — read for the parent of each subtree's top by one climb
-/// within that parent's node ([`owning_node`]), never per level of the
-/// tree (§20 rule 11) — and, for an element other than a node, it and
-/// each ancestor below its node are ranked by walking back through the
-/// siblings of their own kind alone, each walked through once per call
-/// however many leave together (a memo of the ranks found)
+/// Cost: per element, one climb to the node it belongs to
+/// ([`address_path`]), at most [`ADDRESS_STEPS`] parents and never per
+/// level of the tree (§20 rule 11) — and, for an element other than a
+/// node, it and each ancestor below its node are ranked by walking back
+/// through the siblings of their own kind alone, each walked through once
+/// per call however many leave together (a memo of the ranks found)
 /// ([`RowsBefore::prev`](crate::engine::journal::RowsBefore::prev) in the arrangement before a journal, the arena
 /// otherwise). No row is read whole, and a walk never steps over a
 /// node's child nodes, which come after everything else in its row: the
 /// work is the journal's, and the same-kind run of each element ranked.
-/// Allocates the result, the owner of each element and each rank.
+/// Allocates the result and each rank.
 pub(super) fn addresses(
     tree: &Tree<DocElement>,
     leaving: impl IntoIterator<Item = NodeId>,
     rows: Arrangement<'_>,
-) -> Vec<(NodeId, RemovedAddress)> {
+) -> Vec<(NodeId, ElementAddress)> {
     let arena = tree.arena();
     let journal = match rows {
         Arrangement::Current => None,
@@ -218,11 +250,6 @@ pub(super) fn addresses(
                 .and_then(|(before, _)| before)
         })
     };
-    // The ident of the node each element read so far belongs to. A
-    // journal names a subtree from its top down, so an element's parent
-    // is here before it is, unless the parent stayed in the tree.
-    let mut owners: FxHashMap<NodeId, Option<NodeIdent>> = FxHashMap::default();
-    let ident_of = |id: NodeId| state(id).and_then(DocElement::as_node).map(|node| node.ident);
     // The sibling right before `id` under `parent`, in the arrangement
     // read.
     let prev = |parent: NodeId, id: NodeId| -> Option<NodeId> {
@@ -273,40 +300,27 @@ pub(super) fn addresses(
         let Some(element) = state(id) else {
             continue;
         };
-        let parent = parent_of(id);
-        let node = match (element, parent) {
-            (DocElement::Node(node), _) => Some(node.ident),
-            (_, None) => None,
-            (_, Some(parent)) => match owners.get(&parent) {
-                Some(&owner) => owner,
-                None => owning_node(tree, parent).and_then(ident_of),
-            },
+        // The map's own row has no way down from a node.
+        let address = if owned_by_the_map(element.kind()) {
+            ElementAddress::new(element, None, [None; ADDRESS_STEPS])
+        } else {
+            let (path, node) = address_path(id, |at| state(at).map(DocElement::kind), parent_of, &mut rank);
+            ElementAddress::new(element, ident_of(state(node)), path)
         };
-        owners.insert(id, node);
-        // The way down from the node; the map's own row has none.
-        let path = match node {
-            Some(_) => address_path(id, |at| state(at).map(DocElement::kind), parent_of, &mut rank),
-            None => [None; ADDRESS_STEPS],
-        };
-        out.push((
-            id,
-            RemovedAddress {
-                node,
-                kind: element.kind(),
-                path,
-                palette: match element {
-                    DocElement::Palette(palette) => Some(palette.name.to_string()),
-                    _ => None,
-                },
-            },
-        ));
+        out.push((id, address));
     }
     out
 }
 
-/// The [`path`](RemovedAddress::path) of the element at `id`, which a
-/// node owns: the kind and rank of each element on the way down from
-/// that node to `id`, `id` included, and nothing for a node itself.
+/// The ident of `element` when it is a node.
+pub(super) fn ident_of(element: Option<&DocElement>) -> Option<NodeIdent> {
+    element.and_then(DocElement::as_node).map(|node| node.ident)
+}
+
+/// The [`path`](ElementAddress::path) of the element at `id`, which a
+/// node owns, and that node: the kind and rank of each element on the
+/// way down from the node to `id`, `id` included, and nothing for a node
+/// itself.
 ///
 /// It climbs from `id` and stops at the owning node, so **it reads at
 /// most [`ADDRESS_STEPS`] parents**, one per step of the path, however
@@ -316,12 +330,12 @@ pub(super) fn addresses(
 ///
 /// `kind_of`, `parent_of` and `rank` read the arrangement the address is
 /// of.
-fn address_path(
+pub(super) fn address_path(
     id: NodeId,
     kind_of: impl Fn(NodeId) -> Option<DocKind>,
     parent_of: impl Fn(NodeId) -> Option<NodeId>,
     mut rank: impl FnMut(NodeId, NodeId, DocKind) -> u32,
-) -> [Option<(DocKind, u32)>; ADDRESS_STEPS] {
+) -> ([Option<(DocKind, u32)>; ADDRESS_STEPS], NodeId) {
     let mut path = [None; ADDRESS_STEPS];
     let mut depth = 0;
     let mut here = id;
@@ -345,7 +359,7 @@ fn address_path(
         "a climb from {id} ended below its node"
     );
     path[..depth].reverse();
-    path
+    (path, here)
 }
 
 /// `touch` as seen from the other side of its journal: what an undo does

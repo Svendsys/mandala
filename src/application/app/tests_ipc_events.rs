@@ -10,7 +10,7 @@ use baumhard::arena::NodeId;
 use baumhard::document::element::DocKind;
 use baumhard::document::ids::NodeIdent;
 use baumhard::document::mutation::compose;
-use baumhard::document::mutation::ops::{DocMutation, NodeOp, ThemeOp};
+use baumhard::document::mutation::ops::{DocMutation, NodeOp, SectionOp, SpanOp, ThemeOp};
 use baumhard::document::mutation::step::DocStep;
 use baumhard::document::writer::transaction::TransactionKind;
 use baumhard::document::writer::{ChangeSource, EditRequest};
@@ -23,7 +23,7 @@ use crate::application::document::tests_common::{load_map, testament};
 use crate::application::document::{Interaction, MindMapDocument};
 use crate::application::edits::EditRegistry;
 use crate::application::ipc::events::{Change, Class, Classes, Driver, Observed, Session, Tracker};
-use crate::application::view::inspect::{element_ref, removed_ref};
+use crate::application::view::inspect::{address_ref, children_of_kind, element_ref};
 use crate::application::view::Feed;
 
 use super::animation;
@@ -229,7 +229,7 @@ fn test_a_delete_lists_the_removed_elements_by_the_addresses_they_had() {
             .iter()
             .flat_map(|record| record.removed.iter())
             .map(|(id, address)| {
-                let name = removed_ref(address).expect("a removed element has a name");
+                let name = address_ref(address).expect("a removed element has a name");
                 assert_eq!(name, before[id], "the name {id} had");
                 name
             })
@@ -585,47 +585,131 @@ fn test_a_stage_in_the_same_observation_is_not_listed() {
     assert_eq!(events[0].1["source"], json!("console"));
 }
 
-/// A committed change to an element an open transaction has staged out
-/// of the map is listed still, by the address the stage kept: the stage
-/// may yet be canceled, and then nothing else would name the element.
+/// A map whose node 1 has three sections, of one span, two and one, and
+/// a presentation that moves a section to another channel.
+const SECTIONS: &str = r##"{"format":1,"name":"sections",
+"presentations":[
+ {"id":"turn","name":"T","play":"hold","target":"sections","filter":{"fields":[[{"channel":0},{"Equals":false}]]},"mutations":[{"section":{"set_channel":9}}]}
+],
+"nodes":[
+ {"id":1,"position":[0,0],"sections":[
+  {"channel":0,"spans":[{"text":"a"}]},
+  {"channel":1,"spans":[{"text":"b"},{"text":"c","weight":"bold"}]},
+  {"channel":2,"spans":[{"text":"d"}]}]},
+ {"id":5,"position":[900,0],"sections":[{"spans":[{"text":"five"}]}]}
+]}"##;
+
+/// **An event names what was committed, in the committed map.** A span of
+/// section 1 is changed and committed; before the stream looks,
+/// something that is not committed rearranges the map under the name: a
+/// stage that removes section 0, section 1 or the node, or puts section 0
+/// behind the rest; one of those on a base call that removes another
+/// section; a presentation that puts section 0 behind the rest, alone and on a stage. The event names
+/// the same span every time, as it does with nothing on the map, and
+/// says nothing of the stage; taking it all back reports nothing.
 ///
-/// Control, seen red: with the address looked for in committed records
-/// only, `touched` is empty.
+/// Controls, each seen red: with names read from the tree as it stands,
+/// removing section 0 lists section 0, and removing section 1 or the node
+/// lists nothing; with the stage alone read back, the base call's removal
+/// shifts the name; with the presentations left out, theirs does.
 #[test]
-fn test_a_change_to_an_element_staged_out_of_the_map_is_listed() {
-    let mut stage = Stage::new(map());
-    let mut tracker = stage.tracker();
-    let five = stage.node(5);
-    let steps = compose::set(
-        stage.doc.doc(),
-        DocKind::Node,
-        vec![DocMutation::Node(NodeOp::SetOpacity(0.5))],
-        &[five],
-    )
-    .expect("composes");
-    stage.apply(steps);
-    assert!(stage.doc.begin(
-        ChangeSource::Input,
-        TransactionKind::Interactive,
-        Interaction::Drag
-    ));
-    let steps = compose::delete(stage.doc.doc(), &[five]).expect("composes");
-    stage
-        .doc
-        .stage(
-            Interaction::Drag,
-            EditRequest {
+fn test_a_committed_change_is_named_in_the_committed_map() {
+    #[derive(Clone, Copy, Debug)]
+    enum Act {
+        Remove(usize),
+        Behind(usize),
+        Delete,
+        Present,
+    }
+    use Act::{Behind, Delete, Present, Remove};
+    // What goes into the base, what is staged, what plays.
+    let cases: [&[(bool, Act)]; 11] = [
+        &[],
+        &[(false, Remove(0))],
+        &[(false, Remove(1))],
+        &[(false, Remove(2))],
+        &[(false, Behind(0))],
+        &[(false, Behind(1))],
+        &[(false, Delete)],
+        &[(true, Remove(0)), (false, Remove(1))],
+        &[(true, Behind(0)), (false, Remove(0))],
+        &[(false, Present)],
+        &[(true, Remove(2)), (false, Behind(1)), (false, Present)],
+    ];
+    for case in cases {
+        let mut stage = Stage::new(MindMapDocument::from_json_str(SECTIONS, None, 50).expect("loads"));
+        let mut tracker = stage.tracker();
+        let one = stage.node(1);
+        let sections: Vec<NodeId> = children_of_kind(stage.doc.doc(), one, DocKind::Section).collect();
+        let span = children_of_kind(stage.doc.doc(), sections[1], DocKind::Span)
+            .nth(1)
+            .expect("a second span");
+        let steps = compose::set(
+            stage.doc.doc(),
+            DocKind::Span,
+            vec![DocMutation::Span(SpanOp::SetText("changed".into()))],
+            &[span],
+        )
+        .expect("composes");
+        stage.apply(steps);
+
+        let edits = case.iter().any(|(_, act)| !matches!(act, Present));
+        if edits {
+            assert!(stage.doc.begin(
+                ChangeSource::Input,
+                TransactionKind::Interactive,
+                Interaction::Drag
+            ));
+        }
+        for &(base, act) in case {
+            let doc = stage.doc.doc();
+            let steps = match act {
+                Remove(at) => compose::remove(doc, DocKind::Section, &[sections[at]]),
+                Behind(at) => compose::set(
+                    doc,
+                    DocKind::Section,
+                    vec![DocMutation::Section(SectionOp::SetChannel(8))],
+                    &[sections[at]],
+                ),
+                Delete => compose::delete(doc, &[one]),
+                Present => {
+                    let def = doc.definitions().presentations[0].clone();
+                    stage.doc.start_presentation(&def, &[one], 0.0).expect("starts");
+                    continue;
+                }
+            }
+            .expect("composes");
+            let req = EditRequest {
                 steps,
                 label: "test".into(),
-            },
-        )
-        .expect("stages");
-    let changed = events(&stage.observe(&mut tracker));
-    assert_eq!(names(&changed), ["document_changed"]);
-    assert_eq!(changed[0].1["touched"], json!([{ "node": 5 }]));
-    assert_eq!(changed[0].1["structural"], json!(false), "the stage's is not");
-    assert!(stage.doc.cancel(Interaction::Drag));
-    assert!(stage.observe(&mut tracker).is_empty(), "a cancel is no change");
+            };
+            if base {
+                stage.doc.apply_in(Interaction::Drag, req).expect("applies");
+            } else {
+                stage.doc.stage(Interaction::Drag, req).expect("stages");
+            }
+        }
+        let mut changed = stage.observe(&mut tracker);
+        changed.retain(|change| change.class == Class::DocumentChanged);
+        let changed = events(&changed);
+        assert_eq!(names(&changed), ["document_changed"], "{case:?}");
+        assert_eq!(
+            changed[0].1["touched"],
+            json!([{ "node": 1, "section": 1, "span": 1 }]),
+            "{case:?}"
+        );
+        assert_eq!(
+            changed[0].1["structural"],
+            json!(false),
+            "{case:?}: a stage's is not"
+        );
+        assert_eq!(changed[0].1["source"], json!("console"), "{case:?}");
+        assert_eq!(edits, stage.doc.cancel(Interaction::Drag));
+        assert!(
+            stage.observe(&mut tracker).is_empty(),
+            "{case:?}: a cancel is no change"
+        );
+    }
 }
 
 /// A verb that stops an instance already at its end, then starts another

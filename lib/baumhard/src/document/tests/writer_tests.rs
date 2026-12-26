@@ -32,7 +32,7 @@ use crate::document::tests::writer_support::{
 };
 use crate::document::values::LinkKind;
 use crate::document::writer::error::ApplyError;
-use crate::document::writer::feed::RemovedAddress;
+use crate::document::writer::feed::ElementAddress;
 use crate::document::writer::{ChangeSource, Derived, EditRequest, Revision};
 use crate::engine::anchor::Anchors;
 use crate::engine::journal::Touch;
@@ -699,7 +699,7 @@ pub fn do_writer_feed_names_what_each_change_touched() {
     };
     assert_eq!(
         address(ids.d),
-        Some(RemovedAddress {
+        Some(ElementAddress {
             node: d_ident,
             kind: DocKind::Node,
             path: [None; 4],
@@ -709,7 +709,7 @@ pub fn do_writer_feed_names_what_each_change_touched() {
     );
     assert_eq!(
         address(ids.portal),
-        Some(RemovedAddress {
+        Some(ElementAddress {
             node: a_ident,
             kind: DocKind::Link,
             path: path_of(&[(DocKind::Link, 1)]),
@@ -719,7 +719,7 @@ pub fn do_writer_feed_names_what_each_change_touched() {
     );
     assert_eq!(
         address(ids.portal_target),
-        Some(RemovedAddress {
+        Some(ElementAddress {
             node: a_ident,
             kind: DocKind::PortalEnd,
             path: path_of(&[(DocKind::Link, 1), (DocKind::PortalEnd, 1)]),
@@ -761,7 +761,7 @@ pub fn do_writer_feed_names_what_each_change_touched() {
         .map(|(_, a)| a.clone());
     assert_eq!(
         gone,
-        Some(RemovedAddress {
+        Some(ElementAddress {
             node: new_ident,
             kind: DocKind::Node,
             path: [None; 4],
