@@ -2633,9 +2633,12 @@ impl<'a> Shared<'a> {
         }
         covered.most -= perimeter;
         covered.next -= perimeter;
-        let mut gaps: Vec<(f32, f32)> = Vec::with_capacity(blocked.len());
+        // Each gap, and the ends it is between. For either of those it is
+        // part of the wider one just offered, and no place in it is nearer,
+        // but one can round to nearer: it is not offered to them again.
+        let mut gaps: Vec<(f32, f32, [Option<usize>; 2])> = Vec::with_capacity(blocked.len());
         for &(start, end, by) in &blocked {
-            gaps.push((covered.most, start));
+            gaps.push((covered.most, start, [covered.by, by]));
             if let Some(k) = covered.by.filter(|&k| over[k] && by != Some(k)) {
                 if start - covered.next >= self.ends[k].1 {
                     offer(k, covered.next, start);
@@ -2644,24 +2647,26 @@ impl<'a> Shared<'a> {
             covered.to(end, by);
         }
         // The gaps wide enough for the end at hand, by where they start.
-        let size = |gap: &(f32, f32)| gap.1 - gap.0;
+        let size = |gap: &(f32, f32, [Option<usize>; 2])| gap.1 - gap.0;
         gaps.sort_by(|a, b| size(b).total_cmp(&size(a)));
         let mut gaps = gaps.into_iter().peekable();
-        let mut wide: BTreeMap<OrderedFloat<f32>, f32> = BTreeMap::new();
+        let mut wide: BTreeMap<OrderedFloat<f32>, (f32, [Option<usize>; 2])> = BTreeMap::new();
         let mut ends: Vec<usize> = (0..over.len()).filter(|&k| over[k]).collect();
         ends.sort_by(|&a, &b| self.ends[b].1.total_cmp(&self.ends[a].1));
         for k in ends {
             let (faced, width) = (OrderedFloat(free.on(self.ends[k].0)), self.ends[k].1);
-            while let Some((low, high)) = gaps.next_if(|gap| size(gap) >= width) {
-                wide.insert(OrderedFloat(low), high);
+            while let Some((low, high, between)) = gaps.next_if(|gap| size(gap) >= width) {
+                wide.insert(OrderedFloat(low), (high, between));
             }
             let before = wide.range(..=faced).next_back().or(wide.last_key_value());
             let after = wide
                 .range((Bound::Excluded(faced), Bound::Unbounded))
                 .next()
                 .or(wide.first_key_value());
-            for (low, &high) in before.into_iter().chain(after) {
-                offer(k, low.0, high);
+            for (low, &(high, between)) in before.into_iter().chain(after) {
+                if !between.contains(&Some(k)) {
+                    offer(k, low.0, high);
+                }
             }
         }
         best
@@ -2693,8 +2698,11 @@ impl<'a> Shared<'a> {
     }
 
     /// Take `stray`'s end off its stretch and to its free place's, among
-    /// the ends there in the order of the places they face. O(ends).
+    /// the ends there in the order of the places they face. O(ends +
+    /// stretches).
     fn take(&mut self, stray: &Stray) {
+        #[cfg(test)]
+        ENTRIES_READ.with(|n| n.set(n.get() + self.ends.len() + self.held.len()));
         let width = self.ends[stray.end].1;
         for (members, sum) in &mut self.held {
             if let Some(i) = members.iter().position(|&(_, k)| k == stray.end) {

@@ -957,10 +957,10 @@ fn test_projection_held_apart_keeps_the_first_cut_where_the_widths_do_not_fit() 
 }
 
 /// **Two ends nearer than just touching by no more than the tolerance,
-/// `TOUCH` of the perimeter, are left so; by more, they are held apart**: two ends 100
-/// wide round an outline 1000 long, one bounded to 0 and one to 900 and a
-/// little more, so that across the seam they are nearer than 100 by that
-/// little. A hundredth is what `TOUCH` allows there: at half of it each
+/// `TOUCH` of the perimeter, are left so; by more, they are held apart**:
+/// two ends 100 wide round an outline 1000 long, one bounded to 0 and one
+/// to 900 and a little more, so that across the seam they are nearer than
+/// 100 by that little. A hundredth is what `TOUCH` allows there: at half of it each
 /// stays within its bounds, and at twice it the second yields to 900. An
 /// end of no width between them makes the tolerance no narrower.
 ///
@@ -1358,6 +1358,43 @@ fn test_projection_held_clear_leaves_no_end_on_a_wall_beside_a_free_place_in_any
     );
 }
 
+/// **Of two ends alike on a wall, the first is taken first**, though a free
+/// place beside it is as wide as it is to within an `f32`'s rounding: round
+/// an outline 2176 long, the third and fourth ends face one place and are
+/// as wide as each other, and both go counterclockwise past the seam. The
+/// first of them is held at the seam, and the other beyond it.
+///
+/// Control: the free place on one side of an end alone, its own place left
+/// out, offered to it as well, rounds to nearer for the third end than the
+/// whole one does, and the two are held in each other's places.
+#[test]
+fn test_projection_held_clear_takes_the_first_of_two_ends_alike() {
+    let ends = [
+        (0.0, 0.0),
+        (54.40161, 0.0),
+        (54.40161, 54.40161),
+        (54.40161, 54.40161),
+        (163.20483, 54.40161),
+        (217.60645, 54.40161),
+        (217.60645, 54.40161),
+        (272.00806, 0.0),
+    ];
+    let walls = [
+        (272.00806, 163.20483),
+        (54.40161, 54.40161),
+        (326.40967, 108.80322),
+    ];
+    let want = [
+        2094.462, 81.60242, 0.0, 2121.6628, 108.80322, 163.20483, 408.0121, 190.40564,
+    ];
+    let perimeter = 2176.0645;
+    let held = held_clear(&ends, &walls, perimeter);
+    assert!(
+        held.iter().zip(want).all(|(&a, b)| round(a, b, perimeter) < 1e-2),
+        "held at {held:?}, not {want:?}"
+    );
+}
+
 /// What [`held_clear`] reads for `ends` round `walls`: every end, wall,
 /// stretch and gap, each time, and every bound its fit handles. And how
 /// many ends it sheds.
@@ -1572,9 +1609,9 @@ fn test_projection_held_clear_ends_whatever_the_widths() {
 /// **The holds end for an outline no map has**: one end round an outline
 /// so short that half a width rounds off as much as lengths there are told
 /// apart by, so that the free place it is put at leaves it on the wall
-/// again, from the fourth review; and three ends round an outline of no length, and of a length
-/// that is no number, which are held apart as on an open line, no walls
-/// asked.
+/// again, from the fourth review; and three ends round an outline of no
+/// length, and of a length that is no number, which are held apart as on an
+/// open line, no walls asked.
 ///
 /// Control: an end put at a free place as often as it is found on a wall
 /// never ends at the first.
