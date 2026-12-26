@@ -2867,8 +2867,22 @@ of megabytes, cannot be sent; the app logs it.)
   things [named](#long-lists) among them, and at 16 MiB of `data`, as
   JSON, among them. Past any of the three the oldest is dropped, so a
   client that does not keep up can lose an event of any class. An event
-  that alone passes one of them waits with its list left out. Events
-  already in the controller's queue are not recalled.
+  that alone passes one of them waits with its list left out, and is
+  dropped, with an error in the log, if its other fields alone pass the
+  16 MiB. Events already in the controller's queue are not recalled.
+- **What one slow client can make the app hold** in events, as JSON,
+  is bounded in all, because each event is: its list is at most
+  1 MiB, and its whole `data` at most 16 MiB, which only an id or a path
+  of megabytes comes near.
+  - On a socket or a pipe: the 16 MiB that wait, and the lane, 64 events
+    — 64 MiB of lists, 1 GiB if every one of them carried such an id. The
+    writer holds one write more, up to 64 KiB and the frame that passes
+    it (8 MiB at most). Once a write has made no progress for
+    10 seconds the client is disconnected, and all of it goes.
+  - In the browser: the same 16 MiB that wait, and no lane. An event is
+    handed to the socket only while less than 1 MiB is unsent there, so
+    the page's send buffer holds that and one event's frame (8 MiB at
+    most) beside the replies.
 - No subscription, no observation between commands: the event loop's
   tap is a branch on the empty subscription set.
 
