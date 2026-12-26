@@ -7,6 +7,10 @@
 use crate::document::format::context::{
     excerpt, position_at, shown, within, EXCERPT_BYTES, EXCERPT_GRAPHEMES,
 };
+use crate::document::format::error::Seg;
+use crate::document::format::index::parse_extent;
+use crate::document::format::presentations::RunOverrideDto;
+use crate::document::format::spelling::Named;
 use crate::document::format::{
     LoadError, LoadErrorKind, NodeContext, SaveError, SaveErrorKind, TextPosition,
 };
@@ -353,4 +357,87 @@ fn test_an_edits_name_from_the_file_is_escaped_in_its_refusal() {
     let rendered = error.to_string();
     assert!(!rendered.chars().any(is_dangerous), "{rendered:?}");
     assert!(rendered.contains(name), "the name is shown, escaped: {rendered}");
+}
+
+/// An enum's variant is a step of the path where the file writes it as a
+/// key, `{"color": {…}}`, and not where the file writes the enum as a
+/// string, `"color"`: a string holds nothing a path could name, and the
+/// path ends at the string itself (CI's load_raw finding on #398;
+/// `fuzz_findings/a_payload_variant_written_as_a_string.mandala.json`).
+/// Which it is, the value says. The reader's message does not: it quotes
+/// the file.
+///
+/// Controls, each red: the step kept always (rows 1, 2 and 6); the step
+/// dropped always (rows 3, 4, 5 and 7); the step dropped where the
+/// message holds `unit variant` instead of where the value is a string
+/// (row 3); a row's value looked for in the whole extent rather than in
+/// the row (row 6).
+#[test]
+fn test_a_variant_is_a_step_of_the_path_only_where_the_file_writes_a_key() {
+    let glyph = |op: &str| {
+        let presentation = format!(
+            r#"{{"id":"p","name":"P","play":"once","layer":"glyph","target":"node","glyph":[{op}]}}"#
+        );
+        map_with(&format!(r#","presentations":[{presentation}]"#), &node_of(1, ""))
+    };
+    let link = |to: &str| {
+        map_of(&format!(
+            r#","sections":[{{"spans":[{{"text":"a"}},{{"text":"b","link":{to}}}]}}]"#
+        ))
+    };
+    let op = "presentations[0].glyph[0]";
+    let span = "nodes[0].sections[0].spans[1]";
+    let rows = [
+        // The string is the whole enum, and it is where the path ends.
+        (
+            glyph(r#"{"run_overrides":"color"}"#),
+            format!("{op}.run_overrides"),
+        ),
+        (glyph(r#""run_overrides""#), op.to_string()),
+        // An object, whose key is the variant: a payload of the wrong
+        // type, one that quotes the words of the other refusal, one where
+        // none belongs, and one that lacks a key.
+        (
+            glyph(r#"{"run_overrides":{"color":"unit variant"}}"#),
+            format!("{op}.run_overrides.color"),
+        ),
+        (
+            glyph(r#"{"run_overrides":{"clear":1}}"#),
+            format!("{op}.run_overrides.clear"),
+        ),
+        (
+            glyph(r#"{"run_overrides":{"scale":{"range":[0,1]}}}"#),
+            format!("{op}.run_overrides.scale"),
+        ),
+        // Both, inside a row, which a reader of its own reads.
+        (link(r#""url""#), format!("{span}.link")),
+        (link(r#"{"url":1}"#), format!("{span}.link.url")),
+    ];
+    let wrong: Vec<String> = (1..)
+        .zip(rows)
+        .filter_map(|(n, (map, path))| {
+            let error = rejection(&map);
+            (error.path != path).then(|| format!("row {n}, at `{path}`: {error}"))
+        })
+        .collect();
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// Of a name written twice, the shape is read from the one the reader was
+/// inside, wherever the other stands: an object of names keeps repeats.
+///
+/// Controls, each red: the first one read; the last one read.
+#[test]
+fn test_a_variants_shape_is_read_from_the_name_the_reader_was_inside() {
+    let path = |text: &str| {
+        let extent = serde_json::from_str(text).unwrap();
+        let read = parse_extent::<Named<RunOverrideDto>>(text, extent, &[Seg::Key("names")]);
+        read.expect_err("a variant that carries a value, written as a string")
+            .path
+    };
+    assert_eq!(path("{\"a\": {\"clear\": null},\n \"a\": \"color\"}"), "names.a");
+    assert_eq!(
+        path("{\"a\":\n \"color\",\n \"a\": {\"clear\": null}}"),
+        "names.a"
+    );
 }

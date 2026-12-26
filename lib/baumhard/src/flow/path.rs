@@ -395,6 +395,50 @@ impl Stretch {
         }
     }
 
+    /// The place along a side or an arc nearest `p`, exactly, and the
+    /// point there: what [`ArcPath::nearest`] and [`ArcPath::locate`] both
+    /// read. `None` for a table, which has no such form.
+    ///
+    /// - A side: `p`'s projection on its line, held to its ends.
+    /// - An arc: `p`'s angle about its center, held to its ends — past
+    ///   them, the nearer end. Ties go to the lowest place: its start where
+    ///   both ends are as near, and where `p` is its center, which every
+    ///   point of it is as near.
+    ///
+    /// Cost: O(1).
+    fn nearest_on(&self, p: Vec2) -> Option<(f32, Vec2)> {
+        match self {
+            Stretch::Line { from, dir, len } => {
+                let t = (p - *from).dot(*dir).clamp(0.0, *len);
+                Some((t, *from + *dir * t))
+            }
+            Stretch::Arc {
+                center,
+                radius,
+                angle,
+                turn,
+                len,
+            } => {
+                let tau = std::f32::consts::TAU;
+                let t = if p == *center {
+                    0.0
+                } else {
+                    let a = (p.y - center.y).atan2(p.x - center.x);
+                    let swept = ((a - angle) * turn).rem_euclid(tau) * radius;
+                    if swept <= *len {
+                        swept
+                    } else if tau * radius - swept <= swept - len {
+                        0.0
+                    } else {
+                        *len
+                    }
+                };
+                Some((t, self.at(t).0))
+            }
+            Stretch::Table { .. } => None,
+        }
+    }
+
     /// The point `s` along the stretch and the unit direction of travel
     /// there.
     fn at(&self, s: f32) -> (Vec2, Vec2) {
@@ -1274,70 +1318,117 @@ impl ArcPath {
         (point, tangent, Some((index, local)))
     }
 
-    /// Where along the path the point nearest `p` lies: a sampling every
-    /// [`NEAREST_SAMPLES`]th of the path, then a golden-section search
-    /// between the best sample's neighbors — across the seam of a closed
-    /// path, the result in `0.0..length` — on an open one within its
-    /// ends. On a convex path whose nearest point is unique, that point;
-    /// ties go to the first. `0.0` for an empty path.
+    /// Where along the path the point nearest `p` lies — across the seam
+    /// of a closed path, the result in `0.0..length`; on an open one
+    /// within its ends — found stretch by stretch, the nearest of them
+    /// kept, ties to the lowest place:
     ///
-    /// Cost: [`NEAREST_SAMPLES`] path lookups, and [`NEAREST_ROUNDS`] more.
+    /// - a side or an arc, exactly ([`Stretch::nearest_on`]);
+    /// - a table (an ellipse's quarter, a Bézier), from its samples: each
+    ///   sample no further from `p` than the nearest sample is and the
+    ///   table's widest spacing, refined by a golden-section search
+    ///   between its two neighbors. The nearest point lies between two
+    ///   neighboring samples at most that spacing apart along the curve,
+    ///   so one of them is within half of it of the point, and no further
+    ///   from `p` than the point's distance and half the spacing — a
+    ///   sample so searched, whose neighbors bracket the point. The search
+    ///   finds the nearest point of a bracket where the distance from `p`
+    ///   falls to one least value and rises after it within the bracket's
+    ///   two spacings, as it does on a table sampled finer than its curve
+    ///   bends. That is sufficient, and not shown to be necessary: at the
+    ///   tips of a thin ellipse the curve bends far more tightly than its
+    ///   samples lie apart, and this argument does not cover them.
+    ///
+    /// So a point by a thin outline is never found on its far side, as a
+    /// sampling of the whole path at a fixed count found it where the
+    /// samples lay further apart than the outline is thick. `0.0` for an
+    /// empty path or a `p` that is not finite.
+    ///
+    /// Cost: O(stretches), each table's samples read twice, and
+    /// 2 × [`NEAREST_ROUNDS`] lookups for each sample searched; no
+    /// allocation.
     pub(crate) fn nearest(&self, p: Vec2) -> f32 {
         // A length that is not a number is no length either.
-        if self.stretches.is_empty() || self.length.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+        if self.stretches.is_empty()
+            || self.length.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
+            || !p.is_finite()
+        {
             return 0.0;
         }
-        let step = self.length / NEAREST_SAMPLES as f32;
-        // Not squared: from a point further off than the root of the
-        // largest `f32` every squared distance is infinite, and the first
-        // sample was taken for all.
-        let distance = |s: f32| length_of(self.at(s).0 - p);
-        let mut best = (f32::INFINITY, 0.0_f32);
-        for k in 0..=NEAREST_SAMPLES {
-            let s = step * k as f32;
-            let d = distance(s);
-            if d < best.0 {
-                best = (d, s);
+        // Measured so that a point further off than the root of the
+        // largest `f32`, whose squared distances pass every `f32`, still
+        // tells near from far.
+        let distance = |q: Vec2| length_of(q - p);
+        let mut best: Option<(f32, f32)> = None;
+        let mut keep = |d: f32, s: f32| {
+            if best.is_none_or(|(near, at)| d < near || (d == near && s < at)) {
+                best = Some((d, s));
             }
-        }
-        // On a closed path the bracket runs across the seam, which `at`
-        // wraps: a nearest point just before it is found from a best
-        // sample at its start.
-        let closed = self.winding != 0.0;
-        let (mut low, mut high) = if closed {
-            (best.1 - step, best.1 + step)
-        } else {
-            ((best.1 - step).max(0.0), (best.1 + step).min(self.length))
         };
-        let ratio = 0.5 * (5.0_f32.sqrt() - 1.0);
-        for _ in 0..NEAREST_ROUNDS {
-            let a = high - ratio * (high - low);
-            let b = low + ratio * (high - low);
-            if distance(a) <= distance(b) {
-                high = b;
-            } else {
-                low = a;
+        for (stretch, &start) in self.stretches.iter().zip(&self.starts) {
+            if let Some((t, at)) = stretch.nearest_on(p) {
+                keep(distance(at), start + t);
+                continue;
+            }
+            let Stretch::Table {
+                param,
+                params,
+                distances,
+                ..
+            } = stretch
+            else {
+                continue;
+            };
+            let samples = || {
+                params
+                    .iter()
+                    .zip(distances)
+                    .map(|(&t, &s)| (distance(param.point(t)), s))
+            };
+            let least = samples().map(|(d, _)| d).fold(f32::INFINITY, f32::min);
+            let widest = distances.windows(2).map(|w| w[1] - w[0]).fold(0.0_f32, f32::max);
+            let ratio = 0.5 * (5.0_f32.sqrt() - 1.0);
+            for (j, (d, s)) in samples().enumerate() {
+                if d.total_cmp(&(least + widest)).is_gt() {
+                    continue;
+                }
+                keep(d, start + s);
+                let mut low = distances[j.saturating_sub(1)];
+                let mut high = distances[(j + 1).min(distances.len() - 1)];
+                let along = |s: f32| distance(stretch.at(s).0);
+                for _ in 0..NEAREST_ROUNDS {
+                    let a = high - ratio * (high - low);
+                    let b = low + ratio * (high - low);
+                    if along(a) <= along(b) {
+                        high = b;
+                    } else {
+                        low = a;
+                    }
+                }
+                let found = 0.5 * (low + high);
+                keep(along(found), start + found);
             }
         }
-        let found = 0.5 * (low + high);
-        if closed {
-            found.rem_euclid(self.length)
+        let s = best.map_or(0.0, |(_, s)| s);
+        if self.winding != 0.0 {
+            s.rem_euclid(self.length)
         } else {
-            found
+            s.clamp(0.0, self.length)
         }
     }
 
     /// Where along the path the point `p` lies, for a point of the
     /// outline the path was built from — one its own geometry answers,
     /// such as a support point ([`Outline::support`]) — found from each
-    /// stretch's geometry: its projection on a side, its angle on a
-    /// corner or a circle, its parameter on an ellipse's table, held to
-    /// the stretch's ends; of the stretches, the one it lies nearest,
-    /// ties to the first. At no path lookup, where
-    /// [`nearest`](Self::nearest) samples the whole path (ruling R43).
-    /// `None` where a stretch has no such form — a Bézier's table — or
-    /// `p` is not finite, for `nearest` to answer instead; `0.0` for an
-    /// empty path, as `nearest` answers.
+    /// stretch's geometry: the nearest place of a side, a corner or a
+    /// circle, as [`nearest`](Self::nearest) finds it
+    /// ([`Stretch::nearest_on`]), and its parameter on an ellipse's table,
+    /// held to the table's ends; of the stretches, the one it lies nearest,
+    /// ties to the lowest place. At no path lookup (ruling R43), where
+    /// `nearest` walks each table's samples and searches between the
+    /// nearest of them. `None` where a stretch has no such form — a
+    /// Bézier's table — or `p` is not finite, for `nearest` to answer
+    /// instead; `0.0` for an empty path, as `nearest` answers.
     ///
     /// Cost: O(stretches), and a binary search of an ellipse's table.
     pub(crate) fn locate(&self, p: Vec2) -> Option<f32> {
@@ -1351,29 +1442,6 @@ impl ArcPath {
         let mut best: Option<(f32, f32)> = None;
         for (stretch, &start) in self.stretches.iter().zip(&self.starts) {
             let (local, at) = match stretch {
-                Stretch::Line { from, dir, len } => {
-                    let t = (p - *from).dot(*dir).clamp(0.0, *len);
-                    (t, *from + *dir * t)
-                }
-                Stretch::Arc {
-                    center,
-                    radius,
-                    angle,
-                    turn,
-                    len,
-                } => {
-                    let a = (p.y - center.y).atan2(p.x - center.x);
-                    let swept = ((a - angle) * turn).rem_euclid(tau) * radius;
-                    // Past the arc's end: its nearer end.
-                    let t = if swept <= *len {
-                        swept
-                    } else if tau * radius - swept < swept - len {
-                        0.0
-                    } else {
-                        *len
-                    };
-                    (t, stretch.at(t).0)
-                }
                 Stretch::Table {
                     param: Param::Ellipse { center, radii },
                     params,
@@ -1408,7 +1476,7 @@ impl ArcPath {
                     .point(t0 + (t1 - t0) * frac);
                     (local, point)
                 }
-                Stretch::Table { .. } => return None,
+                _ => stretch.nearest_on(p)?,
             };
             // Measured so that a point further off than the root of the
             // largest `f32`, whose squared distances pass every `f32`,
@@ -1848,11 +1916,8 @@ pub(crate) fn direction_of(v: Vec2) -> Option<Vec2> {
     }
 }
 
-/// How many samples [`ArcPath::nearest`] takes along a path.
-pub(crate) const NEAREST_SAMPLES: usize = 2048;
-
 /// How many rounds of golden-section search [`ArcPath::nearest`] refines
-/// its best sample with: a bracket of two samples closes by a factor of
+/// a table's sample with: a bracket of two samples closes by a factor of
 /// about 10⁷.
 pub(crate) const NEAREST_ROUNDS: usize = 34;
 

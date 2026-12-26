@@ -19,13 +19,13 @@ use crate::document::resolve::{
     carry_binding, resolve_frame, resolve_label, resolve_node, resolve_path, resolve_portal_end,
     resolve_ring_in, resolve_text_in, Binding, Content, Input as DocInput, ReadRecorder, ResolvedText,
 };
-use crate::document::values::{Align, FitMode, FontSize};
+use crate::document::values::{Align, Anchor, FitMode, FontSize};
 use crate::engine::tree::Tree;
 use crate::flow::inked as inked_run;
 use crate::flow::{
     chain_point, offset as offset_outline, offset_keeping_corners, outline, pattern_gap, place_at_point,
-    place_on_closed, place_on_open, place_pitched, shape_box, shape_run, FlowSpan, PathEnd, PlacedGlyph,
-    PlacedRun, Rect, RingLayout, ShapedRun,
+    place_on_closed, place_on_open, place_pitched, shape_box, shape_run, Curve, FlowSpan, PathEnd,
+    PlacedGlyph, PlacedRun, Rect, RingLayout, ShapedRun,
 };
 use crate::font::fonts::FontSystemLease;
 use crate::gfx_structs::run::{GlyphOverrides, GlyphRunData, RunShape};
@@ -422,7 +422,27 @@ impl Projector {
             }
         }
         work.phase = FANS;
-        for key in std::mem::take(&mut work.fans) {
+        // The sides first: the portal ends at a node keep clear of the
+        // paths leaving it as their sides were just fanned (#394), so a
+        // node a side was fanned at, and the far node of each path a fan
+        // changed, holds its portal ends again, after.
+        let (sides, mut held): (Vec<JunctionKey>, FxHashSet<JunctionKey>) = {
+            let (sides, held) = std::mem::take(&mut work.fans)
+                .into_iter()
+                .partition(|k| k.1.is_some());
+            (sides, held.into_iter().collect())
+        };
+        for key in sides {
+            // A path whose fan changed changes its curve at its other end
+            // too, where that node's portal ends keep clear of it.
+            let far = self.refan(key, work);
+            for node in std::iter::once(key.0).chain(far) {
+                if self.junctions.contains_key(&(node, None)) {
+                    held.insert((node, None));
+                }
+            }
+        }
+        for key in held {
             self.refan(key, work);
         }
         work.phase = LAY;
@@ -1441,9 +1461,15 @@ impl Projector {
     /// direction), given their turns and holds ([`geometry::fan`]), and
     /// untangled along their whole length ([`geometry::untangle`]); the
     /// portal ends with no `border_t` at a node, ordered round its
-    /// outline, are held apart there ([`geometry::held_apart`]). Each
+    /// outline, are held apart there and clear of the ends there with one
+    /// and of the paths leaving it ([`geometry::held_clear`], #394) — read
+    /// as their sides were last fanned, which phase C fans first. Each
     /// member whose value changed is queued to be laid again, and no
     /// other: a drag that keeps the order lays the dragged path alone.
+    ///
+    /// Returns the nodes at the other ends of the paths a side's fan
+    /// changed, whose curves there changed with it: what phase C holds
+    /// the portal ends of again.
     ///
     /// Cost: a side is fanned and untangled whole on every update that
     /// marks it — every frame of a drag of one of its paths' far ends
@@ -1458,15 +1484,26 @@ impl Projector {
     /// come are certain, from the samples no halving moves, to be as many
     /// as the fewest so far; members that meet only along curves a halving
     /// moves may take every round, while they stay too near (#346). Portal
-    /// ends: O(the members, log them).
+    /// ends: O(the members, log them) with no path leaving the node and no
+    /// end there with a `border_t`; with one, `held_clear`'s: O(the members
+    /// and the walls, log them) while the free stretches between them have
+    /// room for the ends facing them. Where one has not, that much and
+    /// O(the members log² them) for each time an end on a wall is given a
+    /// free place, at most twice an end; and O(the free stretches) for each
+    /// end shed, for each round of visits, and for each visit in one of a
+    /// stretch left overflowing, whether it sheds or not, unless none has
+    /// the room for either of its outermost ends to go. With a path, an
+    /// arc-length walk of the outline and a nearest-point search of it for
+    /// each sample of each path's curves near it
+    /// (`geometry::portal_walls`).
     ///
     /// [`UNTANGLE_ROUNDS`]: geometry::UNTANGLE_ROUNDS
-    fn refan(&mut self, key: JunctionKey, work: &mut PhaseWork) {
+    fn refan(&mut self, key: JunctionKey, work: &mut PhaseWork) -> Vec<NodeId> {
         let Some(members) = self.junctions.get(&key) else {
-            return;
+            return Vec::new();
         };
         let at = |p: &NodeId| self.units.get(p).map(|u| &u.body);
-        let mut changed: Vec<NodeId> = Vec::new();
+        let (mut changed, mut far): (Vec<NodeId>, Vec<NodeId>) = (Vec::new(), Vec::new());
         match key.1 {
             Some(side) => {
                 // Each path's end here and its other end.
@@ -1530,26 +1567,51 @@ impl Projector {
                         if line.fans[m.1] != value {
                             line.fans[m.1] = value;
                             changed.push(m.0);
+                            far.push(m.3.node);
                         }
                     }
                 }
             }
             None => {
-                // (along, path, end, width, perimeter)
-                let mut ends: Vec<(f32, NodeId, usize, f32, f32)> = members
+                // Every portal end here: those with no `border_t`, held
+                // below, and those with one, which stay.
+                let (set, mut ends): (Vec<_>, Vec<_>) = members
                     .iter()
                     .filter_map(|p| match at(p) {
-                        Some(UnitBody::Portal(portal)) => portal.at.iter().enumerate().find_map(|(k, a)| {
-                            a.filter(|a| a.node == key.0)
-                                .map(|a| (a.along, *p, k, a.width, a.perimeter))
-                        }),
+                        Some(UnitBody::Portal(portal)) => portal
+                            .at
+                            .iter()
+                            .enumerate()
+                            .find_map(|(k, a)| a.filter(|a| a.node == key.0).map(|a| (a, *p, k))),
                         _ => None,
                     })
-                    .collect();
-                ends.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-                let perimeter = ends.first().map_or(0.0, |e| e.4);
-                let held =
-                    geometry::held_apart(&ends.iter().map(|e| (e.0, e.3)).collect::<Vec<_>>(), perimeter);
+                    .partition(|(a, ..)| a.set);
+                let Some(perimeter) = ends.first().map(|e| e.0.perimeter) else {
+                    return far;
+                };
+                ends.sort_by(|a, b| a.0.along.total_cmp(&b.0.along).then(a.1.cmp(&b.1)));
+                // The band the ends reach over: as far out as the farthest
+                // of them and as far in as the most inward one, the
+                // outline itself within it (#394).
+                let band = ends.iter().fold((0.0_f32, 0.0_f32), |b, e| {
+                    (b.0.min(e.0.inner), b.1.max(e.0.depth))
+                });
+                // The paths leaving the node, and the ends that stay,
+                // walled off where they come within it.
+                let mut walls = match self.nodes.get(&key.0) {
+                    Some(n) => geometry::portal_walls(&n.outline, &self.leaving(key.0), band),
+                    None => Vec::new(),
+                };
+                walls.extend(
+                    set.iter()
+                        .filter(|e| e.0.inner <= band.1 && e.0.depth >= band.0)
+                        .map(|e| (e.0.along, e.0.width)),
+                );
+                let held = geometry::held_clear(
+                    &ends.iter().map(|e| (e.0.along, e.0.width)).collect::<Vec<_>>(),
+                    &walls,
+                    perimeter,
+                );
                 for (e, along) in ends.iter().zip(held) {
                     if let Some(UnitBody::Portal(portal)) = self.units.get_mut(&e.1).map(|u| &mut u.body) {
                         if portal.held[e.2] != along {
@@ -1563,6 +1625,50 @@ impl Projector {
         for id in changed {
             self.queue(work, Dependent::new(id, Stage::Place));
         }
+        far
+    }
+
+    /// The paths that leave `node`, from any of its sides (#394), each
+    /// once: its curves as its lay draws them — from its ends' attaches,
+    /// turned by their fans, through its control points (`line_place`),
+    /// as its geometry stage and the last fan of its two junctions left
+    /// them, which phase C has fanned before it holds portal ends — and
+    /// how far its body's and its caps' ink reach either side of them:
+    /// half its own gap and the larger glyph's diagonal, what
+    /// [`Attach::clear`] keeps first glyphs apart by. What the portal ends
+    /// there keep clear of. O(the paths there, and their control points).
+    fn leaving(&self, node: NodeId) -> Vec<geometry::Leaving> {
+        let mut seen: FxHashSet<NodeId> = FxHashSet::default();
+        let mut leaving = Vec::new();
+        for side in [Anchor::Top, Anchor::Right, Anchor::Bottom, Anchor::Left] {
+            let Some(members) = self.junctions.get(&(node, Some(side))) else {
+                continue;
+            };
+            for &p in members {
+                // A path with both ends here, on two sides, once.
+                if !seen.insert(p) {
+                    continue;
+                }
+                let Some(UnitBody::Line(line)) = self.units.get(&p).map(|u| &u.body) else {
+                    continue;
+                };
+                let [Some(start), Some(end)] = line.attach else {
+                    continue;
+                };
+                let (gap, size) = gap_and_size(line);
+                let caps = [1, 2].map(|k| {
+                    line.flows[k]
+                        .flow
+                        .as_ref()
+                        .map_or(0.0, |f| geometry::marker_size(&f.shaped).length())
+                });
+                leaving.push(geometry::Leaving {
+                    curves: line_curves(&start, &end, line.fans, &line.via, line.straight),
+                    radius: 0.5 * (gap + (size * std::f32::consts::SQRT_2).max(caps[0]).max(caps[1])),
+                });
+            }
+        }
+        leaving
     }
 
     /// Phase C, a connector's or line link's lay: its curves from end to
@@ -1590,17 +1696,7 @@ impl Projector {
         };
         let mut reads = vec![ProjectionInput::Opacity(owner)];
         let fans = line.fans;
-        let turned = |a: &Attach, k: usize| Vec2::from_angle(fans[k].turn).rotate(a.normal);
-        let curves = if path.straight {
-            vec![crate::flow::Curve::Line(start.point, end.point)]
-        } else {
-            geometry::path_through(
-                (start.point, turned(&start, 0), start.lead + fans[0].hold),
-                (end.point, turned(&end, 1), end.lead + fans[1].hold),
-                &path.control_points,
-                fans[0].handles.min(fans[1].handles),
-            )
-        };
+        let curves = line_curves(&start, &end, fans, &path.control_points, path.straight);
         let label_at = line
             .label
             .id
@@ -1686,11 +1782,12 @@ impl Projector {
     }
 
     /// Phase C for a portal link's geometry: where along its node's
-    /// outline each end with no `border_t` faces the other node, and how
-    /// wide its marker and label are, so the ends that face one way at a
-    /// node are held apart (#296). Marks the junctions an end moved at,
-    /// and queues its own lay. Cost: an outline walk and a nearest-point
-    /// search an end.
+    /// outline each end is — where its `border_t` says, or facing the
+    /// other node — how wide its marker and label are, and how far out
+    /// they reach, so the ends with no `border_t` at a node are held apart
+    /// (#296) and clear of those with one (#394). Marks the junctions an
+    /// end changed at, and queues its own lay. Cost: an outline walk an
+    /// end, and a nearest-point search for one with no `border_t`.
     fn portal_ends(&mut self, tree: &Tree<DocElement>, id: NodeId, work: &mut PhaseWork) {
         let Some(UnitBody::Portal(portal)) = self.units.get(&id).map(|u| &u.body) else {
             return;
@@ -1712,18 +1809,14 @@ impl Projector {
             let Some(end_id) = end.marker.id else {
                 continue;
             };
-            let border = resolve_portal_end(
+            let resolved = resolve_portal_end(
                 tree,
                 end_id,
                 &mut Filtered {
                     reads: &mut reads,
                     drop: |i| matches!(i, DocInput::Style(_) | DocInput::Row(_)),
                 },
-            )
-            .border_t;
-            if border != BorderPoint::Auto {
-                continue;
-            }
+            );
             let marker = end.marker.flow.as_ref().map_or(Vec2::ZERO, |f| {
                 Vec2::new(
                     f.shaped.glyphs.iter().map(|g| g.advance).sum(),
@@ -1731,12 +1824,31 @@ impl Projector {
                 )
             });
             let label = end.label.flow.as_ref().map_or(Vec2::ZERO, |f| f.shaped.size);
-            let (along, perimeter) = geometry::portal_along(&outline, border, toward);
+            // How far out and how far in `portal_place` draws its marker
+            // and its label at most, along the outline's normal: the
+            // marker from its offset on, by twice its reach; the label
+            // past that by its own offset, then by twice its reach; a
+            // reach along any normal no more than half the box's diagonal,
+            // and no less than nothing.
+            let usable = |v: f32| if v.is_finite() { v } else { 0.0 };
+            let offset = usable(resolved.offset);
+            let marker_far = offset + marker.length();
+            let (label_near, label_far) = match (end.label.id, end.label.flow.as_ref()) {
+                (Some(id), Some(_)) => {
+                    let label_offset = usable(resolve_label(tree, id, &mut Reads(&mut reads)).offset);
+                    (offset + label_offset, marker_far + label_offset + label.length())
+                }
+                _ => (offset, marker_far),
+            };
+            let (along, perimeter) = geometry::portal_along(&outline, resolved.border_t, toward);
             at[k] = Some(PortalAt {
                 node,
                 along,
                 perimeter,
                 width: marker.max(label).max_element(),
+                set: resolved.border_t != BorderPoint::Auto,
+                depth: marker_far.max(label_far),
+                inner: offset.min(label_near),
             });
         }
         self.deps.record(Dependent::new(id, Stage::Geometry), &reads);
@@ -1759,8 +1871,8 @@ impl Projector {
     }
 
     /// A portal link's placement: each end's marker on its node's outline,
-    /// where its `border_t` says, or facing the other node, held apart
-    /// from the other ends that face one way there; pushed off the outline
+    /// where its `border_t` says, or as its junction holds it, facing the
+    /// other node and clear of what else is there; pushed off the outline
     /// by its offset and its own reach; its label beside it.
     fn portal_place(&mut self, tree: &Tree<DocElement>, id: NodeId) {
         let Some(unit) = self.units.get(&id) else {
@@ -1785,7 +1897,7 @@ impl Projector {
             ProjectionInput::Opacity(owner),
             ProjectionInput::Visibility(owner),
         ];
-        let sides = [(a.outline, b.rect.center()), (b.outline, a.rect.center())];
+        let outlines = [a.outline, b.outline];
         let mut wants: [Option<GlyphRunData>; 4] = [None, None, None, None];
         let mut placed_markers: [Option<Placed>; 2] = [None, None];
         let mut centers: [(Option<Vec2>, Option<Vec2>); 2] = [(None, None); 2];
@@ -1802,12 +1914,11 @@ impl Projector {
                     drop: |i| matches!(i, DocInput::Style(_) | DocInput::Row(_)),
                 },
             );
-            let (own_outline, toward) = sides[k];
-            let along = match &portal.at[k] {
-                Some(_) => portal.held[k],
-                None => geometry::portal_along(&own_outline, resolved.border_t, toward).0,
+            let Some(at) = &portal.at[k] else {
+                continue;
             };
-            let (point, normal) = geometry::portal_point(&own_outline, along, resolved.offset);
+            let along = if at.set { at.along } else { portal.held[k] };
+            let (point, normal) = geometry::portal_point(&outlines[k], along, resolved.offset);
             let Some(input) = end.marker.flow.as_ref().map(|f| f.shaped.clone()) else {
                 continue;
             };
@@ -1861,6 +1972,32 @@ impl Projector {
             portal.end[k].label.center = centers[k].1;
         }
     }
+}
+
+/// The curves a connector or a line link runs along, from `start` to
+/// `end` (#296): a straight one's one segment, or each end leaving its
+/// side turned by its fan in `fans`, held out by its lead and its fan's
+/// hold, through the control points `via`, keeping the smaller of its
+/// ends' shares of its handles. What `line_place` lays it along, and what
+/// the portal ends at its nodes keep clear of (#394). O(its control
+/// points).
+pub(crate) fn line_curves(
+    start: &Attach,
+    end: &Attach,
+    fans: [Fanned; 2],
+    via: &[Vec2],
+    straight: bool,
+) -> Vec<Curve> {
+    if straight {
+        return vec![Curve::Line(start.point, end.point)];
+    }
+    let turned = |a: &Attach, k: usize| Vec2::from_angle(fans[k].turn).rotate(a.normal);
+    geometry::path_through(
+        (start.point, turned(start, 0), start.lead + fans[0].hold),
+        (end.point, turned(end, 1), end.lead + fans[1].hold),
+        via,
+        fans[0].handles.min(fans[1].handles),
+    )
 }
 
 /// Whether a connector's or a line link's body of `input`, resolved as

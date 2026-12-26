@@ -927,28 +927,20 @@ pub(crate) fn render_path(segs: &[Seg]) -> String {
     out
 }
 
-/// `prefix`, then the path the JSON reader was at inside the value
-/// `prefix` names, in the notation of [`render_path`]; and whether the
-/// reader had a step it could not name (a key that was not a string).
+/// `prefix`, then `steps`, the path the JSON reader was at inside the
+/// value `prefix` names, in the notation of [`render_path`]; and whether
+/// the reader had a step it could not name (a key that was not a string).
 /// Rendered from the path's segments rather than its `Display`, which
 /// writes every key bare.
-pub(crate) fn render_parse_path(prefix: &[Seg], path: &serde_path_to_error::Path) -> (String, bool) {
-    let mut out = render_path(prefix);
-    let unknown = push_parse_path(&mut out, path);
-    (out, unknown)
-}
-
-/// Write `path`, a path the JSON reader was at, after `out`, in the
-/// notation of [`render_path`]; and whether it had a step it could not
-/// name.
-pub(crate) fn push_parse_path(out: &mut String, path: &serde_path_to_error::Path) -> bool {
+pub(crate) fn render_parse_path(prefix: &[Seg], steps: &[serde_path_to_error::Segment]) -> (String, bool) {
     use serde_path_to_error::Segment;
     use std::fmt::Write;
+    let mut out = render_path(prefix);
     let mut unknown = false;
-    for segment in path.iter() {
-        match segment {
-            Segment::Map { key } => push_key(out, key),
-            Segment::Enum { variant } => push_key(out, variant),
+    for step in steps {
+        match step {
+            Segment::Map { key } => push_key(&mut out, key),
+            Segment::Enum { variant } => push_key(&mut out, variant),
             Segment::Seq { index } => {
                 // Writing to a `String` cannot fail.
                 let _ = write!(out, "[{index}]");
@@ -956,5 +948,5 @@ pub(crate) fn push_parse_path(out: &mut String, path: &serde_path_to_error::Path
             Segment::Unknown => unknown = true,
         }
     }
-    unknown
+    (out, unknown)
 }
