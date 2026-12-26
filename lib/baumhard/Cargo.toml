@@ -182,7 +182,8 @@ proc-macro2 = { workspace = true, features = ["span-locations"] }
 # links it.
 cap = { version = "0.1.2", features = ["stats"] }
 # The allocator `tests/arena_alloc.rs` holds the arena's operations to
-# zero bytes with. Unlike `cap`, which counts every thread in the
+# zero bytes with, and `tests/nearest_alloc.rs` a path's nearest-point
+# search. Unlike `cap`, which counts every thread in the
 # process — what a peak wants — it counts only the thread inside
 # `allocation_counter::measure`, so libtest's own threads cannot land in
 # a zero-byte count (#341). It comes from a crate for `cap`'s reason: its

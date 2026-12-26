@@ -426,6 +426,70 @@ fn test_projection_a_ring_reaches_as_far_as_its_drawn_inks() {
     p.check().unwrap();
 }
 
+/// [`Projector::ring_inks`] is each drawn glyph of a **text** ring as the
+/// rasterizer draws it (V1-C8): one box a drawn glyph, in order, each edge
+/// within the pixel its image rounds out to — and no blank's. A section
+/// and a ring that is hidden have none.
+///
+/// Precondition: the letters' cells, advance by line height, stand more
+/// than a pixel past their inks, so a box of the cell would not pass.
+/// Control, seen red: the accessor answering each glyph's cell.
+#[test]
+fn test_projection_ring_inks_are_a_text_rings_drawn_letters() {
+    let framed = |id: u32, visible: bool| {
+        node(
+            id,
+            None,
+            json!({
+                "position": [400.0 * id as f32, 0.0],
+                "min_size": [160.0, 60.0],
+                "sections": [text_section("garden")],
+                "frame": {"visible": visible, "rings": [{"size": 0.25, "spans": [{"text": "roses, thyme"}]}]}
+            }),
+        )
+    };
+    let mut p = Projected::new(load_map(json!({"nodes": [framed(1, true), framed(2, false)]})));
+    let (shown, hidden) = (ident(&p.doc, 1), ident(&p.doc, 2));
+    let (drawn, _) = rasterized_ring(&mut p, shown);
+    p.release();
+    let ring_of = |p: &Projected, node: NodeId| kid(&p.doc, kid(&p.doc, node, DocKind::Frame), DocKind::Ring);
+    let ring = ring_of(&p, shown);
+    let Some(UnitBody::Ring(state)) = p.projector.units.get(&ring).map(|u| &u.body) else {
+        panic!("a ring");
+    };
+    let placed = state.flow.placed.as_ref().expect("the ring is placed");
+    let line = placed.run.line_height;
+    let inks = p.projector.ring_inks(ring);
+    assert_eq!(
+        inks.len(),
+        11,
+        "a box for each letter and the comma, none for the space"
+    );
+    assert_eq!(inks.len(), drawn.len(), "one a glyph the rasterizer draws");
+    for (k, (ink, image)) in inks.iter().zip(&drawn).enumerate() {
+        assert!(
+            line - image.size.y > 2.0,
+            "precondition: glyph {k}'s cell is {line} tall, its image {}",
+            image.size.y
+        );
+        let off = (ink.origin - image.origin)
+            .abs()
+            .max((ink.max() - image.max()).abs())
+            .max_element();
+        assert!(
+            off <= 1.0,
+            "glyph {k}'s ink {ink:?} is its image's box {image:?}: {off} off"
+        );
+    }
+    assert!(
+        p.projector.ring_inks(ring_of(&p, hidden)).is_empty(),
+        "a hidden frame's ring inks nothing"
+    );
+    let section = kid(&p.doc, shown, DocKind::Section);
+    assert!(p.projector.ring_inks(section).is_empty(), "a section is no ring");
+    p.check().unwrap();
+}
+
 /// A ring respaced moves its inks along its sides and keeps the box round
 /// them: the connector whose end gap is measured to the nearest of them is
 /// laid again all the same (the review of #326). Node 1 above node 2, so

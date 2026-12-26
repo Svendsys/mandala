@@ -154,15 +154,66 @@ its lines centered.
 **A portal end** sits on its own node's outline: at `border_t`, a
 fraction of the outline's perimeter from the start of its top side,
 clockwise; unset, where the ray from its node's center toward the other
-node's center leaves the outline, so it faces the other end. The ends
-with `border_t` unset at one node are held apart along the outline, no
-two nearer, center to center, than half the larger sides of their
-markers' and labels' boxes summed; a run of them that had to move is
-centered where they face. It is moved
-`offset` along the outline's outward normal there, and its marker is set
-just outside that point. Its label sits beside the marker, further out
-along the same normal by the label's `offset`; a portal end's label has
-no `t`.
+node's center leaves the outline, so it faces the other end. Every end
+is moved `offset` along the outline's outward normal there, and its
+marker is set just outside that point. Its label sits beside the
+marker, further out along the same normal by the label's `offset`; a
+portal end's label has no `t`.
+
+The ends with `border_t` unset at one node are held apart along the
+outline, no two nearer, center to center, than half the larger sides of
+their markers' and labels' boxes summed; a run of them that had to move
+is centered where they face. They also keep clear of the connectors and
+line links that leave the node, and of the node's ends with `border_t`
+set. Wherever such a path's body or caps — not its label — come within
+the band the unset ends take, from the outline to as far out as the
+farthest of them reaches and as far in as the most inward, that ink
+walls off the place along the outline nearest it: an end that reaches
+less far keeps clear of ink it would not have met. A set end that
+reaches into that band walls off its own place, as wide as the larger
+side of its boxes. An end facing into a wall goes to the nearer of the
+wall's edges (clockwise on a tie), half its own width past it. A free
+stretch between two walls too short for the ends facing into it passes
+them on, one at a time — its first end counterclockwise or its last
+clockwise — to the nearest stretch with room for the end, either way
+round, clockwise on a tie: a greedy rule, not the least moves overall.
+When neither way has room, the end goes to the stretch it overflows
+least, if that is less than it overflows where it is. The stretches are
+gone round, clockwise, until none passes an end on.
+
+A stretch left overflowing has its ends packed tight, centered on it and
+over both its walls by as much. Since that may reach the ends past a
+wall, all the unset ends are then held apart round the whole outline
+from where they were put, as above: the ends of a stretch that does not
+overflow stay between its walls, and those of one that does give way to
+them. Only where the ends cannot all be apart so do the other stretches'
+walls give way too, by the least in all. So, whenever the unset ends'
+widths fit the perimeter, an unset end may sit on a path or on a set
+end, never on another unset one, and one whose stretch has room for it
+sits on neither, unless the ends would overlap otherwise.
+
+No unset end is left on a path or on a set end while a whole place
+stands free for it, clear of both and of the other unset ends where they
+are. The end with the least way from the place it faces to its nearest
+such place (clockwise on a tie) joins the ends of the stretch that place
+is in, and the stretches pass ends on and are placed again as above;
+each end does so at most once. One left on a wall again after that is
+put at its nearest free place itself, and the others stay where they
+are, until no end has such a place.
+
+"Fits", "clear" and "no nearer" are read to within a hundredth of the
+narrowest unset end's width, and never more than a hundred-thousandth of
+the outline's perimeter, or of the unset ends' widths summed where those
+are longer. Places along an outline are 32-bit floats, though, and
+nothing is read closer than their rounding allows, some 5e-7 of that same
+length. On an outline more than some 20 000 times as long as its
+narrowest end is wide that rounding is the wider, and past some two
+million times it is wider than the end itself, which may then be left on
+a path or on a set end beside a free place.
+
+An end with `border_t` set is never moved by the others or by the
+paths: it is drawn where its `border_t` says, on a path, on another set
+end, or clear.
 
 ## How
 
