@@ -742,14 +742,13 @@ impl Renderer {
     /// its glyphs not trimmed, as a capture whose readback fails does. For
     /// the GPU-backed test of [`Self::follow_face_set`].
     #[cfg(test)]
-    pub(crate) fn prepare_and_abandon(&mut self, ratio: f32) {
+    pub(crate) fn prepare_and_abandon(&mut self, ratio: f32) -> Result<(), render::FrameSkip> {
         self.rebuild_mode_status_overlay_if_needed();
         let mut camera = self.camera;
         camera.pixel_ratio = ratio;
         let (width, height) = camera.viewport_size;
         camera.viewport_size = ((width as f32 * ratio) as u32, (height as f32 * ratio) as u32);
-        self.prepare_frame(&camera, render::ModalLayer::Drawn)
-            .expect("the frame prepares");
+        self.prepare_frame(&camera, render::ModalLayer::Drawn).map(drop)
     }
 
     /// How many glyphon text buffers the renderer holds: the overlays'

@@ -130,7 +130,9 @@ fn rescans_on_a_planted_host() {
     // Drawn: on the canvas, and in the chrome, whose status line is given
     // the character too. The frame is left untrimmed.
     init.renderer.set_mode_status_text(Some(UNASSIGNED.to_string()));
-    init.renderer.prepare_and_abandon(1.0);
+    init.renderer
+        .prepare_and_abandon(1.0)
+        .expect("the frame prepares");
     assert!(
         init.renderer.atlas_faces().contains(&ids[0]),
         "precondition: node 2 is drawn in the face found"
@@ -147,7 +149,9 @@ fn rescans_on_a_planted_host() {
     );
     assert_eq!(applies(init), applied + 2);
     init.renderer.set_mode_status_text(Some(UNASSIGNED.to_string()));
-    init.renderer.prepare_and_abandon(1.0);
+    init.renderer
+        .prepare_and_abandon(1.0)
+        .expect("the frame prepares");
     assert_eq!(
         chrome(init),
         (false, true),
@@ -167,7 +171,9 @@ fn rescans_on_a_planted_host() {
     // holds: it panics on one of a face that is gone.
     let alphabet: String = ('A'..='Z').chain('a'..='z').collect();
     init.renderer.set_mode_status_text(Some(alphabet));
-    init.renderer.prepare_and_abandon(8.0);
+    init.renderer
+        .prepare_and_abandon(8.0)
+        .expect("the frame prepares");
 
     // The family the map names, installed: nothing is missing. Uninstalled:
     // it is missing again, and says so on the status line.
