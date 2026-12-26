@@ -778,6 +778,9 @@ mod tests_gpu_demo_maps;
 mod tests_gpu_fields;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
+mod tests_gpu_fonts;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests_gpu_glyph_runs;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]

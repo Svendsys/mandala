@@ -12,7 +12,7 @@
 //! has slots grows it by structural inserts under the group, journaled
 //! like every chrome write (`MapView::sync`), and a slot it no longer
 //! needs is hidden, never removed. Each slot is four runs, replaced
-//! (`RunSet`) only when what it outlines moves or faces were added.
+//! (`RunSet`) only when what it outlines moves or the faces changed.
 //!
 //! **Updated only when what it is built from changes**: the active node or
 //! the focused section; a sync pass that may have moved the node's geometry,
@@ -333,7 +333,7 @@ pub(crate) struct SectionFrames {
     /// Where the thin and the heavy outlines draw their strokes: measured
     /// at the first frame, and again after [`Self::remeasure`].
     pub(super) models: Option<[StrokeModel; 2]>,
-    /// Whether faces were added since the frames were last laid, so what
+    /// Whether the faces changed since the frames were last laid, so what
     /// they show was measured and shaped in the ones before.
     stale: bool,
     /// How many inks of other sections' letters the frames were given, all
@@ -367,16 +367,16 @@ impl SectionFrames {
     }
 
     /// Measure the outlines again, and lay and shape every frame again, at
-    /// the next pass: faces were added (`MapView::faces_added`), and one
-    /// may draw the box-drawing glyphs from now on. O(1).
+    /// the next pass: the faces changed (`MapView::faces_changed`), and
+    /// another may draw the box-drawing glyphs from now on. O(1).
     pub(super) fn remeasure(&mut self) {
         self.models = None;
         self.stale = true;
     }
 
     /// Where the thin and the heavy outlines draw their strokes, measured
-    /// the first time they are asked for since the view was built or faces
-    /// were added. O(1) after that.
+    /// the first time they are asked for since the view was built or the
+    /// faces changed. O(1) after that.
     fn models(&mut self) -> [StrokeModel; 2] {
         *self.models.get_or_insert_with(|| {
             let mut fonts = FontSystemLease::new("view::frames::models");
@@ -455,7 +455,7 @@ impl SectionFrames {
 
     /// Whether a pass must look at the frames again: the node or the focus
     /// changed, `follow` says the node's geometry may have moved or its
-    /// letters were written ([`letters_written`]), or faces were added
+    /// letters were written ([`letters_written`]), or the faces changed
     /// ([`Self::remeasure`]). O(1).
     pub(crate) fn due(&self, node: Option<NodeId>, focus: Option<NodeId>, follow: bool) -> bool {
         node != self.node || focus != self.focus || self.stale || (follow && node.is_some())
@@ -497,7 +497,7 @@ impl SectionFrames {
 
     /// The chrome mutators that show `want` — slot by slot, replacing the
     /// four runs of every slot whose frame changed, or of every frame after
-    /// faces were added, and hiding the slots no frame needs — and take
+    /// the faces changed, and hiding the slots no frame needs — and take
     /// `node` and `focus` as what it shows. The pool must hold a slot per
     /// frame ([`Self::grow`]); a frame past it is left out.
     ///

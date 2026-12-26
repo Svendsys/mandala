@@ -64,6 +64,7 @@
 //! [`GlyphRun`]: baumhard::gfx_structs::element::GfxElement::GlyphRun
 
 use etagere::{size2, AllocId, BucketedAtlasAllocator};
+use glyphon::fontdb::ID;
 use glyphon::{CacheKey, FontSystem, SwashCache, SwashContent};
 use rustc_hash::FxHashMap;
 
@@ -238,10 +239,10 @@ pub(crate) struct AtlasCounts {
     /// Read back from the page's own write count, so only a write moves
     /// it.
     pub(crate) reuploaded: u64,
-    /// Bitmaps evicted from a full page to make room.
+    /// Bitmaps evicted: from a full page to make room, or for a face the
+    /// font system no longer holds ([`GlyphAtlas::forget_faces`]).
     pub(crate) evicted: u64,
-    /// Entries without a bitmap forgotten by an eviction pass: read from
-    /// the map's own length, so only a removal moves it.
+    /// Entries without a bitmap forgotten as bitmaps were evicted.
     pub(crate) forgotten: u64,
     /// Glyphs refused for want of room this frame: a page at its
     /// largest holding only the last two frames' glyphs. Not remembered.
@@ -408,6 +409,15 @@ impl GlyphAtlas {
         self.entries.len()
     }
 
+    /// The faces the atlas holds a glyph of, each once.
+    #[cfg(test)]
+    pub(crate) fn faces(&self) -> Vec<ID> {
+        let mut faces: Vec<ID> = self.entries.keys().map(|key| key.font_id).collect();
+        faces.sort_unstable();
+        faces.dedup();
+        faces
+    }
+
     /// Start a frame: entries asked for from here on are the frame's,
     /// and are not evicted under it.
     pub(crate) fn begin_frame(&mut self) {
@@ -416,6 +426,31 @@ impl GlyphAtlas {
             self.refusal_logged = false;
         }
         self.refused_this_frame = false;
+    }
+
+    /// Let go of every entry of a face `held` does not hold, its bitmap's
+    /// room freed: a rescan of the host's fonts removed the face (#402),
+    /// so no run draws a glyph of it again. The other entries stay where
+    /// they are. O(entries).
+    pub(crate) fn forget_faces(&mut self, held: impl Fn(ID) -> bool) {
+        let (color, mask, counts) = (&mut self.color, &mut self.mask, &mut self.counts);
+        self.entries.retain(|key, entry| {
+            if held(key.font_id) {
+                return true;
+            }
+            match entry.placed {
+                Some((slot, id)) => {
+                    let page = match slot.page {
+                        Page::Color => &mut *color,
+                        Page::Mask => &mut *mask,
+                    };
+                    page.packer.deallocate(id);
+                    counts.evicted += 1;
+                }
+                None => counts.forgotten += 1,
+            }
+            false
+        });
     }
 
     /// Where `key`'s bitmap is, rasterizing and uploading it the first

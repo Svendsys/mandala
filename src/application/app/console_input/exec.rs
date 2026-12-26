@@ -250,37 +250,31 @@ pub(in crate::application::app) fn execute_console_line(
     })
 }
 
-/// Look the host up again for the fonts the open map lacks
-/// (`missing_fonts::rescan`): `font rescan`, and the `RescanFonts`
-/// Action, which runs as that line. A rescan that found a font reshapes
-/// the units that drew in it (`MapView::faces_added`), since their
-/// glyphs move from the stand-in to the family's own faces, in one pass
-/// of the view that also delivers any change not yet synced; one that
-/// found nothing changes nothing. Returns the report and whether the
-/// view changed.
+/// Look the host up again and bring the font system to the fonts installed
+/// now (`missing_fonts::rescan`): `font rescan`, and the `RescanFonts`
+/// Action, which runs as that line. A rescan that added or removed a face
+/// reshapes the units it may draw otherwise (`MapView::faces_changed`), in
+/// one pass of the view that also delivers any change not yet synced, and
+/// an open console, whose transcript holds text of the map's; one that
+/// found the fonts as they were changes nothing. Returns the report and
+/// whether the view changed.
 fn rescan_fonts(ctx: &mut InputHandlerContext<'_>) -> (ExecResult, bool) {
     let Some(doc) = ctx.document.as_mut() else {
         return (ExecResult::err("font rescan: no map is open"), false);
     };
-    let (found, still) = crate::application::missing_fonts::rescan(doc);
-    if !found.is_empty() {
+    let rescan = crate::application::missing_fonts::rescan(doc);
+    if !rescan.changed.is_empty() {
         match ctx.view.as_mut() {
             Some(view) => {
-                view.faces_added(doc, ctx.renderer, &found);
+                view.faces_changed(doc, ctx.renderer, &rescan.changed);
             }
             None => *ctx.view = Some(MapView::load(doc, ctx.renderer)),
         }
+        if let ConsoleState::Open { .. } = ctx.console_state {
+            super::rebuild_console_overlay(ctx.console_state, doc, ctx.app_scene, ctx.renderer, ctx.keybinds);
+        }
     }
-    let found_line = if found.is_empty() {
-        "font rescan: no missing font is installed yet".to_string()
-    } else {
-        format!("font rescan: found {}", found.join(", "))
-    };
-    let report = match doc.font_notice() {
-        Some(still_line) if !still.is_empty() => format!("{found_line}; {still_line}"),
-        _ => format!("{found_line}; no font is missing"),
-    };
-    (ExecResult::ok_msg(report), !found.is_empty())
+    (ExecResult::ok_msg(rescan.report), !rescan.changed.is_empty())
 }
 
 /// Perform the side effect a verb asked for. The nine that are a

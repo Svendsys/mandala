@@ -412,7 +412,7 @@ fn test_a_rescan_that_found_a_font_keeps_the_feed_and_the_mode() {
     view.sync_for_test(&mut doc);
     let before = view.pending_feed().len();
     let revision = doc.create_root_for_test();
-    view.faces_added_for_test(&mut doc, &["Nope Sans".to_string()]);
+    view.faces_changed_for_test(&mut doc, &["Nope Sans".to_string()]);
     assert!(
         view.pending_feed()[before.min(view.pending_feed().len())..]
             .iter()
@@ -610,7 +610,7 @@ fn test_every_outline_is_opaque() {
 /// shaped (`SectionFrames::update` asking `same` alone).
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn test_faces_added_measure_the_outlines_again() {
+fn test_faces_changed_measure_the_outlines_again() {
     use super::outline::StrokeModel;
     use crate::application::app::InteractionMode;
     use baumhard::document::ids::NodeIdent;
@@ -654,7 +654,7 @@ fn test_faces_added_measure_the_outlines_again() {
     assert!(view.sync_for_test(&mut doc).is_none(), "a pass leaves them alone");
 
     let report = view
-        .faces_added_for_test(&mut doc, &["Nope Sans".to_string()])
+        .faces_changed_for_test(&mut doc, &["Nope Sans".to_string()])
         .expect("the outlines are laid again");
     assert!(
         view.frames.shown() == right.frames.shown(),
@@ -669,7 +669,7 @@ fn test_faces_added_measure_the_outlines_again() {
     let laid = right.frames.shown().to_vec();
     assert!(laid.iter().flatten().count() == 3, "precondition: three frames");
     let report = right
-        .faces_added_for_test(&mut doc, &["Nope Sans".to_string()])
+        .faces_changed_for_test(&mut doc, &["Nope Sans".to_string()])
         .expect("the outlines are shaped again");
     assert!(right.frames.shown() == laid, "nothing of the frames moved");
     for run in right.frames.runs().iter().flatten() {

@@ -1267,3 +1267,88 @@ fn test_projection_found_faces_reach_exactly_the_units_that_drew_in_the_family()
     changes.discard(&mut p.layers);
     p.check().unwrap();
 }
+
+/// **A rescan reaches every unit with text that was looked for in every
+/// face, and no other** (#402): a character neither the faces its span
+/// names nor the fallback list holds is drawn by whichever other face
+/// holds it, so a family no span names may take it. Here one map lays a
+/// character no face draws at each place a unit shapes text — a section, a
+/// frame's text, its side ornament, its `once` filler, a line's body, its
+/// filler and its label, a portal's marker and label — beside the same places in text
+/// the listed faces draw. `update_faces` with a family no unit names
+/// resolves exactly the first; with none, nothing. Both end on the oracle.
+///
+/// Controls: `note_last_pass` recording nothing turns the first arm red,
+/// the section, the frame's text and the paths' missing; the placement's
+/// read not recorded turns it red, the ornament's and the filler's frames
+/// missing (`ring_place`) or the line with the filler (`line_place`); `reached_last_pass` answering `true` for every
+/// unit turns it red, the drawn ones resolved; `update_faces` marking
+/// `LastPass` with no family turns the second red.
+#[test]
+fn test_projection_a_rescan_reaches_exactly_the_text_looked_for_in_every_face() {
+    // U+FFFE: `test_faces::drawn_by_no_face`.
+    // A frame's `once` filler is laid at its sides, where it sets none.
+    let lay = |c: &str| {
+        let text = |t: &str| json!([{ "text": format!("a{t}") }]);
+        let ringed = |ring: Value| json!({"min_size": [240.0, 160.0], "frame": {"rings": [ring]}});
+        vec![
+            (json!({"sections": [{"spans": text(c)}]}), json!([])),
+            (ringed(json!({"spans": text(c)})), json!([])),
+            (ringed(json!({"sides": c, "spans": text("b")})), json!([])),
+            (
+                ringed(json!({"fit": {"once": {"filler": c}}, "spans": text("b")})),
+                json!([]),
+            ),
+            (
+                json!({}),
+                json!([
+                    {"to": 100, "kind": "line", "spans": text(c)},
+                    {"to": 100, "kind": "line", "label": {"spans": text(c)}},
+                    {"to": 100, "kind": "line", "fit": {"once": {"filler": c}}, "spans": text("b")},
+                    {"to": 100, "kind": "portal", "ends": [{"spans": text(c)}, {}]},
+                    {"to": 100, "kind": "portal", "ends": [{"label": {"spans": text(c)}}, {}]},
+                ]),
+            ),
+        ]
+    };
+    let mut nodes = vec![node(100, None, json!({"position": [2000.0, 2000.0]}))];
+    for (first, c) in [(1, "\u{fffe}"), (11, "\u{2726}")] {
+        for (i, (mut fields, links)) in lay(c).into_iter().enumerate() {
+            fields["position"] = json!([400.0 * i as f32, 40.0 * first as f32]);
+            fields["links"] = links;
+            nodes.push(node(first + i as u32, None, fields));
+        }
+    }
+    let doc = load_map(json!({ "nodes": nodes }));
+    let expected: FxHashSet<NodeId> = [kid(&doc, ident(&doc, 1), DocKind::Section)]
+        .into_iter()
+        .chain([2, 3, 4].map(|id| kid(&doc, kid(&doc, ident(&doc, id), DocKind::Frame), DocKind::Ring)))
+        .chain(kids(&doc, ident(&doc, 5), DocKind::Link))
+        .collect();
+    assert_eq!(
+        expected.len(),
+        9,
+        "precondition: a unit for each place text is laid"
+    );
+    let mut p = Projected::new(doc);
+    let changes = p
+        .projector
+        .update_faces(&p.doc, &[], &["Drawn Nowhere"], &mut p.layers, &mut p.fonts);
+    changes.discard(&mut p.layers);
+    assert_eq!(
+        ran(&p, Stage::Resolve),
+        expected,
+        "the units with text looked for in every face, and no other"
+    );
+    p.check().unwrap();
+    let changes = p
+        .projector
+        .update_faces(&p.doc, &[], &[], &mut p.layers, &mut p.fonts);
+    changes.discard(&mut p.layers);
+    assert!(
+        p.projector.ran.is_empty(),
+        "no family changed, and nothing runs: {:?}",
+        p.projector.ran
+    );
+    p.check().unwrap();
+}

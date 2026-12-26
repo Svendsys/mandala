@@ -33,6 +33,11 @@ pub mod fonts;
 /// Routes through [`color::cosmic_color_from_rgba`] for the actual
 /// quantization.
 pub mod hex;
+/// The host's installed faces in the font system (#402, native only): the
+/// order that decides between two equal ones, and what a rescan adds and
+/// removes.
+#[cfg(not(target_arch = "wasm32"))]
+mod host_faces;
 /// Per-`(face, size, grapheme)` measured glyph advances + ink
 /// heights, cached: the measured answer for any caller with a face
 /// in scope.

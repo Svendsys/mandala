@@ -18,23 +18,16 @@ use std::path::{Path, PathBuf};
 use baumhard::document::fonts::{installed_families, missing_families, STAND_IN};
 use baumhard::document::format::{load, save};
 use baumhard::font::fonts::{
-    add_found, face_set_generation, host_scans, rescan_installed, rescan_installed_at_launch,
-    scan_for_installed, FontSystemLease,
+    adopt_scan, face_set_generation, host_scans, rescan_host, rescan_installed, rescan_installed_at_launch,
+    scan_host, FontSystemLease,
 };
 use baumhard::gfx_structs::run::RunShape;
 use baumhard::projection::{GlyphLayers, Layer, Projector};
+use baumhard::util::test_hosts::{
+    self, font_dir, hebrew, host_listing, in_a_child, mapping_unassigned, reads_its_host, respelled, revised,
+    Host, SHIN, UNASSIGNED,
+};
 use cosmic_text::fontdb::ID;
-
-/// Set in a child process: which body it runs.
-const CHILD: &str = "BAUMHARD_INSTALLED_FONTS_CHILD";
-
-/// Set in the rescan test's child: the directory its fontconfig names,
-/// where the test plants the face it then rescans for.
-const FONT_DIR: &str = "BAUMHARD_INSTALLED_FONTS_DIR";
-
-/// Set where the rescan test's host must be built (CI's Linux runner), as
-/// `font_state` reads it.
-const REQUIRE_HOSTS: &str = "MANDALA_REQUIRE_FONTCONFIG_HOSTS";
 
 /// The repository root.
 fn root() -> PathBuf {
@@ -62,31 +55,6 @@ fn map(spans: &[(&str, Option<&str>, u16)]) -> String {
     )
 }
 
-/// Run this binary again for the test `test`, with the child variable set
-/// to `what` and `envs` beside it; its standard output's `REPORT` lines.
-/// The child must succeed.
-fn in_a_child(test: &str, what: &str, envs: &[(&str, &Path)]) -> Vec<String> {
-    let exe = std::env::current_exe().expect("the test binary");
-    let mut command = std::process::Command::new(&exe);
-    command
-        .args(["--exact", test, "--nocapture", "--test-threads=1"])
-        .env(CHILD, what);
-    for (key, value) in envs {
-        command.env(key, value);
-    }
-    let out = command.output().expect("the test binary runs");
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(
-        out.status.success(),
-        "{what}: {stdout}{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    stdout
-        .lines()
-        .filter_map(|line| line.split_once("REPORT ").map(|(_, report)| report.to_string()))
-        .collect()
-}
-
 #[test]
 fn test_reading_a_map_scans_no_host_font_and_asking_what_is_missing_scans_once() {
     // #329, the finding routed from #353: loading a map that named a font
@@ -102,7 +70,7 @@ fn test_reading_a_map_scans_no_host_font_and_asking_what_is_missing_scans_once()
     // first count red at 1; `missing_families` asking the font system for
     // a map that names only compiled families turns the second red; a
     // second scan per question (no cached index) turns the last red at 2.
-    if std::env::var(CHILD).as_deref() == Ok("scan") {
+    if test_hosts::child().as_deref() == Some("scan") {
         let compiled = map(&[("Lord", Some("Public Pixel"), 700), ("God", None, 400)]);
         let installed = map(&[
             ("Lord", Some("Nope Sans"), 400),
@@ -146,97 +114,6 @@ fn test_reading_a_map_scans_no_host_font_and_asking_what_is_missing_scans_once()
         "host font scans, in a fresh process"
     );
 }
-
-/// A fontconfig file that lists `dirs` as the host's font directories,
-/// in that order.
-fn fontconfig(dirs: &[&Path]) -> String {
-    let dirs: String = dirs
-        .iter()
-        .map(|dir| format!("<dir>{}</dir>", dir.display()))
-        .collect();
-    format!(
-        "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n<fontconfig>{dirs}</fontconfig>\n"
-    )
-}
-
-/// A copy of the compiled face `data` a host could install as a family of
-/// its own: every `Noto` in its `name` table spelled `Host`, so
-/// Noto Sans Hebrew becomes the installed family `Host Sans Hebrew`,
-/// which no compiled face bears. The outlines are the compiled face's.
-/// Byte for byte the same every run; the table checksums are left stale,
-/// which nothing that loads a face checks.
-fn renamed(data: &[u8]) -> Vec<u8> {
-    let u16_at = |at: usize| u16::from_be_bytes([data[at], data[at + 1]]) as usize;
-    let u32_at =
-        |at: usize| u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]) as usize;
-    let mut out = data.to_vec();
-    let name = (0..u16_at(4))
-        .map(|i| 12 + 16 * i)
-        .find(|&record| &data[record..record + 4] == b"name")
-        .map(|record| u32_at(record + 8)..u32_at(record + 8) + u32_at(record + 12))
-        .expect("precondition: the face has a name table");
-    let table = &mut out[name];
-    let spellings: [(&[u8], &[u8]); 2] = [(b"\0N\0o\0t\0o", b"\0H\0o\0s\0t"), (b"Noto", b"Host")];
-    for (from, to) in spellings {
-        let mut at = 0;
-        while at + from.len() <= table.len() {
-            if &table[at..at + from.len()] == from {
-                table[at..at + from.len()].copy_from_slice(to);
-                at += from.len();
-            } else {
-                at += 1;
-            }
-        }
-    }
-    out
-}
-
-/// `data`, a copy of the compiled Noto Sans Hebrew, with the character
-/// map's Hebrew-letter segment (U+05D0–U+05EA) moved up one code point,
-/// in every format 4 subtable: so the face also maps U+05EB
-/// ([`UNASSIGNED`]), which Unicode leaves unassigned and no compiled face
-/// maps — a cluster only this face can draw, which is what a measurement
-/// cached before it was installed would get wrong. The segment's glyphs
-/// are found through its range offset, so each code point maps to its
-/// neighbor's glyph, and the next segment starts at U+05F0, so the
-/// segments stay sorted.
-fn mapping_unassigned(data: &[u8]) -> Vec<u8> {
-    let u16_at = |data: &[u8], at: usize| u16::from_be_bytes([data[at], data[at + 1]]) as usize;
-    let u32_at =
-        |at: usize| u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]) as usize;
-    let mut out = data.to_vec();
-    let cmap = (0..u16_at(data, 4))
-        .map(|i| 12 + 16 * i)
-        .find(|&record| &data[record..record + 4] == b"cmap")
-        .map(|record| u32_at(record + 8))
-        .expect("precondition: the face has a character map");
-    let mut moved = 0;
-    for k in 0..u16_at(data, cmap + 2) {
-        let table = cmap + u32_at(cmap + 4 + 8 * k + 4);
-        if u16_at(data, table) != 4 {
-            continue;
-        }
-        let segments = u16_at(data, table + 6) / 2;
-        let (ends, starts) = (table + 14, table + 16 + 2 * segments);
-        for i in 0..segments {
-            if u16_at(data, starts + 2 * i) == 0x05D0 && u16_at(data, ends + 2 * i) == 0x05EA {
-                out[starts + 2 * i..starts + 2 * i + 2].copy_from_slice(&0x05D1u16.to_be_bytes());
-                out[ends + 2 * i..ends + 2 * i + 2].copy_from_slice(&0x05EBu16.to_be_bytes());
-                moved += 1;
-            }
-        }
-    }
-    assert!(
-        moved > 0,
-        "precondition: the face maps the Hebrew letters in one segment"
-    );
-    out
-}
-
-/// A code point Unicode leaves unassigned, inside the Hebrew block: no
-/// compiled face maps it, and the planted face does
-/// ([`mapping_unassigned`]).
-const UNASSIGNED: &str = "\u{05EB}";
 
 /// The installed family the rescan test plants.
 const PLANTED: &str = "Host Sans Hebrew";
@@ -302,9 +179,7 @@ fn test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned() {
     // #329: a map naming a family this machine lacks loads, reports it
     // missing, and draws its text in the stand-in, the default face, at
     // the span's weight. Once the family is installed, a rescan adds its
-    // faces after every face the font system holds — renumbering none,
-    // every added id greater than every earlier one, iterating last —
-    // and the map, projected again, draws in it — and so does a projection
+    // faces, renumbering none the font system holds, and the map, projected again, draws in it — and so does a projection
     // kept from before, updated for the found family alone
     // (`Projector::update_faces`). A rescan that finds
     // nothing new changes nothing: the faces and the face-set generation
@@ -317,11 +192,8 @@ fn test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned() {
     // and so is kept out when the font system is built; a renamed copy of
     // Noto Sans Devanagari (`Host Sans Devanagari`), a host face that
     // joins it; and one empty until the child plants a renamed copy of
-    // Noto Sans Hebrew in it (`Host Sans Hebrew`). The first is the
-    // adversary of "after every face": fontdb's slot map gives a freed
-    // slot to the next face pushed, so a face removed at the build would
-    // hand the rescanned face an id among the host's (the review of #390
-    // reproduced it). The host is an adversary only where fontdb reads
+    // Noto Sans Hebrew in it (`Host Sans Hebrew`). The host is an
+    // adversary only where fontdb reads
     // `FONTCONFIG_FILE` (Linux), so a target where the host index is not
     // what the fontconfig names skips with a note, and fails where
     // `MANDALA_REQUIRE_FONTCONFIG_HOSTS` is set, as CI sets it.
@@ -332,24 +204,18 @@ fn test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned() {
     // "nothing new" arms red; `font_pin` ignoring an installed family
     // turns the drawing after the rescan red (Noto Sans Hebrew, the
     // compiled fallback); `shadows_a_compiled_family` answering `true`
-    // for every face turns the found list red; the build pushing every
-    // host face and removing the shadowing ones after turns the order arm
-    // red (`order false false`); a path not drawn keeping its shapings
+    // for every face turns the found list red; a path not drawn keeping its shapings
     // (no `forget_shapings` in `path_resolve`'s undrawn branch) turns the
     // link arm red, its Hebrew still the compiled fallback's; the metric
     // caches keyed without the
     // face-set generation turn the measured arm red (`true false true`,
     // the stale `.notdef` advance); `forget_shapings` dropping nothing turns
     // the kept projection's arm red (its Hebrew still the compiled
-    // fallback's); `add_found` not checking again under the
-    // write lock turns the overlap arm red (the face added again, the
-    // generation moved again).
-    if std::env::var(CHILD).as_deref() == Ok("rescan") {
-        let dir = PathBuf::from(std::env::var_os(FONT_DIR).expect("the font directory"));
-        let mut host = cosmic_text::fontdb::Database::new();
-        host.load_system_fonts();
-        let host_names: Vec<String> = host.faces().map(|face| face.post_script_name.clone()).collect();
-        println!("REPORT host {host_names:?}");
+    // fallback's); `HeldFaces::has_taken` never finding the
+    // faces held turns the overlap arm red (the generation moved again).
+    if test_hosts::child().as_deref() == Some("rescan") {
+        let dir = font_dir();
+        println!("REPORT host {:?}", host_listing());
         let text = map(&[("Shalom ", Some(PLANTED), 700), ("שלום", Some(PLANTED), 400)]);
         let doc = load(&text).expect("the map loads");
         let names = |doc: &baumhard::document::ids::Document| -> Vec<String> {
@@ -393,9 +259,6 @@ fn test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned() {
             faces() == faces_before,
             face_set_generation() == generation_before
         );
-        let hebrew =
-            root().join("lib/baumhard/src/font/fonts/noto-sans-hebrew-font/NotoSansHebrew-Regular.ttf");
-        let data = std::fs::read(&hebrew).expect("the compiled Hebrew face");
         // Measured before the family is installed: a cluster no face maps.
         let measure = || {
             (
@@ -406,17 +269,13 @@ fn test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned() {
         let unmapped = measure();
         std::fs::write(
             dir.join("HostSansHebrew.ttf"),
-            renamed(&mapping_unassigned(&data)),
+            respelled(&mapping_unassigned(&hebrew()), b"Host"),
         )
         .expect("a planted face");
         // Two rescans that overlap: both look at the host before either
         // adds what it found.
-        let (first, second) = (scan_for_installed([PLANTED]), scan_for_installed([PLANTED]));
-        let (first, second) = (
-            first.expect("the planted face is found"),
-            second.expect("found twice"),
-        );
-        println!("REPORT rescan-2 {:?}", add_found(first));
+        let (first, second) = (scan_host(), scan_host());
+        println!("REPORT rescan-2 {:?}", adopt_scan(first));
         // Measured again once it is: the planted face maps it to the glyph
         // of tav, whose advance the compiled Hebrew face measures.
         let tav = baumhard::font::metric_cache::glyph_advance(None, 16.0, "\u{05EA}");
@@ -436,13 +295,6 @@ fn test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned() {
                 .map(|(_, face)| face.split_once(' ').map_or(face.as_str(), |(_, name)| name))
                 .collect::<Vec<_>>(),
             face_set_generation() - generation_before
-        );
-        println!(
-            "REPORT order {} {}",
-            added
-                .iter()
-                .all(|(id, _)| faces_before.iter().all(|(before, _)| id > before)),
-            after.last().is_some_and(|last| added.contains(&last))
         );
         // The kept projection, told the family's faces came: what the view
         // of an open map does after a rescan that found it.
@@ -467,7 +319,7 @@ fn test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned() {
         let (faces_first, generation_first) = (faces(), face_set_generation());
         println!(
             "REPORT overlap {:?} {} {}",
-            add_found(second),
+            adopt_scan(second),
             faces() == faces_first,
             face_set_generation() == generation_first
         );
@@ -483,51 +335,26 @@ fn test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned() {
         println!("REPORT after {:?}", drawn(&text));
         return;
     }
-    let scratch = std::env::temp_dir().join(format!("baumhard_installed_fonts_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
-    let (shadowing, joining, fonts, home) = (
-        scratch.join("shadowing"),
-        scratch.join("joining"),
-        scratch.join("fonts"),
-        scratch.join("home"),
-    );
-    for dir in [&shadowing, &joining, &fonts, &home] {
-        std::fs::create_dir_all(dir).expect("a scratch directory");
-    }
-    let compiled = root().join("lib/baumhard/src/font/fonts");
-    std::fs::copy(
-        compiled.join("noto-sans-hebrew-font/NotoSansHebrew-Regular.ttf"),
-        shadowing.join("NotoSansHebrew-Regular.ttf"),
+    let host = Host::new("installed_fonts", &["shadowing", "joining", "fonts"]);
+    std::fs::write(host.dir("shadowing").join("NotoSansHebrew-Regular.ttf"), hebrew())
+        .expect("a shadowing face");
+    let devanagari = std::fs::read(
+        root().join("lib/baumhard/src/font/fonts/noto-sans-devanagari-font/NotoSansDevanagari-Regular.ttf"),
     )
-    .expect("a shadowing face");
-    let devanagari = std::fs::read(compiled.join("noto-sans-devanagari-font/NotoSansDevanagari-Regular.ttf"))
-        .expect("the compiled Devanagari face");
-    std::fs::write(joining.join("HostSansDevanagari.ttf"), renamed(&devanagari)).expect("a joining face");
-    let conf = scratch.join("fonts.conf");
-    std::fs::write(&conf, fontconfig(&[&shadowing, &joining, &fonts])).expect("a fontconfig file");
-    let report = in_a_child(
+    .expect("the compiled Devanagari face");
+    std::fs::write(
+        host.dir("joining").join("HostSansDevanagari.ttf"),
+        respelled(&devanagari, b"Host"),
+    )
+    .expect("a joining face");
+    let report = host.run(
         "test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned",
         "rescan",
-        &[
-            ("FONTCONFIG_FILE", &conf),
-            (FONT_DIR, &fonts),
-            ("HOME", &home),
-            ("XDG_CONFIG_HOME", &home.join(".config")),
-            ("XDG_DATA_HOME", &home.join(".local/share")),
-        ],
     );
-    let _ = std::fs::remove_dir_all(&scratch);
-    if report.first().map(String::as_str)
-        != Some(r#"host ["NotoSansHebrew-Regular", "HostSansDevanagari-Regular"]"#)
-    {
-        assert!(
-            std::env::var_os(REQUIRE_HOSTS).is_none(),
-            "precondition: the child's host font index holds what its fontconfig names ({:?})",
-            report.first()
-        );
-        baumhard::util::test_skip::note_skipped(
-            "installed_fonts: this target does not read FONTCONFIG_FILE, so the rescan is unproven",
-        );
+    if !reads_its_host(
+        report[0].trim_start_matches("host "),
+        &["NotoSansHebrew-Regular", "HostSansDevanagari-Regular"],
+    ) {
         return;
     }
     let line = |prefix: &str| -> &str {
@@ -584,11 +411,6 @@ fn test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned() {
         line("kept "),
         r#"true added ["HostSansHebrew-Regular"] generation 1"#,
         "the rescan adds the planted face, renumbering none, and moves the generation once"
-    );
-    assert_eq!(
-        line("order "),
-        "true true",
-        "the added face's id is greater than every earlier face's, and it iterates last"
     );
     assert_eq!(
         line("measured "),
@@ -659,7 +481,7 @@ fn test_the_first_open_at_launch_rescans_nothing_the_build_just_scanned() {
     //
     // Control: `rescan_installed_at_launch` calling `rescan_installed`
     // unconditionally turns the first two counts red (2 and 3).
-    if std::env::var(CHILD).as_deref() == Ok("launch") {
+    if test_hosts::child().as_deref() == Some("launch") {
         let text = map(&[("Lord", Some("Nope Sans"), 400)]);
         let doc = load(&text).expect("the map loads");
         let missing: Vec<String> = missing_families(&doc)
@@ -743,4 +565,382 @@ fn set_hidden(
 /// A list a child printed with `{:?}`, read back.
 fn parse_list(text: &str) -> Vec<String> {
     serde_json::from_str(text).unwrap_or_else(|error| panic!("a list: {error}: {text}"))
+}
+
+/// Every glyph `layers` hold, as `cluster face weight glyph advance`: all
+/// that says how it is drawn but the face's id, which another process does
+/// not share.
+fn laid_in(layers: &GlyphLayers, fonts: &mut FontSystemLease) -> Vec<String> {
+    let fs = fonts.fonts();
+    let mut out = Vec::new();
+    for layer in Layer::ALL {
+        let tree = layers.tree(layer);
+        for id in tree.root().descendants(tree.arena()) {
+            let Some(run) = tree.arena()[id].get().glyph_run() else {
+                continue;
+            };
+            let buffer = match run.shaped() {
+                RunShape::Box(shaped) => &shaped.buffer,
+                RunShape::Path { run, .. } => &run.buffer,
+            };
+            for line in buffer.layout_runs() {
+                for glyph in line.glyphs {
+                    out.push(format!(
+                        "{} {} {} {} {}",
+                        line.text.get(glyph.start..glyph.end).unwrap_or("?"),
+                        fs.db()
+                            .face(glyph.font_id)
+                            .map_or("(no face)", |face| face.post_script_name.as_str()),
+                        glyph.font_weight.0,
+                        glyph.glyph_id,
+                        glyph.w
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// [`laid_in`] of a full projection of `text`.
+fn laid(text: &str) -> Vec<String> {
+    let doc = load(text).expect("the map loads");
+    let mut layers = GlyphLayers::new();
+    let mut fonts = FontSystemLease::new("tests/installed_fonts::laid");
+    Projector::project_full(&doc, &mut layers, &mut fonts);
+    laid_in(&layers, &mut fonts)
+}
+
+/// `list` as [`parse_list`] reads it. (`{:?}` escapes an unassigned code
+/// point as JSON does not.)
+fn as_list(list: &[String]) -> String {
+    serde_json::to_string(list).expect("a list of strings")
+}
+
+/// The words of the one glyph of `glyphs` ([`laid_in`]) that draws
+/// `cluster` at weight 400: the cluster, its face, weight, glyph id and
+/// advance.
+fn the_glyph<'a>(glyphs: &'a [String], cluster: &str) -> Vec<&'a str> {
+    let found: Vec<Vec<&str>> = glyphs
+        .iter()
+        .map(|glyph| glyph.split(' ').collect::<Vec<&str>>())
+        .filter(|words| words[0] == cluster && words[words.len() - 3] == "400")
+        .collect();
+    let [glyph] = found.as_slice() else {
+        panic!("one glyph draws {cluster:?} at 400: {glyphs:?}");
+    };
+    glyph.clone()
+}
+
+#[test]
+fn test_equal_host_faces_are_tried_alike_in_every_directory_order() {
+    // #402: which of two installed faces draws a character no compiled
+    // face holds, where weight, stretch and slant leave them equal, was
+    // the one loaded first — the order the host's directories list their
+    // files in, so two launches could lay a map differently. The same is
+    // true of a family a span names, installed twice in two versions. Here
+    // two hosts have the same four files in four directories, listed one
+    // way and the other: two families that both map U+05EB, and two
+    // revisions of a third. Both draw the character in the family first by
+    // name, and the named family in its newest revision.
+    //
+    // Controls: `complete_font_system` ranking no face turns the two hosts
+    // apart, both lines; cosmic-text's `query_ranked` answering with
+    // `db.query` alone turns the named family's line alone.
+    const TEST: &str = "test_equal_host_faces_are_tried_alike_in_every_directory_order";
+    const DIRS: [&str; 4] = ["zeta", "old", "able", "new"];
+    const LISTED: [&str; 4] = [
+        "ZetaSansHebrew-Regular",
+        "TwinSansHebrew-Regular",
+        "AbleSansHebrew-Regular",
+        "TwinSansHebrew-Regular",
+    ];
+    if test_hosts::child().as_deref() == Some("order") {
+        println!("REPORT host {:?}", host_listing());
+        let text = map(&[
+            (UNASSIGNED, None, 400),
+            (SHIN, Some("Twin Sans Hebrew"), 400),
+            ("\u{05E8}", None, 400),
+        ]);
+        println!("REPORT laid {}", as_list(&laid(&text)));
+        return;
+    }
+    let host = Host::new("order", &DIRS);
+    let mapped = mapping_unassigned(&hebrew());
+    for (dir, face) in [
+        ("zeta", respelled(&mapped, b"Zeta")),
+        ("able", respelled(&mapped, b"Able")),
+        ("old", revised(&respelled(&hebrew(), b"Twin"), 1)),
+        // Its letters are each drawn as the one before.
+        ("new", revised(&respelled(&mapped, b"Twin"), 2)),
+    ] {
+        std::fs::write(host.dir(dir).join("face.ttf"), face).expect("a planted face");
+    }
+    let mut answers = Vec::new();
+    for turned in [false, true] {
+        let (mut dirs, mut listed) = (DIRS, LISTED);
+        if turned {
+            dirs.reverse();
+            listed.reverse();
+        }
+        host.list(&dirs);
+        let report = host.run(TEST, "order");
+        let [read, laid] = report.as_slice() else {
+            panic!("the child reports two lines: {report:?}");
+        };
+        if !reads_its_host(read.trim_start_matches("host "), &listed) {
+            return;
+        }
+        answers.push(parse_list(laid.trim_start_matches("laid ")));
+    }
+    assert_eq!(
+        answers[0], answers[1],
+        "two hosts with the same fonts, their directories listed the other way round, draw alike"
+    );
+    assert_eq!(
+        the_glyph(&answers[0], UNASSIGNED)[1],
+        "AbleSansHebrew-Regular",
+        "the family first by name draws what no compiled face holds"
+    );
+    let (named, resh) = (the_glyph(&answers[0], SHIN), the_glyph(&answers[0], "\u{05E8}"));
+    assert_eq!(
+        (named[1], resh[1]),
+        ("TwinSansHebrew-Regular", "NotoSansHebrew-Regular"),
+        "precondition: the named family draws its letter, and the compiled face the other"
+    );
+    assert_eq!(
+        named[3], resh[3],
+        "the named family's newest revision draws it: its shin is the glyph of a resh"
+    );
+}
+
+#[test]
+fn test_a_rescan_draws_every_character_as_a_launch_would() {
+    // #402: a rescan leaves the font system with the faces, in the order,
+    // that a launch on the same host begins with, and an open map's
+    // projection, told what changed, draws as both do. Through a font
+    // later by name installed, then one first by name (with one more family
+    // and a byte-identical copy beside it), nothing changed, a file
+    // replaced in place by a version of the same length and time, and the
+    // font uninstalled. After each, the kept
+    // projection, a full one, and a full one in a process launched on that
+    // host are the same glyphs; nothing is drawn in a face that is gone,
+    // nor can be; and the family named, once uninstalled, is missing.
+    //
+    // Controls: a rescan leaving the ranks as the build gave them turns
+    // "a later family" red, against the launch; `HeldFaces::take` removing no
+    // face turns "replaced" red; `Version` keeping only the length and the
+    // time of modification turns it red too (the rescan finds nothing);
+    // `update_faces` reaching no `LastPass` reader turns the kept
+    // projection red at "installed", the character of the node that names
+    // no installed family still the old family's; `set_face_ranks` keeping
+    // the fonts of a face that is gone turns its `get_font` red;
+    // `has_taken` never finding the faces held turns "nothing changed" red.
+    const TEST: &str = "test_a_rescan_draws_every_character_as_a_launch_would";
+    const ABLE: &str = "Able Sans Hebrew";
+    // The named family's letter in one node, and in another, which names no
+    // installed family, the character only an installed face draws.
+    let text = || {
+        let section = |spans: serde_json::Value| serde_json::json!([{ "spans": spans }]);
+        serde_json::json!({"format": 1, "name": "rescan", "nodes": [
+            {"id": 1, "position": [0.0, 0.0],
+             "sections": section(serde_json::json!([{"text": SHIN, "font": ABLE}]))},
+            {"id": 2, "position": [400.0, 0.0],
+             "sections": section(serde_json::json!([
+                {"text": UNASSIGNED}, {"text": UNASSIGNED, "weight": 700}, {"text": "plain"}
+             ]))},
+        ]})
+        .to_string()
+    };
+    match test_hosts::child().as_deref() {
+        Some("launch") => {
+            println!("REPORT {}", as_list(&laid(&text())));
+            return;
+        }
+        Some("rescan") => {}
+        _ => {
+            let host = Host::new("rescan", &["fonts"]);
+            std::fs::write(
+                host.dir("fonts").join("zeta.ttf"),
+                respelled(&mapping_unassigned(&hebrew()), b"Zeta"),
+            )
+            .expect("a planted face");
+            let report = host.run(TEST, "rescan");
+            reads_its_host(report[0].trim_start_matches("host "), &["ZetaSansHebrew-Regular"]);
+            return;
+        }
+    }
+    let listed = host_listing();
+    println!("REPORT host {listed:?}");
+    if listed != ["ZetaSansHebrew-Regular"] {
+        return;
+    }
+    let dir = font_dir();
+    let doc = load(&text()).expect("the map loads");
+    let mut layers = GlyphLayers::new();
+    let mut projector = {
+        let mut fonts = FontSystemLease::new("tests/installed_fonts::rescan");
+        Projector::project_full(&doc, &mut layers, &mut fonts)
+    };
+    let mut follow = |changed: &[String]| {
+        let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
+        let mut fonts = FontSystemLease::new("tests/installed_fonts::follow");
+        projector
+            .update_faces(&doc, &[], &changed, &mut layers, &mut fonts)
+            .discard(&mut layers);
+        laid_in(&layers, &mut fonts)
+    };
+    // The kept projection's glyphs, held to a full projection's and to a
+    // launch's.
+    let settled = |state: &str, kept: Vec<String>| -> Vec<String> {
+        let launched = in_a_child(TEST, "launch", &[]);
+        assert_eq!(
+            laid(&text()),
+            parse_list(&launched[0]),
+            "{state}: a full projection after the rescan, and a launch"
+        );
+        assert_eq!(
+            kept,
+            parse_list(&launched[0]),
+            "{state}: the kept projection, and a launch"
+        );
+        assert!(
+            !kept.iter().any(|glyph| glyph.contains("(no face)")),
+            "{state}: no glyph is drawn in a face that is gone: {kept:?}"
+        );
+        kept
+    };
+    let missing = || -> Vec<String> {
+        missing_families(&load(&text()).expect("the map loads"))
+            .iter()
+            .map(|missing| missing.family.to_string())
+            .collect()
+    };
+    let named = |name: &str| -> Vec<ID> {
+        faces()
+            .into_iter()
+            .filter(|(_, face)| face.ends_with(name))
+            .map(|(id, _)| id)
+            .collect()
+    };
+    let first = settled("at launch", follow(&[]));
+    assert_eq!(
+        the_glyph(&first, UNASSIGNED)[1],
+        "ZetaSansHebrew-Regular",
+        "precondition: the one host face draws what no compiled face holds"
+    );
+    assert_eq!(missing(), [ABLE]);
+    let zeta = named("ZetaSansHebrew-Regular");
+
+    // Installed: a family later by name, which takes nothing.
+    std::fs::write(
+        dir.join("zulu.ttf"),
+        respelled(&mapping_unassigned(&hebrew()), b"Zulu"),
+    )
+    .expect("a planted face");
+    let changed = rescan_host();
+    assert_eq!(changed, ["Zulu Sans Hebrew"], "a later family");
+    assert_eq!(
+        settled("a later family", follow(&changed)),
+        first,
+        "a family later by name than the one that draws takes nothing from it"
+    );
+
+    // Installed: a family first by name, a copy of its file, and another.
+    let able = revised(&respelled(&mapping_unassigned(&hebrew()), b"Able"), 1);
+    std::fs::write(dir.join("able.ttf"), &able).expect("a planted face");
+    std::fs::write(dir.join("copy.ttf"), &able).expect("its copy");
+    std::fs::write(
+        dir.join("mike.ttf"),
+        respelled(&mapping_unassigned(&hebrew()), b"Mike"),
+    )
+    .expect("another");
+    let changed = rescan_host();
+    assert_eq!(changed, [ABLE, "Mike Sans Hebrew"], "installed");
+    let glyphs = settled("installed", follow(&changed));
+    for cluster in [UNASSIGNED, SHIN] {
+        assert_eq!(
+            the_glyph(&glyphs, cluster)[1],
+            "AbleSansHebrew-Regular",
+            "installed: the family first by name draws {cluster:?}"
+        );
+    }
+    assert_eq!(missing(), Vec::<String>::new());
+    assert_eq!(
+        named("ZetaSansHebrew-Regular"),
+        zeta,
+        "a face still there keeps its id"
+    );
+
+    // Nothing changed: no generation, no shaping, no glyph written.
+    let (generation, shapes) = (face_set_generation(), cosmic_text::shape_work().shapes);
+    assert_eq!(rescan_host(), Vec::<String>::new(), "nothing changed");
+    let kept = follow(&[]);
+    assert_eq!(
+        (face_set_generation(), cosmic_text::shape_work().shapes),
+        (generation, shapes),
+        "a rescan that finds the faces held shapes nothing"
+    );
+    assert_eq!(kept, glyphs);
+
+    // Replaced in place, by a version of the same length and time that
+    // draws the letter otherwise and no longer maps U+05EB.
+    std::fs::remove_file(dir.join("copy.ttf")).expect("the copy goes");
+    let path = dir.join("able.ttf");
+    let modified = std::fs::metadata(&path)
+        .and_then(|data| data.modified())
+        .expect("its time");
+    let gone = named("AbleSansHebrew-Regular");
+    assert_eq!(gone.len(), 2, "precondition: the face and its copy are held");
+    let newer = revised(&respelled(&hebrew(), b"Able"), 2);
+    assert_eq!(newer.len(), able.len(), "precondition: of the same length");
+    std::fs::write(&path, newer).expect("the newer version");
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .and_then(|file| file.set_modified(modified))
+        .expect("the time put back");
+    let changed = rescan_host();
+    assert_eq!(changed, [ABLE], "replaced");
+    let replaced = settled("replaced", follow(&changed));
+    let shin = the_glyph(&replaced, SHIN);
+    assert_eq!(
+        (the_glyph(&replaced, UNASSIGNED)[1], shin[1]),
+        ("MikeSansHebrew-Regular", "AbleSansHebrew-Regular"),
+        "replaced: the next family draws what the newer version no longer holds"
+    );
+    assert_ne!(
+        shin,
+        the_glyph(&glyphs, SHIN),
+        "the letter is the newer version's"
+    );
+    let now = named("AbleSansHebrew-Regular");
+    assert!(
+        now.len() == 1 && !gone.contains(&now[0]),
+        "another version is another face: {gone:?}, then {now:?}"
+    );
+    {
+        let mut fonts = FontSystemLease::new("tests/installed_fonts::gone");
+        for id in &gone {
+            assert!(
+                fonts
+                    .fonts()
+                    .get_font(*id, cosmic_text::fontdb::Weight(400))
+                    .is_none(),
+                "nothing can be drawn in a face that is gone"
+            );
+        }
+    }
+
+    // Uninstalled: the family is missing, its text back in the fallback.
+    std::fs::remove_file(&path).expect("the face goes");
+    let changed = rescan_host();
+    assert_eq!(changed, [ABLE], "uninstalled");
+    let glyphs = settled("uninstalled", follow(&changed));
+    assert_eq!(
+        the_glyph(&glyphs, SHIN)[1],
+        "NotoSansHebrew-Regular",
+        "uninstalled: the letter is the compiled face's again"
+    );
+    assert_eq!(missing(), [ABLE], "a map that names it reports it missing");
 }

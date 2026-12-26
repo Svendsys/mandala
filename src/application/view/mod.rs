@@ -138,7 +138,7 @@ pub(crate) struct MapView {
     #[cfg(not(target_arch = "wasm32"))]
     band_rect: Option<Rect>,
     /// Where the band's glyphs draw their strokes: measured at its first
-    /// draw, and again after faces were added. Native, with the rubber
+    /// draw, and again after the faces changed. Native, with the rubber
     /// band.
     #[cfg(not(target_arch = "wasm32"))]
     band_model: Option<outline::StrokeModel>,
@@ -203,8 +203,8 @@ pub(crate) struct MapView {
 impl MapView {
     /// Project `doc` whole and load the renderer with it: what installing
     /// a document does, and the only full pass in its life (§3 "Load"). A
-    /// rescan that finds a font does not come back here: it reshapes the
-    /// units that drew in the family (`MapView::faces_added`, native).
+    /// rescan that changes the faces does not come back here: it reshapes
+    /// the units they may draw otherwise (`MapView::faces_changed`, native).
     /// Any change records the document holds are dropped: the projection
     /// is of the document as it now stands.
     ///
@@ -313,21 +313,22 @@ impl MapView {
         self.sync_with_faces(doc, renderer, &[])
     }
 
-    /// [`Self::sync`] after a rescan added the faces of the installed
-    /// `families` (#329, `missing_fonts::rescan`): in the same pass, every
-    /// unit that drew in one of them is resolved and shaped again in its
-    /// new faces (`Projector::update_faces`), though its key did not
-    /// change. Proportional to those units, as any pass is to what it
+    /// [`Self::sync`] after a rescan added or removed faces of the
+    /// installed `families` (#329, #402, `missing_fonts::rescan`): in the
+    /// same pass, every unit that drew in one of them, or in a face only
+    /// tried last, is resolved and shaped again in the faces held now
+    /// (`Projector::update_faces`), though its key did not change.
+    /// Proportional to those units, as any pass is to what it
     /// reaches (design §20 rules 4–5): nothing is projected whole. The
     /// chrome's outlines, a section's frame and a band that is out, are
-    /// measured and laid again: a new face may draw their glyphs. The
+    /// measured and laid again: another face may draw their glyphs. The
     /// change records the document held are drained into the feed as any
     /// pass drains them, so none is lost, and the view's mode and status
     /// line are its own and stay. Returns whether it did anything.
     ///
-    /// Cost: [`Self::sync`]'s, and the units that drew in the families.
+    /// Cost: [`Self::sync`]'s, and those units.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn faces_added(
+    pub(crate) fn faces_changed(
         &mut self,
         doc: &mut MindMapDocument,
         renderer: &mut Renderer,
@@ -336,7 +337,7 @@ impl MapView {
         self.sync_with_faces(doc, renderer, families)
     }
 
-    /// The body of [`Self::sync`] and `MapView::faces_added` (native).
+    /// The body of [`Self::sync`] and `MapView::faces_changed` (native).
     fn sync_with_faces(
         &mut self,
         doc: &mut MindMapDocument,
@@ -434,7 +435,7 @@ impl MapView {
             }
         }
         let mut mutators = self.follow_handles(doc, changes);
-        // A band that is out when faces were added is drawn again in them:
+        // A band that is out when the faces changed is drawn again in them:
         // it has its model but for that ([`Self::advance`]).
         #[cfg(not(target_arch = "wasm32"))]
         if self.band_model.is_none() && self.band_rect.is_some() {
@@ -705,8 +706,9 @@ impl MapView {
     }
 
     /// The renderer-free half of [`Self::sync`]: drain the records once,
-    /// update the projection — with the units that drew in `families`
-    /// reshaped, after a rescan found them (`MapView::faces_added`, native) —
+    /// update the projection — with the units the faces of `families` may
+    /// draw otherwise reshaped, after a rescan changed them
+    /// (`MapView::faces_changed`, native) —
     /// re-stamp the overlay, keep the records for the event stream. `None`
     /// when there is nothing to do. With `families` the chrome's outlines
     /// forget where their glyphs draw their strokes, to be measured again.
@@ -987,13 +989,13 @@ impl MapView {
     /// when it found nothing to do — no layer, no overlay, no chrome.
     #[cfg(test)]
     pub(crate) fn sync_for_test(&mut self, doc: &mut MindMapDocument) -> Option<SyncReport> {
-        self.faces_added_for_test(doc, &[])
+        self.faces_changed_for_test(doc, &[])
     }
 
-    /// [`Self::faces_added`] without a renderer, as [`Self::sync_for_test`]
+    /// [`Self::faces_changed`] without a renderer, as [`Self::sync_for_test`]
     /// is [`Self::sync`].
     #[cfg(test)]
-    pub(crate) fn faces_added_for_test(
+    pub(crate) fn faces_changed_for_test(
         &mut self,
         doc: &mut MindMapDocument,
         families: &[String],

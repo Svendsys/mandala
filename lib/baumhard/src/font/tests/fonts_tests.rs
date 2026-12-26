@@ -823,9 +823,10 @@ fn test_no_host_face_bears_a_compiled_name_or_comes_before_a_compiled_face() {
 ///   (ruling R30.1, `shadows_a_compiled_family`), so a pin, and the default
 ///   face, name the compiled faces alone;
 /// - every compiled face's id comes before every other face's, so in
-///   cosmic-text's last pass, which goes by id only among faces equal in
-///   emoji-ness, weight, stretch and slant distance, weight and stretch,
-///   such a tie falls to a compiled face (an emoji host face, or one
+///   cosmic-text's last pass, which goes by rank and then by id only among
+///   faces equal in emoji-ness, weight, stretch and slant distance, weight
+///   and stretch, such a tie falls to a compiled face, which has no rank
+///   where a host's has one (`font::host_faces`, #402; an emoji host face, or one
 ///   nearer the span's weight or slant, is ordered before it all the
 ///   same: `format/fonts.md` "Fallback");
 /// - the default face is named for every generic family, so text that
@@ -1197,4 +1198,41 @@ pub fn do_format_fonts_lists_exactly_the_compiled_families() {
         "format/fonts.md \"The families a map can name\": unlisted {unlisted:?}; \
          listed and not nameable {not_nameable:?}"
     );
+}
+
+/// A thread's glyph caches keep nothing of a face that is gone (#402):
+/// where the font system's faces have changed since they were read, they
+/// start again, and where they have not, they keep what they hold. The
+/// generation is handed in, a thread's caches being its own: no other test
+/// is told that the faces changed.
+///
+/// Controls: `follow_face_set` clearing neither cache turns the last arm
+/// red, and clearing one of them does; clearing at an equal generation
+/// too turns the first red, each cache let go as the other is read.
+#[test]
+fn test_the_glyph_caches_start_again_when_the_faces_change() {
+    // On a thread of its own, whose caches start empty.
+    std::thread::spawn(|| {
+        let mut font_system = acquire_font_system_write("the glyph caches test");
+        let mut swash_cache = SwashCache::new();
+        let face = fonts::COMPILED_FONT_ID_MAP[&AppFont::GalatiaSIL][0];
+        let regular = cosmic_text::fontdb::Weight::NORMAL;
+        let flags = cosmic_text::CacheKeyFlags::empty();
+        let glyph = (face, 1, regular, flags);
+        fonts::face_glyph_draws(&mut font_system, &mut swash_cache, glyph);
+        let (key, _, _) = cosmic_text::CacheKey::new(face, 1, 20.0, (0.0, 0.0), regular, flags);
+        fonts::cached_outline_bounds(&mut font_system, &mut swash_cache, key);
+        assert_eq!(
+            fonts::glyphs_kept(),
+            (1, 1),
+            "precondition: each cache holds the glyph"
+        );
+        let generation = fonts::face_set_generation();
+        fonts::follow_face_set(generation);
+        assert_eq!(fonts::glyphs_kept(), (1, 1), "the faces are those read before");
+        fonts::follow_face_set(generation + 1);
+        assert_eq!(fonts::glyphs_kept(), (0, 0), "the faces have changed");
+    })
+    .join()
+    .expect("the caches follow the faces");
 }

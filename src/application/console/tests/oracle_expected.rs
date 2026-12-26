@@ -178,7 +178,7 @@ pub const COMPLETION_EXPECTED: &[&str] = &[
     "palette(frame) ; palette(text) ; palette(title) ; reset [inherit]",
     "on [open the picker as a persistent standalone palette] ; off [close any open picker]",
     "ring= [each ring's own color]",
-    "list [list every loaded font, each rendered in its face] ; replace [rewrite the map's references to an installed font, one undoable edit] ; rescan [look for the map's missing fonts again, once installed] ; family= [a font family a map can name] ; size= [size in points] ; weight= [normal, bold or 100…900] ; italic= [slanted or upright]",
+    "list [list every loaded font, each rendered in its face] ; replace [rewrite the map's references to an installed font, one undoable edit] ; rescan [read the installed fonts again, after installing or removing one] ; family= [a font family a map can name] ; size= [size in points] ; weight= [normal, bold or 100…900] ; italic= [slanted or upright]",
     "10 ; 12 ; 14 ; 16 ; 18 ; 24 ; 32 ; reset [inherit]",
     "normal ; bold ; reset [inherit]",
     "italic= [slanted or upright]",

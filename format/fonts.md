@@ -184,16 +184,19 @@ that machine has the family.
   and Escape closes it as it closes any console line. IPC's
   `query.fonts` gives the same report ([`ipc.md`](./ipc.md)), and
   `maptool verify` warns of each missing family.
-- **Two ways out.** *Install the font*: the app looks the host up again
-  for the missing families each time a map is opened after launch (at
-  launch the font system has just scanned the host), and on
-  `font rescan` (the `RescanFonts` Action), adding the faces it finds
-  after every face it holds, so no face is renumbered, and drawing the
-  text that names them in them. A map that names
-  none of them lays out as before wherever an earlier face holds each
-  character it draws; a character no earlier face holds reaches the
-  font system's last fallback pass, which may now find it in a newly
-  added face. *Pick a replacement*:
+- **Two ways out.** *Install the font*: the app reads the host's
+  installed fonts again each time a map that lacks one is opened after
+  launch (at launch the font system has just read them), and on
+  `font rescan` (the `RescanFonts` Action) whatever the map lacks. After
+  it, the app draws every map as a launch would now: a font installed
+  since is found, one uninstalled since is gone and a map that names it
+  lacks it, and one replaced by another version is drawn in the new one.
+  `font rescan` says which families it found, updated and removed. The
+  text laid again is the text that names one of them, and the text with a
+  character that neither the face it names nor the
+  [fallback](#fallback) list holds, which may be drawn in another
+  installed face now; the rest stays as it is, and the map itself is not
+  changed. *Pick a replacement*:
   `font replace "<family>" <font>` (the `ReplaceFontFamily` Action, which
   IPC's `act.action` reaches on both targets) rewrites every reference
   the map's tree makes to the family — each element that names it in
@@ -210,8 +213,8 @@ that machine has the family.
   the name checks read the compiled faces' names alone, so `maptool show`
   and every other reader of a map pay for the host's fonts only when
   they draw text or ask which installed families the machine lacks —
-  and then once per process, plus one targeted rescan per open of a map
-  with a missing family.
+  and then once per process, plus once per open of a map with a missing
+  family and once per `font rescan`.
 - **The browser reads no installed font.** Every installed family a map
   names is missing there and drawn in the stand-in; the status line says
   so, and IPC offers the replacement. The Local Font Access API, which
@@ -254,9 +257,7 @@ Italic would take every italic span of default text from the compiled
 upright face, and the Noto Sans Hebrew a Debian desktop installs would
 answer for the compiled one. So of the host's faces, every one that
 bears a compiled family's name is left out
-(`shadows_a_compiled_family`) — checked before it is added, so the font
-system never removes a face, and never frees a slot that a face added
-later would take (#329). A pin, and the default family, then name the
+(`shadows_a_compiled_family`), checked before it is added (#329). A pin, and the default family, then name the
 compiled faces on every machine. The host's other families stay.
 
 ## Fallback
@@ -305,10 +306,10 @@ How it holds:
   holds is looked for in every other face, in the order of
   cosmic-text's `FontMatchKey`: emoji faces first; then nearest the
   span in weight, in stretch and in slant; then lighter, then narrower;
-  and only among faces equal in all of those, in the order they were
-  loaded — the compiled faces in the order the build lists them, then,
-  on native, the host's. So a host face draws a character no compiled
-  face holds. A character only an unlisted (decorative) compiled face
+  and only among faces equal in all of those, the compiled faces in the
+  order the build lists them, then, on native, the host's in the order
+  given [below](#between-installed-faces). So a host face draws a
+  character no compiled face holds. A character only an unlisted (decorative) compiled face
   holds can be drawn first by a host face in three ways: by a host
   emoji face, at any weight and slant (`♠ ☺` in Noto Color Emoji on a
   Debian desktop); by a host face of the span's weight where the
@@ -347,6 +348,30 @@ test that holds the ornament faces apart from it refuses it. The two
 licenses cannot share one font file, which is why there are two ornament faces. Each face's
 `info.txt` and `misc/` record its source and license.
 
+### Between installed faces
+
+Two installed faces that the shaper finds equal in all it compares are
+told apart by what the faces themselves say, in this order (V1-B54, #402):
+
+1. the family name, then the PostScript name, each by its code points;
+2. the newest font revision (`head.fontRevision`) first;
+3. the place in a font collection;
+4. the font file: the shorter first, then by its bytes.
+
+A face whose file cannot be read comes after the others of its names. Two
+that tie in all of that are one face installed twice, and draw alike. So
+no tie is left to where a font file is, what it is called, or when it was
+found: a machine with the same fonts installed draws every character in
+the same face, at every launch and after every `font rescan`. The same
+order decides between two installed faces of one family that a span names
+and that match it equally well, as two versions of a font installed side
+by side do. Until #402 the face loaded first was taken, which is the
+order the font directories list their files in.
+
+It is the last thing compared, so it moves no compiled face and nothing in
+the fallback list. The browser reads no installed font, so there is nothing
+there for it to decide.
+
 ## What no compiled face draws
 
 A character outside every compiled face is drawn on native in a host
@@ -369,7 +394,8 @@ the face maps every character of its name (a symbol face that does not,
 and an installed family, are drawn in the console's default face), and
 an installed one hinted `installed`; `font list` prints every loaded
 family, the host's included on native, an installed one marked
-`(installed)`. `font replace <family> <font>` and `font rescan` are the
+`(installed)`. `font replace <family> <font>`, and `font rescan` once a
+font has been installed or removed, are the
 missing-font prompt's two ways out ([Installed families](#installed-families));
 the first slot of `font replace` completes the installed families the
 map names, hinted `missing` or `installed`. A `console_font` that names

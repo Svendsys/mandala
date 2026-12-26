@@ -617,6 +617,13 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
             "test_acquire_font_system_write_panics_on_timeout",
             DrivesAPanic,
         ),
+        // Reads how much the glyph caches hold, which only a test build
+        // tells (#402).
+        (
+            "font/tests/fonts_tests.rs",
+            "test_the_glyph_caches_start_again_when_the_faces_change",
+            CannotCompileIntoTheLibrary,
+        ),
         // Builds a font system of its own (`compiled_font_system`) and
         // reads the pin cache's size, both `cfg(test)` (#329).
         (

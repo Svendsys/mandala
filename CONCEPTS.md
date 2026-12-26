@@ -1256,9 +1256,14 @@ back as it was read. Reading a map scans no host font: names resolve
 against the compiled faces alone (`compiled_families`), and the host
 scan waits for the first shaping or the first question of what is
 missing. The app reports a missing family (the status line; on native
-the console prompt), and offers a targeted rescan (`rescan_installed`)
-and a replacement that rewrites every reference as one undoable edit
-(`document::fonts::replace_steps`).
+the console prompt), and offers a rescan and a replacement that rewrites every reference as one undoable edit
+(`document::fonts::replace_steps`). A rescan (`rescan_host`; `font
+rescan`, or `rescan_installed` when a map that lacks a family is opened)
+brings the font system to the faces a launch would now load, and lays
+again only the text they can draw otherwise
+(`Projector::update_faces`). Which of two installed faces that match
+alike draws a character is decided by what the faces say, never by the
+order they were loaded in (`font::host_faces`, #402).
 
 **The shaper is patched** (#304, `vendor/cosmic-text`). cosmic-text
 0.19.0 is vendored and every crate's `cosmic-text` is pointed at it by

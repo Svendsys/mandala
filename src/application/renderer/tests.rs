@@ -1837,8 +1837,12 @@ fn test_console_keystroke_reshapes_only_the_prompt_line() {
 /// So a field dropped from `overlay_dispatch::reuse_key` fails its row:
 /// the area keeps buffers shaped from what it no longer holds.
 ///
+/// The faces the font system holds are an input too, of every area alike:
+/// shapes kept from another set of them (#402) are all shaped again, once.
+///
 /// Controls: the first rebuild shapes both areas; a rebuild of an
-/// unchanged tree shapes none; and a moved area — position is not
+/// unchanged tree shapes none, so reuse that ignores the faces fails the
+/// last arm; and a moved area — position is not
 /// shaped, it is where the stamps go — keeps its buffers and has them
 /// written at the new place.
 #[test]
@@ -1976,6 +1980,12 @@ fn test_every_input_shaping_reads_reshapes_its_area_and_only_it() {
         after[9..],
         "control: the other area's stamps stayed put"
     );
+
+    shapes.faces += 1;
+    reshape_overlays(&mut shapes, &scene, &[id]);
+    assert_eq!(shapes.shaped, 4, "other faces: both areas are shaped again");
+    reshape_overlays(&mut shapes, &scene, &[id]);
+    assert_eq!(shapes.shaped, 4, "once");
 }
 
 /// **A color-picker hover reshapes exactly the cell it recolors** (#248,

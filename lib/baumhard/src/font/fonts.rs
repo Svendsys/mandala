@@ -28,6 +28,10 @@ use rustc_hash::FxHashMap;
 use tinyvec::TinyVec;
 
 use crate::font::fallback;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::font::host_faces::HeldFaces;
+#[cfg(not(target_arch = "wasm32"))]
+pub use crate::font::host_faces::HostScan;
 
 // Serde derives are used by the generated AppFont enum below.
 use serde::{Deserialize, Serialize};
@@ -62,10 +66,11 @@ fn load_font_sources() -> FxHashMap<AppFont, Source> {
 /// met at the span's own weight; and no host face can answer for a
 /// compiled family's name. Past the list, in cosmic-text's last pass, a
 /// host face can come first — an emoji face always, one nearer the span's
-/// weight or slant — and the compiled faces' lower ids decide only among
-/// faces equal in all of those (`format/fonts.md` "Fallback"). The host's
-/// faces draw what no compiled face holds, and the installed families a
-/// map names (#329). The browser has no host faces. Until #228 the native
+/// weight or slant — and only among faces equal in all of those does a
+/// compiled face come before a host's, and the host's by the ranks
+/// `font::host_faces` reads from the faces themselves (#402,
+/// `format/fonts.md` "Fallback"). The host's faces draw what no compiled
+/// face holds, and the installed families a map names (#329). The browser has no host faces. Until #228 the native
 /// build began from cosmic-text's `FontSystem::new`, which loaded the
 /// host's fonts first and named no compiled face for the generic
 /// families, so text that pinned no family was drawn in whatever the
@@ -78,33 +83,23 @@ fn load_font_sources() -> FxHashMap<AppFont, Source> {
 ///
 /// It takes no lock: the value is not yet in one. Cost: one copy of the
 /// compiled database, the host's font scan on native ([`scan_host`]) and
-/// one walk over every face it adds, and [`fallback::new_font_system`].
+/// one insert per face it found, and [`fallback::new_font_system`].
 fn complete_font_system() -> FontSystem {
     let compiled = compiled();
     #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     let mut db = compiled.db.clone();
-    // The host's faces, after every compiled one (#228), less those that
-    // shadow one. Filtered before they are pushed, not removed after: a
-    // removal frees its slot in fontdb's slot map, which the next push
-    // takes, so a face a rescan adds would sort and iterate among the
-    // host's faces instead of after them (#329). Nothing is ever removed
-    // from this database, so every later push appends. The browser has
-    // none to load.
+    // The host's faces, less those that shadow a compiled one (#228). The
+    // browser has none to load.
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        for face in scan_host().faces() {
-            if shadows_a_compiled_family(face) {
-                debug!(
-                    "skipped {}: it bears a compiled family's name",
-                    face.post_script_name
-                );
-            } else {
-                db.push_face_info(face.clone());
-            }
-        }
+    let ranks = {
+        let taken = HELD_FACES.lock().take(scan_host(), &mut db);
         BUILD_SCANS.store(HOST_SCANS.load(Ordering::Acquire), Ordering::Release);
-    }
-    let font_system = fallback::new_font_system(db);
+        taken.ranks
+    };
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+    let mut font_system = fallback::new_font_system(db);
+    #[cfg(not(target_arch = "wasm32"))]
+    font_system.set_face_ranks(ranks);
     FACE_SET_GENERATION.fetch_add(1, Ordering::Release);
     font_system
 }
@@ -127,8 +122,8 @@ pub fn host_scanned_since_build() -> bool {
 
 /// How many times this process has scanned the host's installed fonts
 /// ([`scan_host`]): once when [`FONT_SYSTEM`] is built on native, and once
-/// per [`scan_for_installed`] that had a family to look for. Never on
-/// wasm32.
+/// per rescan that looked ([`rescan_host`], and a [`rescan_installed`]
+/// that had a family to look for). Never on wasm32.
 static HOST_SCANS: AtomicU64 = AtomicU64::new(0);
 
 /// How many times this process has scanned the host's installed fonts:
@@ -139,16 +134,23 @@ pub fn host_scans() -> u64 {
     HOST_SCANS.load(Ordering::Acquire)
 }
 
-/// A database of the host's installed faces, as fontconfig (on Linux)
-/// or the platform's font directories list them, counted in
-/// [`HOST_SCANS`]. Cost: one read of every installed font's tables.
+/// The host's installed faces, as fontconfig (on Linux) or the platform's
+/// font directories list them, less those that shadow a compiled family;
+/// counted in `HOST_SCANS`. Takes no lock. Cost: one read of every
+/// installed font's tables, and `HostScan::of`.
 #[cfg(not(target_arch = "wasm32"))]
-fn scan_host() -> cosmic_text::fontdb::Database {
-    HOST_SCANS.fetch_add(1, Ordering::AcqRel);
+pub fn scan_host() -> HostScan {
+    let number = HOST_SCANS.fetch_add(1, Ordering::AcqRel) + 1;
     let mut host = cosmic_text::fontdb::Database::new();
     host.load_system_fonts();
-    host
+    HostScan::of(number, &host)
 }
+
+/// The host faces [`FONT_SYSTEM`] holds. Taken after the font system's
+/// lock where both are, and alone only to read it, so the two cannot
+/// deadlock.
+#[cfg(not(target_arch = "wasm32"))]
+static HELD_FACES: parking_lot::Mutex<HeldFaces> = parking_lot::Mutex::new(HeldFaces::new());
 
 /// A font system of the compiled faces alone, built as [`FONT_SYSTEM`]'s
 /// is but with no host face: what the browser has, and a host with no
@@ -279,8 +281,8 @@ fn compiled_database() -> (
 }
 
 /// Whether the host face `face` bears a compiled family's name, and so is
-/// kept out of the font system (ruling R30.1 on #278): neither the build
-/// ([`complete_font_system`]) nor a rescan ([`add_found`]) adds it.
+/// kept out of the font system (ruling R30.1 on #278): no scan of the host
+/// ([`scan_host`]) reports it, the build's or a rescan's.
 ///
 /// cosmic-text resolves a family by name, and fontdb's query picks the
 /// best weight and slant among every face of that name: a host's Inter
@@ -291,7 +293,7 @@ fn compiled_database() -> (
 /// machine. The host's other families join. Cost: one binary search of
 /// the compiled families per name the face bears.
 #[cfg(not(target_arch = "wasm32"))]
-fn shadows_a_compiled_family(face: &cosmic_text::fontdb::FaceInfo) -> bool {
+pub(crate) fn shadows_a_compiled_family(face: &cosmic_text::fontdb::FaceInfo) -> bool {
     face.families
         .iter()
         .any(|(name, _)| app_font_by_family(name).is_some())
@@ -299,8 +301,8 @@ fn shadows_a_compiled_family(face: &cosmic_text::fontdb::FaceInfo) -> bool {
 
 /// How many times the font system's set of faces has been changed: once,
 /// when the font system is built ([`complete_font_system`]), before
-/// anything can shape with it, and once per [`rescan_installed`] that
-/// added a face (#329). A cache of shapings records it and lets its
+/// anything can shape with it, and once per rescan that added or removed
+/// a face ([`adopt_scan`], #329, #402). A cache of shapings records it and lets its
 /// entries go when it moves (`projection::shapes`, #304), since a shaping
 /// depends on the faces installed as well as on its text and style.
 static FACE_SET_GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -332,9 +334,9 @@ lazy_static! {
     /// then on native the host's (#228), the default face named for every
     /// generic family, one fallback list on every target (#297) — before
     /// it is put in the lock, so the first acquire, by anyone, already
-    /// holds the faces every later one does (#323). Only
-    /// [`rescan_installed`] adds to it afterwards, and only faces of an
-    /// installed family a map names that it did not hold (#329).
+    /// holds the faces every later one does (#323). Only a rescan changes
+    /// them afterwards ([`adopt_scan`]), to the host's as they now are
+    /// (#329, #402).
     static ref FONT_SYSTEM: RecursiveRwLock<FontSystem> = RecursiveRwLock::new(complete_font_system());
     /// `AppFont → fontdb face IDs` map of the compiled faces, the same in
     /// [`FONT_SYSTEM`] as in the [`compiled`] database it starts from.
@@ -462,9 +464,9 @@ pub struct LoadedFamily {
 }
 
 /// Every family the font system holds, sorted by name: built on first
-/// access by [`loaded_families`], and replaced by a rescan that adds
-/// faces (`add_found`). The one order the two locks are taken in is the
-/// font system's, then this: `add_found` publishes the new index while
+/// access by [`loaded_families`], and replaced by a rescan that changed
+/// the faces (`adopt_scan`). The one order the two locks are taken in is the
+/// font system's, then this: `adopt_scan` publishes the new index while
 /// it still holds the write guard over the faces it indexes, so no
 /// reader sees the faces, or the generation that says they moved, with
 /// the old index. Nothing takes the font system's lock while holding this
@@ -521,8 +523,7 @@ fn build_family_index(db: &cosmic_text::fontdb::Database) -> Arc<[LoadedFamily]>
 /// nothing has yet; the browser lists the compiled families alone.
 ///
 /// Cost: one lock and one reference count for the cached index; on first
-/// call, or after a [`rescan_installed`] that added faces, one walk over
-/// every face under the font system's read lock.
+/// call, one walk over every face under the font system's read lock.
 pub fn loaded_families() -> Arc<[LoadedFamily]> {
     if let Some(index) = FAMILY_INDEX.lock().as_ref() {
         return index.clone();
@@ -630,36 +631,33 @@ pub fn family_name_of(app_font: AppFont) -> Option<&'static str> {
         .map(|(name, _)| name.as_str())
 }
 
-/// Look the host up again for the installed families among `names` that
-/// the font system does not hold, and add the faces of each one found,
-/// after every face it holds: what lets a font installed after this
-/// process started be drawn when its map is opened again, or when the
-/// user asks (`font rescan`), without a restart (#329). Returns the names
-/// it found. [`scan_for_installed`], then [`add_found`].
-///
-/// **Nothing the font system holds is changed.** No face is removed or
-/// renumbered, and every face added takes an id greater than every face
-/// held, so it sorts and iterates after them: the build frees no slot
-/// for a later push to reuse (`complete_font_system`). A compiled
-/// name, a name already loaded, and a host face that bears a compiled
-/// family's name are skipped (`shadows_a_compiled_family`). So a map
-/// that names none of `names` lays out as it did wherever an earlier
-/// face holds each character it draws; a character no earlier face holds
-/// reaches cosmic-text's last pass, which may now find it in a new face.
-/// The face-set generation moves, and the family index is rebuilt, only
-/// when a face was added: a rescan that finds nothing new changes
-/// nothing.
-///
-/// No scan runs when no name is missing. The browser reads no installed
+/// Look the host up again and bring the font system to what it finds:
+/// after it, the font system holds the faces, and breaks ties between them
+/// in the order, that a launch would now give it (#402). What `font rescan`
+/// does, so a font installed after this process started is drawn, and one
+/// uninstalled is not, without a restart (#329). [`scan_host`], then
+/// [`adopt_scan`], whose answer it returns. The browser reads no installed
 /// font, and has no rescan.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn rescan_host() -> Vec<String> {
+    adopt_scan(scan_host())
+}
+
+/// [`rescan_host`], if the font system lacks an installed family among
+/// `names`: what opening a map does with the families it names. No scan
+/// runs, and nothing changes, when it lacks none.
 ///
-/// Cost: when a name is missing, one host font scan, one walk over its
-/// faces, and the font system's write lock for one walk of the faces it
-/// holds, one insert per face found and one walk to rebuild the family
-/// index.
+/// Cost: [`loaded_families`]; when a name is missing, [`rescan_host`].
 #[cfg(not(target_arch = "wasm32"))]
 pub fn rescan_installed<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-    scan_for_installed(names).map_or_else(Vec::new, add_found)
+    let missing = names
+        .into_iter()
+        .any(|name| app_font_by_family(name).is_none() && !installed_family_loaded(name));
+    if missing {
+        rescan_host()
+    } else {
+        Vec::new()
+    }
 }
 
 /// [`rescan_installed`] for the first open at launch: none when the scan
@@ -681,98 +679,46 @@ pub fn rescan_installed_at_launch<'a>(names: impl IntoIterator<Item = &'a str>) 
     rescan_installed(names)
 }
 
-/// What one look at the host found for a rescan, before any of it is
-/// added: the names asked for and missing when it looked, and the host
-/// faces bearing one of them ([`scan_for_installed`]). Applied by
-/// [`add_found`], which checks again under the font system's write lock,
-/// so two looks taken before either is applied add each face once.
-#[cfg(not(target_arch = "wasm32"))]
-pub struct HostScan {
-    wanted: Vec<String>,
-    found: Vec<cosmic_text::fontdb::FaceInfo>,
-}
-
-/// The first half of [`rescan_installed`], taking no font system lock:
-/// the names among `names` that are not compiled and not loaded, and, if
-/// any, one scan of the host for the faces that bear one of them, less
-/// those that shadow a compiled family. `None` when no name is missing —
-/// no scan — or the host has none of them.
+/// The second half of [`rescan_host`]: make the host faces the font system
+/// holds the ones `scan` found, and return every family name a face added
+/// or removed bears, sorted — empty when nothing changed.
 ///
-/// Cost: [`loaded_families`]; when a name is missing, one host font scan
-/// and one walk over its faces.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn scan_for_installed<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<HostScan> {
-    let wanted: Vec<String> = names
-        .into_iter()
-        .filter(|name| app_font_by_family(name).is_none() && !installed_family_loaded(name))
-        .map(str::to_string)
-        .collect();
-    if wanted.is_empty() {
-        return None;
-    }
-    let host = scan_host();
-    let found: Vec<cosmic_text::fontdb::FaceInfo> = host
-        .faces()
-        .filter(|face| face.families.iter().any(|(name, _)| wanted.contains(name)))
-        .filter(|face| !shadows_a_compiled_family(face))
-        .cloned()
-        .collect();
-    (!found.is_empty()).then_some(HostScan { wanted, found })
-}
-
-/// The second half of [`rescan_installed`]: add `scan`'s faces to the
-/// font system, after every face it holds, and return the names added.
-/// Checked again under the write lock: a face bearing a name the font
-/// system has come to hold since `scan` was taken — another rescan,
-/// overlapping this one, added it — is skipped, so no face is added
-/// twice and the generation moves once. The new family index is
-/// published, and the generation moved, before the lock is released
-/// (`FAMILY_INDEX`); when nothing is added, neither moves.
+/// A face installed since is added; one uninstalled since is removed, and
+/// its text is drawn in what a launch without it would; a file replaced in
+/// place is both. A face still there keeps its id, so text laid in it
+/// stands. What was drawn in a family whose faces changed, or in a face
+/// cosmic-text tried last, may now be drawn in another: a projection is
+/// told with [`Projector::update_faces`](crate::projection::Projector::update_faces).
+/// Nothing the crate keeps outlives a removed face under its id: the font
+/// system lets its fonts go, and the glyph caches start again as the
+/// generation moves.
 ///
-/// Cost: the font system's write lock for one walk of the faces it holds,
-/// one insert per face added and, when any is, one walk to rebuild the
-/// family index.
+/// When `scan` found the faces held, or a later scan was adopted before it,
+/// it changes nothing: the font system's lock is not taken, and the
+/// face-set generation and the family index stay as they are. Otherwise the
+/// new index is published, and the generation moved, before the lock is
+/// released (`FAMILY_INDEX`).
+///
+/// Cost: one walk over the faces found; when they differ from those held,
+/// the font system's write lock for one insert or removal per face that
+/// differs and one walk to rebuild the family index.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn add_found(scan: HostScan) -> Vec<String> {
-    let HostScan { wanted, found } = scan;
-    let mut font_system = acquire_font_system_write("rescan_installed");
-    let held: Vec<&String> = {
-        let db = font_system.db();
-        wanted
-            .iter()
-            .filter(|name| {
-                db.faces()
-                    .any(|face| face.families.iter().any(|(family, _)| family == *name))
-            })
-            .collect()
-    };
-    let added: Vec<&cosmic_text::fontdb::FaceInfo> = found
-        .iter()
-        .filter(|face| !face.families.iter().any(|(family, _)| held.contains(&family)))
-        .collect();
-    if added.is_empty() {
+pub fn adopt_scan(scan: HostScan) -> Vec<String> {
+    if HELD_FACES.lock().has_taken(&scan) {
         return Vec::new();
     }
-    for face in &added {
-        debug!("rescan: added {}", face.post_script_name);
-        font_system.db_mut().push_face_info((*face).clone());
+    let mut font_system = acquire_font_system_write("rescan_host");
+    // Asked again under the lock: another rescan may have come between.
+    let mut held = HELD_FACES.lock();
+    if held.has_taken(&scan) {
+        return Vec::new();
     }
+    let taken = held.take(scan, font_system.db_mut());
+    font_system.set_face_ranks(taken.ranks);
     let index = build_family_index(font_system.db());
     *FAMILY_INDEX.lock() = Some(index);
     FACE_SET_GENERATION.fetch_add(1, Ordering::Release);
-    drop(font_system);
-    let mut names: Vec<String> = wanted
-        .iter()
-        .filter(|name| {
-            added
-                .iter()
-                .any(|face| face.families.iter().any(|(family, _)| family == *name))
-        })
-        .cloned()
-        .collect();
-    names.sort();
-    names.dedup();
-    names
+    taken.families
 }
 
 /// Live fontdb lookup: return the face-canonical family name
@@ -1746,6 +1692,7 @@ pub(crate) fn face_glyph_draws(
 ) -> bool {
     let key_at = |size: f32| CacheKey::new(font_id, glyph_id, size, (0.0, 0.0), weight, flags).0;
     let entry = (font_system.instance(), key_at(DRAWS_SIZE));
+    follow_face_set(face_set_generation());
     if let Some(draws) = DRAWS.with(|cache| cache.borrow().get(&entry).copied()) {
         return draws;
     }
@@ -1875,6 +1822,37 @@ pub fn face_char_ink(
 /// An entry is a key and two points, some 40 bytes.
 pub const OUTLINE_CACHE_ENTRIES: usize = 1 << 16;
 
+/// How many texts this thread has shaped, or tried to, in every face the
+/// font system holds: a run with a glyph neither the face its span names nor
+/// the fallback list holds, drawn by another face or by none. Such text is
+/// drawn otherwise when the installed faces change, and no other is
+/// (`projection::ProjectionInput::LastPass`, #402), so a caller reads it
+/// before and after a shaping. O(1).
+pub(crate) fn shapings_in_every_face() -> u64 {
+    cosmic_text::shape_work().last_pass
+}
+
+/// Start this thread's glyph caches again where the font system's faces
+/// have changed since they were last read — `generation`, theirs now
+/// ([`face_set_generation`]), is not the one read then — so that they keep
+/// nothing of a face that is gone (#402). O(1) while they have not.
+pub(crate) fn follow_face_set(generation: u64) {
+    if GLYPHS_OF.with(|of| of.replace(generation)) != generation {
+        OUTLINE_BOUNDS.with(|cache| cache.borrow_mut().clear());
+        DRAWS.with(|cache| cache.borrow_mut().clear());
+    }
+}
+
+/// How many entries this thread's glyph caches hold: outlines, and
+/// whether glyphs draw. What the test of [`follow_face_set`] reads. O(1).
+#[cfg(test)]
+pub(crate) fn glyphs_kept() -> (usize, usize) {
+    (
+        OUTLINE_BOUNDS.with(|cache| cache.borrow().len()),
+        DRAWS.with(|cache| cache.borrow().len()),
+    )
+}
+
 /// The outline cache's entries: bounds by font system and scaler key.
 type OutlineEntries = rustc_hash::FxHashMap<(u64, CacheKey), Option<(Vec2, Vec2)>>;
 
@@ -1894,7 +1872,8 @@ thread_local! {
     /// system answers another, nor a value put in its place (`*guard =`,
     /// `mem::swap`), which brings its own number. A database never reuses
     /// an id, so faces added or removed through `db_mut` cannot make an
-    /// entry name another face.
+    /// entry name another face, and the entries go when a rescan changes
+    /// the faces (`follow_face_set`).
     static OUTLINE_BOUNDS: std::cell::RefCell<OutlineEntries> = std::cell::RefCell::default();
     /// Outlines read on this thread: the cache's misses.
     static OUTLINE_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -1902,6 +1881,9 @@ thread_local! {
     /// system and its rasterizer's key, kept as [`OUTLINE_BOUNDS`] is.
     static DRAWS: std::cell::RefCell<rustc_hash::FxHashMap<(u64, CacheKey), bool>> =
         std::cell::RefCell::default();
+    /// The face-set generation [`OUTLINE_BOUNDS`] and [`DRAWS`] were last
+    /// read at.
+    static GLYPHS_OF: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Glyphs rasterized on this thread to learn whether they draw: the
     /// misses of [`glyph_draws`]'s cache.
     static DRAW_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -1940,12 +1922,13 @@ pub fn outline_reads() -> u64 {
 /// Cost: one hash lookup; on a miss, one outline scale through
 /// `swash_cache`'s scaler and one pass over its commands, and the whole
 /// cache let go first if it holds [`OUTLINE_CACHE_ENTRIES`].
-fn cached_outline_bounds(
+pub(crate) fn cached_outline_bounds(
     font_system: &mut FontSystem,
     swash_cache: &mut SwashCache,
     key: CacheKey,
 ) -> Option<(Vec2, Vec2)> {
     let entry = (font_system.instance(), key);
+    follow_face_set(face_set_generation());
     if let Some(bounds) = OUTLINE_BOUNDS.with(|cache| cache.borrow().get(&entry).copied()) {
         return bounds;
     }

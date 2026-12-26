@@ -180,6 +180,12 @@ impl Renderer {
         camera: &Camera2D,
         modal: ModalLayer,
     ) -> Result<PreparedFrame, FrameSkip> {
+        // Before anything is drawn from an atlas: nothing in one is of a
+        // face that is gone.
+        if !self.follow_face_set() {
+            log::debug!("renderer: font_system lock contended in follow_face_set, skipping");
+            return Err(FrameSkip::FontSystemContended);
+        }
         let (width, height) = camera.viewport_size;
         self.viewport.update(&self.queue, Resolution { width, height });
 

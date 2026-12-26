@@ -50,6 +50,7 @@ use baumhard::font::tests::attrs_tests::*;
 use baumhard::font::tests::color_tests::*;
 use baumhard::font::tests::fonts_tests::*;
 use baumhard::font::tests::hex_tests::*;
+use baumhard::font::tests::host_faces_tests::*;
 use baumhard::font::tests::metric_cache_tests::*;
 use baumhard::font::tests::metrics_tests::*;
 use baumhard::font::tests::name_rules_tests::*;
@@ -1176,6 +1177,11 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("format_fonts_lists_exactly_the_compiled_families", |b| {
         b.iter(do_format_fonts_lists_exactly_the_compiled_families)
     });
+    // The order between equal installed faces (#402).
+    c.bench_function(
+        "host_faces_are_ranked_alike_in_every_order_they_are_found_in",
+        |b| b.iter(do_host_faces_are_ranked_alike_in_every_order_they_are_found_in),
+    );
     // The ornament fallback (#297): two character-map reads, one file
     // read and parse, and a pinned-family lookup under the font guard.
     c.bench_function("each_ornament_face_holds_exactly_its_listed_code_points", |b| {

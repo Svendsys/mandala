@@ -695,9 +695,9 @@ pub enum Action {
     /// missing-font prompt's replacement (#329, `font replace`).
     #[action(context = Document, wasm = Compatible)]
     ReplaceFontFamily { family: String, with: String },
-    /// Look the host up again for the installed families the map names
-    /// that this machine lacks, once the user has installed one, and
-    /// draw what it finds (#329, `font rescan`). Native only: the
+    /// Read the host's installed fonts again, once the user has installed
+    /// or removed one, and draw the map as a new launch would (#329, #402,
+    /// `font rescan`). Native only: the
     /// browser reads no installed font.
     #[action(context = Document, wasm = NativeOnly)]
     RescanFonts,

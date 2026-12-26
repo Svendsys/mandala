@@ -5,9 +5,8 @@
 //! The font system holds the compiled faces, then the host's
 //! (`font::fonts`), so a glyph no compiled face holds is drawn by
 //! whichever installed face holds it, and measures as that machine's: a
-//! test that reads it passes on one machine and fails on the next, even
-//! where both have the same fonts, since equal faces are tried in the
-//! order they were loaded (`format/fonts.md` §Fallback). A glyph only a
+//! test that reads it passes on one machine and fails on the next, which
+//! has other fonts (`format/fonts.md` §Fallback). A glyph only a
 //! compiled face outside the fallback list holds is no safer: an installed
 //! face may be tried before that one. So every buffer a test shapes is held
 //! to the faces that draw alike on every host, the fallback list's
