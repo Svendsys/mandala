@@ -17,7 +17,9 @@ in every workspace that builds baumhard.
 
 It is patched because of V1-B14 (#304). One 262 KB span took 596 s to
 project (#243). The cost was cosmic-text's font fallback, and 0.19.0 is
-its latest release.
+its latest release. And because of V1-B54 (#402): which of two installed
+faces that match alike draws a character was decided by the order they
+were loaded in.
 
 **Provenance.** The published crate is `cosmic-text-0.19.0.crate`, with
 sha256 `be17b688510d934ce13f48a2beba700e11583e281e0fda99c22bb256a14eda73`:
@@ -56,9 +58,13 @@ docs list the changes too.
 | `src/shape.rs` | **`ShapeLine::with_sizes_of`**: a shaping with each glyph's metrics read from other attributes. | So that a rescale lays out without shaping (`BufferLine::adopt_shape`). |
 | `src/shape.rs` | **Work counters, per thread** (`ShapeWork`, `shape_work`), and **`set_reference_merge`**, which selects the published merge on a thread. | Tests show cost by counting, never by timing, and hold the patch to the published merge glyph for glyph. |
 | `src/shape.rs` | **`mandala_test_hooks`** (`#[doc(hidden)]`): one merge round, and the early stop's question, on glyphs a test builds. | Some guards decide cases no shaping makes, so only a built fixture can show a test needs them. |
+| `src/shape.rs` | **`ShapeWork::last_pass`** (V1-B54, #402): the runs that looked for a glyph past the span's own face and the fallback lists. | A rescan that changes the installed faces can change those runs' glyphs and no others', so the projection lays only the text that made one again. |
+| `src/shape.rs` | `ShapeBuffer::forget_faces`. | `set_face_ranks` lets go of the shape plans kept for a face that is gone. |
 | `src/buffer_line.rs` | **`BufferLine::adopt_shape`**: take another line's shaping, sizes rewritten, when the text and shaping strategy match. | `Fit` and R27 rescale whole runs at each probe size. Shaping is in units of the em, so only layout needs to run again. |
 | `src/font/fallback/mod.rs` | `FontFallbackIter::font_system`. | `drawn_by_no_face` asks the font system between two steps of the iterator. |
+| `src/font/fallback/mod.rs` | `FontFallbackIter::past_the_lists`. | What `ShapeWork::last_pass` counts. |
 | `src/font/system.rs` | `db_mut` also clears the shape buffer's `undrawn`. | Which faces draw a code point can change with the database. |
+| `src/font/system.rs` | **Face ranks** (`FontSystem::set_face_ranks`, V1-B54, #402): a rank per face, compared in `FontMatchKey` just before the id, and between the faces fontdb's query cannot tell apart (`query_ranked`). A face with no rank has 0, so with none given faces match as published. It also lets go of what is kept for a face the database no longer holds. | The id is the order faces were loaded in, which is the order the host's font directories list their files in: two launches, or a launch and a rescan, broke the same tie otherwise. The id cannot carry another order: it is what laid-out glyphs and every glyph cache name a face by. |
 | `src/font/system.rs` | **`FontSystem::instance`**: a number no other font system made in the process has, given with its database. | A face id means a face only within one database; baumhard's outline cache keys by this beside the id, so no entry answers another font system, or a value assigned in one's place. |
 
 ## What Mandala relies on
@@ -69,7 +75,8 @@ only deleting this directory:
 
 - **`shape_work()` and `ShapeWork`** (with `ShapeWork::since`): the
   per-thread work counters. Every counted-work test of the shaper, the
-  flows and the projection reads them.
+  flows and the projection reads them, and `last_pass` is read outside
+  tests too (below).
 - **`set_reference_merge`**: selects the published merge on a thread.
   The oracle and the controls use it.
 - **`BufferLine::adopt_shape`** (and the crate-internal
@@ -77,6 +84,11 @@ only deleting this directory:
   a rescale with no shaping.
 - **`FontSystem::instance`**: the outline cache's key
   (`fonts::cached_outline_bounds`).
+- **`FontSystem::set_face_ranks`**: the order of the host's faces
+  (`baumhard::font::host_faces`), at the font system's build and at each
+  rescan that changes them.
+- **`ShapeWork::last_pass`**: which laid text a changed set of installed
+  faces can redraw (`flow::ShapedRun`, `projection::ProjectionInput::LastPass`).
 - **`mandala_test_hooks::{fallback_round, stops_early}`**
   (`#[doc(hidden)]`), and `ShapeGlyph`'s public fields that build their
   fixtures: the tests of the merge's and the early stop's guards.
