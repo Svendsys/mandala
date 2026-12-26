@@ -1718,7 +1718,9 @@ element.
   whole glyphs evenly gapped from node to node (`place_pitched`, #296):
   as many inks as bring every gap, box to box, nearest the pattern's
   own, whichever way the path runs, its two end gaps among them, each
-  measured to the boxes at its end (the frame's inks). A frame's text is sized with the level step (ruling R28,
+  measured to the boxes at its end (the frame's inks); where a path folds
+  back so that no one gap fills it, as evenly as was found, and the
+  placement's trace says so (`RingLoss::Uneven`). A frame's text is sized with the level step (ruling R28,
   `PathWalk::level_len`: `w` horizontally), then laid by its letters'
   inks along its half (below). Around an outline each cluster is pushed
   outward by half its extent, so text sits on the outline rather than
