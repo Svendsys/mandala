@@ -1654,7 +1654,9 @@ pub(crate) fn held_round(ends: &[RoundEnd], perimeter: f32) -> Vec<f32> {
     };
     let first = (0..n).max_by(|&a, &b| free(a).total_cmp(&free(b))).unwrap_or(0);
     let touch = tolerance(ends.iter().map(|e| e.width), perimeter);
-    let slack = perimeter - ends.iter().map(|e| e.width).sum::<f32>();
+    // Summed in `f64`: many widths summed in `f32` round by more than `touch`.
+    let widths: f64 = ends.iter().map(|e| f64::from(e.width)).sum();
+    let slack = (f64::from(perimeter) - widths) as f32;
     let ends_there = line(first);
     let offset = packed(&ends_there);
     let (mut places, spread) = held_on_line(&ends_there, &offset);
