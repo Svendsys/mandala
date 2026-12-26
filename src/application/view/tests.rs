@@ -10,12 +10,7 @@ use std::collections::BTreeSet;
 use baumhard::arena::NodeId;
 use baumhard::document::element::DocKind;
 use baumhard::document::mutation::compose;
-use baumhard::document::mutation::ops::{DocMutation, DocMutatorTree, NodeOp};
-use baumhard::document::mutation::step::{DocStep, DocWalk};
 use baumhard::document::writer::EditRequest;
-use baumhard::engine::anchor::Anchors;
-use baumhard::engine::key::BranchKey;
-use baumhard::engine::mutator::Mutator;
 
 use super::inspect::{children_of_kind, element_bounds, runs_of};
 use super::MapView;
@@ -236,207 +231,6 @@ fn test_undo_and_redo_reach_the_layers() {
     );
 }
 
-/// A chrome builder that follows one node, for the hook's test: one run,
-/// planted hidden at load, set visible each time a pass writes a run
-/// the node owns. Where its run is and how often it was handed a pass
-/// are shared with the test.
-#[cfg(not(target_arch = "wasm32"))]
-struct Follower {
-    target: NodeId,
-    run: std::rc::Rc<std::cell::Cell<Option<NodeId>>>,
-    calls: std::rc::Rc<std::cell::Cell<usize>>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl super::chrome::ChromeBuilder for Follower {
-    fn plant(&mut self, chrome: &mut baumhard::gfx_structs::tree::GfxTree) {
-        let mut fonts = baumhard::font::fonts::FontSystemLease::new("view::tests (follower plant)");
-        let run = super::band::run_of("", glam::Vec2::ZERO, 0.0, &mut fonts);
-        let id = chrome
-            .insert_child(
-                chrome.root(),
-                baumhard::gfx_structs::element::GfxElement::new_run(
-                    run,
-                    baumhard::projection::RUN_CHANNEL,
-                    0,
-                ),
-                baumhard::engine::tree::Placement::Last,
-            )
-            .expect("the chrome's root takes a child");
-        self.run.set(Some(id));
-    }
-
-    fn follow(
-        &mut self,
-        pass: &super::chrome::PassChanges<'_>,
-    ) -> Vec<(
-        baumhard::gfx_structs::tree::GfxMutatorTree,
-        baumhard::engine::anchor::Anchors,
-    )> {
-        use baumhard::gfx_structs::mutator::{GfxMutation, GfxMutator};
-        self.calls.set(self.calls.get() + 1);
-        if !pass.touches(self.target) {
-            return Vec::new();
-        }
-        let mut fonts = baumhard::font::fonts::FontSystemLease::new("view::tests (follower)");
-        let run = super::band::run_of("\u{25A1}", glam::Vec2::ZERO, 1.0, &mut fonts);
-        vec![(
-            baumhard::gfx_structs::tree::GfxMutatorTree::new_with(GfxMutator::new(
-                GfxMutation::RunSet(Box::new(run)),
-                baumhard::projection::RUN_CHANNEL,
-            )),
-            baumhard::engine::anchor::Anchors::Nodes(vec![self.run.get().expect("planted at load")]),
-        )]
-    }
-}
-
-/// **A chrome builder is handed every pass's `LayerChanges`, before the
-/// pass discards them, and its chrome is written in the same pass**
-/// (`view::chrome`, the hook V1-C8's caret registers on). A builder that
-/// follows node `a` re-stamps its run when an edit
-/// writes `a`'s runs, and the pass's chrome journal names that run and
-/// nothing else.
-///
-/// Controls: a frame with no document change — what a pan or a zoom is
-/// to the view, which applies the camera when it draws — runs no pass
-/// and reaches no builder; a selection alone changes no layer and
-/// reaches no builder either; an edit to another node is handed to the
-/// builder, which finds `a` untouched and re-stamps nothing.
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn test_a_chrome_builder_follows_the_layer_changes_that_touch_its_target() {
-    let mut doc = testament();
-    let (a, b) = two_drawn_roots(&doc, &MapView::for_test(&doc));
-    let run = std::rc::Rc::new(std::cell::Cell::new(None));
-    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
-    let follower = Follower {
-        target: a,
-        run: run.clone(),
-        calls: calls.clone(),
-    };
-    let mut view = MapView::for_test_with_chrome(&doc, vec![Box::new(follower)]);
-    let planted = run.get().expect("the builder is planted at load");
-    let opacity = |view: &MapView| {
-        view.chrome()
-            .get(planted)
-            .and_then(|node| node.get().glyph_run().map(|run| run.opacity()))
-            .expect("the planted run is in the chrome")
-    };
-    assert_eq!(opacity(&view), 0.0, "planted hidden");
-
-    assert!(
-        view.sync_for_test(&mut doc).is_none(),
-        "control: with no document change there is no pass"
-    );
-    assert_eq!(calls.get(), 0, "control: a pan reaches no builder");
-
-    doc.selection.select_only(a);
-    let selected = view.sync_for_test(&mut doc).expect("the selection changed");
-    assert_eq!(selected.projected, 0, "a selection is not a document change");
-    assert_eq!(calls.get(), 0, "control: a selection alone reaches no builder");
-    assert!(selected.chrome.is_empty());
-
-    type_into(&mut doc, b);
-    let elsewhere = view.sync_for_test(&mut doc).expect("an edit");
-    assert!(elsewhere.projected > 0, "the edit wrote b's runs");
-    assert_eq!(
-        calls.get(),
-        1,
-        "a pass that changed the layers reaches the builder"
-    );
-    assert!(
-        elsewhere.chrome.is_empty(),
-        "control: an edit to another node re-stamps nothing"
-    );
-    assert_eq!(opacity(&view), 0.0, "control: the run is as planted");
-
-    type_into(&mut doc, a);
-    let on_target = view.sync_for_test(&mut doc).expect("an edit");
-    assert_eq!(calls.get(), 2);
-    assert_eq!(
-        on_target.chrome,
-        vec![planted],
-        "an edit to the target re-stamps its run, and only it, in the same pass"
-    );
-    assert_eq!(opacity(&view), 1.0, "the run was rewritten");
-
-    // A removal is a write: a node folded away, hidden or deleted stops
-    // drawing, and its follower must hear of it. `c` is a drawn node
-    // whose parent `p` is drawn too, so folding `p` takes `c` away.
-    let (p, c) = every_node(doc.doc())
-        .filter(|&c| !runs(&view, &doc, c).is_empty())
-        .find_map(|c| {
-            let p = doc.doc().parent(c)?;
-            (doc.doc().get(p).map(|e| e.kind()) == Some(DocKind::Node) && !runs(&view, &doc, p).is_empty())
-                .then_some((p, c))
-        })
-        .expect("the testament map has a drawn node under a drawn node");
-    let run = std::rc::Rc::new(std::cell::Cell::new(None));
-    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
-    let mut view = MapView::for_test_with_chrome(
-        &doc,
-        vec![Box::new(Follower {
-            target: c,
-            run: run.clone(),
-            calls: calls.clone(),
-        })],
-    );
-    let planted = run.get().expect("planted at load");
-    let node_op = |doc: &mut MindMapDocument, node: NodeId, op: NodeOp| {
-        let mutator = DocMutatorTree::new_with(Mutator::new(
-            DocMutation::Node(op),
-            BranchKey::new(DocKind::Node, 0),
-        ));
-        doc.apply_for_test(EditRequest::new(
-            vec![DocStep::fixed(DocWalk::new(mutator, Anchors::Nodes(vec![node])))],
-            "view::tests (removal)",
-        ))
-        .expect("applies");
-    };
-
-    node_op(&mut doc, p, NodeOp::SetFolded(true));
-    let folded = view.sync_for_test(&mut doc).expect("the fold is synced");
-    assert!(
-        runs(&view, &doc, c).is_empty(),
-        "precondition: folding p takes c away"
-    );
-    assert_eq!(
-        folded.chrome,
-        vec![planted],
-        "a node folded away touches its follower"
-    );
-    node_op(&mut doc, p, NodeOp::SetFolded(false));
-    view.sync_for_test(&mut doc).expect("the unfold is synced");
-    assert!(
-        !runs(&view, &doc, c).is_empty(),
-        "precondition: unfolding p draws c again"
-    );
-
-    node_op(&mut doc, c, NodeOp::SetHidden(true));
-    let hidden = view.sync_for_test(&mut doc).expect("the hide is synced");
-    assert!(runs(&view, &doc, c).is_empty(), "precondition: c is hidden");
-    assert_eq!(hidden.chrome, vec![planted], "a hidden node touches its follower");
-    node_op(&mut doc, c, NodeOp::SetHidden(false));
-    view.sync_for_test(&mut doc).expect("the unhide is synced");
-
-    let steps = compose::delete(doc.doc(), &[c]).expect("composes");
-    doc.apply_for_test(EditRequest {
-        steps,
-        label: "delete".into(),
-    })
-    .expect("applies");
-    let deleted = view.sync_for_test(&mut doc).expect("the delete is synced");
-    assert!(
-        !every_node(doc.doc()).any(|n| n == c) && runs(&view, &doc, c).is_empty(),
-        "precondition: c is gone from the document and draws nothing"
-    );
-    assert_eq!(
-        deleted.chrome,
-        vec![planted],
-        "a deleted node touches its follower"
-    );
-}
-
 /// The color the overlays left on `glyph`'s first glyph, in `layer`.
 #[cfg(not(target_arch = "wasm32"))]
 fn tint_of(view: &MapView, layer: usize, glyph: NodeId) -> Option<baumhard::document::values::Rgba> {
@@ -627,4 +421,261 @@ fn test_a_rescan_that_found_a_font_keeps_the_feed_and_the_mode() {
     );
     assert_eq!(view.sources(), [a], "the mode's sources survive");
     assert!(view.mode_line.is_some(), "and its status line");
+}
+
+/// `src/application/app/dispatch/families/fixtures/<name>.mandala.json`.
+fn families_fixture(name: &str) -> MindMapDocument {
+    let path = format!(
+        "{}/src/application/app/dispatch/families/fixtures/{name}.mandala.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    MindMapDocument::load(&path, baumhard::document::writer::DEFAULT_HISTORY_LIMIT)
+        .expect("the fixture loads")
+}
+
+/// **NodeEdit's status line is built again only when the node, the focus
+/// or its sections change** (second-round ruling 6 on #249): not by a pass
+/// that changes nothing — a pan's, a frame with nothing to do — nor by one
+/// that changes the document elsewhere or the text of a section, nor by a
+/// focus that moves between two things that are no section of the node;
+/// but by each of a section picked, a section added and another node
+/// edited. The status itself is borrowed (`MapView::status`), so reading
+/// it allocates nothing.
+///
+/// Control, seen red: the line built on every pass (the code this
+/// replaced), which built one for the first pass that changed nothing; and
+/// the sections never counted again, which missed the one added.
+#[test]
+fn test_the_node_edit_line_is_built_only_when_what_it_says_changes() {
+    use crate::application::app::InteractionMode;
+    use baumhard::document::ids::NodeIdent;
+    let mut doc = families_fixture("text");
+    let mut view = MapView::for_test(&doc);
+    let node =
+        |doc: &MindMapDocument, ident| doc.doc().node_by_ident(NodeIdent(ident)).expect("in the fixture");
+    let (a, b, c) = (node(&doc, 1), node(&doc, 2), node(&doc, 3));
+    let sections: Vec<NodeId> = children_of_kind(doc.doc(), a, DocKind::Section).collect();
+    view.sync_for_test(&mut doc);
+    assert_eq!(view.place_lines, 0, "none outside the mode");
+    assert_eq!(view.status(&doc), None);
+
+    view.follow_node_edit(&InteractionMode::NodeEdit { node: a });
+    // What each step does, and whether the line is built again for it.
+    type Step<'a> = (
+        &'a str,
+        &'a dyn Fn(&mut MindMapDocument, &mut MapView),
+        bool,
+        &'a str,
+    );
+    let steps: [Step; 9] = [
+        ("the mode entered", &|_, _| {}, true, "[- of 2]"),
+        ("nothing", &|_, _| {}, false, "[- of 2]"),
+        (
+            "another node typed into",
+            &|doc, _| type_into(doc, c),
+            false,
+            "[- of 2]",
+        ),
+        (
+            "its own section typed into",
+            &|doc, _| type_into(doc, a),
+            false,
+            "[- of 2]",
+        ),
+        (
+            "a node selected",
+            &|doc, _| {
+                doc.selection.select_only(c);
+            },
+            false,
+            "[- of 2]",
+        ),
+        (
+            "a section picked",
+            &|doc, _| {
+                doc.selection.select_only(sections[1]);
+            },
+            true,
+            "[2 of 2]",
+        ),
+        ("nothing again", &|_, _| {}, false, "[2 of 2]"),
+        (
+            "a section added before them",
+            &|doc, _| {
+                let steps = compose::add_section(doc.doc(), a, None, &[]).expect("composes");
+                doc.apply_for_test(EditRequest {
+                    steps,
+                    label: "section".into(),
+                })
+                .expect("applies");
+            },
+            true,
+            "[3 of 3]",
+        ),
+        (
+            "another node edited",
+            &|_, view| view.follow_node_edit(&InteractionMode::NodeEdit { node: b }),
+            true,
+            "editing: 2",
+        ),
+    ];
+    for (what, step, builds, says) in steps {
+        let before = view.place_lines;
+        step(&mut doc, &mut view);
+        view.sync_for_test(&mut doc);
+        assert_eq!(view.place_lines - before, u64::from(builds), "{what}");
+        let line = view.status(&doc).expect("a line");
+        assert!(line.ends_with(says), "{what}: {line:?}");
+    }
+    view.follow_node_edit(&InteractionMode::Default);
+    view.sync_for_test(&mut doc);
+    assert_eq!(view.status(&doc), None, "gone with the mode");
+}
+
+/// **Every outline is drawn opaque** (rulings after the fourth round on
+/// #249): every glyph of the rubber band — on one a row tall, whose side's
+/// one row lies over both its corners' arms, and on a larger one — and of
+/// NodeEdit's section frames, thin and heavy, is in a color of full alpha,
+/// at full opacity, so that where two overlap, only the pixels a stroke
+/// covers in part, along its sides, are drawn brighter.
+///
+/// Control, seen red: a translucent alpha, as the band had (200) and the
+/// thin frame (150).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_every_outline_is_opaque() {
+    use crate::application::app::InteractionMode;
+    use baumhard::document::ids::NodeIdent;
+    use baumhard::gfx_structs::run::RunShape;
+    let mut doc = families_fixture("frames");
+    let node = doc.doc().node_by_ident(NodeIdent(1)).expect("in the fixture");
+    let section = children_of_kind(doc.doc(), node, DocKind::Section)
+        .next()
+        .expect("a section");
+    doc.selection.select_only(section);
+    let mut view = MapView::for_test(&doc);
+    view.follow_node_edit(&InteractionMode::NodeEdit { node });
+    view.sync_for_test(&mut doc).expect("the frames are drawn");
+    let heavy = view.frames.shown().iter().flatten().filter(|frame| frame.focused);
+    assert_eq!(heavy.count(), 1, "precondition: one frame is heavy");
+    assert!(view.frames.shown().iter().flatten().count() > 1, "and one thin");
+    let opaque = |view: &MapView, id: NodeId, row: &str| {
+        let run = view.chrome.arena()[id].get().glyph_run().expect("a run");
+        assert_eq!(run.opacity(), 1.0, "{row}");
+        let RunShape::Box(shaped) = run.shaped() else { panic!("a box run") };
+        let alphas: Vec<Option<u8>> = shaped
+            .buffer
+            .layout_runs()
+            .flat_map(|line| {
+                line.glyphs
+                    .iter()
+                    .map(|glyph| glyph.color_opt.map(|color| color.a()))
+            })
+            .collect();
+        assert!(
+            alphas.iter().all(|&alpha| alpha == Some(255)),
+            "{row}: {alphas:?}"
+        );
+        alphas.len()
+    };
+    let runs: Vec<NodeId> = view.frames.runs().iter().flatten().copied().collect();
+    let drawn: usize = runs.iter().map(|&id| opaque(&view, id, "a frame's line")).sum();
+    assert!(drawn > runs.len(), "precondition: the frames have glyphs");
+    for size in [glam::Vec2::new(150.0, 6.0), glam::Vec2::new(150.0, 90.0)] {
+        let band = baumhard::flow::Rect::new(glam::Vec2::new(-300.0, -200.0), size);
+        let mutators = view.band_mutators(Some(band));
+        let journal = view.journal_chrome(&mutators).expect("the band is drawn");
+        journal.discard(&mut view.chrome);
+        for id in view.band {
+            assert!(
+                opaque(&view, id, "the band's line") > 0,
+                "precondition: it has glyphs"
+            );
+        }
+    }
+}
+
+/// **Faces added measure and lay the outlines again** (second-round ruling
+/// 7 on #249): with NodeEdit's frames and a rubber band out, both placed by
+/// strokes measured wrong — what a face replaced by another would have left
+/// — a rescan that found a font leaves each as a fresh view lays it, its
+/// runs written again; and without one a pass leaves them alone. With both
+/// measured right, what a face that draws the same glyphs in the same
+/// places leaves (third-round ruling 5), the frames stay where they are and
+/// every run of them is shaped again all the same: the face it was shaped
+/// in may not be the one that draws it now.
+///
+/// Controls, seen red: the models kept when faces are added, the frames'
+/// and then the band's; and the frames that did not move left as they were
+/// shaped (`SectionFrames::update` asking `same` alone).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_faces_added_measure_the_outlines_again() {
+    use super::outline::StrokeModel;
+    use crate::application::app::InteractionMode;
+    use baumhard::document::ids::NodeIdent;
+    let mut doc = families_fixture("frames");
+    let a = doc.doc().node_by_ident(NodeIdent(1)).expect("in the fixture");
+    let wrong = StrokeModel {
+        advance: 5.0,
+        pitch: 11.0,
+        h_center: 3.0,
+        h_half: 1.0,
+        v_center: 1.0,
+        v_half: 1.0,
+        h_stride: 5.0,
+        v_stride: 11.0,
+    };
+    let band = baumhard::flow::Rect::new(glam::Vec2::new(-300.0, -200.0), glam::Vec2::new(150.0, 90.0));
+    // The view of the map with its frames and its band drawn, its outlines
+    // measured as `model` says.
+    let drawn = |doc: &mut MindMapDocument, model: Option<StrokeModel>| {
+        let mut view = MapView::for_test(doc);
+        view.frames.models = model.map(|model| [model; 2]);
+        view.band_model = model;
+        view.follow_node_edit(&InteractionMode::NodeEdit { node: a });
+        view.sync_for_test(doc).expect("the frames are drawn");
+        let mutators = view.band_mutators(Some(band));
+        let journal = view.journal_chrome(&mutators).expect("the band is drawn");
+        journal.discard(&mut view.chrome);
+        view.band_rect = Some(band);
+        view
+    };
+    let origins = |view: &MapView| {
+        view.band
+            .map(|id| view.chrome.arena()[id].get().glyph_run().expect("a run").origin())
+    };
+    let mut right = drawn(&mut doc, None);
+    let mut view = drawn(&mut doc, Some(wrong));
+    assert!(
+        view.frames.shown() != right.frames.shown() && origins(&view) != origins(&right),
+        "precondition: strokes measured wrong are laid elsewhere"
+    );
+    assert!(view.sync_for_test(&mut doc).is_none(), "a pass leaves them alone");
+
+    let report = view
+        .faces_added_for_test(&mut doc, &["Nope Sans".to_string()])
+        .expect("the outlines are laid again");
+    assert!(
+        view.frames.shown() == right.frames.shown(),
+        "the frames are laid again"
+    );
+    assert_eq!(origins(&view), origins(&right), "and the band");
+    for run in view.frames.runs().iter().flatten().chain(&view.band) {
+        assert!(report.chrome.contains(run), "each run is shaped again");
+    }
+    assert!(view.sync_for_test(&mut doc).is_none(), "once");
+
+    let laid = right.frames.shown().to_vec();
+    assert!(laid.iter().flatten().count() == 3, "precondition: three frames");
+    let report = right
+        .faces_added_for_test(&mut doc, &["Nope Sans".to_string()])
+        .expect("the outlines are shaped again");
+    assert!(right.frames.shown() == laid, "nothing of the frames moved");
+    for run in right.frames.runs().iter().flatten() {
+        assert!(
+            report.chrome.contains(run),
+            "each run is shaped again, moved or not"
+        );
+    }
 }

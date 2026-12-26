@@ -1420,14 +1420,13 @@ fn test_every_chrome_glyph_is_drawn_by_the_default_or_an_ornament_face() {
         CURSOR_GLYPH,
         GUTTER_GLYPH,
         SELECTED_COMPLETION_MARKER,
-        BAND_VERTICAL,
     ]
     .concat()
         + &top
         + &bottom
         + &side
         + &BAND_CORNERS.iter().collect::<String>()
-        + &BAND_HORIZONTAL.to_string()
+        + &[BAND_HORIZONTAL, BAND_VERTICAL].iter().collect::<String>()
         + &CYCLE
             .iter()
             .flat_map(|set| [set.level, set.vertical].into_iter().chain(set.corners))
@@ -1493,11 +1492,11 @@ fn test_every_chrome_glyph_is_drawn_by_the_default_or_an_ornament_face() {
 // ====================================================================
 
 /// Every reading of the selection cyan carries one RGB triple. The
-/// three items compared here are declared in three places — the
-/// view's tint (`view::overlay::SELECTION_HIGHLIGHT`) and the
-/// renderer's two cosmic-text constants — and the assertion reads
-/// each of them as a value rather than recomputing any of them, so it
-/// is the re-inlining of a literal that turns it red.
+/// two items compared here are declared in two places — the view's
+/// tint (`view::overlay::SELECTION_HIGHLIGHT`) and the renderer's
+/// cosmic-text constant (`MODE_STATUS_COLOR`) — and the assertion
+/// reads each of them as a value rather than recomputing either, so
+/// it is the re-inlining of a literal that turns it red.
 ///
 /// That is exactly the input that made it red before this test
 /// existed: the tree carried `#00E5FF` (green 229),
@@ -1506,9 +1505,9 @@ fn test_every_chrome_glyph_is_drawn_by_the_default_or_an_ornament_face() {
 /// individually plausible and none of them reachable from the
 /// others.
 ///
-/// Alpha is compared separately and only for the two opaque forms:
-/// the rubber band's reduced alpha is the one thing about its color
-/// that is genuinely its own.
+/// Alpha is compared with it: both are opaque. The rubber band and the
+/// section frames are drawn in the tint itself, so they have no color
+/// of their own to compare.
 #[test]
 fn test_every_selection_highlight_form_carries_one_rgb_triple() {
     let tint = crate::application::view::overlay::SELECTION_HIGHLIGHT.0;

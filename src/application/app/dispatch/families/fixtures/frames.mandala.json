@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "name": "Frames",
+  "nodes": [
+    {
+      "id": 1,
+      "position": [0.0, 0.0],
+      "sections": [
+        {"spans": [{"text": "Garden", "weight": "bold"}]},
+        {"offset": [0.0, 50.0], "spans": [{"text": "Beds and paths"}]},
+        {"offset": [0.0, 100.0], "spans": [{"text": "Notes"}]}
+      ],
+      "frame": {"rings": [{"size": 0.1, "spans": [{"text": "roses, thyme and lavender"}]}]}
+    },
+    {
+      "id": 2,
+      "position": [500.0, 0.0],
+      "shape": {"rectangle": {"radius": 60}},
+      "sections": [
+        {"spans": [{"text": "Garden", "weight": "bold"}]},
+        {"offset": [0.0, 50.0], "spans": [{"text": "Beds and paths"}]},
+        {"offset": [0.0, 100.0], "spans": [{"text": "Notes"}]}
+      ],
+      "frame": {"rings": [{"size": 0.1, "spans": [{"text": "roses, thyme and lavender"}]}]}
+    },
+    {
+      "id": 3,
+      "position": [1000.0, 0.0],
+      "shape": "ellipse",
+      "sections": [
+        {"spans": [{"text": "Garden", "weight": "bold"}]},
+        {"offset": [0.0, 50.0], "spans": [{"text": "Beds and paths"}]},
+        {"offset": [0.0, 100.0], "spans": [{"text": "Notes"}]}
+      ],
+      "frame": {"rings": [{"size": 0.1, "spans": [{"text": "roses, thyme and lavender"}]}]}
+    }
+  ]
+}

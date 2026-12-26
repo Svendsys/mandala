@@ -126,7 +126,7 @@ pub(crate) use shape::is_paragraph_separator;
 /// held to (#387).
 #[cfg(test)]
 pub(crate) use shape::RESHAPE_NOTDEF_STEPS;
-pub use shape::{shape_box, shape_run, GlyphMetrics, Ink, ShapedBox, ShapedRun, FILLER_SPAN};
+pub use shape::{laid_ink, shape_box, shape_run, GlyphMetrics, Ink, ShapedBox, ShapedRun, FILLER_SPAN};
 pub use span::{point_size, span_attrs, FlowSpan, LINE_HEIGHT_FACTOR};
 
 /// Test bodies exposed via `pub mod tests` so `benches/test_bench.rs`
