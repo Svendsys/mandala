@@ -35,6 +35,10 @@
 //!   ([`ShapeWork::last_pass`], V1-B54, #402): one that looked for a
 //!   glyph past the span's own face and the fallback lists, so that a
 //!   caller knows which shapings a face added or removed can change.
+//! - **The shape plans of a face that is gone go with it**
+//!   (`ShapeBuffer::forget_faces`, V1-B54, #402), as the font system lets
+//!   go of all it keeps for one, and a test can count those left
+//!   (`ShapeBuffer::plans_of`).
 //! - **The published merge stays selectable per thread**
 //!   ([`set_reference_merge`]), so a test can hold the linear merge, and
 //!   the early stop, to the same glyphs and see the counted work they
@@ -267,6 +271,12 @@ impl ShapeBuffer {
     /// ([`FontSystem::set_face_ranks`]).
     pub(crate) fn forget_faces(&mut self, held: impl Fn(&fontdb::ID) -> bool) {
         self.shape_plan_cache.retain(|(id, _)| held(id));
+    }
+
+    /// MANDALA PATCH: how many shape plans are kept for the face `id`
+    /// ([`FontSystem::kept_for`]).
+    pub(crate) fn plans_of(&self, id: fontdb::ID) -> usize {
+        self.shape_plan_cache.iter().filter(|(face, _)| *face == id).count()
     }
 }
 

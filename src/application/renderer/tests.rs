@@ -1388,7 +1388,8 @@ fn chrome_literal_chars() -> Vec<(char, String)> {
 /// in a decorative face the app never chose (`▌` and `═` in `African`).
 /// Each is shaped as the chrome shapes it, with no family, and every
 /// glyph must be the default face's or the ornament face's, and not a
-/// `.notdef`. A character a surface draws in a pinned face is listed
+/// `.notdef`; and none may be looked for past the fallback list, in every
+/// installed face, so a rescan of them changes none of the chrome (#402). A character a surface draws in a pinned face is listed
 /// with its face instead, and held to that face.
 ///
 /// The chrome's named glyphs are the scan's precondition: it must find
@@ -1407,7 +1408,7 @@ fn test_every_chrome_glyph_is_drawn_by_the_default_or_an_ornament_face() {
     use crate::application::fields::frame::CYCLE;
     use crate::application::view::band::{BAND_CORNERS, BAND_HORIZONTAL, BAND_VERTICAL};
     use baumhard::font::fallback::DEFAULT_FACE;
-    use baumhard::font::fonts::COMPILED_FONT_ID_MAP;
+    use baumhard::font::fonts::{shapings_in_every_face, COMPILED_FONT_ID_MAP};
     use baumhard::font::{buffer, Family, SHAPING_ADVANCED};
 
     // Drawn pinned, so held to its pin: the backdrop's full block, in
@@ -1462,7 +1463,11 @@ fn test_every_chrome_glyph_is_drawn_by_the_default_or_an_ornament_face() {
             };
             let mut buf = buffer::create_square(&mut fs, 16.0);
             buf.set_text(&c.to_string(), &attrs, SHAPING_ADVANCED, None);
+            let before = shapings_in_every_face();
             buf.shape_until_scroll(&mut fs, false);
+            if shapings_in_every_face() != before {
+                faults.push(format!("{c:?} ({file}): looked for in every installed face"));
+            }
             for run in buf.layout_runs() {
                 for glyph in run.glyphs.iter() {
                     glyphs += 1;

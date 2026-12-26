@@ -70,11 +70,11 @@ fn load_font_sources() -> FxHashMap<AppFont, Source> {
 /// compiled face come before a host's, and the host's by the ranks
 /// `font::host_faces` reads from the faces themselves (#402,
 /// `format/fonts.md` "Fallback"). The host's faces draw what no compiled
-/// face holds, and the installed families a map names (#329). The browser has no host faces. Until #228 the native
-/// build began from cosmic-text's `FontSystem::new`, which loaded the
-/// host's fonts first and named no compiled face for the generic
-/// families, so text that pinned no family was drawn in whatever the
-/// machine had installed.
+/// face holds, and the installed families a map names (#329). The browser
+/// has no host faces. Until #228 the native build began from cosmic-text's
+/// `FontSystem::new`, which loaded the host's fonts first and named no
+/// compiled face for the generic families, so text that pinned no family was
+/// drawn in whatever the machine had installed.
 ///
 /// Reading a map does not build it (#329): the loader, the saver and the
 /// name checks read the compiled faces' names alone ([`compiled`]), so
@@ -136,14 +136,16 @@ pub fn host_scans() -> u64 {
 
 /// The host's installed faces, as fontconfig (on Linux) or the platform's
 /// font directories list them, less those that shadow a compiled family;
-/// counted in `HOST_SCANS`. Takes no lock. Cost: one read of every
+/// counted in `HOST_SCANS`. A font replaced while they are read is read
+/// again (`font::host_faces`). Takes no lock. Cost: one read of every
 /// installed font's tables, and `HostScan::of`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn scan_host() -> HostScan {
     let number = HOST_SCANS.fetch_add(1, Ordering::AcqRel) + 1;
+    let since = std::time::SystemTime::now();
     let mut host = cosmic_text::fontdb::Database::new();
     host.load_system_fonts();
-    HostScan::of(number, &host)
+    HostScan::of(number, &host, since)
 }
 
 /// The host faces [`FONT_SYSTEM`] holds. Taken after the font system's
@@ -302,9 +304,10 @@ pub(crate) fn shadows_a_compiled_family(face: &cosmic_text::fontdb::FaceInfo) ->
 /// How many times the font system's set of faces has been changed: once,
 /// when the font system is built ([`complete_font_system`]), before
 /// anything can shape with it, and once per rescan that added or removed
-/// a face ([`adopt_scan`], #329, #402). A cache of shapings records it and lets its
-/// entries go when it moves (`projection::shapes`, #304), since a shaping
-/// depends on the faces installed as well as on its text and style.
+/// a face, or could read one again ([`adopt_scan`], #329, #402). A cache of
+/// shapings records it and lets its entries go when it moves
+/// (`projection::shapes`, #304), since a shaping depends on the faces
+/// installed as well as on its text and style.
 static FACE_SET_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// The font system's face-set generation (`FACE_SET_GENERATION`). Reads
@@ -684,8 +687,8 @@ pub fn rescan_installed_at_launch<'a>(names: impl IntoIterator<Item = &'a str>) 
 /// or removed bears, sorted — empty when nothing changed.
 ///
 /// A face installed since is added; one uninstalled since is removed, and
-/// its text is drawn in what a launch without it would; a file replaced in
-/// place is both. A face still there keeps its id, so text laid in it
+/// its text is drawn in what a launch without it would; a file with another
+/// in its place is both. A face still there keeps its id, so text laid in it
 /// stands. What was drawn in a family whose faces changed, or in a face
 /// cosmic-text tried last, may now be drawn in another: a projection is
 /// told with [`Projector::update_faces`](crate::projection::Projector::update_faces).
@@ -693,32 +696,49 @@ pub fn rescan_installed_at_launch<'a>(names: impl IntoIterator<Item = &'a str>) 
 /// system lets its fonts go, and the glyph caches start again as the
 /// generation moves.
 ///
-/// When `scan` found the faces held, or a later scan was adopted before it,
-/// it changes nothing: the font system's lock is not taken, and the
-/// face-set generation and the family index stay as they are. Otherwise the
-/// new index is published, and the generation moved, before the lock is
-/// released (`FAMILY_INDEX`).
+/// A face held all along whose file could not be read when the font system
+/// wanted it, and can be now — its directory was moved away and back, or its
+/// volume was not mounted — counts as changed too: a launch now would read
+/// it. One that still cannot be read does not.
 ///
-/// Cost: one walk over the faces found; when they differ from those held,
-/// the font system's write lock for one insert or removal per face that
-/// differs and one walk to rebuild the family index.
+/// When `scan` found the faces held, or a later scan was adopted before it,
+/// and no face can be read again, it changes nothing: the face-set
+/// generation and the family index stay as they are. Otherwise the new index
+/// is published, and the generation moved, before the lock is released
+/// (`FAMILY_INDEX`).
+///
+/// Cost: one walk over the faces found, and the font system's read lock;
+/// when they differ from those held, its write lock for one insert or
+/// removal per face that differs and one walk to rebuild the family index;
+/// and that lock for one read per face that could not be read, where there
+/// is one.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn adopt_scan(scan: HostScan) -> Vec<String> {
-    if HELD_FACES.lock().has_taken(&scan) {
+    let taken = HELD_FACES.lock().has_taken(&scan);
+    if taken && !acquire_font_system_read("rescan_host").has_unread_faces() {
         return Vec::new();
     }
     let mut font_system = acquire_font_system_write("rescan_host");
     // Asked again under the lock: another rescan may have come between.
     let mut held = HELD_FACES.lock();
-    if held.has_taken(&scan) {
+    let mut families = std::collections::BTreeSet::new();
+    if !held.has_taken(&scan) {
+        let taken = held.take(scan, font_system.db_mut());
+        font_system.set_face_ranks(taken.ranks);
+        families.extend(taken.families);
+    }
+    for id in font_system.read_faces_again() {
+        if let Some(face) = font_system.db().face(id) {
+            families.extend(face.families.iter().map(|(name, _)| name.clone()));
+        }
+    }
+    if families.is_empty() {
         return Vec::new();
     }
-    let taken = held.take(scan, font_system.db_mut());
-    font_system.set_face_ranks(taken.ranks);
     let index = build_family_index(font_system.db());
     *FAMILY_INDEX.lock() = Some(index);
     FACE_SET_GENERATION.fetch_add(1, Ordering::Release);
-    taken.families
+    families.into_iter().collect()
 }
 
 /// Live fontdb lookup: return the face-canonical family name
@@ -864,7 +884,8 @@ pub(crate) fn pinned_family(
         .filter_map(|id| font_system.db().face(*id))
         .filter(|face| face.families.iter().any(|(family, _)| *family == name))
         .collect();
-    Some(pin_of(font_system, name, &faces))
+    // A compiled face is read from memory, so none goes unread.
+    Some(pin_of(font_system, name, &faces, &mut Vec::new()))
 }
 
 /// The installed family `name` pins, with the weights its faces on this
@@ -882,11 +903,14 @@ pub(crate) fn pinned_family(
 /// again is **recomputed** from the font system: an answer is fresh or
 /// recomputed, never another state's or another name's.
 ///
+/// A face whose file cannot be read now is noted in the font system, so
+/// that the pin is resolved again once it can be ([`adopt_scan`]).
+///
 /// Cost: a cache lookup and a copy of the pin; on a miss, one walk over
 /// every face in the font system and one read of each of the family's
 /// faces' `fvar` table.
 pub(crate) fn installed_pinned_family(
-    font_system: &cosmic_text::FontSystem,
+    font_system: &mut cosmic_text::FontSystem,
     name: &str,
 ) -> Option<PinnedFamily> {
     let state = PinState::of(font_system);
@@ -903,7 +927,9 @@ pub(crate) fn installed_pinned_family(
         .faces()
         .filter(|face| face.families.iter().any(|(family, _)| family == name))
         .collect();
-    let pin = (!faces.is_empty()).then(|| pin_of(font_system, name.to_string(), &faces));
+    let mut unread = Vec::new();
+    let pin = (!faces.is_empty()).then(|| pin_of(font_system, name.to_string(), &faces, &mut unread));
+    unread.into_iter().for_each(|id| font_system.note_unread(id));
     let mut cache = INSTALLED_PINS.lock();
     if cache.0 != Some(state) || cache.1.len() >= INSTALLED_PINS_HELD {
         *cache = (Some(state), FxHashMap::default());
@@ -963,12 +989,14 @@ static INSTALLED_PINS: parking_lot::Mutex<InstalledPins> =
 type InstalledPins = (Option<PinState>, FxHashMap<Box<str>, Option<PinnedFamily>>);
 
 /// The pin of `name` drawn in `faces`: their weights, the `wght` axes of
-/// the variable ones, and their ids, each sorted and once. Cost: one
-/// read of each face's `fvar` table.
+/// the variable ones, and their ids, each sorted and once. `unread` gains
+/// each face whose file cannot be read, and so may have an axis the pin
+/// lacks. Cost: one read of each face's `fvar` table.
 fn pin_of(
     font_system: &cosmic_text::FontSystem,
     name: String,
     faces: &[&cosmic_text::fontdb::FaceInfo],
+    unread: &mut Vec<ID>,
 ) -> PinnedFamily {
     let mut weights: Vec<u16> = faces.iter().map(|face| face.weight.0).collect();
     weights.sort_unstable();
@@ -976,10 +1004,11 @@ fn pin_of(
     let mut axes: Vec<(u16, u16)> = faces
         .iter()
         .filter_map(|face| {
-            font_system
-                .db()
-                .with_face_data(face.id, fallback::weight_axis)
-                .flatten()
+            let axis = font_system.db().with_face_data(face.id, fallback::weight_axis);
+            if axis.is_none() {
+                unread.push(face.id);
+            }
+            axis.flatten()
         })
         .collect();
     axes.sort_unstable();
@@ -1828,7 +1857,7 @@ pub const OUTLINE_CACHE_ENTRIES: usize = 1 << 16;
 /// drawn otherwise when the installed faces change, and no other is
 /// (`projection::ProjectionInput::LastPass`, #402), so a caller reads it
 /// before and after a shaping. O(1).
-pub(crate) fn shapings_in_every_face() -> u64 {
+pub fn shapings_in_every_face() -> u64 {
     cosmic_text::shape_work().last_pass
 }
 

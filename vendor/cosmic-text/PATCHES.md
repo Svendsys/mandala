@@ -65,6 +65,8 @@ docs list the changes too.
 | `src/font/fallback/mod.rs` | `FontFallbackIter::past_the_lists`. | What `ShapeWork::last_pass` counts. |
 | `src/font/system.rs` | `db_mut` also clears the shape buffer's `undrawn`. | Which faces draw a code point can change with the database. |
 | `src/font/system.rs` | **Face ranks** (`FontSystem::set_face_ranks`, V1-B54, #402): a rank per face, compared in `FontMatchKey` just before the id, and between the faces fontdb's query cannot tell apart (`query_ranked`). A face with no rank has 0, so with none given faces match as published. It also lets go of what is kept for a face the database no longer holds. | The id is the order faces were loaded in, which is the order the host's font directories list their files in: two launches, or a launch and a rescan, broke the same tie otherwise. The id cannot carry another order: it is what laid-out glyphs and every glyph cache name a face by. |
+| `src/font/system.rs` | **Faces whose file could not be read** (V1-B54, #402): `get_font` and `FontMatchKey` note them, as does a caller through `note_unread`; `has_unread_faces` says whether there is one, and `read_faces_again` answers those that can be read now and lets go of the failed load and the matches made without the file. | The published font system keeps a failed load, so a font whose directory was moved away and back, or whose volume was not mounted, was not drawn again before a restart, though a launch would draw it. |
+| `src/font/system.rs` | `FontSystem::kept_for` (`#[doc(hidden)]`), with `ShapeBuffer::plans_of` in `src/shape.rs`. | A test counts what is kept for a face that is gone. |
 | `src/font/system.rs` | **`FontSystem::instance`**: a number no other font system made in the process has, given with its database. | A face id means a face only within one database; baumhard's outline cache keys by this beside the id, so no entry answers another font system, or a value assigned in one's place. |
 
 ## What Mandala relies on
@@ -87,6 +89,11 @@ only deleting this directory:
 - **`FontSystem::set_face_ranks`**: the order of the host's faces
   (`baumhard::font::host_faces`), at the font system's build and at each
   rescan that changes them.
+- **`FontSystem::{note_unread, has_unread_faces, read_faces_again}`**: a
+  rescan's question of the faces whose file could not be read
+  (`fonts::adopt_scan`, `fonts::installed_pinned_family`).
+- **`FontSystem::kept_for`** (`#[doc(hidden)]`): the test that a removed
+  face leaves nothing behind (`baumhard/tests/installed_fonts.rs`).
 - **`ShapeWork::last_pass`**: which laid text a changed set of installed
   faces can redraw (`flow::ShapedRun`, `projection::ProjectionInput::LastPass`).
 - **`mandala_test_hooks::{fallback_round, stops_early}`**

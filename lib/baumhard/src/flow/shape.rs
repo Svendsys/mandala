@@ -213,10 +213,11 @@ pub struct ShapedRun {
     /// how a glyph is mapped back to its span, and how the run is
     /// reshaped (rescaled, or given a filler) without its spans.
     pub(crate) pieces: Vec<Piece>,
-    /// Whether any of its text was looked for in every face the font
-    /// system holds, the face its span names and the fallback list lacking
-    /// it: whether it may be drawn otherwise once the installed faces
-    /// change (#402).
+    /// Whether this shaping looked for any of its text in every face the
+    /// font system holds, the face its span names and the fallback list
+    /// lacking it: whether it may be drawn otherwise once the installed
+    /// faces change (#402). A run laid from another's shaping ([`reshape`])
+    /// looked for nothing itself.
     pub(crate) last_pass: bool,
 }
 
@@ -501,7 +502,7 @@ fn assemble<'f>(
 /// user installs it or picks a replacement (#329).
 fn families_of<'s>(
     styles: impl Iterator<Item = &'s ResolvedText>,
-    fs: &FontSystem,
+    fs: &mut FontSystem,
 ) -> Vec<Option<PinnedFamily>> {
     styles.map(|style| font_pin(fs, &style.font)).collect()
 }
@@ -510,7 +511,7 @@ fn families_of<'s>(
 /// span): `None` for the default face, and for an installed family this
 /// machine lacks, which is drawn in the default face. Cost: one
 /// [`pinned_family`] or [`installed_pinned_family`].
-pub(crate) fn font_pin(fs: &FontSystem, font: &FontRef) -> Option<PinnedFamily> {
+pub(crate) fn font_pin(fs: &mut FontSystem, font: &FontRef) -> Option<PinnedFamily> {
     match font {
         FontRef::Compiled(AppFont::Any) => None,
         FontRef::Compiled(font) => pinned_family(fs, *font),
@@ -1206,9 +1207,7 @@ pub(crate) fn reshape(
         glyphs,
         line_height,
         pieces,
-        // `run`'s shaping taken as it is looked for no glyph, but its
-        // glyphs are those that shaping found.
-        last_pass: run.last_pass || shapings_in_every_face() != before,
+        last_pass: shapings_in_every_face() != before,
     };
     #[cfg(test)]
     crate::flow::place::halves::SHAPED_STEPS

@@ -532,37 +532,64 @@ fn test_an_installed_pin_is_recomputed_right_after_its_cache_is_evicted() {
     )];
     planted.id = cosmic_text::fontdb::ID::dummy();
     let id = fs.db_mut().push_face_info(planted);
-    let first = installed_pinned_family(&fs, "Planted Family").expect("the planted family pins");
+    let first = installed_pinned_family(&mut fs, "Planted Family").expect("the planted family pins");
     assert_eq!(first.faces, vec![id], "it pins the planted face alone");
     for k in 0..=INSTALLED_PINS_HELD {
-        assert_eq!(installed_pinned_family(&fs, &format!("Absent {k}")), None);
+        assert_eq!(installed_pinned_family(&mut fs, &format!("Absent {k}")), None);
         assert!(
             installed_pins_held() <= INSTALLED_PINS_HELD,
             "the cache holds at most its bound, at name {k}"
         );
     }
     assert_eq!(
-        installed_pinned_family(&fs, "Planted Family"),
+        installed_pinned_family(&mut fs, "Planted Family"),
         Some(first.clone()),
         "recomputed after the eviction, the same pin"
     );
     assert_eq!(
-        installed_pinned_family(&fs, "Absent 0"),
+        installed_pinned_family(&mut fs, "Absent 0"),
         None,
         "an evicted absence stays absent"
     );
-    let global = fonts::acquire_font_system_read("fonts_tests::installed_pin");
+    let mut global = fonts::acquire_font_system_write("fonts_tests::installed_pin");
     assert_eq!(
-        installed_pinned_family(&global, "Planted Family"),
+        installed_pinned_family(&mut global, "Planted Family"),
         None,
         "another font system, which lacks the family, pins nothing"
     );
     drop(global);
     assert_eq!(
-        installed_pinned_family(&fs, "Planted Family"),
+        installed_pinned_family(&mut fs, "Planted Family"),
         Some(first),
         "and is never answered for this one"
     );
+}
+
+/// A pin resolved while its face's file could not be read lacks the face's
+/// axis, so the font system is told of the face, and answers it once the
+/// file is there: a rescan then moves the generation, and the pin is
+/// resolved again. Control: `installed_pinned_family` noting no face turns
+/// it red. (No `do_*` twin: it builds a font system of its own.)
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_a_pin_whose_file_cannot_be_read_is_asked_again() {
+    use crate::font::fonts::installed_pinned_family;
+    let dir = crate::util::test_temp::TempDir::new("unread_pin");
+    let path = dir.path().join("away.ttf");
+    let mut fs = crate::font::fonts::compiled_font_system();
+    let hebrew = fonts::COMPILED_FONT_ID_MAP[&AppFont::NotoSansHebrewRegular][0];
+    let mut planted = fs.db().face(hebrew).cloned().expect("the compiled Hebrew face");
+    planted.families[0].0 = "Unread Family".to_string();
+    planted.source = cosmic_text::fontdb::Source::File(path.clone());
+    let id = fs.db_mut().push_face_info(planted);
+    assert!(!fs.has_unread_faces(), "precondition: nothing has asked for it");
+    installed_pinned_family(&mut fs, "Unread Family").expect("the family pins");
+    assert!(fs.has_unread_faces());
+    assert_eq!(fs.read_faces_again(), [], "it is still away");
+    assert!(fs.has_unread_faces(), "and still asked for");
+    std::fs::write(&path, crate::util::test_hosts::hebrew()).expect("the file");
+    assert_eq!(fs.read_faces_again(), [id], "it can be read now");
+    assert!(!fs.has_unread_faces(), "once");
 }
 
 #[test]

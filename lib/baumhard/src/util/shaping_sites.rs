@@ -101,6 +101,11 @@ const EXEMPT: &[(&str, &str, &str)] = &[
     ),
     (
         "lib/baumhard/tests/installed_fonts.rs",
+        "test_a_font_that_could_not_be_read_for_a_while_is_drawn_after_a_rescan",
+        "holds each glyph to a launch's on the host of planted faces it builds",
+    ),
+    (
+        "lib/baumhard/tests/installed_fonts.rs",
         "test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned",
         "is about the installed face it plants, on a host it builds",
     ),

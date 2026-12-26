@@ -631,6 +631,20 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
             "test_an_installed_pin_is_recomputed_right_after_its_cache_is_evicted",
             CannotCompileIntoTheLibrary,
         ),
+        // Builds a font system of its own (`compiled_font_system`), which
+        // only a test build can (#402).
+        (
+            "font/tests/fonts_tests.rs",
+            "test_a_pin_whose_file_cannot_be_read_is_asked_again",
+            CannotCompileIntoTheLibrary,
+        ),
+        // Gives a scan a content its files do not have, which only a test
+        // build can (#402).
+        (
+            "font/tests/host_faces_tests.rs",
+            "test_a_file_that_changes_while_the_host_is_read_is_taken_as_it_became",
+            CannotCompileIntoTheLibrary,
+        ),
         // Calls every bench body of its file over and over, as a bench
         // does: the repetition is the subject, and each body it repeats
         // has its own bench entry (#304).

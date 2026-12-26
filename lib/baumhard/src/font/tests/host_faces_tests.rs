@@ -7,6 +7,7 @@
 
 use cosmic_text::fontdb::{Database, FaceInfo, Source, ID};
 use rustc_hash::FxHashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::font::fonts::{AppFont, FONT_DATA};
@@ -61,8 +62,9 @@ fn listed() -> Vec<Listed> {
     ]
 }
 
-/// Each face's data, `None` where it cannot be read, and expected rank.
-type Expected = FxHashMap<ID, (Option<Vec<u8>>, u32)>;
+/// Each face's file, its data, `None` where it cannot be read, and expected
+/// rank.
+type Expected = FxHashMap<ID, (PathBuf, Option<Vec<u8>>, u32)>;
 
 /// The faces of [`listed`], as a database reads faces, and what is
 /// expected of each by its id.
@@ -73,13 +75,14 @@ fn host() -> (Vec<FaceInfo>, Expected) {
     let mut expected = FxHashMap::default();
     let faces = listed()
         .into_iter()
-        .map(|(family, name, index, data, rank)| {
+        .enumerate()
+        .map(|(file, (family, name, index, data, rank))| {
             let mut face = template.clone();
             face.families[0].0 = family.to_string();
             face.post_script_name = name.to_string();
             face.index = index;
             face.id = db.push_face_info(face.clone());
-            expected.insert(face.id, (data, rank));
+            expected.insert(face.id, (PathBuf::from(format!("{file}.ttf")), data, rank));
             face
         })
         .collect();
@@ -105,14 +108,173 @@ pub fn do_host_faces_are_ranked_alike_in_every_order_they_are_found_in() {
         }
         for _ in 0..found.len() {
             found.rotate_left(1);
-            let given = ranks(&found, |face| expected[&face.id].0.clone());
-            for (face, rank) in found.iter().zip(given) {
+            let files: Vec<(&FaceInfo, &Path, u64)> = found
+                .iter()
+                .map(|face| {
+                    let (path, data, _) = &expected[&face.id];
+                    let len = data.as_ref().map_or(7, |data| data.len() as u64);
+                    (*face, path.as_path(), len)
+                })
+                .collect();
+            let given = ranks(&files, |path| {
+                let of = expected.values().find(|(own, ..)| own == path);
+                of.and_then(|(_, data, _)| data.clone())
+            });
+            for (face, given) in found.iter().zip(given) {
+                let (_, data, rank) = &expected[&face.id];
+                // Only a file its rank asked for is known not to be read.
                 assert_eq!(
-                    rank, expected[&face.id].1,
+                    given,
+                    (*rank, data.is_none()),
                     "{} {} at {}",
-                    face.families[0].0, face.post_script_name, face.index
+                    face.families[0].0,
+                    face.post_script_name,
+                    face.index
                 );
             }
         }
     }
+}
+
+/// Every file is read once however many of its faces share their names with
+/// others, and only where one does; and one whose length is not what it was
+/// said to be counts as not read.
+///
+/// Control: `ranks` reading a file for each face turns the count red, and
+/// taking a file of another length the last assertion.
+#[test]
+fn test_ranking_reads_each_file_once() {
+    do_ranking_reads_each_file_once();
+}
+
+pub fn do_ranking_reads_each_file_once() {
+    let (faces, _) = host();
+    let copies = ["one.ttc", "two.ttc", "three.ttc"].map(PathBuf::from);
+    let data = revised(1);
+    let collection: Vec<FaceInfo> = (0..10)
+        .map(|index| FaceInfo {
+            post_script_name: format!("Face-{index}"),
+            index,
+            ..faces[0].clone()
+        })
+        .collect();
+    let reads = |copies: &[PathBuf], len: usize| {
+        let files: Vec<(&FaceInfo, &Path, u64)> = copies
+            .iter()
+            .flat_map(|path| collection.iter().map(|face| (face, path.as_path(), len as u64)))
+            .collect();
+        let mut read = Vec::new();
+        let ranks = ranks(&files, |path| {
+            read.push(path.to_path_buf());
+            Some(data.clone())
+        });
+        read.sort();
+        (read, ranks)
+    };
+    let (read, ranks) = reads(&copies[..1], data.len());
+    assert_eq!(read, Vec::<PathBuf>::new(), "a collection by itself is not read");
+    assert_eq!(ranks.last(), Some(&(10, false)));
+    let (read, ranks) = reads(&copies, data.len());
+    let mut each = copies.to_vec();
+    each.sort();
+    assert_eq!(read, each, "installed three times, each file is read once");
+    let first: Vec<(u32, bool)> = (1..=10).map(|rank| (rank, false)).collect();
+    assert_eq!(ranks, first.repeat(3), "and the copies are ranked alike");
+    let (_, ranks) = reads(&copies, data.len() + 1);
+    assert!(
+        ranks.iter().all(|(_, unread)| *unread),
+        "a file cut short since is none"
+    );
+}
+
+/// **A file that changes while the host is read is taken as it became**, and
+/// a rescan has nothing more to say of it. A file whose time is no earlier
+/// than any scan — a clock put back since — is told by its content instead:
+/// no rescan reports it while it stays as it is, and the first after it
+/// changes does.
+///
+/// Controls: `HostScan::of` reading no file again turns "as it became" red
+/// (the old family's name, for good), and one that asks only the file's own
+/// time "a directory in its place"; a content that matches no other turns
+/// "unchanged" red, one that is not compared "another content under the same
+/// version", and `settle` confirming none "settled".
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_a_file_that_changes_while_the_host_is_read_is_taken_as_it_became() {
+    use crate::font::host_faces::{HeldFaces, HostScan};
+    use crate::util::test_hosts::{hebrew, respelled};
+    use std::time::{Duration, SystemTime};
+    let dir = crate::util::test_temp::TempDir::new("host_faces");
+    let path = dir.path().join("a.ttf");
+    let write = |name: &[u8; 4]| std::fs::write(&path, respelled(&hebrew(), name)).expect("a font");
+    let read = || {
+        let mut host = Database::new();
+        host.load_fonts_dir(dir.path());
+        host
+    };
+    let held_in =
+        |db: &Database| -> Vec<String> { db.faces().map(|face| face.families[0].0.clone()).collect() };
+    write(b"Oldd");
+    let since = SystemTime::now();
+    let host = read();
+    // An installer replaces the file between its being read and its version.
+    write(b"Neww");
+    let (mut held, mut db) = (HeldFaces::new(), Database::new());
+    held.take(HostScan::of(1, &host, since), &mut db);
+    assert_eq!(held_in(&db), ["Neww Sans Hebrew"], "as it became");
+
+    // Scans for which every file may still be changing.
+    let always = SystemTime::UNIX_EPOCH;
+    assert!(held.has_taken(&HostScan::of(2, &read(), always)), "unchanged");
+    assert!(
+        held.has_taken(&HostScan::of(3, &read(), always)),
+        "unchanged again"
+    );
+    write(b"Last");
+    let scan = HostScan::of(4, &read(), always);
+    assert!(!held.has_taken(&scan), "changed");
+    assert_eq!(
+        held.take(scan, &mut db).families,
+        ["Last Sans Hebrew", "Neww Sans Hebrew"]
+    );
+
+    // A directory renamed into place, whose file says it is old.
+    let (sub, spare) = (dir.path().join("sub"), dir.path().join("spare"));
+    for (dir, name) in [(&sub, b"Subb"), (&spare, b"Spar")] {
+        std::fs::create_dir(dir).expect("a directory");
+        std::fs::write(dir.join("b.ttf"), respelled(&hebrew(), name)).expect("a font");
+    }
+    std::fs::remove_file(&path).expect("the first file goes");
+    // Past the step a file system writes times down in.
+    std::thread::sleep(Duration::from_millis(100));
+    let since = SystemTime::now();
+    let mut host = Database::new();
+    host.load_fonts_dir(&sub);
+    std::fs::rename(&sub, dir.path().join("gone")).expect("the directory goes");
+    std::fs::rename(&spare, &sub).expect("another takes its place");
+    held.take(HostScan::of(5, &host, since), &mut db);
+    assert_eq!(held_in(&db), ["Spar Sans Hebrew"], "a directory in its place");
+    std::fs::remove_dir_all(dir.path().join("gone")).expect("it goes");
+    std::fs::remove_dir_all(&sub).expect("it goes");
+    write(b"Last");
+    held.take(HostScan::of(6, &read(), always), &mut db);
+
+    // The same version under another content: two writes in one tick.
+    let later = SystemTime::now() + Duration::from_secs(60);
+    let mut other = HostScan::of(7, &read(), always);
+    other.forge_content(1);
+    assert!(!held.has_taken(&other), "another content under the same version");
+    held.take(other, &mut db);
+    let settled = HostScan::of(8, &read(), later);
+    assert!(!held.has_taken(&settled), "and once the version is certain");
+    held.take(settled, &mut db);
+    assert!(held.has_taken(&HostScan::of(9, &read(), later)));
+
+    // A content kept, and confirmed by a scan that is certain of the version:
+    // the face stays the one it was.
+    write(b"Same");
+    held.take(HostScan::of(10, &read(), always), &mut db);
+    let ids: Vec<ID> = db.faces().map(|face| face.id).collect();
+    assert!(held.has_taken(&HostScan::of(11, &read(), later)), "settled");
+    assert_eq!(db.faces().map(|face| face.id).collect::<Vec<_>>(), ids);
 }

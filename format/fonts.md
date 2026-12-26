@@ -180,10 +180,11 @@ that machine has the family.
   form: each family's name in the console's face, followed by a sample
   `Aa` in the family's own face where a compiled face of it maps those
   letters. A face that does not (a symbol or script face) and an
-  installed family show their name alone. The prompt holds nothing: the map is loaded and drawn behind it,
-  and Escape closes it as it closes any console line. IPC's
-  `query.fonts` gives the same report ([`ipc.md`](./ipc.md)), and
-  `maptool verify` warns of each missing family.
+  installed family show their name alone. The prompt holds nothing: the
+  map is loaded and drawn behind it, and Escape closes it as it closes any
+  console line. IPC's `query.fonts` gives the same report
+  ([`ipc.md`](./ipc.md)), and `maptool verify` warns of each missing
+  family.
 - **Two ways out.** *Install the font*: the app reads the host's
   installed fonts again each time a map that lacks one is opened after
   launch (at launch the font system has just read them), and on
@@ -191,6 +192,10 @@ that machine has the family.
   it, the app draws every map as a launch would now: a font installed
   since is found, one uninstalled since is gone and a map that names it
   lacks it, and one replaced by another version is drawn in the new one.
+  A font whose file could not be read when it was wanted, its directory
+  moved away or its volume not mounted, is drawn once it can be. A file
+  that was only touched counts as another version, since telling the two
+  apart would need the content of every font at every launch.
   `font rescan` says which families it found, updated and removed. The
   text laid again is the text that names one of them, and the text with a
   character that neither the face it names nor the
@@ -202,6 +207,16 @@ that machine has the family.
   the map's tree makes to the family — each element that names it in
   its own style, and the defaults — to the replacement, a compiled
   family or another installed one, as **one undoable edit**.
+- **An installed font file must not be written over while the app runs.**
+  The app maps the files of the installed fonts it draws in into memory,
+  as cosmic-text does, rather than copying them. A program that opens such
+  a file and writes it anew, `cp new.ttf installed.ttf` for one, cuts it
+  short first, and an app that draws from it then is ended by the
+  operating system. Installing by rename is safe: the new file is written
+  beside the old one and renamed over it, which leaves the old one whole
+  for whoever has it open. Package managers install that way, and
+  `mv new.ttf installed.ttf` does within one file system. Uninstalling a
+  font is safe too.
 - **The edits and presentations a map defines** are not rewritten by a
   replacement: a map's definitions do not change while it is open
   (design §5.7). The report lists the ones that name a missing family,
@@ -345,8 +360,8 @@ belongs in a named constant, which
 holds to the default face or `Mandala Ornaments`. A code point the
 default face holds is not added: the default face draws it, and the
 test that holds the ornament faces apart from it refuses it. The two
-licenses cannot share one font file, which is why there are two ornament faces. Each face's
-`info.txt` and `misc/` record its source and license.
+licenses cannot share one font file, which is why there are two ornament
+faces. Each face's `info.txt` and `misc/` record its source and license.
 
 ### Between installed faces
 
@@ -395,9 +410,8 @@ and an installed family, are drawn in the console's default face), and
 an installed one hinted `installed`; `font list` prints every loaded
 family, the host's included on native, an installed one marked
 `(installed)`. `font replace <family> <font>`, and `font rescan` once a
-font has been installed or removed, are the
-missing-font prompt's two ways out ([Installed families](#installed-families));
-the first slot of `font replace` completes the installed families the
+font has been installed or removed, are the missing-font prompt's two ways
+out ([Installed families](#installed-families)); the first slot of `font replace` completes the installed families the
 map names, hinted `missing` or `installed`. A `console_font` that names
 no compiled family is drawn in the default face, with a `warn!` when it
 names no loaded family at all.

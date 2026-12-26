@@ -138,8 +138,7 @@ pub(crate) struct MapView {
     #[cfg(not(target_arch = "wasm32"))]
     band_rect: Option<Rect>,
     /// Where the band's glyphs draw their strokes: measured at its first
-    /// draw, and again after the faces changed. Native, with the rubber
-    /// band.
+    /// draw. Native, with the rubber band.
     #[cfg(not(target_arch = "wasm32"))]
     band_model: Option<outline::StrokeModel>,
     /// The handle chrome ([`handles`]): the resize mode's handles and a
@@ -320,9 +319,8 @@ impl MapView {
     /// (`Projector::update_faces`), though its key did not change.
     /// Proportional to those units, as any pass is to what it
     /// reaches (design §20 rules 4–5): nothing is projected whole. The
-    /// chrome's outlines, a section's frame and a band that is out, are
-    /// measured and laid again: another face may draw their glyphs. The
-    /// change records the document held are drained into the feed as any
+    /// chrome's outlines stay as they are: a compiled face draws their
+    /// glyphs, whatever is installed. The change records the document held are drained into the feed as any
     /// pass drains them, so none is lost, and the view's mode and status
     /// line are its own and stay. Returns whether it did anything.
     ///
@@ -435,12 +433,6 @@ impl MapView {
             }
         }
         let mut mutators = self.follow_handles(doc, changes);
-        // A band that is out when the faces changed is drawn again in them:
-        // it has its model but for that ([`Self::advance`]).
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.band_model.is_none() && self.band_rect.is_some() {
-            mutators.extend(self.band_mutators(self.band_rect));
-        }
         mutators.extend(self.follow_caret(doc, changes));
         for (mutator, anchors) in &mutators {
             mutator.apply_at_journaled(&mut self.chrome, anchors, |_, _| (), &mut journal)?;
@@ -710,16 +702,8 @@ impl MapView {
     /// draw otherwise reshaped, after a rescan changed them
     /// (`MapView::faces_changed`, native) —
     /// re-stamp the overlay, keep the records for the event stream. `None`
-    /// when there is nothing to do. With `families` the chrome's outlines
-    /// forget where their glyphs draw their strokes, to be measured again.
+    /// when there is nothing to do.
     fn advance(&mut self, doc: &mut MindMapDocument, families: &[String]) -> Option<Pass> {
-        if !families.is_empty() {
-            self.frames.remeasure();
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.band_model = None;
-            }
-        }
         let records = doc.take_changes();
         let changes: Option<LayerChanges> = (!records.is_empty() || !families.is_empty()).then(|| {
             doc.retain_live_selection();

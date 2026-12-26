@@ -721,7 +721,7 @@ fn test_a_rescan_draws_every_character_as_a_launch_would() {
     // projection, told what changed, draws as both do. Through a font
     // later by name installed, then one first by name (with one more family
     // and a byte-identical copy beside it), nothing changed, a file
-    // replaced in place by a version of the same length and time, and the
+    // with another version of the same length and time in its place, and the
     // font uninstalled. After each, the kept
     // projection, a full one, and a full one in a process launched on that
     // host are the same glyphs; nothing is drawn in a face that is gone,
@@ -735,7 +735,9 @@ fn test_a_rescan_draws_every_character_as_a_launch_would() {
     // projection red at "installed", the character of the node that names
     // no installed family still the old family's; `set_face_ranks` keeping
     // the fonts of a face that is gone turns its `get_font` red;
-    // `has_taken` never finding the faces held turns "nothing changed" red.
+    // `has_taken` never finding the faces held turns "nothing changed" red;
+    // `set_face_ranks` keeping the code point answers or the shape plans of
+    // a face that is gone turns the count of what is kept red.
     const TEST: &str = "test_a_rescan_draws_every_character_as_a_launch_would";
     const ABLE: &str = "Able Sans Hebrew";
     // The named family's letter in one node, and in another, which names no
@@ -883,7 +885,7 @@ fn test_a_rescan_draws_every_character_as_a_launch_would() {
     );
     assert_eq!(kept, glyphs);
 
-    // Replaced in place, by a version of the same length and time that
+    // Another version in its place, of the same length and time, that
     // draws the letter otherwise and no longer maps U+05EB.
     std::fs::remove_file(dir.join("copy.ttf")).expect("the copy goes");
     let path = dir.join("able.ttf");
@@ -892,16 +894,46 @@ fn test_a_rescan_draws_every_character_as_a_launch_would() {
         .expect("its time");
     let gone = named("AbleSansHebrew-Regular");
     assert_eq!(gone.len(), 2, "precondition: the face and its copy are held");
+    // What the font system keeps for the face that draws: fonts, code point
+    // answers and shape plans. cosmic-text asks for the second only of
+    // monospaced text, which nothing here is, so it is asked for here.
+    // The copy's file is gone already.
+    {
+        let mut fonts = FontSystemLease::new("tests/installed_fonts::asked");
+        let asked = gone.iter().filter_map(|id| {
+            let weight = cosmic_text::fontdb::Weight(400);
+            fonts
+                .fonts()
+                .get_font_supported_codepoints_in_word(*id, weight, SHIN)
+        });
+        assert_eq!(asked.count(), 1, "precondition: the face that draws is asked");
+    }
+    let kept_for_gone = || -> Vec<usize> {
+        let mut fonts = FontSystemLease::new("tests/installed_fonts::kept_for");
+        let kept = gone.iter().map(|id| fonts.fonts().kept_for(*id));
+        kept.fold(vec![0; 3], |sum, kept| {
+            sum.iter().zip(kept).map(|(sum, kept)| sum + kept).collect()
+        })
+    };
+    assert!(
+        !kept_for_gone().contains(&0),
+        "precondition: each is kept for a face that draws: {:?}",
+        kept_for_gone()
+    );
     let newer = revised(&respelled(&hebrew(), b"Able"), 2);
     assert_eq!(newer.len(), able.len(), "precondition: of the same length");
-    std::fs::write(&path, newer).expect("the newer version");
+    // Installed by rename, which leaves the old file whole for its readers.
+    let beside = font_dir().with_file_name("newer.ttf");
+    std::fs::write(&beside, newer).expect("the newer version");
     std::fs::File::options()
         .write(true)
-        .open(&path)
+        .open(&beside)
         .and_then(|file| file.set_modified(modified))
         .expect("the time put back");
+    std::fs::rename(&beside, &path).expect("the newer version takes its place");
     let changed = rescan_host();
     assert_eq!(changed, [ABLE], "replaced");
+    assert_eq!(kept_for_gone(), [0; 3], "nothing is kept for a face that is gone");
     let replaced = settled("replaced", follow(&changed));
     let shin = the_glyph(&replaced, SHIN);
     assert_eq!(
@@ -943,4 +975,118 @@ fn test_a_rescan_draws_every_character_as_a_launch_would() {
         "uninstalled: the letter is the compiled face's again"
     );
     assert_eq!(missing(), [ABLE], "a map that names it reports it missing");
+}
+
+#[test]
+fn test_a_directory_listed_twice_holds_each_font_once() {
+    // A host may list a directory twice, or a directory and one inside it,
+    // and then finds each font of it twice. Each is held once, and a rescan
+    // of the host as it was finds nothing.
+    //
+    // Control: `HostScan::of` keeping both turns it red, at the faces held
+    // and at the rescan, which reports the family every time.
+    const TEST: &str = "test_a_directory_listed_twice_holds_each_font_once";
+    if test_hosts::child().as_deref() == Some("twice") {
+        println!("REPORT {}", as_list(&host_listing()));
+        let held = faces()
+            .iter()
+            .filter(|(_, face)| face.ends_with("ZetaSansHebrew-Regular"))
+            .count();
+        let generation = face_set_generation();
+        let changed = [rescan_host(), rescan_host()];
+        println!("REPORT {held} {changed:?} {}", face_set_generation() - generation);
+        return;
+    }
+    let host = Host::new("twice", &["fonts"]);
+    std::fs::write(host.dir("fonts").join("zeta.ttf"), respelled(&hebrew(), b"Zeta"))
+        .expect("a planted face");
+    host.list(&["fonts", "fonts"]);
+    let report = host.run(TEST, "twice");
+    if reads_its_host(&report[0], &["ZetaSansHebrew-Regular"; 2]) {
+        assert_eq!(report[1], "1 [[], []] 0");
+    }
+}
+
+#[test]
+fn test_a_font_that_could_not_be_read_for_a_while_is_drawn_after_a_rescan() {
+    // A font's directory is moved away and back, or its volume was not
+    // mounted: the file is the one it was, but cosmic-text keeps the failed
+    // load. A rescan that finds it readable again says so, and the map is
+    // laid as a launch lays it; one that finds it still away changes nothing,
+    // however often.
+    //
+    // Controls: `adopt_scan` not asking for faces to read again turns "back"
+    // red (nothing reported, U+05EB still `.notdef`), and moving the
+    // generation whenever there is one turns "still away" red;
+    // `read_faces_again` keeping the failed load turns the glyphs red.
+    const TEST: &str = "test_a_font_that_could_not_be_read_for_a_while_is_drawn_after_a_rescan";
+    let text = map(&[(UNASSIGNED, None, 400), (UNASSIGNED, None, 700)]);
+    match test_hosts::child().as_deref() {
+        Some("launch") => {
+            println!("REPORT {}", as_list(&laid(&text)));
+            return;
+        }
+        Some("away") => {}
+        _ => {
+            let host = Host::new("away", &["fonts"]);
+            let dir = host.dir("fonts").join("sub");
+            std::fs::create_dir(&dir).expect("a directory");
+            std::fs::write(
+                dir.join("zeta.ttf"),
+                respelled(&mapping_unassigned(&hebrew()), b"Zeta"),
+            )
+            .expect("a planted face");
+            let report = host.run(TEST, "away");
+            reads_its_host(&report[0], &["ZetaSansHebrew-Regular"]);
+            return;
+        }
+    }
+    println!("REPORT {}", as_list(&host_listing()));
+    if host_listing() != ["ZetaSansHebrew-Regular"] {
+        return;
+    }
+    let (here, away) = (font_dir().join("sub"), font_dir().with_file_name("away"));
+    let launched = parse_list(&in_a_child(TEST, "launch", &[])[0]);
+    assert_eq!(
+        the_glyph(&launched, UNASSIGNED)[1],
+        "ZetaSansHebrew-Regular",
+        "precondition: a launch draws it"
+    );
+    // The font system is built, and three later looks at the host taken,
+    // while the font is there.
+    assert!(
+        faces()
+            .iter()
+            .any(|(_, face)| face.ends_with("ZetaSansHebrew-Regular")),
+        "precondition: the font system holds it"
+    );
+    let looks = [scan_host(), scan_host(), scan_host()];
+    let doc = load(&text).expect("the map loads");
+    std::fs::rename(&here, &away).expect("the font goes away");
+    let mut layers = GlyphLayers::new();
+    let mut projector = {
+        let mut fonts = FontSystemLease::new("tests/installed_fonts::away");
+        Projector::project_full(&doc, &mut layers, &mut fonts)
+    };
+    let without = laid(&text);
+    assert_ne!(without, launched, "precondition: it cannot be drawn while away");
+    let generation = face_set_generation();
+    for look in looks {
+        assert_eq!(adopt_scan(look), Vec::<String>::new(), "still away");
+    }
+    assert_eq!(face_set_generation(), generation, "still away");
+
+    std::fs::rename(&away, &here).expect("the font comes back");
+    let changed = rescan_host();
+    assert_eq!(changed, ["Zeta Sans Hebrew"], "back");
+    let kept = {
+        let mut fonts = FontSystemLease::new("tests/installed_fonts::back");
+        projector
+            .update_faces(&doc, &[], &["Zeta Sans Hebrew"], &mut layers, &mut fonts)
+            .discard(&mut layers);
+        laid_in(&layers, &mut fonts)
+    };
+    assert_eq!(laid(&text), launched, "a full projection, and a launch");
+    assert_eq!(kept, launched, "the kept projection, and a launch");
+    assert_eq!(rescan_host(), Vec::<String>::new(), "and once");
 }
