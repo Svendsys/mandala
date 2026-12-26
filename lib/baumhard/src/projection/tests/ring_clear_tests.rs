@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! A text frame laid outward keeps its every ink off the outline it runs
+//! round (#400, ruling B52.1; `format/schema.md`, "A frame's text sits on
+//! one curve"), read of the projector as a drawn map holds it: the boxes
+//! [`Projector::ring_inks`](crate::projection::Projector::ring_inks)
+//! answers, and one frame's outlines as the rasterizer is given them,
+//! against the plain rectangles of the node and its sections.
+//!
+//! A `repeat` ring is not held here: its ornaments are pushed off the
+//! outline by the ellipse their box bounds, and its letters by their
+//! line's box (design §6.4, §6.2), so an ink's corner may cross at a
+//! sharp corner. A directional ring's marks clear; its corner glyph's box
+//! covers the corner it is drawn round.
+
+use cosmic_text::{CacheKey, CacheKeyFlags, Command};
+use glam::Vec2;
+use serde_json::{json, Value};
+
+use super::maps::{ident, kids, load_map, node, text_section};
+use super::projection_fuzz::rings_clear_their_outlines;
+use super::support::Projected;
+use crate::document::element::DocKind;
+use crate::flow::tests::halves_tests::{clearance, REACH_TOLERANCE};
+use crate::flow::{Outline, Rect};
+use crate::font::SwashCache;
+use crate::projection::state::UnitBody;
+
+/// The texts the corner sweep lays: capitals, ascenders and descenders,
+/// brackets taller than any letter, and ornaments with no letter at all.
+const TEXTS: [&str; 6] = [
+    "HHHHHH HHHHHH HHHHH",
+    "MANDALA MAKES WALKS",
+    "the quick brown fox jumps over the lazy dog and runs away into the night",
+    "[jail] {Hj}| Qq|gg]",
+    "● ● ●",
+    "─ ─ ─ ─",
+];
+
+/// The sharp rectangle `rect` as an outline.
+fn sharp(rect: Rect) -> Outline {
+    Outline::RoundedRect { rect, radius: 0.0 }
+}
+
+/// The nodes of a map that lays every one of [`TEXTS`] round sharp nodes
+/// of several sizes, plain and with a side ornament, `Once` and `Fit`, at
+/// `frame`'s inset and gap, in `rings` rings of the text; and how many.
+fn corner_map(frame: &Value, rings: usize) -> (Vec<Value>, u32) {
+    let mut nodes = Vec::new();
+    let mut id = 0;
+    for text in TEXTS {
+        for (size, scale) in [
+            ([90.0, 90.0], 0.3),
+            ([130.0, 110.0], 0.1),
+            ([100.0, 180.0], 0.25),
+            ([260.0, 60.0], 0.16),
+            ([317.0, 211.0], 0.12),
+            ([400.0, 300.0], 0.4),
+        ] {
+            for (fit, sides) in [("once", None), ("fit", None), ("once", Some("✦"))] {
+                let mut ring = json!({"size": scale, "fit": fit, "spans": [{"text": text}]});
+                if let Some(sides) = sides {
+                    ring["sides"] = json!(sides);
+                }
+                let mut frame = frame.clone();
+                frame["rings"] = json!(vec![ring; rings]);
+                id += 1;
+                nodes.push(node(
+                    id,
+                    None,
+                    json!({
+                        "position": [3000.0 * f64::from(id % 12), 3000.0 * f64::from(id / 12)],
+                        "min_size": size, "sections": [{"spans": []}], "frame": frame,
+                    }),
+                ));
+            }
+        }
+    }
+    (nodes, id)
+}
+
+/// The fixture #400 names, the dispatch tests' frames map: every ink of
+/// the ring round its sharp node clears the node's rectangle and so every
+/// section's box in it, which the rectangle holds.
+///
+/// Control: the band curve laid 1 nearer the outline than its inks want
+/// (`offset_from`), red: an ink 1.0 into the node.
+#[test]
+fn test_projection_the_frames_fixture_keeps_its_ring_off_its_sharp_node() {
+    let doc = crate::document::format::load(include_str!(
+        "../../../../../src/application/app/dispatch/families/fixtures/frames.mandala.json"
+    ))
+    .expect("the fixture loads");
+    let p = Projected::new(doc);
+    let id = ident(&p.doc, 1);
+    let rect = p.projector.node_rect(id).expect("node 1 is drawn");
+    assert_eq!(
+        p.projector.nodes[&id].outline,
+        sharp(rect),
+        "precondition: node 1's outline is its rectangle"
+    );
+    let boxes: Vec<Rect> = kids(&p.doc, id, DocKind::Section)
+        .into_iter()
+        .filter_map(|section| p.projector.section_rect(section))
+        .collect();
+    assert!(!boxes.is_empty(), "precondition: node 1 has a drawn section");
+    let frame = kids(&p.doc, id, DocKind::Frame)[0];
+    let inks: Vec<Rect> = kids(&p.doc, frame, DocKind::Ring)
+        .into_iter()
+        .flat_map(|ring| p.projector.ring_inks(ring).to_vec())
+        .collect();
+    assert!(
+        inks.len() > 15,
+        "precondition: its ring is laid ({} inks)",
+        inks.len()
+    );
+    for ink in inks {
+        for kept in std::iter::once(&rect).chain(&boxes) {
+            let off = clearance(&sharp(*kept), (ink.origin, ink.max()));
+            assert!(
+                off >= -REACH_TOLERANCE,
+                "the ink {ink:?} is {} into {kept:?}",
+                -off
+            );
+        }
+    }
+}
+
+/// Text frames of several texts round sharp nodes of several sizes, their
+/// letters large beside the corners they turn: every ink box of every
+/// ring stands off the outline its ring runs round, at `inset` and `gap`
+/// none and some, the first ring and the ones outside it, side ornaments
+/// among them; the nearest ink of most lies on it, so none is held off by
+/// floating the frame.
+///
+/// Control: each ink's reach taken as its box's ellipse's again
+/// (`Reach::of`, its `bends` read as `None`), red: an `H` 1.5 into the
+/// node 90 × 90. Control: the offsets tried 4 times at most and the last
+/// kept (`CLEAR_OFFSET_ROUNDS` as `OFFSET_ROUNDS`, and `settles_nearer`
+/// answering `true`), red: a bracket 3.9 into it.
+#[test]
+fn test_projection_a_text_frame_turns_a_sharp_corner_clear_of_it() {
+    for (frame, rings) in [
+        (json!({"inset": 0.0, "gap": 0.0}), 1),
+        (json!({"inset": 6.0, "gap": 3.0}), 2),
+    ] {
+        let (nodes, count) = corner_map(&frame, rings);
+        let p = Projected::new(load_map(json!({ "nodes": nodes })));
+        let inset = frame["inset"].as_f64().unwrap_or(0.0) as f32;
+        let held = rings_clear_their_outlines(&p).unwrap_or_else(|why| panic!("{frame}: {why}"));
+        assert!(
+            held >= 1_500 * rings,
+            "precondition: {frame}: the sweep lays its frames' inks ({held})"
+        );
+        // The first ring's nearest ink, against the rectangle grown by the
+        // inset alone.
+        let mut touching = 0;
+        for id in 1..=count {
+            let id = ident(&p.doc, id);
+            let rect = p.projector.node_rect(id).expect("drawn");
+            let ring = kids(&p.doc, kids(&p.doc, id, DocKind::Frame)[0], DocKind::Ring)[0];
+            let nearest = p
+                .projector
+                .ring_inks(ring)
+                .iter()
+                .map(|ink| clearance(&sharp(rect), (ink.origin, ink.max())) - inset)
+                .fold(f32::INFINITY, f32::min);
+            assert!(
+                nearest >= -REACH_TOLERANCE,
+                "{frame}: node {id:?}: an ink {} into its inset",
+                -nearest
+            );
+            touching += u32::from(nearest <= REACH_TOLERANCE);
+        }
+        assert!(
+            touching * 10 >= count * 9,
+            "{frame}: only {touching} of {count} frames touch the outline: the rest float off it"
+        );
+    }
+}
+
+/// The frame #400's defect was measured on — `HHHHHH HHHHHH HHHHH` laid
+/// `Once` at 27 points round a sharp 90 × 90 node — read from the glyphs'
+/// real outlines, as the rasterizer is given them, not from their boxes:
+/// no point of any lies in the node.
+///
+/// Control: each ink's reach taken as its box's ellipse's again
+/// (`Reach::of`, its `bends` read as `None`), red: an `H`'s outline 1.5
+/// into the node.
+#[test]
+fn test_projection_a_letter_turning_a_sharp_corner_draws_nothing_in_the_node() {
+    let p = Projected::new(load_map(json!({"nodes": [node(1, None, json!({
+        "min_size": [90.0, 90.0], "sections": [{"spans": []}],
+        "frame": {"inset": 0.0, "gap": 0.0, "rings": [
+            {"size": 0.3, "fit": "once", "spans": [{"text": TEXTS[0]}]},
+        ]},
+    }))]})));
+    let id = ident(&p.doc, 1);
+    let rect = p.projector.node_rect(id).expect("drawn");
+    let ring = kids(&p.doc, kids(&p.doc, id, DocKind::Frame)[0], DocKind::Ring)[0];
+    let UnitBody::Ring(ring) = &p.projector.units[&ring].body else {
+        panic!("a ring's unit is a ring");
+    };
+    let flow = ring.flow.placed.as_ref().expect("the ring is placed");
+    let laid: Vec<_> = flow.run.layout_glyphs().collect();
+    let mut cache = SwashCache::new();
+    let mut fonts = super::support::fonts();
+    let (mut points, mut letters) = (0, 0);
+    for g in &flow.placed.glyphs {
+        let glyph = laid[g.glyph as usize];
+        let flags = glyph.cache_key_flags | CacheKeyFlags::DISABLE_HINTING;
+        let (key, _, _) = CacheKey::new(
+            glyph.font_id,
+            glyph.glyph_id,
+            glyph.font_size,
+            (0.0, 0.0),
+            glyph.font_weight,
+            flags,
+        );
+        let pen = g.pos + Vec2::new(0.0, flow.run.baseline());
+        let Some(commands) = cache.get_outline_commands(fonts.fonts(), key) else {
+            continue;
+        };
+        letters += u32::from(!commands.is_empty());
+        for command in commands {
+            // An `H` is drawn of straight lines alone, so its corners are
+            // its outline's extremes.
+            let to = match command {
+                Command::MoveTo(to) | Command::LineTo(to) => to,
+                Command::Close => continue,
+                curve => panic!("precondition: an H has no curve ({curve:?})"),
+            };
+            let at = pen + Vec2::new(to.x, -to.y);
+            let off = clearance(&sharp(rect), (at, at));
+            assert!(
+                off >= -REACH_TOLERANCE,
+                "an H's outline is {} into the node at {at}",
+                -off
+            );
+            points += 1;
+        }
+    }
+    assert!(
+        letters >= 10 && points >= 12 * letters,
+        "precondition: the frame draws its letters ({letters}, {points} points)"
+    );
+}
+
+/// The curve a frame's text needs moves with its node's size, its inset
+/// and its text, and what is drawn under the frame, and where a connector
+/// stops at it, with the curve: brought through each edit by the update
+/// alone, the layers equal a full projection's, and every ink still
+/// stands off the outline.
+///
+/// Control: the ring's place stage marking neither its geometry nor its
+/// node's reach changed (`ring_place`), red: the connector's glyphs
+/// against a full projection's.
+#[test]
+fn test_projection_a_moved_band_curve_reaches_what_it_hides_and_what_stops_at_it() {
+    use crate::document::mutation::ops::{DocMutation, NodeOp};
+    use crate::document::tests::writer_support::{request, single};
+    let framed = json!({
+        "position": [0.0, 0.0], "min_size": [90.0, 90.0], "sections": [text_section("a")],
+        "frame": {"inset": 0.0, "gap": 0.0, "rings": [
+            {"size": 0.3, "fit": "once", "spans": [{"text": TEXTS[0]}]},
+        ]},
+    });
+    let away = json!({
+        "position": [500.0, 340.0], "min_size": [80.0, 40.0], "connector": {},
+        "sections": [text_section("b")],
+    });
+    let mut p = Projected::new(load_map(json!({
+        "nodes": [node(1, None, framed), node(2, Some(1), away)]
+    })));
+    let id = ident(&p.doc, 1);
+    let inks = |p: &Projected| {
+        let ring = kids(&p.doc, kids(&p.doc, id, DocKind::Frame)[0], DocKind::Ring)[0];
+        p.projector.ring_inks(ring).to_vec()
+    };
+    let mut before = inks(&p);
+    for side in [120.0, 60.0, 90.0] {
+        let size = Vec2::new(side, 90.0);
+        p.apply(request(
+            single(DocKind::Node, DocMutation::Node(NodeOp::SetMinSize(Some(size)))),
+            vec![id],
+            "resize",
+        ))
+        .expect("a node takes a size");
+        p.check().unwrap_or_else(|why| panic!("{side} wide: {why}"));
+        rings_clear_their_outlines(&p).unwrap_or_else(|why| panic!("{side} wide: {why}"));
+        let now = inks(&p);
+        assert_ne!(now, before, "precondition: {side} wide: the ring is laid again");
+        before = now;
+    }
+}

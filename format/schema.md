@@ -752,7 +752,9 @@ ascenders point at the outline, on the upper half the descenders. A
 side ornament's copy sits on the curve at the middle of its own ink.
 Outward, the curve lies as near the outline as lets every ink of the
 frame clear it (the outline is `inset` and `gap` out from what it
-frames); inward, the frame's ink is centered on the outline. Where an
+frames), each ink taken as the box round the marks it makes: so no
+letter of a frame at `inset` `0` enters the node, one that turns a
+sharp corner included; inward, the frame's ink is centered on the outline. Where an
 outline is thinner than twice the curve's distance inside it — the
 tips of a long, thin ellipse with a frame laid inward — no curve lies
 that far inside it all round, and there the curve folds over the far

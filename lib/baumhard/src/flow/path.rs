@@ -1489,6 +1489,26 @@ impl ArcPath {
         best.map(|(_, s)| s)
     }
 
+    /// The semi-axes of the closed path's bends, each a quarter of one
+    /// ellipse about a center of its own (#400): an ellipse's own radii;
+    /// a rounded rectangle's corner radius, both, which is one all round;
+    /// none for a sharp rectangle and a path of no length.
+    ///
+    /// Cost: O(1): a closed outline is nine stretches at most.
+    pub(crate) fn bend_axes(&self) -> Vec2 {
+        self.stretches
+            .iter()
+            .find_map(|stretch| match stretch {
+                Stretch::Arc { radius, .. } => Some(Vec2::splat(*radius)),
+                Stretch::Table {
+                    param: Param::Ellipse { radii, .. },
+                    ..
+                } => Some(*radii),
+                _ => None,
+            })
+            .unwrap_or(Vec2::ZERO)
+    }
+
     /// The outward unit normal beside `tangent`, for a closed path: the
     /// direction of travel turned a quarter toward the outside. Zero for
     /// an open path, which has no outside.

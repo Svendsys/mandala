@@ -916,7 +916,12 @@ What they hold, in short (each module's docs are the full list):
   — the updated layers equal a full projection — after every step of a
   generated edit sequence: field and structural edits, a rebinding near
   the root, theme and palette changes, transaction stages, undos and
-  redos.
+  redos. Both hold every text frame round a rectangle, sharp or rounded,
+  to its outline (#400): no ink box a ring is answered as reaches into
+  the node's plain rectangle grown by the frame's inset and the rings
+  inside it (`projection_fuzz::rings_clear_their_outlines`); `repeat`
+  rings, which design §6.4 pushes off by the ellipse in an ink's box, are
+  not held.
 - **TextFlow.** No panic; every glyph names its span (or the filler) and
   whole characters of its text; every metric, placed position and box
   size is finite; no placement exceeds `MAX_PLACED_GLYPHS`; a span
