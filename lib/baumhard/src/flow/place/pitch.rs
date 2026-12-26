@@ -23,7 +23,8 @@
 //! - **The count is whole.** As many inks as bring every gap nearest its
 //!   natural one, and the difference spread over them all: each gap, the
 //!   ends' too, grows or shrinks by the same amount, the slack. It is
-//!   solved for, so the inks fill the path from end gap to end gap.
+//!   solved for, so the inks fill the path from end gap to end gap
+//!   (**What the slack is solved to**, below).
 //! - **The ends are measured.** The gap from the first ink to the boxes
 //!   at the start ([`PathEnd::inks`], a frame's inks or a node's box) is
 //!   the end gap, the mean of the pattern's natural gaps plus the slack:
@@ -35,6 +36,33 @@
 //!
 //! Nothing is reversed: an ornament has no reading direction (ruling
 //! R29).
+//!
+//! **What the slack is solved to** (#358). The inks laid at one slack are
+//! not a smooth function of it: every ink is set at a float of the canvas,
+//! and refined to its gap a fixed number of times, so where the path bends
+//! the last ink moves in jumps as the slack grows, now and then back; at a
+//! corner it may pass a stretch at which its gap is the same all along.
+//! So the slack that sets the last ink at its end gap need not be a float,
+//! nor be at all, and halving a bracket of slacks round it closes on a
+//! jump. There the inks are laid between the two lays the bracket closed
+//! on, the one whose last ink falls short of its end gap and the one whose
+//! last passes it: every ink the same share of the way from where the one
+//! sets it to where the other does, the share at which the last meets its
+//! end gap. Each gap is as near the one asked of it as its refinement
+//! comes ([`REFINE`]): nearer than a hundredth of a point round a smooth
+//! curve, some tenths of one off at a sharp corner, and points off where
+//! a path folds back. What a lay promises beyond that is that either
+//!
+//! - its last ink lies where its end gap puts it, to [`SLACK_TOLERANCE`]
+//!   or to the float steps of the positions it is measured between where
+//!   those are wider; and, laid between two lays, no gap of it is further
+//!   from the one its slack makes it than one of theirs is, but for such a
+//!   tolerance; or
+//! - it says that it is uneven (`Pitched::uneven`), and its placement
+//!   reports it (`RingLoss::Uneven`): no such lay was found, as where a
+//!   path folds back on itself and no place along it holds the gap, or
+//!   where the rounds ran out. It is laid all the same, the most even of
+//!   the lays found.
 
 use std::cell::Cell;
 
@@ -63,11 +91,25 @@ pub(crate) const REFINE: usize = 4;
 /// was stops it, as does a bracket closed to adjacent floats; and on a
 /// path whose float steps are wider than the pattern's gaps, a round the
 /// lay does not answer ([`STALLED`]), the third at the latest (#333).
+///
+/// A round moves the slack by an equal share of the miss for each gap.
+/// Near a bend the last ink moves by less than that asks, or by more, and
+/// such rounds close in slowly, or to and fro between two slacks; so in
+/// their second half they step by what the last two moved the ink by where
+/// the shares would not close the miss in time, and halve the bracket where
+/// a share leads back across it (#358).
 pub(crate) const SLACK_ROUNDS: usize = 16;
+
+/// The most of its bracket a round of the slack's second half
+/// ([`SLACK_ROUNDS`]) steps across: a step further on leads back to about
+/// the slack at the bracket's other end, tried already.
+const MOST_OF_BRACKET: f32 = 0.875;
 
 /// How near its end gap, in points, the slack lays the last ink, at the
 /// least: what a round is solved to, but where the path's positions are
-/// wider apart than this ([`resolved`]).
+/// wider apart than this ([`resolved`]). And how much further than in the
+/// lays it lies between a gap of a lay between two may be from the one its
+/// slack makes it (see the module docs).
 const SLACK_TOLERANCE: f32 = 1e-3;
 
 /// The least share of what a round's move of the slack asks of the lay —
@@ -78,43 +120,53 @@ const STALLED: f32 = 1e-3;
 
 /// The most strides a bracketed solve ([`Track::bracketed`]) takes out
 /// from its first guess, each twice the last, to bracket the place it
-/// seeks: from a point, past 10⁹ points.
+/// seeks: the first a point, or on a longer track as much more as the last
+/// takes to reach as far as the track is long ([`bisect`], #366).
 pub(crate) const BRACKET_STRIDES: usize = 32;
 
-/// The rounds a bracketed solve bisects its bracket in.
+/// The rounds a bracketed solve bisects its bracket in: to a 2³²nd of its
+/// longest stride, finer than an `f32` tells two places that far along.
 pub(crate) const BRACKET_ROUNDS: usize = 32;
 
-/// The place at which `gap`, growing with the place, is `want`: bracketed
-/// from `guess` in strides doubling from a point ([`BRACKET_STRIDES`]),
-/// then bisected [`BRACKET_ROUNDS`] times. Where no stride brackets it,
-/// the end of the strides that came nearest.
+/// The place at which `gap`, growing with the place, is `want`, along a
+/// track `length` long: bracketed from `guess` in strides doubling from a
+/// point ([`BRACKET_STRIDES`]), then bisected [`BRACKET_ROUNDS`] times.
+/// The first stride is as much longer than a point as the last must be to
+/// reach a whole length from `guess`, which a point's 32nd doubling does
+/// on any track up to 2³¹ long.
+///
+/// Where no stride brackets it — a gap wider than the track's turns let
+/// two inks lie apart, for which it has no place — it is the end of the
+/// strides, past the track's own end by more than its length: a lay with
+/// such an ink passes its end gap by as much, and is never one the slack
+/// is solved to ([`pitch`]).
 ///
 /// Cost: at most `2 + BRACKET_STRIDES + BRACKET_ROUNDS` calls of `gap`.
-fn bisect(gap: &dyn Fn(f32) -> f32, want: f32, guess: f32) -> f32 {
+fn bisect(gap: &dyn Fn(f32) -> f32, want: f32, guess: f32, length: f32) -> f32 {
     let below = |t: f32| gap(t) < want;
     let (mut lo, mut hi) = (guess, guess);
-    let mut stride = 1.0_f32;
-    if below(guess) {
-        for _ in 0..BRACKET_STRIDES {
-            hi = guess + stride;
-            if !below(hi) {
-                break;
-            }
-            lo = hi;
-            stride *= 2.0;
+    let mut stride = (length / (1_u64 << (BRACKET_STRIDES - 1)) as f32).max(1.0);
+    let up = below(guess);
+    let mut bracketed = false;
+    for _ in 0..BRACKET_STRIDES {
+        let next = if up { guess + stride } else { guess - stride };
+        bracketed = below(next) != up;
+        if up {
+            hi = next;
+        } else {
+            lo = next;
         }
-    } else {
-        for _ in 0..BRACKET_STRIDES {
-            lo = guess - stride;
-            if below(lo) {
-                break;
-            }
-            hi = lo;
-            stride *= 2.0;
+        if bracketed {
+            break;
         }
+        (lo, hi) = (next, next);
+        stride *= 2.0;
+    }
+    if !bracketed {
+        return hi;
     }
     for _ in 0..BRACKET_ROUNDS {
-        let mid = 0.5 * (lo + hi);
+        let mid = lo.midpoint(hi);
         if mid <= lo || mid >= hi {
             break;
         }
@@ -145,6 +197,11 @@ pub(crate) struct Solved {
     /// them only on a path whose float steps are wider than the pattern's
     /// gaps.
     pub unanswered: usize,
+    /// Whether they were laid between two lays, no slack tried being one
+    /// that lays them (see the module docs).
+    pub between: bool,
+    /// Whether the lay says it is uneven ([`Pitched::uneven`]).
+    pub uneven: bool,
 }
 
 #[cfg(test)]
@@ -397,11 +454,70 @@ impl Track for Open {
 }
 
 /// What a [`pitch`] laid: the places its inks are set at along its
-/// track, in order, ink `k` the pattern's mark `k` round it; and whether
-/// it was held to its cap.
+/// track, in order, ink `k` the pattern's mark `k` round it; whether
+/// it was held to its cap; and whether its gaps are uneven, which its
+/// caller reports.
 pub(super) struct Pitched {
     pub(super) centers: Vec<f32>,
     pub(super) truncated: bool,
+    /// Whether its slack was not solved, so that its last ink, or a gap
+    /// between two of its inks, is not what the slack makes it (see the
+    /// module docs).
+    pub(super) uneven: bool,
+}
+
+/// A count of inks laid at one slack ([`pitch`]).
+struct Lay {
+    slack: f32,
+    /// How far the last ink falls short of where its end gap puts it:
+    /// less than 0 where it passes it.
+    missed: f32,
+    centers: Vec<f32>,
+}
+
+/// How far from `low`, whose last ink falls short of its end gap, to
+/// `high`, whose last ink passes it, the last ink meets it, their last
+/// inks' misses taken to grow evenly between them: from 0, `low`, where
+/// a miss is not finite, to 1.
+fn share(low: &Lay, high: &Lay) -> f64 {
+    let (short, past) = (f64::from(low.missed), f64::from(high.missed));
+    let share = short / (short - past);
+    if share.is_finite() {
+        share.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// The slack `part` of the way from `low`'s to `high`'s.
+fn slack_between(low: &Lay, high: &Lay, part: f64) -> f32 {
+    let (a, b) = (f64::from(low.slack), f64::from(high.slack));
+    (a + (b - a) * part) as f32
+}
+
+/// What the slack of one count of inks was solved to ([`pitch`]).
+enum Solve {
+    /// The lay whose last ink keeps its end gap to the tolerance.
+    Met(Lay),
+    /// No slack tried laid it so: the lays the bracket of slacks closed
+    /// on, the first's last ink short of its end gap and the second's past
+    /// it.
+    Between(Lay, Lay),
+    /// Every slack tried fell short, the last of them the nearest.
+    Under(Lay),
+    /// None was tried, the budget spent: the slack to lay it at.
+    Untried(f32),
+}
+
+impl Solve {
+    /// The slack it was solved to.
+    fn slack(&self) -> f32 {
+        match self {
+            Solve::Met(lay) | Solve::Under(lay) => lay.slack,
+            Solve::Between(low, high) => slack_between(low, high, share(low, high)),
+            Solve::Untried(slack) => *slack,
+        }
+    }
 }
 
 /// Place `run` along the open `path` as whole glyphs, evenly gapped from
@@ -421,6 +537,11 @@ pub(super) struct Pitched {
 /// too, and that is a loss: the placement is `truncated`. Never more than
 /// [`MAX_PLACED_GLYPHS`] glyphs; a placement held to it is `truncated`,
 /// its gaps spread over the inks it holds.
+///
+/// Both end gaps are the slack's to a thousandth of a point, or to the
+/// float steps of the canvas where those are wider; a placement for which
+/// no such slack was found is laid as evenly as was found, and its trace
+/// says that it is uneven (see the module docs, #358).
 ///
 /// Cost: O(clusters) to read the pattern; O(inks) path lookups to count
 /// the inks, and as many again for each of a few rounds of the slack for
@@ -455,7 +576,9 @@ const END_MEASURES: usize = 1 + REFINE;
 /// its slack asks whether it may go on (#313), as a directional ring's
 /// runs are: the two counts its slack is solved for each begin with a lay
 /// the budget is not asked about, a round of the slack is one more, and
-/// the lay at the slack found one more.
+/// the lay at the slack found one more — or, for a lay between two, the
+/// measure of its gaps and of theirs, three reads and three gaps an ink,
+/// which is less than a lay.
 const LAYS_HELD: usize = 4;
 
 /// The glyph steps `gaps` gaps between two boxes count (#313): as many as
@@ -503,7 +626,8 @@ fn setup_steps(marks: usize, boxes: usize) -> usize {
 /// are counted as they are placed. A placement its budget stops is laid
 /// at the count and the slack found so far, or, stopped before its first
 /// ink, laid empty, and it is short ([`RingLoss::Short`]) — as is one its
-/// cap holds. So it takes no more than its budget, but for what it counts
+/// cap holds. One whose slack was not solved is uneven
+/// ([`RingLoss::Uneven`]). So it takes no more than its budget, but for what it counts
 /// before it first reads it: its own setup and its path's table, as a
 /// ring's ([`ring_overshoot`](super::ring::ring_overshoot)) — none of it
 /// past the budget of any real placement, which is at least
@@ -605,6 +729,9 @@ pub(crate) fn place_pitched_capped(
     } else {
         None
     };
+    if pitched.as_ref().is_some_and(|pitched| pitched.uneven) {
+        work.lose(RingLoss::Uneven);
+    }
     let placed = pitched.map_or_else(PlacedRun::default, |pitched| {
         let centers: Vec<(usize, Vec2)> = pitched
             .centers
@@ -697,8 +824,9 @@ pub(super) fn glyphs_at(
 /// each set its natural gap plus the slack from the one before it, box to
 /// box, and both end gaps, measured to `ends`, the mean natural gap plus
 /// the slack; as many as bring the slack nearest 0 at no less than
-/// `floor`, and the slack solved for. Never more than `cap` inks, a lay
-/// held to it `truncated`.
+/// `floor`, and the slack solved for (see the module docs), a lay whose
+/// slack was not `uneven`. Never more than `cap` inks, a lay held to it
+/// `truncated`.
 ///
 /// `go(inks)` asks whether the lay may go on with `inks` inks in hand:
 /// it is read before each ink the count sets, with the count that ink
@@ -713,7 +841,9 @@ pub(super) fn glyphs_at(
 /// Cost: O(inks) track lookups to count the inks, and as many again for
 /// each of at most [`SLACK_ROUNDS`] rounds of the slack for each of the
 /// two counts nearest, each ink a few gap measures where the track bends;
-/// O(`ends`' boxes) per end measure. Allocates the places.
+/// three more an ink for a lay between two; O(`ends`' boxes) per end
+/// measure. Allocates the places, at most three lays' for each of the two
+/// counts, and those of the lay between.
 pub(super) fn pitch(
     track: &impl Track,
     marks: &[Mark],
@@ -726,10 +856,20 @@ pub(super) fn pitch(
     if count == 0 {
         return None;
     }
-    let end_gap = mean_gap(marks);
     let length = track.length();
     let (start_dir, end_dir) = track.ends();
     let mark_of = |k: usize| &marks[k % count];
+    // What every gap, and the slack, is counted from. A gap wider than its
+    // track is cut back to a small part of itself, and its slack is a float
+    // whose steps are the gap's, a thousand points at 10¹⁰: too coarse to
+    // set an ink by. Counted from the floor instead, what is left of the
+    // gap is the slack, and has floats of its own size (#358).
+    let widest = mean_gap(marks);
+    let base = if widest > length { floor } else { 0.0 };
+    let gap_of = |k: usize| mark_of(k).gap + base;
+    let (end_gap, floor) = (widest + base, floor - base);
+    // The slack at which every gap is its natural one.
+    let natural = 0.0 - base;
     let size_of = |k: usize| mark_of(k).size();
     let ink_box = |k: usize, s: f32| {
         let size = size_of(k);
@@ -777,7 +917,7 @@ pub(super) fn pitch(
     // bisected.
     let solve = |gap: &dyn Fn(f32) -> f32, want: f32, guess: f32| -> f32 {
         if track.bracketed() {
-            return bisect(gap, want, guess);
+            return bisect(gap, want, guess, length);
         }
         let (mut s, mut miss, mut slope) = (guess, gap(guess) - want, 1.0_f32);
         for _ in 0..REFINE {
@@ -834,25 +974,29 @@ pub(super) fn pitch(
         let gap = |t: f32| track.gap(&here, &ink_box(k + 1, t));
         f64::from(solve(&gap, want, guess as f32)).max(s)
     };
-    // The places of `n` inks at `slack`, into `centers`, and how far the
-    // last falls short of where its end gap puts it: falling as the slack
-    // grows.
-    let short = |n: usize, slack: f32, centers: &mut Vec<f32>| -> f32 {
+    // `n` inks laid at `slack`, their places into `centers`: the last
+    // falling less short of its end gap as the slack grows.
+    let lay = |n: usize, slack: f32, mut centers: Vec<f32>| -> Lay {
         centers.clear();
         let mut s = f64::from(first_at(end_gap + slack));
         for k in 0..n {
             if k > 0 {
-                s = next_at(k - 1, s, mark_of(k - 1).gap + slack);
+                s = next_at(k - 1, s, gap_of(k - 1) + slack);
             }
             centers.push(s as f32);
         }
-        (f64::from(last_at(n - 1, end_gap + slack)) - s) as f32
+        let missed = (f64::from(last_at(n - 1, end_gap + slack)) - s) as f32;
+        Lay {
+            slack,
+            missed,
+            centers,
+        }
     };
     // How many inks fit at their natural gaps: each placed until one
     // passes where it would sit as the last.
-    let lasts: Vec<f32> = (0..count).map(|k| last_at(k, end_gap)).collect();
+    let lasts: Vec<f32> = (0..count).map(|k| last_at(k, end_gap + natural)).collect();
     let mut fitted = 0;
-    let mut s = f64::from(first_at(end_gap));
+    let mut s = f64::from(first_at(end_gap + natural));
     while fitted < cap && s <= f64::from(lasts[fitted % count]) {
         if !go(fitted + 1) {
             // Stopped before its first ink, it lays none.
@@ -861,39 +1005,70 @@ pub(super) fn pitch(
             }
             break;
         }
-        s = next_at(fitted, s, mark_of(fitted).gap);
+        s = next_at(fitted, s, gap_of(fitted) + natural);
         fitted += 1;
     }
+    // How far the gap of `lay` furthest from the one its slack makes it is
+    // from it, the start's gap among them unless the start's limits hold
+    // its first ink; and how large the positions they are measured between
+    // are, the gaps themselves among them.
+    let off = |lay: &Lay| -> (f32, f32) {
+        let far = |b: &Rect| b.origin.abs().max(b.max().abs()).max_element();
+        let (first, want) = (lay.centers[0], end_gap + lay.slack);
+        let reach = edge(0, start_dir);
+        let mut before = ink_box(0, first);
+        let mut at = far(&before).max(length).max(want);
+        let mut most = if first <= (reach - backs[0]).max(holds[0]) {
+            0.0
+        } else if ends[0].inks.is_empty() {
+            (first - reach - want).abs()
+        } else {
+            (nearest(&before, ends[0].inks, true) - want).abs()
+        };
+        for (k, &s) in lay.centers.iter().enumerate().skip(1) {
+            let here = ink_box(k, s);
+            let asked = gap_of(k - 1) + lay.slack;
+            most = most.max((track.gap(&before, &here) - asked).abs());
+            at = at.max(far(&here));
+            before = here;
+        }
+        (most, at)
+    };
     // The slack that lays `n` inks from end gap to end gap, if any does.
-    let mut centers: Vec<f32> = Vec::new();
+    // A miss is met to the float steps of the track's positions.
+    let tolerance = resolved(SLACK_TOLERANCE, track.magnitude());
     #[cfg(test)]
-    let mut unanswered_for: Vec<(usize, usize)> = Vec::new();
-    let mut slack_for = |n: usize| -> Option<f32> {
-        if short(n, floor, &mut centers) < 0.0 {
+    let unanswered_for = std::cell::RefCell::new(Vec::<(usize, usize)>::new());
+    let slack_for = |n: usize| -> Option<Solve> {
+        // The lays the slack is bracketed by, nearest so far: one whose last
+        // ink falls short of its end gap, and one whose last passes it.
+        let mut low = lay(n, floor, Vec::new());
+        if low.missed < 0.0 {
             return None;
         }
-        let (mut lo, mut hi) = (floor, f32::INFINITY);
-        let mut slack = 0.0_f32.max(floor);
-        // The slack that came nearest: where the path turns, an ink's
-        // place is measured to the canvas's own precision, which far out
-        // on a long path is a few thousandths a step.
-        let mut best = (f32::INFINITY, slack);
-        // A miss is met to the float steps of the track's positions.
-        let tolerance = resolved(SLACK_TOLERANCE, track.magnitude());
+        let mut high: Option<Lay> = None;
+        let mut met: Option<Lay> = None;
+        let mut slack = natural.max(floor);
+        let mut spare: Vec<f32> = Vec::new();
         let mut last: Option<(f32, f32)> = None;
         #[cfg(test)]
         let mut unanswered_rounds = 0;
-        for _ in 0..SLACK_ROUNDS {
+        for round in 0..SLACK_ROUNDS {
             if !go(n) {
                 break;
             }
-            let missed = short(n, slack, &mut centers);
-            if missed.abs() < best.0 {
-                best = (missed.abs(), slack);
-            }
+            let tried = lay(n, slack, std::mem::take(&mut spare));
+            let missed = tried.missed;
             if missed.abs() <= tolerance {
+                met = Some(tried);
                 break;
             }
+            let replaced = if missed > 0.0 {
+                Some(std::mem::replace(&mut low, tried))
+            } else {
+                high.replace(tried)
+            };
+            spare = replaced.map(|lay| lay.centers).unwrap_or_default();
             // A round that left the slack where it was leaves every round
             // after it the same. So does, on a path whose float steps are
             // wider than the pattern's own gaps — where its floats cannot
@@ -907,7 +1082,7 @@ pub(super) fn pitch(
             // (`test_flow_pitched_solves_past_a_round_the_lay_does_not_answer`).
             if let Some((was_slack, was_missed)) = last {
                 let moved = slack - was_slack;
-                let unresolved = resolved(0.0, track.magnitude()) > end_gap;
+                let unresolved = resolved(0.0, track.magnitude()) > widest;
                 let unanswered = (missed - was_missed).abs() < STALLED * ((n + 1) as f32 * moved).abs();
                 #[cfg(test)]
                 {
@@ -917,73 +1092,273 @@ pub(super) fn pitch(
                     break;
                 }
             }
+            // Each gap, and the two ends, take an equal share. Where the
+            // second half of the rounds would not close the miss at the
+            // rate the last closed it, which near a bend is as little as a
+            // tenth a round, they step by what the last two moved the last
+            // ink by instead, and twice that while no slack has passed its
+            // end gap: past it by a little, the slack is bracketed (#358).
+            let shared = missed / (n + 1) as f32;
+            let late = round >= SLACK_ROUNDS / 2;
+            let moved = last
+                .filter(|&(_, was_missed)| {
+                    let (rate, left) = (missed / was_missed, SLACK_ROUNDS - 1 - round);
+                    late && rate > 0.0 && (missed * rate.powi(left as i32)).abs() > tolerance
+                })
+                .map(|(was_slack, was_missed)| missed * ((slack - was_slack) / (was_missed - missed)))
+                .map(|moved| if high.is_none() { 2.0 * moved } else { moved })
+                .filter(|moved| moved.is_finite() && moved * missed > 0.0)
+                .unwrap_or(shared);
             last = Some((slack, missed));
-            if missed > 0.0 {
-                lo = slack;
-            } else {
-                hi = slack;
-            }
-            // A bracket closed to adjacent floats holds no other slack.
-            if hi.is_finite() && lo.next_up() >= hi {
-                break;
-            }
-            // Each gap, and the two ends, take an equal share.
-            let step = slack + missed / (n + 1) as f32;
-            slack = if step > lo && step < hi {
-                step
-            } else if hi.is_finite() {
-                0.5 * (lo + hi)
-            } else {
-                lo + 2.0 * (lo - floor).max(1.0)
+            let step = slack + moved;
+            slack = match &high {
+                None if step > low.slack => step,
+                None => low.slack + 2.0 * (low.slack - floor).max(1.0),
+                // A bracket closed to adjacent floats holds no other slack.
+                Some(high) if low.slack.next_up() >= high.slack => break,
+                // Where the last ink moves by twice what the shares ask,
+                // they step to and fro between the bracket's ends, which
+                // halving it ends.
+                Some(high) if late && moved.abs() > MOST_OF_BRACKET * (high.slack - low.slack) => {
+                    low.slack.midpoint(high.slack)
+                }
+                Some(high) if step > low.slack && step < high.slack => step,
+                // An equal share would leave a gap below none: the answer
+                // is as near the floor as the two misses say, which halving
+                // the bracket reaches only by as much a round.
+                Some(high) if step <= floor && low.slack == floor => {
+                    slack_between(&low, high, share(&low, high))
+                        .clamp(low.slack.next_up(), high.slack.next_down())
+                }
+                Some(high) => low.slack.midpoint(high.slack),
             };
         }
         #[cfg(test)]
         {
-            unanswered_for.push((n, unanswered_rounds));
-            if resolved(0.0, track.magnitude()) > end_gap {
+            unanswered_for.borrow_mut().push((n, unanswered_rounds));
+            if resolved(0.0, track.magnitude()) > widest {
                 MOST_UNRESOLVED_UNANSWERED.with(|most| most.set(most.get().max(unanswered_rounds)));
             }
         }
-        Some(best.1)
+        Some(match (met, high) {
+            (Some(met), _) => Solve::Met(met),
+            (None, Some(high)) => Solve::Between(low, high),
+            (None, None) if last.is_some() => Solve::Under(low),
+            (None, None) => Solve::Untried(slack),
+        })
     };
-    let candidates: Vec<(usize, f32)> = [fitted, fitted + 1]
+    let candidates: Vec<(usize, Solve)> = [fitted, fitted + 1]
         .into_iter()
         .filter(|&n| n > 0 && n <= cap)
-        .filter_map(|n| slack_for(n).map(|slack| (n, slack)))
+        .filter_map(|n| slack_for(n).map(|solve| (n, solve)))
         .collect();
-    let nearest = candidates
-        .iter()
-        .copied()
-        .min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()));
-    // Tight, the loosest whose slack is not above 0 (a hair above it, as
-    // the slack is solved, is 0).
-    let tolerance = resolved(SLACK_TOLERANCE, track.magnitude());
+    let slacks = || candidates.iter().map(|(_, solve)| solve.slack()).enumerate();
+    let nearest = slacks().min_by(|a, b| (a.1 - natural).abs().total_cmp(&(b.1 - natural).abs()));
+    // Tight, the loosest whose slack is not above its natural one (a hair
+    // above it, as the slack is solved, is that).
     let best = if track.tight() {
-        candidates
-            .iter()
-            .copied()
-            .filter(|&(_, slack)| slack <= tolerance)
+        slacks()
+            .filter(|&(_, slack)| slack - natural <= tolerance)
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .or(nearest)
     } else {
         nearest
     };
-    let (n, slack) = best?;
-    let _missed = short(n, slack, &mut centers);
+    let (index, slack) = best?;
+    let (n, solve) = candidates.into_iter().nth(index)?;
+    #[cfg(test)]
+    let between = matches!(solve, Solve::Between(..));
+    let (lay, uneven) = match solve {
+        Solve::Met(lay) => (lay, false),
+        Solve::Under(lay) => (lay, true),
+        Solve::Untried(slack) => (lay(n, slack, Vec::new()), true),
+        Solve::Between(low, high) => {
+            let part = share(&low, &high);
+            let places = low.centers.iter().zip(&high.centers);
+            let mut between = Lay {
+                slack,
+                missed: 0.0,
+                centers: places
+                    .map(|(&a, &b)| (f64::from(a) + (f64::from(b) - f64::from(a)) * part) as f32)
+                    .collect(),
+            };
+            let last = between.centers[n - 1];
+            between.missed = last_at(n - 1, end_gap + slack) - last;
+            let (most, at) = off(&between);
+            // As even as the two it lies between, but for the tolerance.
+            // One that passes its end gap by more than the track is long
+            // may hold an ink with no place for its gap ([`bisect`]), whose
+            // gap says nothing of how even a lay can be.
+            let [of_low, of_high] = [&low, &high].map(|lay| off(lay).0);
+            let kept = if -high.missed > length {
+                of_low
+            } else {
+                of_low.max(of_high)
+            };
+            let allowed = resolved(SLACK_TOLERANCE, at);
+            let missed = between.missed.abs();
+            let even = most <= kept + allowed && missed <= allowed;
+            // Uneven, the more even of it and the nearer of the two.
+            let (nearer, of_nearer) = if low.missed <= -high.missed {
+                (low, of_low)
+            } else {
+                (high, of_high)
+            };
+            if even || most.max(missed) <= of_nearer.max(nearer.missed.abs()) {
+                (between, !even)
+            } else {
+                (nearer, true)
+            }
+        }
+    };
     #[cfg(test)]
     SOLVED.with(|solved| {
         solved.set(Some(Solved {
             count: n,
-            slack,
-            missed: _missed,
+            slack: lay.slack + base,
+            missed: lay.missed,
             unanswered: unanswered_for
+                .borrow()
                 .iter()
                 .find(|(count, _)| *count == n)
                 .map_or(0, |&(_, k)| k),
+            between,
+            uneven,
         }))
     });
     Some(Pitched {
-        centers,
+        centers: lay.centers,
         truncated: fitted >= cap,
+        uneven,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A straight track, its gaps bracketed, whose gap between two inks is
+    /// their boxes' up to `most` apart and one less further off: a track
+    /// that has no place for a gap past `most`, as a turn has none for one
+    /// wider than it.
+    struct Turning {
+        length: f32,
+        most: f32,
+    }
+
+    impl Track for Turning {
+        fn length(&self) -> f32 {
+            self.length
+        }
+
+        fn at(&self, s: f32) -> (Vec2, Vec2) {
+            (Vec2::new(s, 0.0), Vec2::X)
+        }
+
+        fn center(&self, s: f32, _size: Vec2) -> Vec2 {
+            self.at(s).0
+        }
+
+        fn ends(&self) -> (Vec2, Vec2) {
+            (Vec2::X, Vec2::X)
+        }
+
+        fn magnitude(&self) -> f32 {
+            self.length
+        }
+
+        fn gap(&self, a: &Rect, b: &Rect) -> f32 {
+            let apart = signed_gap(a, b);
+            if apart <= self.most {
+                apart
+            } else {
+                self.most - 1.0
+            }
+        }
+
+        fn bracketed(&self) -> bool {
+            true
+        }
+    }
+
+    /// The search for an ink's place reaches as far as its track is long
+    /// (#366): a gap three tenths of a track from 10³ to 10¹⁸ long is found
+    /// where it is, to a millionth of it, in no more reads than its bound.
+    ///
+    /// Control: with the first stride a point on every track, red ("along
+    /// 1e12", a place at 3e11 found at 2.1e9).
+    #[test]
+    fn test_flow_pitch_bisects_as_far_as_its_track_is_long() {
+        for length in [1e3_f32, 1e9, 1e12, 1e15, 1e18] {
+            let (want, reads) = (0.3 * length, Cell::new(0));
+            let gap = |t: f32| {
+                reads.set(reads.get() + 1);
+                t
+            };
+            let at = bisect(&gap, want, 0.0, length);
+            assert!(
+                (at - want).abs() <= 1e-6 * length,
+                "along {length:e}, the place at which the gap is {want:e} is found at {at:e}"
+            );
+            assert!(
+                reads.get() <= 2 + BRACKET_STRIDES + BRACKET_ROUNDS,
+                "along {length:e}: {} reads",
+                reads.get()
+            );
+        }
+    }
+
+    /// A lay whose track has no place for a gap says that it is uneven
+    /// (#366): along 20, inks 2 wide whose natural gap is 4, on a track that
+    /// has no place for a gap past 3. Two inks at 3 fall 7 short of the end,
+    /// and at any gap more the second has no place at all; so the two are
+    /// laid between those lays, the last at its end gap and the gap between
+    /// them not the one its slack makes it. Where it has a place for every gap,
+    /// three are laid evenly, and it says nothing.
+    ///
+    /// Control: with the lay that passes its end by more than the track is
+    /// long let say how uneven a lay may be, red (`uneven` false).
+    #[test]
+    fn test_flow_pitch_says_where_its_track_has_no_place_for_a_gap() {
+        let mark = Mark {
+            cluster: 0,
+            ink: Ink {
+                min: Vec2::ZERO,
+                max: Vec2::splat(2.0),
+            },
+            gap: 4.0,
+        };
+        let no_end = PathEnd {
+            inks: &[],
+            back: 0.0,
+            hold: 0.0,
+        };
+        for (most, inks, uneven) in [(3.0, 2, true), (30.0, 3, false)] {
+            let track = Turning { length: 20.0, most };
+            let pitched = pitch(
+                &track,
+                std::slice::from_ref(&mark),
+                10,
+                -4.0,
+                [no_end; 2],
+                &|_| true,
+            )
+            .expect("the track holds an ink");
+            assert_eq!(
+                pitched.centers.len(),
+                inks,
+                "precondition: {inks} inks, no place past {most}"
+            );
+            assert!(
+                (pitched.centers[inks - 1] - (20.0 - pitched.centers[0])).abs() <= 2e-3,
+                "the two end gaps are the same: {:?}",
+                pitched.centers
+            );
+            assert_eq!(
+                pitched.uneven, uneven,
+                "with no place for a gap past {most}: {:?}",
+                pitched.centers
+            );
+        }
+    }
 }

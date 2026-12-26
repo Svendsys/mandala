@@ -2324,6 +2324,13 @@ fn criterion_benchmark(c: &mut Criterion) {
         "flow_directional_lays_gaps_that_sum_past_the_largest_f32_by_their_mean",
         |b| b.iter(do_flow_directional_lays_gaps_that_sum_past_the_largest_f32_by_their_mean),
     );
+    c.bench_function("flow_directional_says_where_a_run_is_not_laid_evenly", |b| {
+        b.iter(do_flow_directional_says_where_a_run_is_not_laid_evenly)
+    });
+    c.bench_function(
+        "flow_directional_centers_a_lone_ink_on_its_side_whatever_its_gap",
+        |b| b.iter(do_flow_directional_centers_a_lone_ink_on_its_side_whatever_its_gap),
+    );
     c.bench_function("flow_pitched_holds_the_nearer_whole_count_evenly", |b| {
         b.iter(do_flow_pitched_holds_the_nearer_whole_count_evenly)
     });
@@ -2361,6 +2368,9 @@ fn criterion_benchmark(c: &mut Criterion) {
     );
     c.bench_function("flow_pitched_leaves_no_end_gap_below_none", |b| {
         b.iter(do_flow_pitched_leaves_no_end_gap_below_none)
+    });
+    c.bench_function("flow_pitched_sets_a_lone_ink_midway_whatever_its_gap", |b| {
+        b.iter(do_flow_pitched_sets_a_lone_ink_midway_whatever_its_gap)
     });
     c.bench_function(
         "flow_halves_lays_a_frame_as_long_as_placement_lays_as_it_lays_a_smaller",

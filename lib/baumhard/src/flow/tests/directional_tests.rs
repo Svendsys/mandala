@@ -883,6 +883,60 @@ mod held {
         )
     }
 
+    /// A directional ring its cap holds is laid the same, relative to its
+    /// outline, whatever the outline's size (#366): capped at 8 and at 40,
+    /// round an ellipse and a rounded rectangle 10⁹ across and 10¹², 10¹⁵
+    /// and 10¹⁸, every ink's center lies the same share of the way across
+    /// to a hundred-thousandth. The inks of such a ring lie further apart
+    /// than any points' count of them: the search for an ink's place has
+    /// to reach as far as its outline does.
+    ///
+    /// Control: with the bracket's first stride a point on every track, as
+    /// at 282bccca, whose last reaches 2³², red ("capped at 8,
+    /// 1e12 across: an ink lies 0.0108 of it from where one 1e9 across has it").
+    #[test]
+    fn test_flow_directional_lays_a_capped_ring_alike_at_every_size() {
+        let shapes: [fn(Rect) -> Outline; 2] = [
+            |rect| Outline::Ellipse { rect },
+            |rect| Outline::RoundedRect {
+                rect,
+                radius: 0.2 * rect.size.x,
+            },
+        ];
+        for shape in shapes {
+            for cap in [8, 40] {
+                let centers = |across: f32| -> Vec<Vec2> {
+                    let path = shape(Rect::new(Vec2::ZERO, Vec2::new(across, 0.6 * across)));
+                    let (laid, _, trace, checked) = capped(LIGHT, false, &path, cap);
+                    assert_eq!(
+                        laid.len(),
+                        cap,
+                        "precondition: the ring {across:e} across fills its cap"
+                    );
+                    assert_eq!(trace.ring, Some(RingLoss::Short), "its cap holds it short");
+                    assert_eq!(
+                        checked,
+                        Ok(()),
+                        "the flow fuzzer's check of a ring {across:e} across"
+                    );
+                    laid.iter().map(|l| l.ink.center() / across).collect()
+                };
+                let near = centers(1e9);
+                for across in [1e12, 1e15, 1e18] {
+                    let off = centers(across)
+                        .iter()
+                        .zip(&near)
+                        .map(|(a, b)| (*a - *b).length())
+                        .fold(0.0, f32::max);
+                    assert!(
+                        off <= 1e-5,
+                        "capped at {cap}, {across:e} across: an ink lies {off} of it from where one 1e9 across has it"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn test_flow_directional_holds_to_its_cap_and_says_so() {
         // The rectangle's ring holds some 420 glyphs; each cap holds it
@@ -1371,12 +1425,11 @@ fn test_flow_directional_lays_gaps_that_sum_past_the_largest_f32_by_their_mean()
 /// Round a square 2 × 10¹⁸ on a side, as long round as placement lays to
 /// a part in eight, three spans spaced 1.2 × 10³⁸: a side holds one ink,
 /// its two end gaps cut back from 1.2 × 10³⁸ to the 10¹⁸ that center it,
-/// so the ring is four glyphs, one on the line of each side — a span's on
+/// so the ring is four glyphs, one at the middle of each side — a span's on
 /// the level sides, the vertical text's on the steep ones, which are
-/// gapped by the spans' mean. Where along its side's line each is set is
-/// not held: a gap some 10¹⁹ times its run is cut back by more than
-/// its floats resolve, and the ink is set off the run's end (found here,
-/// reported with #363; the slack solve is #358's).
+/// gapped by the spans' mean. A gap some 10¹⁹ times its run is cut back by
+/// more than its own floats resolve, so its slack is counted from the
+/// tightest gap (#358); until then the ink was set off the run's end.
 ///
 /// The mean was the gaps' `f32` sum over their count, infinite for three
 /// such gaps: every run's end gap was infinite, and so was the gap the
@@ -1385,7 +1438,9 @@ fn test_flow_directional_lays_gaps_that_sum_past_the_largest_f32_by_their_mean()
 ///
 /// Controls: with a lay's end gap (`pitch`) taken from the `f32` sum
 /// alone, red ("4 glyphs, one a side", 35,584 laid); with the steep runs'
-/// gap (`place_directional`) alone taken so, red (6 laid).
+/// gap (`place_directional`) alone taken so, red (6 laid); with every
+/// slack counted from the natural gap, and the nearer lay laid where two
+/// bracket the end gap, red ("one glyph at the middle of the top side").
 pub fn do_flow_directional_lays_gaps_that_sum_past_the_largest_f32_by_their_mean() {
     let (side, spacing) = (2e18_f32, 1.2e38_f32);
     let path = Outline::RoundedRect {
@@ -1409,17 +1464,117 @@ pub fn do_flow_directional_lays_gaps_that_sum_past_the_largest_f32_by_their_mean
         at.iter().all(|pos| pos.is_finite()),
         "every position finite: {at:?}"
     );
-    // One on the line of each side: across it, where its side runs.
-    for (name, across, line) in [
-        ("top", 1, 0.0),
-        ("right", 0, side),
-        ("bottom", 1, side),
-        ("left", 0, 0.0),
+    for (name, middle) in [
+        ("top", Vec2::new(0.5, 0.0)),
+        ("right", Vec2::new(1.0, 0.5)),
+        ("bottom", Vec2::new(0.5, 1.0)),
+        ("left", Vec2::new(0.0, 0.5)),
     ] {
         let on = at
             .iter()
-            .filter(|pos| (pos[across] - line).abs() <= 1e-4 * side)
+            .filter(|&&pos| (pos - middle * side).abs().max_element() <= 1e-4 * side)
             .count();
-        assert_eq!(on, 1, "one glyph on the line of the {name} side: {at:?}");
+        assert_eq!(on, 1, "one glyph at the middle of the {name} side: {at:?}");
+    }
+}
+
+#[test]
+fn test_flow_directional_says_where_a_run_is_not_laid_evenly() {
+    do_flow_directional_says_where_a_run_is_not_laid_evenly();
+}
+
+/// A ring with a run whose slack was not solved says that it is uneven
+/// (#358, `RingLoss::Uneven`): round an ellipse 600 by 150, whose path
+/// steps under an ink of its long runs at the slack that would lay them to
+/// their ends, one gap is a hundredth of a point off the rest; round one
+/// 300 by 140 every gap is the same to half that, and the ring says
+/// nothing.
+///
+/// Control: with the ring telling its trace nothing of its runs, red (its
+/// gaps 0.0116 apart, and the trace `None`).
+pub fn do_flow_directional_says_where_a_run_is_not_laid_evenly() {
+    use crate::flow::place::ring::RingLoss;
+    for (size, uneven) in [(Vec2::new(600.0, 150.0), true), (Vec2::new(300.0, 140.0), false)] {
+        let path = Outline::Ellipse {
+            rect: Rect::new(Vec2::ZERO, size),
+        };
+        let (laid, trace, _) = lay(LIGHT, false, &path);
+        // A ring so flat has no steep run, and its two level ones meet at
+        // its tips: over the top, and along the bottom.
+        let over = |r: &Rect| r.center().y < size.y * 0.5;
+        let apart: Vec<f32> = runs_of(&laid)
+            .iter()
+            .flat_map(|(part, inks)| {
+                inks.chunk_by(|a, b| over(a) == over(b))
+                    .map(|run| (*part, run))
+                    .collect::<Vec<_>>()
+            })
+            .map(|(part, run)| {
+                let axis = axis_of(part, &run[0], size * 0.5);
+                let (lo, hi) = run
+                    .windows(2)
+                    .map(|pair| axis_gap(axis, &pair[0], &pair[1]))
+                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), gap| {
+                        (lo.min(gap), hi.max(gap))
+                    });
+                hi - lo
+            })
+            .collect();
+        let widest = apart.iter().copied().fold(0.0, f32::max);
+        assert!(
+            apart.len() >= 2 && widest < 0.1,
+            "precondition: round {size}: each run is read as one: {apart:?}"
+        );
+        assert_eq!(
+            widest > 5e-3,
+            uneven,
+            "precondition: round {size}: the gaps of a run are {widest} apart at the most"
+        );
+        assert_eq!(
+            trace.ring,
+            uneven.then_some(RingLoss::Uneven),
+            "round {size}: whether the ring says it is uneven, its gaps {widest} apart"
+        );
+    }
+}
+
+#[test]
+fn test_flow_directional_centers_a_lone_ink_on_its_side_whatever_its_gap() {
+    do_flow_directional_centers_a_lone_ink_on_its_side_whatever_its_gap();
+}
+
+/// Round a box 300 by 200, a directional ring whose gap dwarfs its sides
+/// sets one ink at the middle of each (#358), at every spacing from 10³ to
+/// 3 × 10³⁸: at 10¹⁰ they lay up to 306,000 off it.
+///
+/// Control: every slack counted from the natural gap, and the nearer lay
+/// laid where two bracket the end gap, red ("spaced 1e6", 0.023 from the
+/// middle). Either alone lays them: round a box each side is straight, and
+/// a lay between two is exact.
+pub fn do_flow_directional_centers_a_lone_ink_on_its_side_whatever_its_gap() {
+    let size = Vec2::new(300.0, 200.0);
+    let path = Outline::RoundedRect {
+        rect: Rect::new(Vec2::ZERO, size),
+        radius: 0.0,
+    };
+    for spacing in [1e3_f32, 1e6, 1e10, 1e20, 3e38] {
+        let layout = RingLayout {
+            spacing,
+            directional: glyphs(LIGHT, false),
+            ..RingLayout::whole()
+        };
+        let (run, placed) = lay_layout(LIGHT.0, &layout, &path);
+        let laid = parts(&run, &placed, LIGHT, false);
+        assert_eq!(laid.len(), 4, "spaced {spacing:e}: one ink a side");
+        for l in &laid {
+            // Along its side, which its part runs: the level ones'
+            // middle, or the steep ones'.
+            let along = usize::from(l.part == Part::Steep);
+            let off = (l.ink.center()[along] - 0.5 * size[along]).abs();
+            assert!(
+                off <= 1e-2,
+                "spaced {spacing:e}: {l:?} is {off} from the middle of its side"
+            );
+        }
     }
 }

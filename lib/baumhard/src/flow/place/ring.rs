@@ -373,7 +373,11 @@ pub(crate) enum RingLoss {
     /// the fitting side of its bracket, its seam wider than its other
     /// gaps, or a stretch tighter than its walk's. Along an open path, a
     /// `fit`'s scale was not solved to the end, and it is laid at the
-    /// scale it reached.
+    /// scale it reached. A pitched lay — a connector's whole-glyph pattern,
+    /// or a run of a directional ring — is uneven where the slack of its
+    /// gaps was not solved, whatever stopped it: its rounds, or that no
+    /// slack sets its last ink at its end gap with every other gap kept
+    /// (`pitch`'s module docs, #358).
     Uneven,
     /// Its copies fill the path, but their spacing was not solved to
     /// close its seam: laid as walked, the seam a part-copy wide. A closed
@@ -388,9 +392,9 @@ pub(crate) enum RingLoss {
     Short,
     /// Its path is longer than placement lays
     /// ([`MAX_PATH_LENGTH`](crate::flow::MAX_PATH_LENGTH), #363): nothing
-    /// is laid. The one loss that is not its budget's or its cap's, and
-    /// the one every kind of placement reports by this name: a ring, a
-    /// frame, a placement along an open path and a pitched one.
+    /// is laid. Never its budget's or its cap's, and the one loss every
+    /// kind of placement reports by this name: a ring, a frame, a
+    /// placement along an open path and a pitched one.
     TooLong,
 }
 

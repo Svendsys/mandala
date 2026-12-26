@@ -384,12 +384,27 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
         ),
         (
             "flow/tests/directional_tests.rs",
+            "test_flow_directional_lays_a_capped_ring_alike_at_every_size",
+            CannotCompileIntoTheLibrary,
+        ),
+        (
+            "flow/tests/directional_tests.rs",
             "test_flow_directional_lays_no_less_for_more_budget",
             CannotCompileIntoTheLibrary,
         ),
         (
             "flow/tests/pitch_tests.rs",
+            "test_flow_pitched_says_where_no_slack_lays_it_evenly",
+            CannotCompileIntoTheLibrary,
+        ),
+        (
+            "flow/tests/pitch_tests.rs",
             "test_flow_pitched_solves_past_a_round_the_lay_does_not_answer",
+            CannotCompileIntoTheLibrary,
+        ),
+        (
+            "flow/tests/pitch_tests.rs",
+            "test_flow_pitched_solves_round_a_turn_as_tight_as_its_inks",
             CannotCompileIntoTheLibrary,
         ),
         (
