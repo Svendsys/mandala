@@ -14,7 +14,7 @@
 //!
 //! The commit itself reads through it too: a transaction is one change,
 //! so what it removed is named in the arrangement before all of its parts
-//! ([`removed_from_the_map`]).
+//! (`removed_from_the_map`).
 
 use crate::arena::NodeId;
 use crate::document::element::{DocElement, DocKind};

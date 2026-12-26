@@ -33,8 +33,8 @@ use serde_json::{json, Value};
 use crate::application::color_picker::{ColorPickerState, OpenPicker, PickerGesture, PickerMode};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::application::console::{ConsoleLine, ConsoleState};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::application::ipc::event_item;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::application::view::inspect::f32_json;
 
 use super::InteractionMode;
