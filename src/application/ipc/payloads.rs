@@ -10,12 +10,13 @@ use baumhard::document::writer::feed::ChangeRecord;
 use baumhard::document::writer::ChangeSource;
 use baumhard::engine::journal::Touch;
 use rustc_hash::FxHashSet;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::application::document::MindMapDocument;
 use crate::application::view::inspect::address_ref;
 use crate::application::view::Feed;
 
+use super::envelope::json_len;
 use super::events::{Class, Classes, Coalescing, Observed, Queued};
 
 /// The things one event names at most: elements in `touched` or in a
@@ -23,6 +24,15 @@ use super::events::{Class, Classes, Coalescing, Observed, Queued};
 /// together. Past it the list is left out and the event says so
 /// (`truncated`).
 pub(super) const EVENT_NAMES: usize = 4096;
+
+/// The bytes one event's list takes at most, as the JSON it is sent as.
+/// A name can be as long as the map makes it — a palette's, a
+/// presentation's — so counting names alone bounds nothing. Past it the
+/// list is left out, as past [`EVENT_NAMES`].
+pub(super) const EVENT_BYTES: usize = 1 << 20;
+
+/// The bytes of the `null` that stands for a list left out.
+const NULL: usize = "null".len();
 
 /// Where the events of `class` keep the list that grows with the
 /// change, for the classes that have one.
@@ -37,59 +47,176 @@ fn list_path(class: Class) -> Option<&'static str> {
     }
 }
 
-/// How many things `data`, an event of `class`, names: none when its
-/// list is left out. O(the instances) for a presentation class, O(1)
-/// otherwise.
-pub(super) fn named(class: Class, data: &Value) -> usize {
-    let list = list_path(class)
-        .and_then(|path| data.pointer(path))
-        .and_then(Value::as_array);
-    let Some(list) = list else {
-        return 0;
-    };
-    match class {
-        Class::PresentationStarted | Class::PresentationStopped => list
-            .iter()
-            .map(|instance| instance["nodes"].as_array().map_or(0, Vec::len))
-            .sum(),
-        _ => list.len(),
+/// A list an event carries, held to [`EVENT_NAMES`] and [`EVENT_BYTES`]
+/// **as it is built**: the item that passes a limit empties the list and
+/// closes it, and whoever fills it stops there. So no event is built
+/// whole and measured afterwards. Each item names one thing.
+pub(super) struct Listing {
+    items: Vec<Value>,
+    /// The list's length as JSON, its brackets and commas included.
+    bytes: usize,
+    /// Whether it passed a limit, and is left out.
+    over: bool,
+}
+
+impl Listing {
+    pub(super) fn new() -> Self {
+        Listing::resume(Vec::new(), "[]".len())
+    }
+
+    /// The list `items`, `bytes` long, to be filled further.
+    fn resume(items: Vec<Value>, bytes: usize) -> Self {
+        Listing {
+            items,
+            bytes,
+            over: false,
+        }
+    }
+
+    /// A list left out.
+    fn left_out() -> Self {
+        Listing {
+            items: Vec::new(),
+            bytes: NULL,
+            over: true,
+        }
+    }
+
+    /// The list of `items`, `count` of them: none is read when they are
+    /// too many to list, and none past the one that passes a limit.
+    pub(super) fn of(count: usize, items: impl Iterator<Item = Value>) -> Self {
+        if count > EVENT_NAMES {
+            return Listing::left_out();
+        }
+        let mut list = Listing::new();
+        for item in items {
+            list.push(item);
+            if list.over {
+                break;
+            }
+        }
+        list
+    }
+
+    /// Append `item`, or leave the list out when it would pass a limit.
+    /// Nothing for a list left out already.
+    pub(super) fn push(&mut self, item: Value) {
+        #[cfg(test)]
+        work::count_listed();
+        if self.over {
+            return;
+        }
+        let comma = usize::from(!self.items.is_empty());
+        let bytes = self.bytes + comma + json_len(&item);
+        if self.items.len() == EVENT_NAMES || bytes > EVENT_BYTES {
+            *self = Listing::left_out();
+        } else {
+            self.bytes = bytes;
+            self.items.push(item);
+        }
+    }
+
+    /// Put the list into `data`, an event of `class` whose other fields
+    /// are there, with its `truncated`, and say what the event holds.
+    /// `None` for an event of a class that keeps a list and has none now
+    /// (a mode with no `sources`). Cost: the other fields, measured.
+    pub(super) fn place(list: Option<Listing>, class: Class, data: &mut Value) -> Held {
+        let Some(path) = list_path(class) else {
+            return Held {
+                rest: json_len(data),
+                ..Held::default()
+            };
+        };
+        data["truncated"] = Value::Bool(list.as_ref().is_some_and(|list| list.over));
+        let slot = list.and_then(|list| Some((list, data.pointer_mut(path)?)));
+        let Some((list, slot)) = slot else {
+            return Held {
+                rest: json_len(data),
+                ..Held::default()
+            };
+        };
+        let held = Held {
+            named: list.items.len(),
+            list: list.bytes,
+            rest: 0,
+        };
+        *slot = Value::Null;
+        let rest = json_len(data) - NULL;
+        if let Some(slot) = data.pointer_mut(path).filter(|_| !list.over) {
+            *slot = Value::Array(list.items);
+        }
+        Held { rest, ..held }
     }
 }
 
-/// Leave the list out of `data`, an event of `class`: the list is `null`
-/// and `truncated` is `true`, and every other field stays. Whether there
-/// was a list to leave out.
-pub(super) fn leave_out(class: Class, data: &mut Value) -> bool {
-    let Some(list) = list_path(class).and_then(|path| data.pointer_mut(path)) else {
-        return false;
-    };
-    if list.is_null() {
-        return false;
-    }
-    *list = Value::Null;
-    data["truncated"] = Value::Bool(true);
-    true
+/// What an event holds, as the limits count it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Held {
+    /// How many things it names.
+    pub(super) named: usize,
+    /// The bytes of its list, as JSON; none for an event with no list.
+    pub(super) list: usize,
+    /// The bytes of its other fields.
+    pub(super) rest: usize,
 }
 
-/// Hold a new event of `class` to [`EVENT_NAMES`], and give it its
-/// `truncated` when its class has one.
-pub(super) fn bound(class: Class, data: &mut Value) {
-    if list_path(class).is_none() {
-        return;
+impl Held {
+    /// The bytes of its `data`, as JSON.
+    pub(super) fn bytes(self) -> usize {
+        self.list + self.rest
     }
-    if named(class, data) > EVENT_NAMES {
-        leave_out(class, data);
-    } else if data.get("truncated").is_none() {
-        data["truncated"] = Value::Bool(false);
+}
+
+/// How many things `data`, an event of `class`, names, counted in it.
+#[cfg(any(test, fuzzing))]
+pub(super) fn names_in(class: Class, data: &Value) -> usize {
+    list_path(class)
+        .and_then(|path| data.pointer(path)?.as_array())
+        .map_or(0, Vec::len)
+}
+
+/// Leave the list out of `data`, an event of `class` that holds `held`:
+/// the list is `null` and `truncated` is `true`, and every other field
+/// stays. Nothing for an event with no list left to leave out.
+pub(super) fn leave_out(class: Class, data: &mut Value, held: &mut Held) {
+    if held.list > NULL {
+        *held = Listing::place(Some(Listing::left_out()), class, data);
     }
+}
+
+/// `data`, an event of `class`, with its list left out ([`leave_out`]);
+/// `None` when it has no list left to leave out. The list is not read:
+/// what is copied is the other fields.
+pub(super) fn without_its_list(class: Class, data: &Value) -> Option<Value> {
+    fn without(value: &Value, path: &str) -> Value {
+        let Value::Object(fields) = value else {
+            return value.clone();
+        };
+        let (key, below) = match path.split_once('/') {
+            Some((key, below)) => (key, Some(below)),
+            None => (path, None),
+        };
+        let copied = |(name, field): (&String, &Value)| {
+            let field = match below {
+                _ if name != key => field.clone(),
+                Some(below) => without(field, below),
+                None => Value::Null,
+            };
+            (name.clone(), field)
+        };
+        Value::Object(fields.iter().map(copied).collect())
+    }
+    let path = list_path(class)?;
+    data.pointer(path).filter(|list| !list.is_null())?;
+    let mut short = without(data, path.trim_start_matches('/'));
+    short["truncated"] = Value::Bool(true);
+    Some(short)
 }
 
 /// What `document_changed` says of the records an observation sees.
 pub(super) struct Changed {
-    /// Every element they name, once, by its wire name. Naming stops one
-    /// past [`EVENT_NAMES`], which is enough for [`bound`] to leave the
-    /// list out.
-    pub(super) touched: Vec<Value>,
+    /// Every element they name, once, by its wire name.
+    pub(super) touched: Listing,
     /// Whether they inserted, removed or re-parented anything.
     pub(super) structural: bool,
     /// Who made the newest of them.
@@ -107,8 +234,8 @@ pub(super) struct Changed {
 /// record names and a later one removed is listed by the address the
 /// removal kept.
 ///
-/// Cost: the records' elements, each named once until more than
-/// [`EVENT_NAMES`] are, and only read for `structural` after.
+/// Cost: the records' elements, each named once until the list passes a
+/// limit ([`Listing`]), and only read for `structural` after.
 pub(super) fn document(doc: &MindMapDocument, feed: &Feed, since: u64) -> Changed {
     let records = feed
         .changes
@@ -117,7 +244,7 @@ pub(super) fn document(doc: &MindMapDocument, feed: &Feed, since: u64) -> Change
         .filter(|record| record.committed && record.revision.0 > since);
     let mut names = doc.doc().committed_addresses();
     let mut listed = FxHashSet::default();
-    let mut list = Vec::new();
+    let mut list = Listing::new();
     let mut structural = false;
     let mut by = None;
     for record in records {
@@ -127,17 +254,19 @@ pub(super) fn document(doc: &MindMapDocument, feed: &Feed, since: u64) -> Change
             removed,
             ..
         } = record;
+        #[cfg(test)]
+        work::count_read();
         by = Some(*source);
         for &(element, touch) in touched {
             structural |= touch != Touch::Field;
-            if touch != Touch::Removed && list.len() <= EVENT_NAMES {
+            if touch != Touch::Removed && !list.over {
                 let name = names.address(element).as_ref().and_then(address_ref);
                 add(&mut listed, &mut list, name);
             }
         }
         for (_, address) in removed {
             structural = true;
-            if list.len() <= EVENT_NAMES {
+            if !list.over {
                 add(&mut listed, &mut list, address_ref(address));
             }
         }
@@ -151,7 +280,7 @@ pub(super) fn document(doc: &MindMapDocument, feed: &Feed, since: u64) -> Change
 
 /// Append `name` to `list` when `listed`, the names already in it, has
 /// not got it.
-fn add(listed: &mut FxHashSet<String>, list: &mut Vec<Value>, name: Option<Value>) {
+fn add(listed: &mut FxHashSet<String>, list: &mut Listing, name: Option<Value>) {
     if let Some(name) = name {
         if listed.insert(name.to_string()) {
             list.push(name);
@@ -178,123 +307,116 @@ pub(super) fn logged(now: &Observed<'_>) -> [usize; 3] {
     ]
 }
 
-/// The events for the notes past `seen` in each log, in each log's own
-/// order: a run of presentation notes of one class is one event, whose
-/// entries stop one past [`EVENT_NAMES`], which is enough for [`bound`]
-/// to leave the list out.
+/// Hand `out` the events for the notes past `seen` in each log, in each
+/// log's own order, one at a time, each with its fields and its list: a
+/// run of presentation notes of one class is one event, whose entries are
+/// built until its list passes a limit.
+///
+/// Cost: the notes past `seen` of the logs a class in `wanted` is
+/// reported from.
 pub(super) fn lifecycles(
     doc: &MindMapDocument,
     feed: &Feed,
     seen: [usize; 3],
     wanted: Classes,
-) -> Vec<(Class, Map<String, Value>)> {
+    out: &mut dyn FnMut(Class, Value, Option<Listing>),
+) {
     let skip = |log: usize| seen[log].saturating_sub(feed.cleared[log]);
-    let mut events: Vec<(Class, Map<String, Value>)> = Vec::new();
-    let object = |value: Value| match value {
-        Value::Object(map) => map,
-        _ => Map::new(),
-    };
+    let hears = |classes: [Class; 2]| classes.into_iter().any(|class| wanted.contains(class));
 
-    let runs = feed.lifecycles.runs.iter().chain(doc.runs().log()).skip(skip(1));
-    for note in runs {
-        let class = if note.finished {
-            Class::VerbFinished
-        } else {
-            Class::VerbStarted
-        };
-        if wanted.contains(class) {
-            let verb = doc.doc().definitions().verbs.get(usize::from(note.verb.0));
-            events.push((
-                class,
-                object(json!({
+    if hears([Class::VerbStarted, Class::VerbFinished]) {
+        for note in feed.lifecycles.runs.iter().chain(doc.runs().log()).skip(skip(1)) {
+            #[cfg(test)]
+            work::count_read();
+            let class = if note.finished {
+                Class::VerbFinished
+            } else {
+                Class::VerbStarted
+            };
+            if wanted.contains(class) {
+                let verb = doc.doc().definitions().verbs.get(usize::from(note.verb.0));
+                let data = json!({
                     "run": note.run.0,
                     "verb": verb.map(|verb| verb.id.as_str()),
                     "self": note.self_node.map(|ident| ident.0),
                     "held": note.held,
                     "cancelled": note.cancelled,
-                })),
-            ));
-        }
-    }
-
-    let edits = feed
-        .lifecycles
-        .edits
-        .iter()
-        .chain(doc.pending_edit_notes())
-        .skip(skip(2));
-    for note in edits {
-        let class = if note.completed {
-            Class::EditAnimationCompleted
-        } else {
-            Class::EditAnimationStarted
-        };
-        if wanted.contains(class) {
-            events.push((
-                class,
-                object(json!({ "edit": note.played.edit, "anchors": note.played.anchors })),
-            ));
-        }
-    }
-
-    let instances = feed
-        .lifecycles
-        .instances
-        .iter()
-        .chain(doc.doc().instance_log())
-        .skip(skip(0));
-    let epoch = doc.doc().presentation_epoch();
-    let mut open: Option<(Class, Vec<Value>)> = None;
-    let close = |run: Option<(Class, Vec<Value>)>, events: &mut Vec<(Class, Map<String, Value>)>| {
-        if let Some((class, instances)) = run {
-            events.push((
-                class,
-                object(json!({ "instances": instances, "presentation_epoch": epoch })),
-            ));
-        }
-    };
-    for note in instances {
-        let class = if note.ended {
-            Class::PresentationStopped
-        } else {
-            Class::PresentationStarted
-        };
-        if !wanted.contains(class) {
-            // Its run still ends here: two runs of one class are not one
-            // because what lay between them went unheard.
-            close(open.take(), &mut events);
-            continue;
-        }
-        let entry = || {
-            json!({
-                "instance": note.instance.0,
-                "presentation": note.presentation,
-                "nodes": [note.node.0],
-                "play": note.play.spelling(),
-            })
-        };
-        match open.as_mut() {
-            // Each entry names one node.
-            Some((run, entries)) if *run == class => {
-                if entries.len() <= EVENT_NAMES {
-                    entries.push(entry());
-                }
-            }
-            _ => {
-                close(open.take(), &mut events);
-                open = Some((class, vec![entry()]));
+                });
+                out(class, data, None);
             }
         }
     }
-    close(open, &mut events);
-    events
+
+    if hears([Class::EditAnimationStarted, Class::EditAnimationCompleted]) {
+        let edits = feed.lifecycles.edits.iter().chain(doc.pending_edit_notes());
+        for note in edits.skip(skip(2)) {
+            #[cfg(test)]
+            work::count_read();
+            let class = if note.completed {
+                Class::EditAnimationCompleted
+            } else {
+                Class::EditAnimationStarted
+            };
+            if wanted.contains(class) {
+                let played = &*note.played;
+                let anchors = Listing::of(
+                    played.anchors.len(),
+                    played.anchors.iter().copied().map(Value::from),
+                );
+                out(
+                    class,
+                    json!({ "edit": played.edit, "anchors": null }),
+                    Some(anchors),
+                );
+            }
+        }
+    }
+
+    if hears([Class::PresentationStarted, Class::PresentationStopped]) {
+        let instances = feed.lifecycles.instances.iter().chain(doc.doc().instance_log());
+        let epoch = doc.doc().presentation_epoch();
+        let mut run: Option<(Class, Listing)> = None;
+        let mut close = |run: Option<(Class, Listing)>| {
+            if let Some((class, list)) = run.filter(|(class, _)| wanted.contains(*class)) {
+                let data = json!({ "instances": null, "presentation_epoch": epoch });
+                out(class, data, Some(list));
+            }
+        };
+        for note in instances.skip(skip(0)) {
+            #[cfg(test)]
+            work::count_read();
+            let class = if note.ended {
+                Class::PresentationStopped
+            } else {
+                Class::PresentationStarted
+            };
+            // A run of a class nobody hears ends the one before it all the
+            // same: two runs are not one because what lay between them
+            // went unheard.
+            if run.as_ref().is_none_or(|(open, _)| *open != class) {
+                close(run.replace((class, Listing::new())));
+            }
+            if let Some((_, list)) = run
+                .as_mut()
+                .filter(|(class, list)| wanted.contains(*class) && !list.over)
+            {
+                list.push(json!({
+                    "instance": note.instance.0,
+                    "presentation": &*note.presentation,
+                    "nodes": [note.node.0],
+                    "play": note.play.spelling(),
+                }));
+            }
+        }
+        close(run);
+    }
 }
 
 /// One event for the queued `older` and the `newer` of one class and
 /// one document: the newer's fields, with the older's `touched` unioned
 /// with its own and `structural` ORed, or its `instances` listed after
-/// the older's. A fold that passes [`EVENT_NAMES`], or that includes an
-/// event already [truncated](leave_out), is truncated.
+/// the older's. A fold that passes a limit ([`Listing`]), or that
+/// includes an event already truncated, is truncated.
 ///
 /// The list is the older's, moved, and the set of names in it stays with
 /// the event while it waits: a fold costs the newer event's names.
@@ -305,36 +427,63 @@ pub(super) fn fold(older: Queued, mut newer: Queued) -> Queued {
         Coalescing::Deltas => "instances",
         Coalescing::Newest | Coalescing::Never => return newer,
     };
+    let union = class.coalescing() == Coalescing::Union;
     let mut names = older.tag.names;
-    let held = older.tag.named;
+    let bytes = older.tag.held.list;
     let mut older = older.event.into_data();
     let data = newer.event.data_mut();
-    if class.coalescing() == Coalescing::Union {
+    if union {
         data["structural"] = json!(older["structural"] == true || data["structural"] == true);
     }
-    match (older[key].take(), data[key].take()) {
-        (Value::Array(mut list), Value::Array(added)) => {
-            if class.coalescing() == Coalescing::Union {
-                let listed = names.get_or_insert_with(|| list.iter().map(Value::to_string).collect());
-                for name in added {
-                    add(listed, &mut list, Some(name));
+    let list = match (older[key].take(), data[key].take()) {
+        (Value::Array(items), Value::Array(added)) => {
+            if union && names.is_none() {
+                names = Some(items.iter().map(Value::to_string).collect());
+            }
+            let mut list = Listing::resume(items, bytes);
+            for item in added {
+                match names.as_mut().filter(|_| union) {
+                    Some(listed) => add(listed, &mut list, Some(item)),
+                    None => list.push(item),
                 }
-                newer.tag.named = list.len();
-            } else {
-                list.extend(added);
-                newer.tag.named += held;
+                if list.over {
+                    break;
+                }
             }
-            data[key] = Value::Array(list);
-            if newer.tag.named <= EVENT_NAMES {
-                newer.tag.names = names;
-                return newer;
-            }
-            leave_out(class, data);
+            list
         }
         // Either was truncated already.
-        _ => data["truncated"] = Value::Bool(true),
-    }
-    newer.tag.named = 0;
-    newer.tag.names = None;
+        _ => Listing::left_out(),
+    };
+    newer.tag.names = names.filter(|_| !list.over);
+    newer.tag.held = Listing::place(Some(list), class, data);
     newer
+}
+
+/// What the events of this thread cost to build: what a test asks after
+/// that holds an observation nobody listens to at nothing. Compiled for
+/// tests only.
+#[cfg(test)]
+pub(crate) mod work {
+    use std::cell::Cell;
+
+    thread_local! {
+        static LISTED: Cell<usize> = const { Cell::new(0) };
+        static READ: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// One more item built for an event's list.
+    pub(super) fn count_listed() {
+        LISTED.with(|cell| cell.set(cell.get() + 1));
+    }
+
+    /// One more change record or lifecycle note read.
+    pub(super) fn count_read() {
+        READ.with(|cell| cell.set(cell.get() + 1));
+    }
+
+    /// The items built and the records and notes read so far.
+    pub(crate) fn so_far() -> (usize, usize) {
+        (LISTED.with(Cell::get), READ.with(Cell::get))
+    }
 }

@@ -1849,6 +1849,27 @@ fn test_the_feed_names_every_element_drawn_otherwise() {
     );
 }
 
+/// The notes of one start's instances, and of their ends, share one copy
+/// of the presentation's id: a note costs what a note costs, however long
+/// the id.
+///
+/// Control, seen red: with the id copied into each note, every note holds
+/// its own.
+#[test]
+fn test_the_notes_of_a_start_share_the_presentations_id() {
+    let mut doc = map();
+    let nodes = [n(&doc, 2), n(&doc, 4), n(&doc, 5)];
+    doc.start_presentation(&fading("fade", "once", 0.25, 50, 50), &nodes, 0.0)
+        .unwrap();
+    doc.tick_presentations(1_000.0);
+    let notes = doc.take_instance_log();
+    assert_eq!(notes.len(), 6, "three began and three ended");
+    for note in &notes {
+        assert_eq!(&*note.presentation, "fade");
+        assert_eq!(note.presentation.as_ptr(), notes[0].presentation.as_ptr());
+    }
+}
+
 /// The notes `doc` has to hand out, as `(ended, instance)`.
 fn instance_notes(doc: &mut Document) -> Vec<(bool, u64)> {
     doc.take_instance_log()

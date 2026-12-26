@@ -22,6 +22,7 @@ use crate::application::clock::{AppClock, ClockMode};
 use crate::application::document::tests_common::{load_map, testament};
 use crate::application::document::{Interaction, MindMapDocument};
 use crate::application::edits::EditRegistry;
+use crate::application::ipc::event_work as work;
 use crate::application::ipc::events::{Change, Class, Classes, Driver, Observed, Session, Tracker};
 use crate::application::view::inspect::{address_ref, children_of_kind, element_ref};
 use crate::application::view::Feed;
@@ -66,13 +67,13 @@ impl Stage {
     /// A tracker past its baseline.
     fn tracker(&self) -> Tracker {
         let mut tracker = Tracker::default();
-        let (_, changes) = tracker.observe(&self.now(), all(), Driver::App);
+        let (_, changes) = tracker.changes(&self.now(), all(), Driver::App);
         assert!(changes.is_empty(), "the first look is the baseline");
         tracker
     }
 
     fn observe(&self, tracker: &mut Tracker) -> Vec<Change> {
-        tracker.observe(&self.now(), all(), Driver::App).1
+        tracker.changes(&self.now(), all(), Driver::App).1
     }
 
     fn apply(&mut self, steps: Vec<DocStep>) {
@@ -857,11 +858,11 @@ fn test_an_unheard_stop_still_parts_two_starts() {
     let mut stage = Stage::new(map());
     let mut tracker = Tracker::default();
     let wanted: Classes = [Class::PresentationStarted].into_iter().collect();
-    tracker.observe(&stage.now(), wanted, Driver::App);
+    tracker.changes(&stage.now(), wanted, Driver::App);
     let edits = EditRegistry::new(Vec::new(), Vec::new());
     invoke(&mut stage, &edits, "flash", 0.0);
     invoke(&mut stage, &edits, "flash", 0.0);
-    let (_, changes) = tracker.observe(&stage.now(), wanted, Driver::App);
+    let (_, changes) = tracker.changes(&stage.now(), wanted, Driver::App);
     assert_eq!(changes.len(), 2);
 }
 
@@ -918,13 +919,13 @@ fn test_no_event_is_folded_across_a_replaced_document() {
 /// The most one event names (`format/ipc.md` §"Long lists").
 const NAMES: usize = 4096;
 
-/// A map of [`NAMES`] and one more root nodes, with an edit, a
+/// A map of [`NAMES`] and eight more root nodes, with an edit, a
 /// presentation and a verb that presents it on all of them.
 fn big() -> Stage {
-    let nodes: Vec<String> = (1..=NAMES + 1)
+    let nodes: Vec<String> = (1..=NAMES + 8)
         .map(|id| format!(r#"{{"id":{id},"position":[{id},0]}}"#))
         .collect();
-    let all_ids: Vec<String> = (1..=NAMES + 1).map(|id| id.to_string()).collect();
+    let all_ids: Vec<String> = (1..=NAMES + 8).map(|id| id.to_string()).collect();
     let map = format!(
         r#"{{"format":1,"name":"big",
 "edits":[{{"id":"slow","name":"Slow","reach":"self","target":"node","mutations":[{{"node":{{"nudge":[0.0,1.0]}}}}],"animate":{{"ms":10}}}}],
@@ -1051,5 +1052,230 @@ fn test_too_many_instances_or_anchors_are_left_out() {
             .data;
         assert_eq!(data[key], Value::Null, "{}", class.name());
         assert_eq!(data["truncated"], json!(true));
+    }
+}
+
+/// The bytes of a list, or of the events that wait, as the format states
+/// them.
+const LIST_BYTES: usize = 1 << 20;
+const QUEUE_BYTES: usize = 16 << 20;
+
+/// A map of 1,000 nodes, with a presentation and a verb whose ids are
+/// `id` long; the verb presents the presentation on every node.
+fn long_names(id: usize) -> Stage {
+    let nodes: Vec<String> = (1..=1_000)
+        .map(|id| format!(r#"{{"id":{id},"position":[{id},0]}}"#))
+        .collect();
+    let on: Vec<String> = (1..=1_000).map(|id| id.to_string()).collect();
+    let (presentation, verb) = ("p".repeat(id), "v".repeat(id));
+    let map = format!(
+        r#"{{"format":1,"name":"long",
+"presentations":[{{"id":"{presentation}","name":"P","play":"hold","target":"node","mutations":[{{"node":{{"set_opacity":0.5}}}}]}}],
+"verbs":[{{"id":"{verb}","name":"V","steps":[{{"present":"{presentation}","on":{{"nodes":[{}]}}}}]}}],
+"nodes":[{}]}}"#,
+        on.join(","),
+        nodes.join(",")
+    );
+    Stage::new(MindMapDocument::from_json_str(&map, None, 2).expect("loads"))
+}
+
+/// **An event's list is bounded in bytes as in names**, and one past the
+/// bound is sent without it, not dropped: 1,000 instances of a
+/// presentation whose id is 100,000 bytes long, which would be 100 MB, or
+/// 8,000 bytes long, which the queue would hold. An id short enough that
+/// the 1,000 fit is listed 1,000 times.
+///
+/// Controls, each seen red: with neither the list's bytes nor the
+/// queue's counted, the event is over 100,000,000 bytes; with the list's
+/// alone not counted, the one of 8,000 is.
+#[test]
+fn test_a_list_is_bounded_in_bytes() {
+    for (id, fits) in [(900, true), (8_000, false), (100_000, false)] {
+        let mut stage = long_names(id);
+        let mut session = Session::default();
+        session.subscribe([Class::PresentationStarted].into_iter().collect(), false);
+        session.baseline(&stage.now());
+        invoke(
+            &mut stage,
+            &EditRegistry::new(Vec::new(), Vec::new()),
+            &"v".repeat(id),
+            0.0,
+        );
+        session.observe(&stage.now(), Driver::App);
+        let queued = session.pop_pending().expect("an event");
+        let event = serde_json::to_string(&queued.event).expect("serializes");
+        assert!(event.len() < LIST_BYTES + 1_000, "{} bytes", event.len());
+        let event: Value = serde_json::from_str(&event).expect("reads");
+        let data = &event["data"];
+        assert_eq!(data["instances"].as_array().map(Vec::len), fits.then_some(1_000));
+        assert_eq!(data["truncated"], json!(!fits));
+        assert_eq!(
+            data["presentation_epoch"],
+            json!(stage.doc.doc().presentation_epoch())
+        );
+        assert!(session.pop_pending().is_none());
+    }
+}
+
+/// **What waits is bounded in bytes**, whatever holds them: 400 runs of a
+/// verb whose id is 64,000 bytes long are 800 events and 51 MB, of which
+/// the queue keeps the newest 16 MiB.
+///
+/// Control, seen red: with events and names alone counted, all 800 wait.
+#[test]
+fn test_the_events_that_wait_are_bounded_in_bytes() {
+    let id = 64_000;
+    let mut stage = long_names(id);
+    let edits = EditRegistry::new(Vec::new(), Vec::new());
+    let mut session = Session::default();
+    session.subscribe(
+        [Class::VerbStarted, Class::VerbFinished].into_iter().collect(),
+        false,
+    );
+    session.baseline(&stage.now());
+    for _ in 0..400 {
+        invoke(&mut stage, &edits, &"v".repeat(id), 0.0);
+        session.observe(&stage.now(), Driver::App);
+    }
+    let (mut bytes, mut runs) = (0, Vec::new());
+    while let Some(queued) = session.pop_pending() {
+        let event = serde_json::to_value(&queued.event).expect("serializes");
+        bytes += event["data"].to_string().len();
+        runs.push(event["data"]["run"].as_u64().expect("a run"));
+    }
+    assert!(bytes <= QUEUE_BYTES, "{bytes} bytes waited");
+    assert!(
+        bytes > QUEUE_BYTES - 2 * id,
+        "{bytes} bytes: more was dropped than the bound asks"
+    );
+    assert_eq!(runs.last(), Some(&399), "the oldest went, not the newest");
+    assert!(runs.is_sorted());
+}
+
+/// The items built for lists, and the records and notes read, while `f`
+/// runs.
+fn work_of(f: impl FnOnce()) -> (usize, usize) {
+    let before = work::so_far();
+    f();
+    let after = work::so_far();
+    (after.0 - before.0, after.1 - before.1)
+}
+
+/// **No list is built past its limit**, to be measured afterwards. One
+/// whose length is known is not built at all when it is too long — a
+/// mode's `sources`, an edit's `anchors`, a selection — and one that is
+/// found as it is built stops at the item that passes the limit: the
+/// elements of a change, instances, counted in names and in bytes.
+///
+/// Controls, each seen red: with a list's count not asked first, and with
+/// items built after the list is closed, of instances and of elements.
+#[test]
+fn test_no_list_is_built_past_its_limit() {
+    let edits = EditRegistry::new(Vec::new(), Vec::new());
+    let hear = |stage: &Stage, tracker: &mut Tracker, class: Class| {
+        let mut reported = Vec::new();
+        let (listed, _) = work_of(|| {
+            reported = tracker
+                .changes(&stage.now(), [class].into_iter().collect(), Driver::App)
+                .1;
+        });
+        assert_eq!(reported.len(), 1, "{}", class.name());
+        assert_eq!(reported[0].data["truncated"], json!(true), "{}", class.name());
+        listed
+    };
+
+    let mut stage = big();
+    let nodes = first(&stage, NAMES + 8);
+    let mut tracker = stage.tracker();
+    fade(&mut stage, &nodes, 0.25);
+    assert_eq!(hear(&stage, &mut tracker, Class::DocumentChanged), NAMES + 1);
+    stage.mode = InteractionMode::Connect {
+        sources: nodes.clone(),
+    };
+    assert_eq!(hear(&stage, &mut tracker, Class::ModeChanged), 0);
+    stage.doc.selection.set(nodes.clone());
+    assert_eq!(hear(&stage, &mut tracker, Class::SelectionChanged), 0);
+    invoke(&mut stage, &edits, "all", 0.0);
+    assert_eq!(hear(&stage, &mut tracker, Class::PresentationStarted), NAMES + 1);
+    run_edit(
+        &mut stage.doc,
+        &mut Undrawn,
+        &edits,
+        "slow",
+        Some(&nodes),
+        ChangeSource::Edit,
+        0.0,
+    )
+    .expect("starts");
+    assert_eq!(hear(&stage, &mut tracker, Class::EditAnimationStarted), 0);
+
+    let mut stage = long_names(100_000);
+    let mut tracker = stage.tracker();
+    invoke(&mut stage, &edits, &"v".repeat(100_000), 0.0);
+    assert_eq!(
+        hear(&stage, &mut tracker, Class::PresentationStarted),
+        LIST_BYTES / 100_000 + 1
+    );
+}
+
+/// **An observation nobody listens to builds and reads nothing**: with
+/// every class differing at once and nothing subscribed, no item of a
+/// list is built and no record or note read, and the counters advance as
+/// they do for a listener; the next one, for everybody, reports nothing
+/// of it. Heard, the same changes are built and read.
+///
+/// Control, seen red: with the notes read before a class is asked for,
+/// the count is not zero.
+#[test]
+fn test_an_observation_nobody_hears_builds_and_reads_nothing() {
+    let edits = EditRegistry::new(Vec::new(), Vec::new());
+    for heard in [Classes::default(), all()] {
+        let mut stage = Stage::new(map());
+        let mut tracker = stage.tracker();
+        let before = tracker.revisions(&stage.now()).revision;
+        let one = stage.node(1);
+        invoke(&mut stage, &edits, "go", 0.0);
+        run_edit(
+            &mut stage.doc,
+            &mut Undrawn,
+            &edits,
+            "slow",
+            Some(&[one]),
+            ChangeSource::Edit,
+            0.0,
+        )
+        .expect("starts");
+        fade(&mut stage, &[one], 0.25);
+        stage.doc.selection.set(vec![one]);
+        stage.camera.zoom = 2.0;
+        stage.mode = InteractionMode::Connect { sources: vec![one] };
+        let mut reported = Vec::new();
+        let work = work_of(|| {
+            let (revisions, changes) = tracker.changes(&stage.now(), heard, Driver::App);
+            assert_eq!(revisions.revision, before + 1);
+            reported = changes;
+        });
+        if heard.is_empty() {
+            assert!(reported.is_empty());
+            assert_eq!(work, (0, 0));
+        } else {
+            let classes: Vec<&str> = reported.iter().map(|change| change.class.name()).collect();
+            assert_eq!(
+                classes,
+                [
+                    "document_changed",
+                    "selection_changed",
+                    "camera_changed",
+                    "mode_changed",
+                    "verb_started",
+                    "verb_finished",
+                    "edit_animation_started",
+                    "edit_animation_completed",
+                    "presentation_started"
+                ]
+            );
+            assert!(work.0 >= 5 && work.1 >= 6, "{work:?}");
+        }
+        assert!(stage.observe(&mut tracker).is_empty(), "seen, heard or not");
     }
 }

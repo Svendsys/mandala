@@ -303,20 +303,26 @@ impl Event {
         self.data
     }
 
+    /// The payload, for a harness to count.
+    #[cfg(any(test, fuzzing))]
+    pub(super) fn data(&self) -> &Value {
+        &self.data
+    }
+
     /// The payload, for a fold to rewrite in place.
     pub(super) fn data_mut(&mut self) -> &mut Value {
         &mut self.data
     }
 
     /// This event with the list left out that grows with what it
-    /// reports ([`super::payloads::leave_out`]), for one that encodes
-    /// past the cap; `None` when it has no list left to leave out.
+    /// reports ([`super::payloads::without_its_list`]), for one that
+    /// encodes past the cap; `None` when it has no list left to leave out.
+    /// Copies the other fields alone.
     fn without_its_list(&self) -> Option<Event> {
         let class = super::events::Class::parse(self.event)?;
-        let mut data = self.data.clone();
-        super::payloads::leave_out(class, &mut data).then_some(Event {
+        Some(Event {
             event: self.event,
-            data,
+            data: super::payloads::without_its_list(class, &self.data)?,
         })
     }
 
@@ -393,7 +399,8 @@ impl Frame {
     ///
     /// Cost: one serialization into `out`; an oversized reply adds one
     /// non-allocating counting pass and the small substitute, and an
-    /// oversized event a copy of its payload and a second serialization.
+    /// oversized event a copy of its fields but the list and a second
+    /// serialization.
     pub(crate) fn encode_into(&self, out: &mut Vec<u8>, cap: usize) -> bool {
         let start = out.len();
         let mut capped = CappedSink {
@@ -492,6 +499,15 @@ impl std::io::Write for CountingSink {
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
+}
+
+/// The bytes `value` takes as JSON. Serializes it into nothing: no
+/// allocation.
+pub(super) fn json_len(value: &Value) -> usize {
+    let mut counter = CountingSink(0);
+    // The sink cannot fail, and a `Value` always serializes.
+    let _ = serde_json::to_writer(&mut counter, value);
+    counter.0
 }
 
 /// What one inbound line decodes into.

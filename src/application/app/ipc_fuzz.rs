@@ -30,7 +30,7 @@
 //! The controller of [`check_dispatch`] reads its events at an empty line.
 //! A line of spaces is its queue refusing one: the oldest event is taken
 //! out, and put back after the next request. The session's queue is held
-//! to [`QUEUE_EVENTS`] and [`QUEUE_NAMES`], small enough to be passed.
+//! to [`QUEUE`], bounds small enough to be passed.
 //!
 //! The fuzz targets (`fuzz/fuzz_targets/ipc_*.rs`) compile this module
 //! and are thin wrappers over [`check_frames`] and [`check_dispatch`];
@@ -49,6 +49,7 @@ use crate::application::capture::plan::CaptureRequest;
 use crate::application::capture::record::{RecordDestination, Started, Summary};
 use crate::application::capture::{CaptureError, Destination};
 use crate::application::clock::{AppClock, ClockMode, ClockRefusal, StepRequest, Stepped};
+use crate::application::console::commands::clock::ClockLine;
 use crate::application::console::commands::edit::EditLine;
 use crate::application::console::commands::present::PresentLine;
 use crate::application::console::commands::verb::VerbLine;
@@ -57,7 +58,7 @@ use crate::application::console::{ConsoleEffects, ConsoleSideEffect, ExecResult,
 use crate::application::document::selection::every_node;
 use crate::application::document::MindMapDocument;
 use crate::application::edits::EditRegistry;
-use crate::application::ipc::events::{Class, Driver, Observed, Queued, Session};
+use crate::application::ipc::events::{Bounds, Class, Driver, Observed, Queued, Session, Tally};
 use crate::application::ipc::injected::{Overloaded, Pacing, Sample};
 use crate::application::ipc::space::Point;
 use crate::application::ipc::{
@@ -85,11 +86,13 @@ const MAX_FRAMES: usize = 32;
 /// id's cap and, for an unknown command, the closest name.
 const REPLY_ALLOWANCE: usize = 4096;
 
-/// The events [`check_dispatch`]'s session queue holds.
-const QUEUE_EVENTS: usize = 8;
-
-/// The things those events may name.
-const QUEUE_NAMES: usize = 24;
+/// What [`check_dispatch`]'s session queue holds at most: events, the
+/// things they name, their bytes.
+const QUEUE: Bounds = Bounds {
+    events: 8,
+    names: 24,
+    bytes: 1536,
+};
 
 /// The heartbeats one input's steps run between them, so that a step's
 /// size is not the input's run time.
@@ -164,10 +167,8 @@ fn check_refusal(reply: &Value, frame: usize) -> Result<(), String> {
 /// What a run of [`check_dispatch`] got to.
 #[derive(Debug, Default)]
 pub(crate) struct Reached {
-    /// Events the queue folded into one.
-    pub(crate) folded: usize,
-    /// Events the queue dropped past a bound.
-    pub(crate) dropped: usize,
+    /// What the queue folded, shortened and dropped.
+    pub(crate) tally: Tally,
     /// Events taken out and put back.
     pub(crate) put_back: usize,
     /// Heartbeats at which the clock moved something.
@@ -184,7 +185,7 @@ pub(crate) struct Reached {
 pub(crate) fn check_dispatch(bytes: &[u8]) -> Result<Reached, String> {
     let mut app = FuzzApp::new()?;
     let mut session = Session::default();
-    session.narrow(QUEUE_EVENTS, QUEUE_NAMES);
+    session.narrow(QUEUE);
     session.subscribe(Class::ALL.into_iter().collect(), false);
     session.baseline(&app.now());
     let mut revision = 0;
@@ -239,17 +240,17 @@ pub(crate) fn check_dispatch(bytes: &[u8]) -> Result<Reached, String> {
             session.requeue(queued);
             put_back += 1;
         }
-        let (events, named, each) = session.held();
-        if events > QUEUE_EVENTS || named > QUEUE_NAMES || named != each {
+        let (held, counted) = (session.waiting(), session.recounted());
+        let within = held.events <= QUEUE.events && held.names <= QUEUE.names && held.bytes <= QUEUE.bytes;
+        if !within || held != counted {
             return Err(format!(
-                "frame {index}: the queue holds {events} events naming {named}, counted {each}"
+                "frame {index}: the queue holds {held:?}, counted {counted:?}, and may hold {QUEUE:?}"
             ));
         }
     }
     read_events(&mut session, &mut held, &mut heard)?;
     Ok(Reached {
-        folded: session.tally.folded,
-        dropped: session.tally.dropped,
+        tally: session.tally(),
         put_back,
         moved: app.moved,
         resumed,
@@ -412,7 +413,29 @@ impl FuzzApp {
                 self.mode = mode;
                 "mode"
             }
-            _ => return Ok(()),
+            ConsoleSideEffect::Clock(ClockLine::Mode(mode)) => {
+                self.clock.set_mode(mode);
+                "clock mode"
+            }
+            ConsoleSideEffect::Clock(ClockLine::Step(request)) => {
+                self.step_clock(request).map_err(|why| format!("{why:?}"))?;
+                "clock step"
+            }
+            // Lines that report and change nothing.
+            ConsoleSideEffect::Edit(EditLine::List | EditLine::Help(_) | EditLine::Inspect(_))
+            | ConsoleSideEffect::Present(PresentLine::List)
+            | ConsoleSideEffect::Verb(VerbLine::List)
+            | ConsoleSideEffect::Clock(ClockLine::Status) => "report",
+            // Each by name, so that a new effect is decided here and not
+            // passed over.
+            ConsoleSideEffect::SetFpsDisplay(_)
+            | ConsoleSideEffect::Screenshot(_)
+            | ConsoleSideEffect::Record(_)
+            | ConsoleSideEffect::RescanFonts
+            | ConsoleSideEffect::Picker(_)
+            | ConsoleSideEffect::OpenEditor(_) => {
+                return Err("the fuzzed app has no window".to_string());
+            }
         };
         self.effects.push(applied);
         Ok(())

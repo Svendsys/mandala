@@ -39,6 +39,7 @@ pub(crate) use ipc_state::{DocumentField, PointerMiss};
 pub use selection::Selection;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use baumhard::arena::NodeId;
 use baumhard::document::edit::Animate;
@@ -71,7 +72,7 @@ struct EditAnimation {
     /// Its timing.
     animate: Animate,
     /// What the event stream calls it.
-    played: AnimatedAs,
+    played: Arc<AnimatedAs>,
     /// The app clock's reading when it started.
     started_ms: f64,
 }
@@ -93,8 +94,9 @@ pub struct AnimatedAs {
 pub struct EditNote {
     /// Whether it has completed; `false` when it began.
     pub completed: bool,
-    /// Which edit, where.
-    pub played: AnimatedAs,
+    /// Which edit, where: shared by the note of its start, the animation
+    /// and the note of its end.
+    pub played: Arc<AnimatedAs>,
 }
 
 /// The logs of what began and ended on a document since they were last
@@ -645,7 +647,7 @@ impl MindMapDocument {
     }
 
     /// Note that the animated edit `played` was committed.
-    fn note_completed(&mut self, played: AnimatedAs) {
+    fn note_completed(&mut self, played: Arc<AnimatedAs>) {
         self.edit_notes.push(EditNote {
             completed: true,
             played,
@@ -734,9 +736,10 @@ impl MindMapDocument {
             self.report_refusal(&label, &error);
             return Err(error);
         }
+        let played = Arc::new(played);
         self.edit_notes.push(EditNote {
             completed: false,
-            played: played.clone(),
+            played: Arc::clone(&played),
         });
         self.animation = Some(EditAnimation {
             tx,

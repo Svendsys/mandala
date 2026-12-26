@@ -1029,7 +1029,7 @@ classes and every subscribable class, in name order.
      ]}
   ],
   "events": [
-    {"name": "document_changed", "doc": "A committed document change: data carries revision, document_revision, the source (action, console, ipc, input, edit, verb, undo or redo), touched (the elements changed, by their names in the committed map), structural and truncated."}
+    {"name": "document_changed", "doc": "A committed document change: data carries revision, document_revision, the source (action, console, ipc, input, edit, verb, undo or redo), touched (the elements changed, by their names in the committed map), structural and truncated (true when touched passed a limit and is null)."}
     // … the full event catalog; abbreviated here
   ]
 }}
@@ -2755,8 +2755,8 @@ removed is listed by the name it had. `structural` is `true` when any
 element was inserted, removed or moved to another parent. The list comes
 from the document writer's record of each change, never from comparing
 two documents, and holds committed changes only: the stages of a drag
-and a cancelled drag add nothing, the drag's commit names what it
-changed. A presentation adds nothing. `structural` and `source` are
+or of a text editor and a canceled one add nothing, the commit names
+what it changed. A presentation adds nothing. `structural` and `source` are
 read from the same committed records.
 
 `source` says who declared the newest change the observation saw: the
@@ -2784,19 +2784,21 @@ animations, then presentations.
 
 An event names at most **4,096** things: elements in `touched` or in a
 `selection_changed`'s `selection.elements`, or node ids in all of its
-`instances`, `anchors` or `mode.sources` together. Past that the list
-is `null` and **`truncated`** is `true`; every other field stays exact,
-a selection's `count` included. The classes with such a list carry
-`truncated` always: `document_changed`, `selection_changed`,
+`instances`, `anchors` or `mode.sources` together. That list is also at
+most **1 MiB** of JSON, its brackets and commas included: a name is as
+long as the map makes it, a presentation's or a palette's among them.
+Past either the list is `null` and **`truncated`** is `true`; every
+other field stays exact, a selection's `count` included. The classes
+with such a list carry `truncated` always: `document_changed`, `selection_changed`,
 `mode_changed`, `presentation_started`, `presentation_stopped`,
 `edit_animation_started` and `edit_animation_completed`. A client that
 receives a truncated event reads the current state with the `query`
 commands, whose replies are never shortened this way.
 
-An event that still serializes above the 8 MiB outbound cap, because
-the names in it are long, is sent in the same truncated form. It is not
-dropped for its size. (One whose fields outside the list alone pass the
-cap, an id of megabytes, cannot be sent; the app logs it.)
+An event that serializes above the 8 MiB outbound cap all the same is
+sent in the same truncated form, so none is dropped for the length of
+its list. (One whose fields outside the list alone pass the cap, an id
+of megabytes, cannot be sent; the app logs it.)
 
 ### Delivery discipline
 
@@ -2811,7 +2813,7 @@ cap, an id of megabytes, cannot be sent; the app logs it.)
   takes the newer one's `instances` onto its own, unless an event of the
   other of the two was queued after it, so a restart never reaches the
   client ahead of the stop it follows. A fold whose list passes the
-  limit of [Long lists](#long-lists), or that takes in a truncated
+  limits of [Long lists](#long-lists), or that takes in a truncated
   event, is truncated. No two events of different documents are ever
   folded, whatever is subscribed. The `edit_animation_*` and `verb_*`
   events each report one start or end and are never folded together.
@@ -2834,10 +2836,12 @@ cap, an id of megabytes, cannot be sent; the app logs it.)
   event replaces it), so a client that is slow to read loses *stale*
   events, never its session; the outbound thread wakes the loop when
   there is room.
-- **The waiting events are bounded** at 4,096 of them, and at 65,536
-  things [named](#long-lists) among them. Past either the oldest is
-  dropped, so a client that does not keep up can lose an event of any
-  class. Events already in the controller's queue are not recalled.
+- **The waiting events are bounded** at 4,096 of them, at 65,536
+  things [named](#long-lists) among them, and at 16 MiB of `data`, as
+  JSON, among them. Past any of the three the oldest is dropped, so a
+  client that does not keep up can lose an event of any class. An event
+  that alone passes one of them waits with its list left out. Events
+  already in the controller's queue are not recalled.
 - No subscription, no observation between commands: the event loop's
   tap is a branch on the empty subscription set.
 

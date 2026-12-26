@@ -9,7 +9,8 @@
 //! each may have removed, moved or re-channeled elements. None of that is
 //! committed: a cancel takes it back, a stop does. So an address is read
 //! in the arrangement before all of it, through the journals that hold
-//! it ([`ArrangementBefore`]), and never from the tree as it stands.
+//! it ([`ArrangementBefore`](crate::engine::journal::ArrangementBefore)),
+//! and never from the tree as it stands.
 
 use crate::arena::NodeId;
 use crate::document::element::{DocElement, DocKind};

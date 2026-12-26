@@ -36,6 +36,8 @@ mod envelope;
 pub(crate) mod events;
 pub(crate) mod injected;
 mod payloads;
+#[cfg(test)]
+pub(crate) use payloads::work as event_work;
 mod registry;
 pub(crate) mod space;
 mod target;

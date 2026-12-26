@@ -130,8 +130,9 @@ pub struct InstanceNote {
     pub ended: bool,
     /// Which instance.
     pub instance: InstanceId,
-    /// The presentation's id.
-    pub presentation: String,
+    /// The presentation's id, shared by the notes of one start's
+    /// instances: a note copies no name.
+    pub presentation: Arc<str>,
     /// The node it was started on, by the id the node had then.
     pub node: NodeIdent,
     /// How it lives.
@@ -142,7 +143,7 @@ pub struct InstanceNote {
 /// start: the body with its names resolved against the map.
 #[derive(Debug)]
 struct Started {
-    id: String,
+    id: Arc<str>,
     play: Play,
     body: Body,
 }
@@ -205,7 +206,7 @@ impl Instance {
         InstanceNote {
             ended,
             instance: self.id,
-            presentation: self.started.id.clone(),
+            presentation: Arc::clone(&self.started.id),
             node: self.ident,
             play: self.started.play,
         }
@@ -468,7 +469,7 @@ impl Document {
             None => None,
         };
         let started = Arc::new(Started {
-            id: def.id.to_string(),
+            id: Arc::from(def.id.as_str()),
             play: def.play,
             body,
         });
@@ -495,7 +496,7 @@ impl Document {
                 .presentations
                 .instances
                 .iter()
-                .position(|instance| instance.node == node && instance.started.id == def.id);
+                .position(|instance| instance.node == node && *instance.started.id == *def.id.as_str());
             if let Some(index) = playing {
                 plan.push(Planned::Restart(index));
                 continue;
@@ -585,7 +586,7 @@ impl Document {
             .collect();
         let mut stopped = 0;
         for instance in &mut self.presentations.instances {
-            if instance.started.id == id && owners.contains(&instance.node) {
+            if *instance.started.id == *id && owners.contains(&instance.node) {
                 instance.life.stop(now_ms);
                 stopped += 1;
             }
@@ -1433,7 +1434,7 @@ mod tests {
         );
         // Control: the field write alone applies.
         let fields_only = Started {
-            id: "p".to_string(),
+            id: "p".into(),
             play: Play::Hold,
             body: Body::Document(MutatorTree::new_with(hide.clone())),
         };
@@ -1450,7 +1451,7 @@ mod tests {
             )
             .unwrap();
         let structural = Started {
-            id: "p".to_string(),
+            id: "p".into(),
             play: Play::Hold,
             body: Body::Document(mutator),
         };

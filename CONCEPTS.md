@@ -2575,8 +2575,8 @@ the camera advance nothing. The committed change records say what a
 `document_changed` event lists (`touched`, `structural`) and, from the
 newest, its `source`; each record says itself whether it committed. The
 elements are named in the committed map (`Document::committed_addresses`),
-not in what a stage or a presentation makes of it. A
-list too long for one event is left out and the event says so
+not in what a stage or a presentation makes of it. A list too long for
+one event, in names or in bytes, is left out and the event says so
 (`truncated`, `format/ipc.md` §"Long lists").
 
 ### FPS overlay

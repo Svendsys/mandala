@@ -48,7 +48,7 @@ use crate::application::document::MindMapDocument;
 use crate::application::view::Feed;
 
 use super::envelope::{Event, Reply};
-use super::payloads;
+use super::payloads::{self, Held, Listing};
 use super::space::camera_json;
 use super::wait::{PendingWait, Settling};
 
@@ -58,10 +58,16 @@ use super::wait::{PendingWait, Settling};
 /// folded into each other. What is dropped can be of any class.
 const PENDING_CAP: usize = 4096;
 
-/// Things the events held back name among them
-/// ([`payloads::named`]) before the oldest is dropped, beside
-/// [`PENDING_CAP`].
+/// Things the events held back name among them before the oldest is
+/// dropped, beside [`PENDING_CAP`].
 const PENDING_NAMES: usize = 65_536;
+
+/// Bytes the events held back take among them, their `data` as JSON,
+/// before the oldest is dropped, beside [`PENDING_CAP`]: a name is as
+/// long as the map makes it. No event the outbound cap would let through
+/// is too large to wait.
+const PENDING_BYTES: usize = 16 << 20;
+const _: () = assert!(PENDING_BYTES >= super::envelope::OUTBOUND_FRAME_CAP);
 
 /// The three transport-level classes, with what `describe` says they
 /// mean: never subscription-gated, and not [`Class`]es.
@@ -154,22 +160,22 @@ impl Class {
     pub(crate) const fn doc(self) -> &'static str {
         match self {
             Class::DocumentChanged => {
-                "A committed document change: data carries revision, document_revision, the source (action, console, ipc, input, edit, verb, undo or redo), touched (the elements changed, by their names in the committed map), structural and truncated."
+                "A committed document change: data carries revision, document_revision, the source (action, console, ipc, input, edit, verb, undo or redo), touched (the elements changed, by their names in the committed map), structural and truncated (true when touched passed a limit and is null)."
             }
             Class::DocumentReplaced => {
                 "An open or new replaced the document: data carries revision, document_revision, generation and the new path."
             }
-            Class::SelectionChanged => "The selection changed: data carries revision, the selection, as query.selection reports it but with a long element list left out, and truncated.",
+            Class::SelectionChanged => "The selection changed: data carries revision, the selection, as query.selection reports it, and truncated (true when its elements passed a limit and are null).",
             Class::CameraChanged => "The camera moved or the surface resized: data carries revision and the camera, as query.camera reports it.",
-            Class::ModeChanged => "The interaction mode changed: data carries revision, the mode, as query.mode reports its kind, and truncated.",
+            Class::ModeChanged => "The interaction mode changed: data carries revision, the mode, as query.mode reports it under interaction_mode, and truncated (true when its sources passed a limit and are null).",
             Class::PresentationStarted => {
-                "Presentation instances began: data carries revision, presentation_epoch, instances (each {instance, presentation, nodes, play}) and truncated."
+                "Presentation instances began: data carries revision, presentation_epoch, instances (each {instance, presentation, nodes, play}) and truncated (true when instances passed a limit and is null)."
             }
             Class::PresentationStopped => {
                 "Presentation instances have fully ended: the same data as presentation_started."
             }
             Class::EditAnimationStarted => {
-                "An animated edit began: data carries revision, edit (its id), anchors (the node ids it runs at) and truncated."
+                "An animated edit began: data carries revision, edit (its id), anchors (the node ids it runs at) and truncated (true when anchors passed a limit and is null)."
             }
             Class::EditAnimationCompleted => {
                 "An animated edit was committed: the same data as edit_animation_started."
@@ -330,6 +336,22 @@ pub(crate) struct Change {
     /// The generation of the document it was observed on.
     pub(crate) generation: u64,
     pub(crate) data: Value,
+    /// What `data` holds, as the queue counts it.
+    held: Held,
+}
+
+impl Change {
+    /// The event of `class` whose fields are `data`, its list left `null`
+    /// there, and whose list is `list`.
+    fn new(class: Class, generation: u64, mut data: Value, list: Option<Listing>) -> Self {
+        let held = Listing::place(list, class, &mut data);
+        Change {
+            class,
+            generation,
+            data,
+            held,
+        }
+    }
 }
 
 /// Remembers what the app looked like at the last observation and
@@ -357,39 +379,42 @@ impl Tracker {
     /// is not a change.
     ///
     /// Advances `revision` once if any class has something to report,
-    /// and returns the events for the classes in `wanted` that do, their
-    /// payloads stamped with the new revision. A class outside `wanted`
-    /// still counts toward `revision` and is still marked seen: a later
-    /// subscription reports changes from then on, not the history. The
-    /// lifecycle logs' events keep the order their runtime logged them
-    /// in, one event per run of one class.
+    /// and hands `out` the events for the classes in `wanted` that do,
+    /// their payloads stamped with the new revision — one at a time, so
+    /// that an observation never holds more of them than one. A class
+    /// outside `wanted` still counts toward `revision` and is still marked
+    /// seen: a later subscription reports changes from then on, not the
+    /// history. The lifecycle logs' events keep the order their runtime
+    /// logged them in, one event per run of one class.
     ///
-    /// Cost: integer, selection, camera and mode comparisons, and the
-    /// records and notes not yet seen. Allocates only for a class that
-    /// differs.
+    /// Cost: integer, selection, camera and mode comparisons; for a class
+    /// that differs, what is remembered of it — a copy of the selection,
+    /// into the buffer of the last, or of the mode; and for one that
+    /// differs and is in `wanted`, its event and the records and notes not
+    /// yet seen that it is built from. With nothing in `wanted` no record,
+    /// note or element name is read, and no event built.
     pub(crate) fn observe(
         &mut self,
         now: &Observed<'_>,
         wanted: Classes,
         driver: Driver,
-    ) -> (Revisions, Vec<Change>) {
+        out: &mut dyn FnMut(Change),
+    ) -> Revisions {
         let generation = now.document.map_or(0, MindMapDocument::generation);
         let document_revision = now.document.map_or(0, |doc| doc.revision().0);
-        let selection: Vec<NodeId> = now
-            .document
-            .map_or_else(Vec::new, |doc| doc.selection.iter().collect());
+        let selection = now.document.map_or(&[][..], |doc| doc.selection.items());
         let camera = CameraKey::of(now.camera);
 
         let Some(seen) = self.seen.as_mut() else {
             self.seen = Some(Seen {
                 generation,
                 document_revision,
-                selection,
+                selection: selection.to_vec(),
                 camera,
                 mode: now.mode.clone(),
                 logged: payloads::logged(now),
             });
-            return (self.revisions(now), Vec::new());
+            return self.revisions(now);
         };
 
         let replaced = seen.generation != generation;
@@ -406,27 +431,13 @@ impl Tracker {
         let any = replaced || document || selected || moved || moded || lifecycles;
         if !any {
             seen.logged = logged;
-            return (self.revisions(now), Vec::new());
+            return self.revisions(now);
         }
         self.revision += 1;
         let revision = self.revision;
-        let mut changes = Vec::new();
-        let mut push = |class: Class, payload: serde_json::Map<String, Value>| {
-            if wanted.contains(class) {
-                let mut payload = payload;
-                payload.insert("revision".into(), json!(revision));
-                let mut data = Value::Object(payload);
-                payloads::bound(class, &mut data);
-                changes.push(Change {
-                    class,
-                    generation,
-                    data,
-                });
-            }
-        };
-        let object = |value: Value| match value {
-            Value::Object(map) => map,
-            _ => serde_json::Map::new(),
+        let mut push = |class: Class, mut data: Value, list: Option<Listing>| {
+            data["revision"] = json!(revision);
+            out(Change::new(class, generation, data, list));
         };
 
         if let (true, Some(doc), true) = (document, now.document, wanted.contains(Class::DocumentChanged)) {
@@ -439,65 +450,87 @@ impl Tracker {
             };
             push(
                 Class::DocumentChanged,
-                object(json!({
+                json!({
                     "document_revision": document_revision,
                     "source": source,
-                    "touched": changed.touched,
+                    "touched": null,
                     "structural": changed.structural,
-                })),
+                }),
+                Some(changed.touched),
             );
         }
-        if replaced {
+        if replaced && wanted.contains(Class::DocumentReplaced) {
             push(
                 Class::DocumentReplaced,
-                object(json!({
+                json!({
                     "document_revision": document_revision,
                     "generation": generation,
                     "path": now.document.and_then(|doc| doc.file_path.as_deref()),
-                })),
+                }),
+                None,
             );
         }
         if selected && wanted.contains(Class::SelectionChanged) {
-            // A selection too long to list is not named at all.
-            let listed = selection.len() <= payloads::EVENT_NAMES;
-            let report = match now.document {
-                None => json!({"count": 0, "elements": []}),
-                Some(doc) if listed => doc.ipc_selection_json(),
-                Some(_) => json!({"count": selection.len(), "elements": null}),
-            };
+            let mut list = Listing::new();
+            let selection = now.document.map_or_else(
+                || json!({ "count": 0, "elements": null }),
+                |doc| {
+                    doc.ipc_selection(|count, elements| {
+                        list = Listing::of(count, elements);
+                        Value::Null
+                    })
+                },
+            );
             push(
                 Class::SelectionChanged,
-                object(json!({ "selection": report, "truncated": !listed })),
+                json!({ "selection": selection }),
+                Some(list),
             );
         }
-        if moved {
+        if moved && wanted.contains(Class::CameraChanged) {
             push(
                 Class::CameraChanged,
-                object(json!({ "camera": camera_json(now.camera) })),
+                json!({ "camera": camera_json(now.camera) }),
+                None,
             );
         }
-        if moded {
-            push(
-                Class::ModeChanged,
-                object(json!({ "mode": now.mode.to_ipc_json(now.document.map(MindMapDocument::doc)) })),
-            );
+        if moded && wanted.contains(Class::ModeChanged) {
+            let mut list = None;
+            let doc = now.document.map(MindMapDocument::doc);
+            let mode = now.mode.ipc_json(doc, |count, sources| {
+                list = Some(Listing::of(count, sources));
+                Value::Null
+            });
+            push(Class::ModeChanged, json!({ "mode": mode }), list);
         }
         if let (true, Some(doc)) = (lifecycles, now.document) {
-            for (class, payload) in payloads::lifecycles(doc, now.feed, seen.logged, wanted) {
-                push(class, payload);
-            }
+            payloads::lifecycles(doc, now.feed, seen.logged, wanted, &mut push);
         }
         seen.generation = generation;
         seen.document_revision = document_revision;
         if selected {
-            seen.selection = selection;
+            seen.selection.clear();
+            seen.selection.extend_from_slice(selection);
         }
         seen.camera = camera;
         if moded {
             seen.mode = now.mode.clone();
         }
         seen.logged = logged;
-        (self.revisions(now), changes)
+        self.revisions(now)
+    }
+
+    /// [`Self::observe`], its events gathered: how a test reads them.
+    #[cfg(test)]
+    pub(crate) fn changes(
+        &mut self,
+        now: &Observed<'_>,
+        wanted: Classes,
+        driver: Driver,
+    ) -> (Revisions, Vec<Change>) {
+        let mut changes = Vec::new();
+        let revisions = self.observe(now, wanted, driver, &mut |change| changes.push(change));
+        (revisions, changes)
     }
 }
 
@@ -521,8 +554,8 @@ pub(crate) struct Tag {
     pub(super) class: Class,
     /// The generation of its document: events of two are never folded.
     pub(super) generation: u64,
-    /// How many things it names ([`payloads::named`]).
-    pub(super) named: usize,
+    /// What it holds, as the queue's bounds count it.
+    pub(super) held: Held,
     /// The names in its `touched`, once a fold has needed them.
     pub(super) names: Option<FxHashSet<String>>,
 }
@@ -536,17 +569,35 @@ pub(crate) struct Tag {
 pub(crate) struct Session {
     tracker: Tracker,
     subscriptions: Subscriptions,
+    queue: Queue,
+    wait: Option<PendingWait>,
+}
+
+/// The events not yet delivered, oldest first, held to [`Bounds`].
+#[derive(Default)]
+struct Queue {
     pending: VecDeque<Queued>,
     /// The things `pending` names, all told.
     named: usize,
-    wait: Option<PendingWait>,
-    /// The queue's bounds, `(events, names)`, where a harness narrows
-    /// them to reach them.
+    /// The bytes `pending` takes, all told.
+    bytes: usize,
+    /// The bounds, where a harness narrows them to reach them.
     #[cfg(any(test, fuzzing))]
-    narrowed: Option<(usize, usize)>,
+    narrowed: Option<Bounds>,
     /// What the queue has done, for a harness to ask after.
     #[cfg(any(test, fuzzing))]
-    pub(crate) tally: Tally,
+    tally: Tally,
+}
+
+/// The most that waits in a [`Session`]'s queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Bounds {
+    /// Events.
+    pub(crate) events: usize,
+    /// Things they name among them.
+    pub(crate) names: usize,
+    /// Bytes of their `data` as JSON among them.
+    pub(crate) bytes: usize,
 }
 
 /// Counts of what a [`Session`]'s queue did with what waited in it.
@@ -555,22 +606,51 @@ pub(crate) struct Session {
 pub(crate) struct Tally {
     /// Events folded into one.
     pub(crate) folded: usize,
-    /// Events dropped past a bound.
+    /// Events whose list was left out because the event alone passed a
+    /// bound.
+    pub(crate) shortened: usize,
+    /// Events dropped past the bound on the events.
     pub(crate) dropped: usize,
+    /// Events dropped past the bound on the things named.
+    pub(crate) dropped_by_names: usize,
+    /// Events dropped past the bound on the bytes.
+    pub(crate) dropped_by_bytes: usize,
 }
 
 #[cfg(any(test, fuzzing))]
 impl Session {
-    /// Hold the queue to `events` events naming `names` things.
-    pub(crate) fn narrow(&mut self, events: usize, names: usize) {
-        self.narrowed = Some((events, names));
+    /// Hold the queue to `bounds`.
+    pub(crate) fn narrow(&mut self, bounds: Bounds) {
+        self.queue.narrowed = Some(bounds);
     }
 
-    /// How many events wait, the things they are counted as naming, and
-    /// that count taken over them.
-    pub(crate) fn held(&self) -> (usize, usize, usize) {
-        let each = self.pending.iter().map(|queued| queued.tag.named).sum();
-        (self.pending.len(), self.named, each)
+    /// What waits in the queue, as it is counted.
+    pub(crate) fn waiting(&self) -> Bounds {
+        Bounds {
+            events: self.queue.pending.len(),
+            names: self.queue.named,
+            bytes: self.queue.bytes,
+        }
+    }
+
+    /// What waits in the queue, counted again from each event's `data`.
+    pub(crate) fn recounted(&self) -> Bounds {
+        let mut bounds = Bounds {
+            events: 0,
+            names: 0,
+            bytes: 0,
+        };
+        for queued in &self.queue.pending {
+            bounds.events += 1;
+            bounds.names += payloads::names_in(queued.tag.class, queued.event.data());
+            bounds.bytes += super::envelope::json_len(queued.event.data());
+        }
+        bounds
+    }
+
+    /// What the queue has done so far.
+    pub(crate) fn tally(&self) -> Tally {
+        self.queue.tally
     }
 }
 
@@ -580,8 +660,7 @@ impl Session {
     /// tracker, and with it the revision, carries on.
     pub(crate) fn reset_controller(&mut self) {
         self.subscriptions = Subscriptions::default();
-        self.pending.clear();
-        self.named = 0;
+        self.queue.retain(|_| false);
         self.wait = None;
     }
 
@@ -627,8 +706,7 @@ impl Session {
     pub(crate) fn unsubscribe(&mut self, classes: Option<Classes>) {
         let dropped = classes.unwrap_or(self.subscriptions.classes);
         self.subscriptions.classes.remove(dropped);
-        self.pending.retain(|queued| !dropped.contains(queued.tag.class));
-        self.named = self.pending.iter().map(|queued| queued.tag.named).sum();
+        self.queue.retain(|class| !dropped.contains(class));
         if self.subscriptions.classes.is_empty() {
             self.subscriptions.verbose = false;
         }
@@ -637,9 +715,15 @@ impl Session {
     /// Observe the app and queue what the subscribed classes report.
     /// Returns the counters, which a reply carries.
     pub(crate) fn observe(&mut self, now: &Observed<'_>, driver: Driver) -> Revisions {
-        let (revisions, changes) = self.tracker.observe(now, self.subscriptions.classes, driver);
-        self.queue(changes);
-        revisions
+        let Session {
+            tracker,
+            subscriptions,
+            queue,
+            ..
+        } = self;
+        tracker.observe(now, subscriptions.classes, driver, &mut |change| {
+            queue.push(change, subscriptions.verbose);
+        })
     }
 
     /// Take the first look at the app, when there has not been one:
@@ -659,83 +743,9 @@ impl Session {
         }
     }
 
-    /// Queue `changes`, each folded into the newest queued event of its
-    /// class as [`Class::coalescing`] says, unless the subscription is
-    /// `verbose`, that event is of another document or a
-    /// [`Class::barrier`] was queued since.
-    fn queue(&mut self, changes: Vec<Change>) {
-        for Change {
-            class,
-            generation,
-            data,
-        } in changes
-        {
-            let mut queued = Queued {
-                tag: Tag {
-                    class,
-                    generation,
-                    named: payloads::named(class, &data),
-                    names: None,
-                },
-                event: Event::change(class.name(), data),
-            };
-            if !self.subscriptions.verbose && class.coalescing() != Coalescing::Never {
-                if let Some(at) = self.pending.iter().rposition(|older| older.tag.class == class) {
-                    let barred = self.pending[at].tag.generation != generation
-                        || self
-                            .pending
-                            .iter()
-                            .skip(at + 1)
-                            .any(|since| Some(since.tag.class) == class.barrier());
-                    if let Some(older) = (!barred).then(|| self.take(at)).flatten() {
-                        queued = payloads::fold(older, queued);
-                        #[cfg(any(test, fuzzing))]
-                        {
-                            self.tally.folded += 1;
-                        }
-                    }
-                }
-            }
-            self.named += queued.tag.named;
-            self.pending.push_back(queued);
-            self.trim();
-        }
-    }
-
-    /// Take the waiting event at `at` out of the queue.
-    fn take(&mut self, at: usize) -> Option<Queued> {
-        let queued = self.pending.remove(at)?;
-        self.named -= queued.tag.named;
-        Some(queued)
-    }
-
-    /// Drop the oldest events past [`PENDING_CAP`] of them, or past
-    /// [`PENDING_NAMES`] things named.
-    fn trim(&mut self) {
-        let (events, names) = self.bounds();
-        while self.pending.len() > events || self.named > names {
-            if self.pop_pending().is_none() {
-                return;
-            }
-            #[cfg(any(test, fuzzing))]
-            {
-                self.tally.dropped += 1;
-            }
-        }
-    }
-
-    /// The most events the queue holds, and the most things they name.
-    fn bounds(&self) -> (usize, usize) {
-        #[cfg(any(test, fuzzing))]
-        if let Some(narrowed) = self.narrowed {
-            return narrowed;
-        }
-        (PENDING_CAP, PENDING_NAMES)
-    }
-
     /// The oldest waiting event, for the transport to offer.
     pub(crate) fn pop_pending(&mut self) -> Option<Queued> {
-        self.take(0)
+        self.queue.take(0)
     }
 
     /// Put back an event the controller's queue had no room for, ahead
@@ -744,8 +754,51 @@ impl Session {
     /// [`Class::barrier`], which it is then folded into as
     /// [`Class::coalescing`] says.
     pub(crate) fn requeue(&mut self, queued: Queued) {
+        self.queue.put_back(queued, self.subscriptions.verbose);
+    }
+}
+
+impl Queue {
+    /// Queue `change`, folded into the newest waiting event of its class
+    /// as [`Class::coalescing`] says, unless the subscription is
+    /// `verbose`, that event is of another document or a
+    /// [`Class::barrier`] was queued since.
+    fn push(&mut self, change: Change, verbose: bool) {
+        let Change {
+            class,
+            generation,
+            data,
+            held,
+        } = change;
+        let mut queued = Queued {
+            tag: Tag {
+                class,
+                generation,
+                held,
+                names: None,
+            },
+            event: Event::change(class.name(), data),
+        };
+        if !verbose && class.coalescing() != Coalescing::Never {
+            if let Some(at) = self.pending.iter().rposition(|older| older.tag.class == class) {
+                let barred = self.pending[at].tag.generation != generation
+                    || self
+                        .pending
+                        .iter()
+                        .skip(at + 1)
+                        .any(|since| Some(since.tag.class) == class.barrier());
+                if let Some(older) = (!barred).then(|| self.take(at)).flatten() {
+                    queued = self.fold(older, queued);
+                }
+            }
+        }
+        self.insert(self.pending.len(), queued);
+    }
+
+    /// Put `queued` back: see [`Session::requeue`].
+    fn put_back(&mut self, queued: Queued, verbose: bool) {
         let class = queued.tag.class;
-        let newer = (!self.subscriptions.verbose && class.coalescing() != Coalescing::Never)
+        let newer = (!verbose && class.coalescing() != Coalescing::Never)
             .then(|| {
                 self.pending.iter().position(|waiting| {
                     Some(waiting.tag.class) == class.barrier() || waiting.tag.class == class
@@ -758,20 +811,104 @@ impl Session {
             });
         match newer.and_then(|at| self.take(at).map(|newer| (at, newer))) {
             Some((at, newer)) => {
-                let folded = payloads::fold(queued, newer);
-                #[cfg(any(test, fuzzing))]
-                {
-                    self.tally.folded += 1;
-                }
-                self.named += folded.tag.named;
-                self.pending.insert(at, folded);
+                let folded = self.fold(queued, newer);
+                self.insert(at, folded);
             }
-            None => {
-                self.named += queued.tag.named;
-                self.pending.push_front(queued);
+            None => self.insert(0, queued),
+        }
+    }
+
+    /// One event of the two ([`payloads::fold`]).
+    fn fold(&mut self, older: Queued, newer: Queued) -> Queued {
+        #[cfg(any(test, fuzzing))]
+        {
+            self.tally.folded += 1;
+        }
+        payloads::fold(older, newer)
+    }
+
+    /// Put `queued` in at `at`, then drop the oldest events past a bound.
+    /// One that passes a bound by itself is kept with its list left out,
+    /// as an event past a limit of its own is; one that still does is
+    /// longer than any frame the transport sends
+    /// ([`PENDING_BYTES`]), and is dropped rather than every other event.
+    fn insert(&mut self, at: usize, mut queued: Queued) {
+        let bounds = self.bounds();
+        let alone = |held: Held| held.named > bounds.names || held.bytes() > bounds.bytes;
+        let Tag {
+            class, held, names, ..
+        } = &mut queued.tag;
+        if alone(*held) {
+            payloads::leave_out(*class, queued.event.data_mut(), held);
+            *names = None;
+            #[cfg(any(test, fuzzing))]
+            {
+                self.tally.shortened += 1;
             }
         }
-        self.trim();
+        if alone(queued.tag.held) {
+            log::error!(
+                "ipc: a `{}` event of {} bytes is dropped: it is over the queue's {}",
+                queued.tag.class.name(),
+                queued.tag.held.bytes(),
+                bounds.bytes
+            );
+            #[cfg(any(test, fuzzing))]
+            {
+                self.tally.dropped_by_bytes += 1;
+            }
+            return;
+        }
+        self.named += queued.tag.held.named;
+        self.bytes += queued.tag.held.bytes();
+        self.pending.insert(at, queued);
+        loop {
+            let (events, names) = (self.pending.len() > bounds.events, self.named > bounds.names);
+            if !events && !names && self.bytes <= bounds.bytes {
+                return;
+            }
+            if self.take(0).is_none() {
+                return;
+            }
+            #[cfg(any(test, fuzzing))]
+            {
+                let tally = &mut self.tally;
+                match (events, names) {
+                    (true, _) => tally.dropped += 1,
+                    (_, true) => tally.dropped_by_names += 1,
+                    _ => tally.dropped_by_bytes += 1,
+                }
+            }
+        }
+    }
+
+    /// Take the waiting event at `at` out of the queue.
+    fn take(&mut self, at: usize) -> Option<Queued> {
+        let queued = self.pending.remove(at)?;
+        self.named -= queued.tag.held.named;
+        self.bytes -= queued.tag.held.bytes();
+        Some(queued)
+    }
+
+    /// Drop the waiting events of the classes `keep` does not hold for.
+    fn retain(&mut self, keep: impl Fn(Class) -> bool) {
+        self.pending.retain(|queued| keep(queued.tag.class));
+        let held = || self.pending.iter().map(|queued| queued.tag.held);
+        let (named, bytes) = (held().map(|held| held.named).sum(), held().map(Held::bytes).sum());
+        (self.named, self.bytes) = (named, bytes);
+    }
+
+    /// The most the queue holds.
+    fn bounds(&self) -> Bounds {
+        #[cfg(any(test, fuzzing))]
+        if let Some(narrowed) = self.narrowed {
+            return narrowed;
+        }
+        Bounds {
+            events: PENDING_CAP,
+            names: PENDING_NAMES,
+            bytes: PENDING_BYTES,
+        }
     }
 }
 
@@ -1012,7 +1149,7 @@ mod tests {
     /// can report.
     fn baselined(world: &World) -> Tracker {
         let mut tracker = Tracker::default();
-        let (_, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
+        let (_, changes) = tracker.changes(&world.now(), ALL(), Driver::App);
         assert!(changes.is_empty(), "the first look is the baseline, not a change");
         tracker
     }
@@ -1056,7 +1193,7 @@ mod tests {
     fn test_the_first_observation_is_a_baseline_and_a_quiet_one_changes_nothing() {
         let world = World::new();
         let mut tracker = Tracker::default();
-        let (first, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
+        let (first, changes) = tracker.changes(&world.now(), ALL(), Driver::App);
         assert!(changes.is_empty());
         assert_eq!(
             first,
@@ -1066,7 +1203,7 @@ mod tests {
                 presentation_epoch: 0
             }
         );
-        let (second, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
+        let (second, changes) = tracker.changes(&world.now(), ALL(), Driver::App);
         assert!(changes.is_empty());
         assert_eq!(second, first, "looking again advances nothing");
     }
@@ -1076,7 +1213,7 @@ mod tests {
         let mut world = World::new();
         let mut tracker = baselined(&world);
         world.change(ChangeSource::Console);
-        let (revisions, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
+        let (revisions, changes) = tracker.changes(&world.now(), ALL(), Driver::App);
         assert_eq!(names(&changes), ["document_changed"]);
         assert_eq!(
             find(&changes, Class::DocumentChanged),
@@ -1132,7 +1269,7 @@ mod tests {
             Some(ChangeSource::Presentation),
             "precondition: the start is on the feed, for the view"
         );
-        let (revisions, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
+        let (revisions, changes) = tracker.changes(&world.now(), ALL(), Driver::App);
         assert_eq!(names(&changes), ["presentation_started"]);
         assert_eq!(
             revisions,
@@ -1170,7 +1307,7 @@ mod tests {
             [ChangeSource::Console, ChangeSource::Presentation],
             "precondition: the layer's record is the newest"
         );
-        let (_, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
+        let (_, changes) = tracker.changes(&world.now(), ALL(), Driver::App);
         assert_eq!(names(&changes), ["document_changed"]);
         assert_eq!(
             find(&changes, Class::DocumentChanged),
@@ -1190,7 +1327,7 @@ mod tests {
         let mut world = World::new();
         let mut tracker = baselined(&world);
         world.change(ChangeSource::Console);
-        let (_, changes) = tracker.observe(&world.now(), ALL(), Driver::Ipc);
+        let (_, changes) = tracker.changes(&world.now(), ALL(), Driver::Ipc);
         assert_eq!(find(&changes, Class::DocumentChanged)["source"], json!("ipc"));
     }
 
@@ -1199,13 +1336,13 @@ mod tests {
         let mut world = World::new();
         let mut tracker = baselined(&world);
         world.change(ChangeSource::Action);
-        let (revisions, changes) = tracker.observe(&world.now(), Classes::default(), Driver::App);
+        let (revisions, changes) = tracker.changes(&world.now(), Classes::default(), Driver::App);
         assert!(changes.is_empty());
         assert_eq!(
             revisions.revision, 1,
             "the counter does not depend on who is listening"
         );
-        let (_, again) = tracker.observe(&world.now(), ALL(), Driver::App);
+        let (_, again) = tracker.changes(&world.now(), ALL(), Driver::App);
         assert!(
             again.is_empty(),
             "subscribing later reports from then on, not the history"
@@ -1219,7 +1356,7 @@ mod tests {
         world.change(ChangeSource::Action);
         world.change(ChangeSource::Action);
         world.camera.zoom = 2.0;
-        let (revisions, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
+        let (revisions, changes) = tracker.changes(&world.now(), ALL(), Driver::App);
         assert_eq!(names(&changes), ["document_changed", "camera_changed"]);
         assert_eq!(
             revisions,
@@ -1241,7 +1378,7 @@ mod tests {
             .next()
             .expect("the node just made");
         world.doc.selection.select_only(node);
-        let (revisions, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
+        let (revisions, changes) = tracker.changes(&world.now(), ALL(), Driver::App);
         assert_eq!(names(&changes), ["selection_changed"]);
         let ident = crate::application::view::inspect::ident_of(world.doc.doc(), node)
             .expect("a node")
@@ -1266,7 +1403,7 @@ mod tests {
         let mut tracker = baselined(&world);
         world.camera.zoom = 2.0;
         world.camera.position = glam::Vec2::new(5.0, -7.0);
-        let (_, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
+        let (_, changes) = tracker.changes(&world.now(), ALL(), Driver::App);
         assert_eq!(names(&changes), ["camera_changed"]);
         assert_eq!(
             find(&changes, Class::CameraChanged)["camera"],
@@ -1279,7 +1416,7 @@ mod tests {
         let mut world = World::new();
         let mut tracker = baselined(&world);
         world.camera.viewport_size = (1024, 768);
-        let (_, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
+        let (_, changes) = tracker.changes(&world.now(), ALL(), Driver::App);
         assert_eq!(names(&changes), ["camera_changed"]);
     }
 
@@ -1294,7 +1431,7 @@ mod tests {
         assert_ne!(generation, world.doc.generation());
         world.doc = next;
         world.feed.changes.clear();
-        let (revisions, changes) = tracker.observe(&world.now(), ALL(), Driver::App);
+        let (revisions, changes) = tracker.changes(&world.now(), ALL(), Driver::App);
         assert_eq!(
             names(&changes),
             ["document_replaced", "selection_changed"],
@@ -1488,26 +1625,26 @@ mod tests {
     /// A `document_changed` as observed on the first document, naming
     /// the nodes `ids`.
     fn changed(ids: std::ops::Range<u32>) -> Change {
-        let touched: Vec<Value> = ids.map(|id| json!({ "node": id })).collect();
-        let mut data = json!({ "touched": touched, "structural": false });
-        payloads::bound(Class::DocumentChanged, &mut data);
-        Change {
-            class: Class::DocumentChanged,
-            generation: 0,
-            data,
-        }
+        let touched = Listing::of(ids.len(), ids.map(|id| json!({ "node": id })));
+        let data = json!({ "touched": null, "structural": false });
+        Change::new(Class::DocumentChanged, 0, data, Some(touched))
     }
 
     /// A `presentation_started` of the instances of the nodes `ids`.
     fn started(ids: std::ops::Range<u32>) -> Change {
-        let instances: Vec<Value> = ids.map(|id| json!({ "instance": id, "nodes": [id] })).collect();
-        let mut data = json!({ "instances": instances });
-        payloads::bound(Class::PresentationStarted, &mut data);
-        Change {
-            class: Class::PresentationStarted,
-            generation: 0,
+        let entries = ids.clone().map(|id| json!({ "instance": id, "nodes": [id] }));
+        let data = json!({ "instances": null });
+        Change::new(
+            Class::PresentationStarted,
+            0,
             data,
-        }
+            Some(Listing::of(ids.len(), entries)),
+        )
+    }
+
+    /// Queue `change` as an observation does.
+    fn queue(session: &mut Session, change: Change) {
+        session.queue.push(change, session.subscriptions.verbose);
     }
 
     fn payloads_of(session: &mut Session) -> Vec<Value> {
@@ -1523,17 +1660,17 @@ mod tests {
             (started, "instances"),
         ] {
             let mut session = Session::default();
-            session.queue(vec![build(0..3_000)]);
-            session.queue(vec![build(3_000..4_096)]);
+            queue(&mut session, build(0..3_000));
+            queue(&mut session, build(3_000..4_096));
             let held = session.pop_pending().expect("one");
-            assert_eq!(held.tag.named, 4_096, "{key}");
+            assert_eq!(held.tag.held.named, 4_096, "{key}");
             assert_eq!(
                 serde_json::to_value(&held.event).expect("serializes")["data"]["truncated"],
                 json!(false)
             );
             session.requeue(held);
-            session.queue(vec![build(4_096..4_097)]);
-            session.queue(vec![build(0..1)]);
+            queue(&mut session, build(4_096..4_097));
+            queue(&mut session, build(0..1));
             let data = payloads_of(&mut session);
             assert_eq!(data.len(), 1);
             assert_eq!(data[0][key], Value::Null, "{key}");
@@ -1541,9 +1678,9 @@ mod tests {
 
             // Held back and then joined to a newer one, it is truncated
             // still.
-            session.queue(vec![build(0..4_097)]);
+            queue(&mut session, build(0..4_097));
             let held = session.pop_pending().expect("one");
-            session.queue(vec![build(0..1)]);
+            queue(&mut session, build(0..1));
             session.requeue(held);
             let data = payloads_of(&mut session);
             assert_eq!(data.len(), 1);
@@ -1556,12 +1693,12 @@ mod tests {
     #[test]
     fn test_a_fold_keeps_the_names_of_the_waiting_event() {
         let mut session = Session::default();
-        session.queue(vec![changed(0..3)]);
-        session.queue(vec![changed(2..4)]);
-        session.queue(vec![changed(0..5)]);
+        queue(&mut session, changed(0..3));
+        queue(&mut session, changed(2..4));
+        queue(&mut session, changed(0..5));
         let held = session.pop_pending().expect("one");
         assert_eq!(held.tag.names.as_ref().map(|names| names.len()), Some(5));
-        assert_eq!(held.tag.named, 5);
+        assert_eq!(held.tag.held.named, 5);
         let data = serde_json::to_value(&held.event).expect("serializes")["data"].clone();
         assert_eq!(data["touched"].as_array().map(Vec::len), Some(5));
     }
@@ -1573,13 +1710,115 @@ mod tests {
         let mut session = Session::default();
         session.subscribe(ALL(), true);
         for event in 0..16 {
-            session.queue(vec![changed(event * 4_096..(event + 1) * 4_096)]);
+            queue(&mut session, changed(event * 4_096..(event + 1) * 4_096));
         }
-        assert_eq!(session.pending.len(), 16, "16 x 4096 is the bound");
-        session.queue(vec![changed(0..1)]);
+        assert_eq!(session.queue.pending.len(), 16, "16 x 4096 is the bound");
+        queue(&mut session, changed(0..1));
         let data = payloads_of(&mut session);
         assert_eq!(data.len(), 16);
         assert_eq!(data[0]["touched"][0], json!({ "node": 4_096 }), "the oldest went");
-        assert_eq!(session.named, 0);
+        assert_eq!((session.queue.named, session.queue.bytes), (0, 0));
+    }
+
+    /// A `presentation_started` of one instance whose presentation's id is
+    /// `id` bytes long.
+    fn long(id: usize) -> Change {
+        let instance = json!({ "presentation": "p".repeat(id) });
+        let data = json!({ "instances": null, "presentation_epoch": 7 });
+        let list = Listing::of(1, std::iter::once(instance));
+        Change::new(Class::PresentationStarted, 0, data, Some(list))
+    }
+
+    /// A list takes [`payloads::EVENT_BYTES`] of JSON to the byte, folded
+    /// as well as built: at the bound it is sent, one byte past it it is
+    /// left out, and the other fields stay.
+    #[test]
+    fn test_a_list_is_bounded_to_the_byte() {
+        let around = r#"[{"presentation":""}]"#.len();
+        for (over, truncated) in [(0, false), (1, true)] {
+            let mut session = Session::default();
+            session.subscribe(ALL(), false);
+            queue(&mut session, long(payloads::EVENT_BYTES - around + over));
+            // The comma between two entries is counted.
+            let half = (payloads::EVENT_BYTES - 1) / 2 - around + 1;
+            let rest = payloads::EVENT_BYTES - 1 - (half + around - 1) - (around - 1);
+            let mut folded = Session::default();
+            folded.subscribe(ALL(), false);
+            queue(&mut folded, long(half));
+            queue(&mut folded, long(rest + over));
+            for (session, entries) in [(&mut session, 1), (&mut folded, 2)] {
+                assert_eq!(session.waiting(), session.recounted());
+                let [data] = <[Value; 1]>::try_from(payloads_of(session)).expect("one event");
+                assert_eq!(data["truncated"], json!(truncated), "{entries} {over}");
+                assert_eq!(data["presentation_epoch"], json!(7));
+                assert_eq!(
+                    data["instances"].as_array().map(Vec::len),
+                    (!truncated).then_some(entries)
+                );
+                if !truncated {
+                    assert_eq!(data["instances"].to_string().len(), payloads::EVENT_BYTES);
+                }
+            }
+        }
+    }
+
+    /// The queue's count of its names and bytes is the count of what is in
+    /// it, through a fold, an event put back, a drop and an unsubscribe.
+    ///
+    /// Control, seen red: with the bytes of a folded event taken as the
+    /// newer one's.
+    #[test]
+    fn test_the_queue_counts_what_is_in_it() {
+        let mut session = Session::default();
+        session.subscribe(ALL(), false);
+        let counted = |session: &Session| {
+            assert_eq!(session.waiting(), session.recounted());
+            session.waiting()
+        };
+        queue(&mut session, changed(0..3));
+        queue(&mut session, started(0..2));
+        queue(&mut session, changed(2..9));
+        let folded = counted(&session);
+        assert_eq!((folded.events, folded.names), (2, 11));
+        let oldest = session.pop_pending().expect("one");
+        assert_eq!(counted(&session).events, 1);
+        queue(&mut session, started(5..6));
+        session.requeue(oldest);
+        assert_eq!(counted(&session).names, 12);
+        session.narrow(Bounds {
+            bytes: counted(&session).bytes,
+            events: 8,
+            names: 64,
+        });
+        queue(&mut session, started(6..7));
+        let dropped = counted(&session);
+        assert!(session.tally().dropped_by_bytes > 0, "{dropped:?}");
+        session.unsubscribe(Some(ALL()));
+        assert_eq!(counted(&session).bytes, 0);
+    }
+
+    /// An event that alone passes a bound of the queue is kept, its list
+    /// left out, and takes no other event with it.
+    ///
+    /// Control, seen red: without that, the queue drops what waited, and
+    /// the event itself.
+    #[test]
+    fn test_an_event_over_the_queues_bound_is_shortened_not_dropped() {
+        let mut session = Session::default();
+        session.subscribe(ALL(), true);
+        session.narrow(Bounds {
+            events: 8,
+            names: 8,
+            bytes: 1_000,
+        });
+        queue(&mut session, changed(0..1));
+        queue(&mut session, long(2_000));
+        queue(&mut session, changed(0..9));
+        assert_eq!(session.waiting(), session.recounted());
+        let data = payloads_of(&mut session);
+        let truncated: Vec<&Value> = data.iter().map(|data| &data["truncated"]).collect();
+        assert_eq!(truncated, [&json!(false), &json!(true), &json!(true)]);
+        assert_eq!(data[1]["presentation_epoch"], json!(7));
+        assert_eq!(session.tally().shortened, 2);
     }
 }

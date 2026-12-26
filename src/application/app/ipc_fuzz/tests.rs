@@ -48,21 +48,39 @@ fn reached(name: &str) -> Reached {
 /// Controls, seen red: the queue drained after every request, the bounds
 /// left at the session's own, a step that runs no heartbeat, no wait
 /// asked for, the effect dropped, a refused event put back behind the
-/// newer ones, and a `revision` that restarts with a replaced document.
+/// newer ones, a `revision` that restarts with a replaced document, and a
+/// queue that counts no bytes.
 #[test]
 fn test_the_dispatch_seeds_reach_folding_the_bounds_time_and_effects() {
     let folding = reached("folding");
-    assert!(folding.folded > 0 && folding.put_back > 0, "{folding:?}");
+    assert!(folding.tally.folded > 0 && folding.put_back > 0, "{folding:?}");
     let first = reached("put_back_first");
-    assert!(first.folded == 0 && first.put_back == 1, "{first:?}");
+    assert!(first.tally.folded == 0 && first.put_back == 1, "{first:?}");
     let bounds = reached("queue_bounds");
-    assert!(bounds.dropped > 0, "{bounds:?}");
+    assert!(bounds.tally.dropped > 0, "{bounds:?}");
+    let names = reached("queue_names");
+    assert!(names.tally.dropped_by_names > 0, "{names:?}");
+    let bytes = reached("queue_bytes");
+    assert!(bytes.tally.dropped_by_bytes > 0, "{bytes:?}");
+    let alone = reached("queue_one_too_long");
+    assert!(alone.tally.shortened > 0, "{alone:?}");
     let time = reached("time");
     assert!(time.moved > 0 && time.resumed == 1, "{time:?}");
     let effects = reached("console_effects");
     assert_eq!(
         effects.effects,
-        ["edit", "present", "stop", "verb", "mode", "replace"],
+        [
+            "edit",
+            "present",
+            "stop",
+            "verb",
+            "mode",
+            "clock mode",
+            "clock mode",
+            "clock step",
+            "report",
+            "replace"
+        ],
         "{effects:?}"
     );
 }

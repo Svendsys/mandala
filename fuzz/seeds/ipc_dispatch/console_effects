@@ -5,6 +5,11 @@
 {"id":5,"cmd":"act.action","action":"Undo"}
 {"id":6,"cmd":"act.action","action":"Undo"}
 {"id":7,"cmd":"act.console","line":"mode default"}
+{"id":11,"cmd":"act.console","line":"clock real"}
+{"id":12,"cmd":"act.console","line":"clock virtual"}
+{"id":13,"cmd":"act.console","line":"clock step frames=2"}
+{"id":14,"cmd":"act.console","line":"clock status"}
+{"id":15,"cmd":"act.console","line":"fps on"}
 
 {"id":8,"cmd":"act.console","line":"new"}
 {"id":9,"cmd":"act.console","line":"node shape=ellipse"}

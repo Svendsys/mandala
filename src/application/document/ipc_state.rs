@@ -93,17 +93,26 @@ pub(crate) struct DocumentReply<'a> {
 }
 
 impl MindMapDocument {
-    /// The selection as `query.selection` and `selection_changed` carry
-    /// it: `{"count", "elements"}`, each element by its wire name, in the
-    /// order they were selected. O(the selection, times each element's
-    /// depth within its node).
+    /// The selection as `query.selection` carries it: `{"count",
+    /// "elements"}`, each element by its wire name, in the order they were
+    /// selected. O(the selection, times each element's depth within its
+    /// node).
     pub(crate) fn ipc_selection_json(&self) -> Value {
-        let elements: Vec<Value> = self
-            .selection
-            .iter()
-            .map(|id| element_ref(&self.doc, id))
-            .collect();
-        json!({ "count": elements.len(), "elements": elements })
+        self.ipc_selection(|_, elements| elements.collect())
+    }
+
+    /// The selection as `query.selection` and `selection_changed` carry
+    /// it, its `elements` what `list` makes of how many there are and of
+    /// their names, in the order they were selected. A name costs its
+    /// element's depth within its node, when `list` asks for it.
+    pub(crate) fn ipc_selection(
+        &self,
+        list: impl FnOnce(usize, &mut dyn Iterator<Item = Value>) -> Value,
+    ) -> Value {
+        let selected = self.selection.items();
+        let mut elements = selected.iter().map(|&id| element_ref(&self.doc, id));
+        let count = selected.len();
+        json!({ "count": count, "elements": list(count, &mut elements) })
     }
 
     /// The undo history as `query.undo` reports it: the newest `limit`
