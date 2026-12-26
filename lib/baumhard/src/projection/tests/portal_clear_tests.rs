@@ -843,6 +843,50 @@ fn test_projection_held_apart_holds_ends_that_fill_the_outline_across_the_seam()
     all_clear(&ends, &held, &[], 100.0).unwrap_or_else(|e| panic!("{e}: {held:?}"));
 }
 
+/// **Many ends that just fill a long outline are held apart too**: 400
+/// rings of 160 ends round an outline 20 000 long, one end 0.8 wide, so
+/// that the tolerance is its least, a few roundings of the perimeter. The
+/// widths summed one by one in `f32` round by more than that, and a ring
+/// that fits, read as too full, is left as its first cut holds it.
+///
+/// Control: the widths summed in `f32` is red.
+#[test]
+fn test_projection_held_apart_holds_many_ends_that_just_fill_a_long_outline() {
+    let mut seed = 398_u32;
+    let mut unit = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        f64::from(seed % 1_000_000) / 1_000_000.0
+    };
+    let (n, perimeter, narrow) = (160_usize, 20_000.0_f32, 0.8_f64);
+    let (mut fit, mut overlapping, mut worst) = (0, 0, 0.0_f64);
+    for _ in 0..400 {
+        let raw: Vec<f64> = (1..n).map(|_| 0.1 + unit()).collect();
+        let scale = (f64::from(perimeter) - narrow) / raw.iter().sum::<f64>();
+        let widths = std::iter::once(narrow).chain(raw.iter().map(|w| w * scale));
+        let mut ends: Vec<(f32, f32)> = widths
+            .map(|w| ((unit() * f64::from(perimeter)) as f32, w as f32))
+            .collect();
+        ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if ends.iter().map(|e| f64::from(e.1)).sum::<f64>() > f64::from(perimeter) {
+            continue;
+        }
+        fit += 1;
+        let held = held_apart(&ends, perimeter);
+        let over = (0..n)
+            .map(|i| {
+                let j = (i + 1) % n;
+                0.5 * (ends[i].1 + ends[j].1) - round(held[i], held[j], perimeter)
+            })
+            .fold(0.0_f32, f32::max);
+        overlapping += usize::from(over > 1.0);
+        worst = worst.max(f64::from(over));
+    }
+    assert!(fit > 100, "precondition: only {fit} rings fit");
+    assert_eq!(overlapping, 0, "of {fit} rings that fit, by {worst} at most");
+}
+
 /// The ends' places nearest `ends`' in all — the least squares — that
 /// keep each its bounds and each two neighbors round an outline
 /// `perimeter` long half their widths summed apart, by Dykstra's
