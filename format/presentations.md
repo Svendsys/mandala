@@ -148,6 +148,16 @@ its connections with it.
   element an edit later removes is skipped while it is gone; an
   element added later is not joined. A node where the target and the
   filter name nothing gets no instance.
+- **An instance out of the map asks for nothing.** While everything it
+  plays on is removed and an undo or a redo could bring it back, the
+  instance is shown nowhere and owes no frame, a `loop` included: the
+  app rests, `query.animations` does not call it moving, and
+  `animations_complete` does not wait for it. Its time runs on by the
+  clock. An undo shows it where its time then stands, and moving again;
+  one that ends meanwhile ends on time, with nothing drawn, and
+  `presentation_stopped` says so. With some of what it plays on left in
+  the map, it owes frames for that. Once the history lets go of the
+  change that removed it all, it is over.
 
 **It is never part of the map.** The instances form a layer on top of
 the document:
