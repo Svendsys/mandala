@@ -104,11 +104,11 @@ pub enum ConsoleSideEffect {
     /// the open map, on the app clock (`app::console_input`), and its
     /// report becomes the line's output.
     Verb(commands::verb::VerbLine),
-    /// Look the host up again for the fonts the map lacks. Set by
-    /// `font rescan`, which only reads the line; the executor rescans
-    /// (`missing_fonts::rescan`), reshapes the units that drew in what it
-    /// found (`MapView::faces_added`), and its report becomes the line's
-    /// output (#329).
+    /// Bring the font system to the fonts installed on the host now. Set
+    /// by `font rescan`, which only reads the line; the executor rescans
+    /// (`missing_fonts::rescan`), reshapes the units the changed faces may
+    /// draw otherwise (`MapView::faces_changed`), and its report becomes
+    /// the line's output (#329, #402).
     RescanFonts,
     /// Open the contextual color picker, the standalone palette, or
     /// close the open one. Set by the `color` verb's picker subverbs; the

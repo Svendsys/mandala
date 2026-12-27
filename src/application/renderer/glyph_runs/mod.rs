@@ -325,6 +325,19 @@ impl GlyphRunPass {
         })
     }
 
+    /// Let go of what the atlas holds of a face `held` does not hold
+    /// ([`GlyphAtlas::forget_faces`]).
+    pub(crate) fn forget_faces(&mut self, held: impl Fn(glyphon::fontdb::ID) -> bool) {
+        self.atlas.forget_faces(held);
+    }
+
+    /// The faces the atlas holds glyphs of, for the test of
+    /// [`Self::forget_faces`].
+    #[cfg(test)]
+    pub(crate) fn atlas_faces(&self) -> Vec<glyphon::fontdb::ID> {
+        self.atlas.faces()
+    }
+
     /// Stop the atlas growing past its pages' present size
     /// ([`GlyphAtlas::freeze_growth`]).
     #[cfg(test)]

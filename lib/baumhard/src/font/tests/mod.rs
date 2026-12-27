@@ -4,6 +4,8 @@ pub mod attrs_tests;
 pub mod color_tests;
 pub mod fonts_tests;
 pub mod hex_tests;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod host_faces_tests;
 pub mod metric_cache_tests;
 pub mod metrics_tests;
 pub mod name_rules_tests;

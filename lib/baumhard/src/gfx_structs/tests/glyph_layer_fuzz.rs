@@ -214,6 +214,7 @@ fn box_run(glyphs: usize, choices: &mut Choices<'_>) -> GlyphRunData {
         ))),
         size,
         glyph_spans: (0..glyphs).map(|i| (0, i..i + 1)).collect(),
+        last_pass: false,
     }));
     GlyphRunData::new(shape, any_vec2(choices), GlyphOverrides::none(), 1.0, None)
         .expect("no overrides fit any run")

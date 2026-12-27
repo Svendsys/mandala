@@ -307,6 +307,20 @@ fn resolve_spans(
 const NO_RECT: Rect = Rect::new(Vec2::ZERO, Vec2::ZERO);
 
 impl Projector {
+    /// Record that `dep`, the stage of its unit that shapes its flows, read
+    /// every face the font system holds, where one of them looked for its
+    /// text there ([`ProjectionInput::LastPass`]). Called once they are
+    /// shaped, after what the stage read is recorded. O(the unit's flows).
+    fn note_last_pass(&mut self, dep: Dependent) {
+        if self
+            .units
+            .get(&dep.unit)
+            .is_some_and(|unit| unit.body.reached_last_pass())
+        {
+            self.deps.add(dep, ProjectionInput::LastPass);
+        }
+    }
+
     /// Mark `dep` to run, in the phase its stage and unit belong to.
     /// O(1).
     pub(crate) fn queue(&self, work: &mut PhaseWork, dep: Dependent) {
@@ -549,6 +563,7 @@ impl Projector {
         state.text = state.flow.as_ref().and_then(|f| f.shaped.text_box());
         unit.slots[0].element = Some(id);
         unit.slots[0].spans = ids;
+        self.note_last_pass(Dependent::new(id, Stage::Resolve));
         self.queue(work, Dependent::new(id, Stage::Geometry));
         self.queue(work, Dependent::new(id, Stage::Place));
     }
@@ -783,6 +798,7 @@ impl Projector {
             };
             shaped_run(&mut state.flow.flow, key, &mut self.shapes, fonts);
         }
+        self.note_last_pass(Dependent::new(id, Stage::Shape));
         // Its placement reads its own text style, which its resolution
         // may have changed with the key unchanged.
         self.queue(work, Dependent::new(id, Stage::Place));
@@ -855,7 +871,7 @@ impl Projector {
                     offset_outline(&node_outline, grown)
                 };
                 let params = (&path, frame.start, frame.direction, &ring.fit, &layout, &text);
-                let (replaced, placed) = memo::placed(&input, &params, || {
+                let (replaced, placed, last_pass) = memo::placed(&input, &params, || {
                     place_on_closed(
                         &input,
                         &path,
@@ -868,6 +884,11 @@ impl Projector {
                         fonts,
                     )
                 });
+                // A filler or a side ornament, shaped as it is placed.
+                if last_pass {
+                    self.deps
+                        .add(Dependent::new(id, Stage::Place), ProjectionInput::LastPass);
+                }
                 Some(settle(prev.as_ref(), &input, replaced, placed))
             }
             _ => None,
@@ -1054,6 +1075,7 @@ impl Projector {
         } else {
             self.line_resolve(tree, id, ends, binding, reads, fonts);
         }
+        self.note_last_pass(Dependent::new(id, Stage::Resolve));
         self.queue(work, Dependent::new(id, Stage::Geometry));
     }
 
@@ -1714,7 +1736,7 @@ impl Projector {
         let mut placed: [Option<Placed>; 3] = [None, None, None];
         if let Some(input) = flows[0].flow.as_ref().map(|f| f.shaped.clone()) {
             let pitched = laid_pitched(&input, &resolved);
-            let (replaced, p) = if pitched {
+            let (replaced, p, last_pass) = if pitched {
                 let inks = [self.reach_inks(from), self.reach_inks(to)];
                 let backs = [self.back(&start), self.back(&end)];
                 let params = (&curves, resolved.spacing, &inks, backs, fans);
@@ -1732,6 +1754,10 @@ impl Projector {
                     place_on_open(&input, &curves, &resolved.fit, resolved.spacing, &text, fonts)
                 })
             };
+            if last_pass {
+                self.deps
+                    .add(Dependent::new(id, Stage::Place), ProjectionInput::LastPass);
+            }
             placed[0] = Some(settle(flows[0].placed.as_ref(), &input, replaced, p));
         }
         for (k, at) in [(1, 0.0), (2, 1.0)] {
@@ -2097,6 +2123,7 @@ pub(crate) mod memo {
     use std::sync::Arc;
 
     use crate::flow::{ShapedBox, ShapedRun};
+    use crate::font::fonts::shapings_in_every_face;
     use crate::projection::state::{BoxKey, RunKey};
 
     /// Run `f` with equal keys sharing their shaping on this thread; a
@@ -2127,29 +2154,33 @@ pub(crate) mod memo {
     }
 
     /// A placement of `input` with `params`: `place`'s, or inside
-    /// `sharing` that of an equal placement of the very same input.
+    /// `sharing` that of an equal placement of the very same input; and
+    /// whether what it shaped looked for text in every face
+    /// (`ProjectionInput::LastPass`).
     pub(crate) fn placed<P: std::fmt::Debug>(
         input: &Arc<ShapedRun>,
         params: &P,
         place: impl FnOnce() -> (Option<ShapedRun>, crate::flow::PlacedRun),
-    ) -> (Option<ShapedRun>, crate::flow::PlacedRun) {
+    ) -> (Option<ShapedRun>, crate::flow::PlacedRun, bool) {
+        let place = || {
+            let before = shapings_in_every_face();
+            let (run, placed) = place();
+            (run, placed, shapings_in_every_face() != before)
+        };
         #[cfg(test)]
         if shared::ON.with(|on| on.get()) {
             let name = format!("{:p} {params:?}", Arc::as_ptr(input));
             let hit = shared::PLACED.with(|m| {
                 m.borrow()
                     .get(&name)
-                    .filter(|(kept, _, _)| Arc::ptr_eq(kept, input))
-                    .map(|(_, run, placed)| (run.clone(), placed.clone()))
+                    .filter(|(kept, _)| Arc::ptr_eq(kept, input))
+                    .map(|(_, out)| out.clone())
             });
             if let Some(hit) = hit {
                 return hit;
             }
             let out = place();
-            shared::PLACED.with(|m| {
-                m.borrow_mut()
-                    .insert(name, (input.clone(), out.0.clone(), out.1.clone()))
-            });
+            shared::PLACED.with(|m| m.borrow_mut().insert(name, (input.clone(), out.clone())));
             return out;
         }
         let _ = (input, params);
@@ -2181,9 +2212,9 @@ pub(crate) mod memo {
 
         use crate::flow::{ShapedBox, ShapedRun};
 
-        /// A placement kept: the shaping it was of, the run it returned
-        /// and its positions.
-        type Kept = (Arc<ShapedRun>, Option<ShapedRun>, crate::flow::PlacedRun);
+        /// A placement kept: the shaping it was of, and what [`super::placed`]
+        /// answered for it.
+        type Kept = (Arc<ShapedRun>, (Option<ShapedRun>, crate::flow::PlacedRun, bool));
 
         thread_local! {
             pub(super) static ON: Cell<bool> = const { Cell::new(false) };
