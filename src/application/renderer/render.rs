@@ -190,10 +190,10 @@ impl Renderer {
         self.viewport.update(&self.queue, Resolution { width, height });
 
         // Collect the chrome's text areas, run its glyphon prepare
-        // against the atlas and the glyph-run pass's. Shared with `prewarm()` (through `render`) so the
-        // warm-up sees exactly the same glyph set that the next real
-        // frame will draw — no risk of warming a different set than
-        // gets rasterized.
+        // against the atlas and the glyph-run pass's. Shared with
+        // `prewarm()` (through `render`) so the warm-up sees exactly the
+        // same glyph set that the next real frame will draw — no risk of
+        // warming a different set than gets rasterized.
         self.prepare_text_for_pass(camera, modal)?;
         Ok(PreparedFrame { _prepared: () })
     }

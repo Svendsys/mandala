@@ -193,28 +193,31 @@ that machine has the family.
   since is found, one uninstalled since is gone and a map that names it
   lacks it, and one replaced by another version is drawn in the new one.
   A font whose file could not be read when it was wanted, its directory
-  moved away or its volume not mounted, is drawn once it can be. A file
-  that was only touched counts as another version, since telling the two
-  apart would need the content of every font at every launch.
-  `font rescan` says which families it found, updated and removed. The
-  text laid again is the text that names one of them, and the text with a
-  character that neither the face it names nor the
-  [fallback](#fallback) list holds, which may be drawn in another
-  installed face now; the rest stays as it is, and the map itself is not
-  changed. *Pick a replacement*:
-  `font replace "<family>" <font>` (the `ReplaceFontFamily` Action, which
-  IPC's `act.action` reaches on both targets) rewrites every reference
-  the map's tree makes to the family — each element that names it in
-  its own style, and the defaults — to the replacement, a compiled
-  family or another installed one, as **one undoable edit**.
+  moved away or its volume not mounted, is drawn after the first rescan
+  that can read it. A file that was only touched counts as another version,
+  since telling the two apart would need the content of every font at every
+  launch. `font rescan` says which families it found, updated and removed.
+  The text laid again is the text that names one of them, and the text with
+  a character that neither the face it names nor the [fallback](#fallback)
+  list holds, which may be drawn in another installed face now; the rest
+  stays as it is, and the map itself is not changed.
+  *Pick a replacement*: `font replace "<family>" <font>` (the
+  `ReplaceFontFamily` Action, which IPC's `act.action` reaches on both
+  targets) rewrites every reference the map's tree makes to the family —
+  each element that names it in its own style, and the defaults — to the
+  replacement, a compiled family or another installed one, as **one
+  undoable edit**.
 - **An installed font file must not be written over while the app runs.**
-  The app maps the files of the installed fonts it draws in into memory,
-  as cosmic-text does, rather than copying them. A program that opens such
-  a file and writes it anew, `cp new.ttf installed.ttf` for one, cuts it
-  short first, and an app that draws from it then is ended by the
-  operating system. Installing by rename is safe: the new file is written
-  beside the old one and renamed over it, which leaves the old one whole
-  for whoever has it open. Package managers install that way, and
+  The app maps font files into memory, as cosmic-text does, rather than
+  copying them: the files of the installed fonts it draws in for as long as
+  it draws in them, and every installed font's for a moment at each scan of
+  the host, at launch and at every rescan. A program that opens such a file
+  and writes it anew, `cp new.ttf installed.ttf` for one, cuts it short
+  first, and an app that reads from it then is ended by the operating
+  system. So a font must not be copied over while a rescan runs, whether or
+  not a map draws in it. Installing by rename is safe: the new file is
+  written beside the old one and renamed over it, which leaves the old one
+  whole for whoever has it open. Package managers install that way, and
   `mv new.ttf installed.ttf` does within one file system. Uninstalling a
   font is safe too.
 - **The edits and presentations a map defines** are not rewritten by a

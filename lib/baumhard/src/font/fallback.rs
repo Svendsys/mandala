@@ -35,13 +35,13 @@
 //! then lighter and narrower, and only among faces equal in all of those
 //! the compiled faces in the order the build lists them, then, on native,
 //! the host's in an order read from the faces themselves
-//! (`font::host_faces`, #228, #402). So a host face
-//! draws a glyph no compiled face holds; and a glyph only an unlisted
-//! (decorative) compiled face holds can be drawn first by a host emoji
-//! face, by a host face of the span's weight where the compiled one has
-//! another, or, for an italic span, by a host italic face. Every glyph the
-//! app, its built-in styles and the shipped maps draw is held by a listed
-//! face, so none reaches that pass.
+//! (`font::host_faces`, #228, #402). So a host face draws a glyph no
+//! compiled face holds; and a glyph only an unlisted (decorative) compiled
+//! face holds can be drawn first by a host emoji face, by a host face of
+//! the span's weight where the compiled one has another, or, for an italic
+//! span, by a host italic face. Every glyph the app, its built-in styles
+//! and the shipped maps draw is held by a listed face, so none reaches that
+//! pass.
 //!
 //! The ornament faces hold no code point the default face holds
 //! (`scripts/ornament_fonts.sh`, held by `font::tests::ornament_tests`),

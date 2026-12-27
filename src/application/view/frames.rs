@@ -484,9 +484,9 @@ impl SectionFrames {
 
     /// The chrome mutators that show `want` — slot by slot, replacing the
     /// four runs of every slot whose frame changed, and hiding the slots no
-    /// frame needs — and take
-    /// `node` and `focus` as what it shows. The pool must hold a slot per
-    /// frame ([`Self::grow`]); a frame past it is left out.
+    /// frame needs — and take `node` and `focus` as what it shows. The pool
+    /// must hold a slot per frame ([`Self::grow`]); a frame past it is left
+    /// out.
     ///
     /// Cost: four box shapings per slot that changed.
     pub(crate) fn update(

@@ -145,7 +145,7 @@ pub fn scan_host() -> HostScan {
     let since = std::time::SystemTime::now();
     let mut host = cosmic_text::fontdb::Database::new();
     host.load_system_fonts();
-    HostScan::of(number, &host, since)
+    HostScan::of(number, &host, since, |path| std::fs::read(path).ok())
 }
 
 /// The host faces [`FONT_SYSTEM`] holds. Taken after the font system's

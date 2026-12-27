@@ -746,9 +746,8 @@ impl MapView {
     /// The renderer-free half of [`Self::sync`]: drain the records once,
     /// update the projection — with the units the faces of `families` may
     /// draw otherwise reshaped, after a rescan changed them
-    /// (`MapView::faces_changed`, native) —
-    /// re-stamp the overlay, keep the records for the event stream. `None`
-    /// when there is nothing to do.
+    /// (`MapView::faces_changed`, native) — re-stamp the overlay, keep the
+    /// records for the event stream. `None` when there is nothing to do.
     fn advance(&mut self, doc: &mut MindMapDocument, families: &[String]) -> Option<Pass> {
         doc.drain_lifecycles(&mut self.feed.lifecycles);
         let records = doc.take_changes();

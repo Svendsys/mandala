@@ -1185,6 +1185,10 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("ranking_reads_each_file_once", |b| {
         b.iter(do_ranking_reads_each_file_once)
     });
+    c.bench_function(
+        "a_face_ranked_without_its_file_is_ranked_again_once_it_can_be_read",
+        |b| b.iter(do_a_face_ranked_without_its_file_is_ranked_again_once_it_can_be_read),
+    );
     // The ornament fallback (#297): two character-map reads, one file
     // read and parse, and a pinned-family lookup under the font guard.
     c.bench_function("each_ornament_face_holds_exactly_its_listed_code_points", |b| {

@@ -105,16 +105,19 @@ fn seed_of(doc: &mut MindMapDocument, selection: &Selection, axis: ColorAxis) ->
 }
 
 /// Open the contextual picker on the selection's `axis` color: begin
-/// its transaction and open the wheel on the color the target has. The
-/// picker does not open when nothing selected takes the color, or when
-/// the writer refuses the transaction (D28) — reported on the status
-/// line as every refusal is. An open picker of either mode is replaced:
-/// a contextual one is canceled first.
+/// its transaction and open the wheel on the color the target has. An
+/// open picker of either mode is replaced, a contextual one canceled.
+///
+/// The picker does not open when nothing selected takes the color, or
+/// when the writer refuses the transaction (D28), which the status line
+/// says as it says every refusal. **A refusal changes nothing**: the
+/// picker open until then stays, with its wheel. The writer refuses only
+/// while another interaction's transaction is open, and then the picker
+/// holds none, so nothing was canceled before it was asked.
 pub(in crate::application::app) fn open_contextual(
     ctx: &mut InputHandlerContext<'_>,
     axis: ColorAxis,
 ) -> Result<(), &'static str> {
-    close(ctx);
     let Some(doc) = ctx.document.as_mut() else {
         return Err(PickerRefusal::NO_DOCUMENT);
     };
@@ -125,7 +128,9 @@ pub(in crate::application::app) fn open_contextual(
     if steps(doc, &target, (0.0, 0.0, 0.0)).map_or(true, |steps| steps.is_empty()) {
         return Err(PickerRefusal::NOTHING);
     }
-    let seed_hsv = seed_of(doc, &target.selection, axis);
+    // The open contextual picker's own, which the new one's follows; a
+    // no-op when another interaction holds the writer, or none does.
+    doc.cancel(Interaction::ColorPicker);
     if !doc.begin(
         ChangeSource::Input,
         TransactionKind::Interactive,
@@ -133,6 +138,8 @@ pub(in crate::application::app) fn open_contextual(
     ) {
         return Err(PickerRefusal::BUSY);
     }
+    // Read once the canceled picker's color is off the map.
+    let seed_hsv = seed_of(doc, &target.selection, axis);
     open_picker_inner(
         PickerMode::Contextual { seed_hsv, target },
         ctx.color_picker_state,
@@ -257,7 +264,9 @@ pub(in crate::application::app) fn cancel(ctx: &mut InputHandlerContext<'_>) -> 
 }
 
 /// Close whatever picker is open — a contextual one canceled — with no
-/// sync: what replacing it, and `CloseColorPicker`, start with.
+/// sync and its wheel left up: what opening the palette, and
+/// `CloseColorPicker`, start with. Every caller ends in [`finish`], with
+/// no way out between the two.
 fn close(ctx: &mut InputHandlerContext<'_>) {
     let contextual = ctx
         .color_picker_state

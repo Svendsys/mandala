@@ -192,10 +192,9 @@ declared explicitly with `harness = false` to exist at all.
   compiled face holds is drawn by whichever installed face has it, and
   its size, its advance and its work are that machine's: a test that
   reads such a glyph passes on one and fails on another with other fonts
-  (#401). Where
-  no host face has it either, it is a compiled face's `.notdef`, which is
-  a third answer. A compiled face is enough only where nothing comes
-  before it: one of the fallback list's
+  (#401). Where no host face has it either, it is a compiled face's
+  `.notdef`, which is a third answer. A compiled face is enough only
+  where nothing comes before it: one of the fallback list's
   (`baumhard::font::fallback::fallback_families`), or the face the span
   asks for by name. A character only another compiled face holds, as `♠`
   or an italic `█`, may be drawn by an installed face first. So every

@@ -645,6 +645,14 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
             "test_a_file_that_changes_while_the_host_is_read_is_taken_as_it_became",
             CannotCompileIntoTheLibrary,
         ),
+        // Waits past the file system's step for each link of a chain, and
+        // again while another test writes beside it: the wait is the
+        // runtime, not the scan (#402).
+        (
+            "font/tests/host_faces_tests.rs",
+            "test_a_directory_behind_a_chain_of_links_is_asked_for_at_each",
+            EnumerationIsTheRuntime,
+        ),
         // Calls every bench body of its file over and over, as a bench
         // does: the repetition is the subject, and each body it repeats
         // has its own bench entry (#304).

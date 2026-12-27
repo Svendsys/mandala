@@ -176,15 +176,75 @@ pub const SHIN: &str = "\u{05E9}";
 /// `data` declaring another revision (`head.fontRevision`), `whole` as its
 /// whole part.
 pub fn revised(data: &[u8], whole: u16) -> Vec<u8> {
+    with_field(data, b"head", whole)
+}
+
+/// `data` declaring another weight (`OS/2.usWeightClass`).
+pub fn weighing(data: &[u8], weight: u16) -> Vec<u8> {
+    with_field(data, b"OS/2", weight)
+}
+
+/// `data` with `value` at byte 4 of its table `tag`.
+fn with_field(data: &[u8], tag: &[u8; 4], value: u16) -> Vec<u8> {
     let u32_at =
         |at: usize| u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]) as usize;
-    let head = (0..usize::from(u16::from_be_bytes([data[4], data[5]])))
+    let table = (0..usize::from(u16::from_be_bytes([data[4], data[5]])))
         .map(|i| 12 + 16 * i)
-        .find(|&record| &data[record..record + 4] == b"head")
+        .find(|&record| &data[record..record + 4] == tag)
         .map(|record| u32_at(record + 8))
-        .expect("precondition: the face has a head table");
+        .expect("precondition: the face has the table");
     let mut out = data.to_vec();
-    out[head + 4..head + 6].copy_from_slice(&whole.to_be_bytes());
+    out[table + 4..table + 6].copy_from_slice(&value.to_be_bytes());
+    out
+}
+
+/// `data` as a variable font: a table `fvar` beside its own that declares
+/// one axis, `wght` from 100 to 900 with 400 as it is, and no table that
+/// says how an outline varies, so it draws alike at every weight. `data` has
+/// none of its own.
+pub fn varying(data: &[u8]) -> Vec<u8> {
+    let fixed = |whole: i32| (whole << 16).to_be_bytes();
+    let mut fvar = Vec::new();
+    // Version 1.0, one axis of 20 bytes at 16, no instance (of 8 bytes).
+    for field in [1u16, 0, 16, 2, 1, 20, 0, 8] {
+        fvar.extend(field.to_be_bytes());
+    }
+    fvar.extend(b"wght");
+    fvar.extend([fixed(100), fixed(400), fixed(900)].concat());
+    // No flags, and a name the font does not have.
+    fvar.extend([0u16, 256].map(u16::to_be_bytes).concat());
+
+    let tables = usize::from(u16::from_be_bytes([data[4], data[5]]));
+    let mut records: Vec<[u8; 16]> = data[12..12 + 16 * tables].as_chunks().0.to_vec();
+    assert!(
+        records.iter().all(|record| &record[..4] != b"fvar"),
+        "precondition: the face is not variable"
+    );
+    // Every table stands one record further on.
+    for record in &mut records {
+        let at = u32::from_be_bytes([record[8], record[9], record[10], record[11]]) + 16;
+        record[8..12].copy_from_slice(&at.to_be_bytes());
+    }
+    let body = &data[12 + 16 * tables..];
+    let padding = body.len().next_multiple_of(4) - body.len();
+    let at = 12 + 16 * (tables + 1) + body.len() + padding;
+    let mut own = [0; 16];
+    own[..4].copy_from_slice(b"fvar");
+    own[8..12].copy_from_slice(&u32::try_from(at).expect("a font's length").to_be_bytes());
+    own[12..].copy_from_slice(&u32::try_from(fvar.len()).expect("a table's length").to_be_bytes());
+    records.push(own);
+    records.sort();
+
+    let mut out = data[..12].to_vec();
+    out[4..6].copy_from_slice(
+        &u16::try_from(records.len())
+            .expect("a font's tables")
+            .to_be_bytes(),
+    );
+    out.extend(records.concat());
+    out.extend(body);
+    out.resize(at, 0);
+    out.extend(fvar);
     out
 }
 

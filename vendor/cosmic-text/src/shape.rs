@@ -895,9 +895,11 @@ fn only_undrawn(
 /// a character-map miss is the missing glyph whatever the features, and
 /// normalization decomposes a code point the same alone or in a run.
 ///
-/// The kept answers are never let go but by [`FontSystem::db_mut`]: they
-/// grow with the distinct code points, directions and weights a process
-/// asks about, one small entry each.
+/// The kept answers are let go only when the faces may answer otherwise
+/// ([`FontSystem::db_mut`], [`FontSystem::set_face_ranks`],
+/// [`FontSystem::read_faces_again`]): they grow with the distinct code
+/// points, directions and weights a process asks about, one small entry
+/// each.
 fn drawn_by_no_face(
     font_system: &mut FontSystem,
     ch: char,

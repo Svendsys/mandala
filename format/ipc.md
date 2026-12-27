@@ -1568,11 +1568,10 @@ element that names it in its own style, and the defaults — to `with`,
 as one undo entry, on both targets; `RescanFonts` reads the host's
 installed fonts again, once one has been installed or removed, and
 redraws what that changes (native only: the browser answers it
-`unsupported`). Opening a
-map with a missing family on native also opens the console with the
-missing-font prompt, so `query.mode`'s `key_owner` reads `console`
-until it is closed (`ConsoleClose`, twice: the first closes the
-completion list).
+`unsupported`). Opening a map with a missing family on native also opens
+the console with the missing-font prompt, so `query.mode`'s `key_owner`
+reads `console` until it is closed (`ConsoleClose`, twice: the first
+closes the completion list).
 
 ## `scene` — laid-out scene introspection (IPC-05)
 

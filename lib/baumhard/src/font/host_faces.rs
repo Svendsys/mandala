@@ -25,10 +25,13 @@
 //! with another in its place is a face removed and another added. A face
 //! that is still there keeps its id, so what was laid in it stays as it is.
 //!
-//! **What is read here is copied**, so a file cut short while it is read is
-//! a file that cannot be read. What text is drawn from is not: cosmic-text
-//! maps an installed font's file into memory, and reading a page the file no
-//! longer has ends the process (`format/fonts.md` "Installed families").
+//! **A font file is mapped into memory in two places, and reading a page
+//! the file no longer has ends the process** (`format/fonts.md` "Installed
+//! families"). Every scan, at launch and at a rescan, maps each installed
+//! font for the moment fontdb reads its names; and cosmic-text keeps the
+//! file of a font it draws in mapped. What is read here, of the faces a scan
+//! found, is copied instead: a file cut short then is a file that cannot be
+//! read.
 //!
 //! **A file is told from another at its path by what the file system says of
 //! it** (`Version`), so a file that was only touched (`chmod`, another
@@ -109,7 +112,12 @@ impl Version {
 /// The two times are of one clock where the file system is this machine's. A
 /// file server whose clock is behind can give a file changed during the read
 /// a time before it, and such a change is found once the file changes again,
-/// or at the next launch.
+/// or at the next launch. So is one on a system that is not Unix, where the
+/// standard library says of a file when it was made and when it was last
+/// written, and not when it last changed: a file copied over with the older
+/// file's length and a time before the read, as Windows' `CopyFile` keeps
+/// its source's, says nothing of the copy. One renamed into place is found
+/// there too, by its directory.
 fn changed_since(changed: SystemTime, since: SystemTime) -> bool {
     let whole = changed
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -118,11 +126,19 @@ fn changed_since(changed: SystemTime, since: SystemTime) -> bool {
     changed.checked_add(step).is_none_or(|latest| latest >= since)
 }
 
+/// The most links one path is followed through: as many as Linux follows, so
+/// links that name each other are not walked for as long as a path may be.
+const LINKS: u32 = 40;
+
 /// Whether a directory `path` is in changed at `since` or later
 /// ([`changed_since`]): one renamed into place brings files that say of
-/// themselves that they are as old as ever. `seen` keeps each directory's
-/// answer. Cost: one `stat` per directory not yet in it.
-fn moved_since(path: &Path, since: SystemTime, seen: &mut FxHashMap<PathBuf, bool>) -> bool {
+/// themselves that they are as old as ever. Where a directory on the way is
+/// a link, the directories of what it names are asked too, and so on through
+/// a chain, up to `links` of them: a link turned to another directory
+/// changes the directory the link is in, and no other. `seen` keeps each
+/// directory's answer. Cost: one `stat` and one read of a link per directory
+/// not yet in it.
+fn moved_since(path: &Path, since: SystemTime, links: u32, seen: &mut FxHashMap<PathBuf, bool>) -> bool {
     let Some(dir) = path.parent() else {
         return false;
     };
@@ -130,7 +146,15 @@ fn moved_since(path: &Path, since: SystemTime, seen: &mut FxHashMap<PathBuf, boo
         return moved;
     }
     let own = Version::of(dir).and_then(|version| version.changed());
-    let moved = own.is_some_and(|changed| changed_since(changed, since)) || moved_since(dir, since, seen);
+    let moved = own.is_some_and(|changed| changed_since(changed, since))
+        || moved_since(dir, since, links, seen)
+        || links > 0
+            && std::fs::read_link(dir).is_ok_and(|named| {
+                // Named from the directory the link is in. The child stands
+                // for any: what is asked is the directory and those above.
+                let named = dir.parent().unwrap_or(Path::new("")).join(named).join("_");
+                moved_since(&named, since, links - 1, seen)
+            });
     seen.insert(dir.to_path_buf(), moved);
     moved
 }
@@ -196,8 +220,14 @@ impl HostScan {
     ///
     /// Cost: one walk over the faces, a `stat` per file and per directory
     /// above one, [`ranks`], and one read of each file that changed since,
-    /// or is in a directory that did.
-    pub(crate) fn of(number: u64, host: &Database, since: SystemTime) -> HostScan {
+    /// or is in a directory that did. `read` reads a file, or answers `None`
+    /// where it cannot be read.
+    pub(crate) fn of(
+        number: u64,
+        host: &Database,
+        since: SystemTime,
+        mut read: impl FnMut(&Path) -> Option<Vec<u8>>,
+    ) -> HostScan {
         /// What a scan makes of one file.
         struct FileFound {
             version: Option<Version>,
@@ -217,14 +247,14 @@ impl HostScan {
                 let version = Version::of(path);
                 let changed = version.as_ref().and_then(Version::changed);
                 let own = changed.is_some_and(|changed| changed_since(changed, since));
-                if !own && !moved_since(path, since, &mut dirs) {
+                if !own && !moved_since(path, since, LINKS, &mut dirs) {
                     return FileFound {
                         version,
                         content: None,
                         again: None,
                     };
                 }
-                let data = std::fs::read(path).unwrap_or_default();
+                let data = read(path).unwrap_or_default();
                 FileFound {
                     version,
                     content: own.then(|| content(&data)),
@@ -263,7 +293,7 @@ impl HostScan {
                 (face, key.path.as_path(), len)
             })
             .collect();
-        let ranks = ranks(&files, |path| std::fs::read(path).ok());
+        let ranks = ranks(&files, read);
         HostScan {
             number,
             faces: found

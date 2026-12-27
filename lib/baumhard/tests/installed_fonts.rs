@@ -25,7 +25,7 @@ use baumhard::gfx_structs::run::RunShape;
 use baumhard::projection::{GlyphLayers, Layer, Projector};
 use baumhard::util::test_hosts::{
     self, font_dir, hebrew, host_listing, in_a_child, mapping_unassigned, reads_its_host, respelled, revised,
-    Host, SHIN, UNASSIGNED,
+    varying, weighing, Host, SHIN, UNASSIGNED,
 };
 use cosmic_text::fontdb::ID;
 
@@ -192,11 +192,11 @@ fn test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned() {
     // and so is kept out when the font system is built; a renamed copy of
     // Noto Sans Devanagari (`Host Sans Devanagari`), a host face that
     // joins it; and one empty until the child plants a renamed copy of
-    // Noto Sans Hebrew in it (`Host Sans Hebrew`). The host is an
-    // adversary only where fontdb reads
-    // `FONTCONFIG_FILE` (Linux), so a target where the host index is not
-    // what the fontconfig names skips with a note, and fails where
-    // `MANDALA_REQUIRE_FONTCONFIG_HOSTS` is set, as CI sets it.
+    // Noto Sans Hebrew in it (`Host Sans Hebrew`). The host is an adversary
+    // only where fontdb reads `FONTCONFIG_FILE` (Linux), so a target where
+    // the host index is not what the fontconfig names skips with a note,
+    // and fails where `MANDALA_REQUIRE_FONTCONFIG_HOSTS` is set, as CI sets
+    // it.
     //
     // Controls: `rescan_installed` adding no face turns the "after
     // install" arm red (still missing, still the stand-in);
@@ -204,15 +204,15 @@ fn test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned() {
     // "nothing new" arms red; `font_pin` ignoring an installed family
     // turns the drawing after the rescan red (Noto Sans Hebrew, the
     // compiled fallback); `shadows_a_compiled_family` answering `true`
-    // for every face turns the found list red; a path not drawn keeping its shapings
-    // (no `forget_shapings` in `path_resolve`'s undrawn branch) turns the
-    // link arm red, its Hebrew still the compiled fallback's; the metric
-    // caches keyed without the
-    // face-set generation turn the measured arm red (`true false true`,
-    // the stale `.notdef` advance); `forget_shapings` dropping nothing turns
-    // the kept projection's arm red (its Hebrew still the compiled
-    // fallback's); `HeldFaces::has_taken` never finding the
-    // faces held turns the overlap arm red (the generation moved again).
+    // for every face turns the found list red; a path not drawn keeping its
+    // shapings (no `forget_shapings` in `path_resolve`'s undrawn branch)
+    // turns the link arm red, its Hebrew still the compiled fallback's; the
+    // metric caches keyed without the face-set generation turn the measured
+    // arm red (`true false true`, the stale `.notdef` advance);
+    // `forget_shapings` dropping nothing turns the kept projection's arm
+    // red (its Hebrew still the compiled fallback's);
+    // `HeldFaces::has_taken` never finding the faces held turns the overlap
+    // arm red (the generation moved again).
     if test_hosts::child().as_deref() == Some("rescan") {
         let dir = font_dir();
         println!("REPORT host {:?}", host_listing());
@@ -720,12 +720,12 @@ fn test_a_rescan_draws_every_character_as_a_launch_would() {
     // that a launch on the same host begins with, and an open map's
     // projection, told what changed, draws as both do. Through a font
     // later by name installed, then one first by name (with one more family
-    // and a byte-identical copy beside it), nothing changed, a file
-    // with another version of the same length and time in its place, and the
-    // font uninstalled. After each, the kept
-    // projection, a full one, and a full one in a process launched on that
-    // host are the same glyphs; nothing is drawn in a face that is gone,
-    // nor can be; and the family named, once uninstalled, is missing.
+    // and a byte-identical copy beside it), nothing changed, a file with
+    // another version of the same length and time in its place, and the
+    // font uninstalled. After each, the kept projection, a full one, and a
+    // full one in a process launched on that host are the same glyphs;
+    // nothing is drawn in a face that is gone, nor can be; and the family
+    // named, once uninstalled, is missing.
     //
     // Controls: a rescan leaving the ranks as the build gave them turns
     // "a later family" red, against the launch; `HeldFaces::take` removing no
@@ -1015,42 +1015,71 @@ fn test_a_font_that_could_not_be_read_for_a_while_is_drawn_after_a_rescan() {
     // laid as a launch lays it; one that finds it still away changes nothing,
     // however often.
     //
+    // The font system finds out in one of two places, and each is the only
+    // one on a host of its own. "matched": which faces are tried at a weight
+    // was settled by other text while the font was there, so only loading it
+    // fails. "varying": a family of two variable fonts, the one that goes
+    // the nearer to 700 by its own weight. Text at 400 has read both axes and
+    // loaded the other. Which is tried at 700 is settled while the nearer has
+    // no axis to read, so the other draws the letter, and nothing tries to
+    // load the one away.
+    //
     // Controls: `adopt_scan` not asking for faces to read again turns "back"
-    // red (nothing reported, U+05EB still `.notdef`), and moving the
-    // generation whenever there is one turns "still away" red;
-    // `read_faces_again` keeping the failed load turns the glyphs red.
+    // red on both hosts (nothing reported, U+05EB still `.notdef`), and
+    // moving the generation whenever there is one turns "still away" red.
+    // `FontSystem::get_font` noting no face turns "back" red on "matched",
+    // and `read_faces_again` keeping the failed load, or the code point found
+    // drawn by no face, its glyphs. `FontMatchKey::new` noting none turns
+    // "back" red on "varying", and `read_faces_again` keeping the lists of
+    // faces to try, its glyphs.
     const TEST: &str = "test_a_font_that_could_not_be_read_for_a_while_is_drawn_after_a_rescan";
-    let text = map(&[(UNASSIGNED, None, 400), (UNASSIGNED, None, 700)]);
-    match test_hosts::child().as_deref() {
-        Some("launch") => {
-            println!("REPORT {}", as_list(&laid(&text)));
-            return;
-        }
-        Some("away") => {}
+    const ZETA: &str = "Zeta Sans Hebrew";
+    let child = test_hosts::child();
+    let (host, launch) = match child.as_deref() {
+        Some("matched") => ("matched", false),
+        Some("varying") => ("varying", false),
+        Some("matched, launched") => ("matched", true),
+        Some("varying, launched") => ("varying", true),
         _ => {
-            let host = Host::new("away", &["fonts"]);
-            let dir = host.dir("fonts").join("sub");
-            std::fs::create_dir(&dir).expect("a directory");
-            std::fs::write(
-                dir.join("zeta.ttf"),
-                respelled(&mapping_unassigned(&hebrew()), b"Zeta"),
-            )
-            .expect("a planted face");
-            let report = host.run(TEST, "away");
-            reads_its_host(&report[0], &["ZetaSansHebrew-Regular"]);
+            let zeta = respelled(&mapping_unassigned(&hebrew()), b"Zeta");
+            // It maps each letter to another glyph than `zeta` does.
+            let stays = varying(&respelled(&hebrew(), b"Zeta"));
+            let nearer = varying(&weighing(&zeta, 600));
+            for (what, goes, stays) in [("matched", zeta, None), ("varying", nearer, Some(stays))] {
+                let host = Host::new("away", &["fonts"]);
+                let dir = host.dir("fonts").join("sub");
+                std::fs::create_dir(&dir).expect("a directory");
+                std::fs::write(dir.join("zeta.ttf"), goes).expect("a planted face");
+                let planted = 1 + usize::from(stays.is_some());
+                if let Some(stays) = stays {
+                    std::fs::write(host.dir("fonts").join("stays.ttf"), stays).expect("a planted face");
+                }
+                let report = host.run(TEST, what);
+                reads_its_host(&report[0], &["ZetaSansHebrew-Regular"; 2][..planted]);
+            }
             return;
         }
+    };
+    let text = match host {
+        "matched" => map(&[(UNASSIGNED, None, 400), (UNASSIGNED, None, 700)]),
+        _ => map(&[(SHIN, Some(ZETA), 700)]),
+    };
+    if launch {
+        println!("REPORT {}", as_list(&laid(&text)));
+        return;
     }
     println!("REPORT {}", as_list(&host_listing()));
-    if host_listing() != ["ZetaSansHebrew-Regular"] {
+    let planted = if host == "matched" { 1 } else { 2 };
+    if host_listing() != vec!["ZetaSansHebrew-Regular"; planted] {
         return;
     }
     let (here, away) = (font_dir().join("sub"), font_dir().with_file_name("away"));
-    let launched = parse_list(&in_a_child(TEST, "launch", &[])[0]);
-    assert_eq!(
-        the_glyph(&launched, UNASSIGNED)[1],
-        "ZetaSansHebrew-Regular",
-        "precondition: a launch draws it"
+    let launched = parse_list(&in_a_child(TEST, &format!("{host}, launched"), &[])[0]);
+    assert!(
+        launched
+            .iter()
+            .all(|glyph| glyph.contains(" ZetaSansHebrew-Regular ")),
+        "precondition: a launch draws it: {launched:?}"
     );
     // The font system is built, and three later looks at the host taken,
     // while the font is there.
@@ -1062,6 +1091,10 @@ fn test_a_font_that_could_not_be_read_for_a_while_is_drawn_after_a_rescan() {
     );
     let looks = [scan_host(), scan_host(), scan_host()];
     let doc = load(&text).expect("the map loads");
+    laid(&match host {
+        "matched" => map(&[("plain", None, 400), ("plain", None, 700)]),
+        _ => map(&[(SHIN, Some(ZETA), 400)]),
+    });
     std::fs::rename(&here, &away).expect("the font goes away");
     let mut layers = GlyphLayers::new();
     let mut projector = {

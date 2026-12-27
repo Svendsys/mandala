@@ -1848,9 +1848,8 @@ fn test_console_keystroke_reshapes_only_the_prompt_line() {
 ///
 /// Controls: the first rebuild shapes both areas; a rebuild of an
 /// unchanged tree shapes none, so reuse that ignores the faces fails the
-/// last arm; and a moved area — position is not
-/// shaped, it is where the stamps go — keeps its buffers and has them
-/// written at the new place.
+/// last arm; and a moved area — position is not shaped, it is where the
+/// stamps go — keeps its buffers and has them written at the new place.
 #[test]
 fn test_every_input_shaping_reads_reshapes_its_area_and_only_it() {
     use super::overlay_dispatch::{reshape_overlays, OverlayShapes};

@@ -187,6 +187,13 @@ pub fn do_ranking_reads_each_file_once() {
     );
 }
 
+/// Scan `number` of `host`, read from `since` on, its files as they are.
+#[cfg(not(target_arch = "wasm32"))]
+fn scan_of(number: u64, host: &Database, since: std::time::SystemTime) -> crate::font::host_faces::HostScan {
+    let read = |path: &Path| std::fs::read(path).ok();
+    crate::font::host_faces::HostScan::of(number, host, since, read)
+}
+
 /// **A file that changes while the host is read is taken as it became**, and
 /// a rescan has nothing more to say of it. A file whose time is no earlier
 /// than any scan — a clock put back since — is told by its content instead:
@@ -201,7 +208,7 @@ pub fn do_ranking_reads_each_file_once() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn test_a_file_that_changes_while_the_host_is_read_is_taken_as_it_became() {
-    use crate::font::host_faces::{HeldFaces, HostScan};
+    use crate::font::host_faces::HeldFaces;
     use crate::util::test_hosts::{hebrew, respelled};
     use std::time::{Duration, SystemTime};
     let dir = crate::util::test_temp::TempDir::new("host_faces");
@@ -220,18 +227,15 @@ fn test_a_file_that_changes_while_the_host_is_read_is_taken_as_it_became() {
     // An installer replaces the file between its being read and its version.
     write(b"Neww");
     let (mut held, mut db) = (HeldFaces::new(), Database::new());
-    held.take(HostScan::of(1, &host, since), &mut db);
+    held.take(scan_of(1, &host, since), &mut db);
     assert_eq!(held_in(&db), ["Neww Sans Hebrew"], "as it became");
 
     // Scans for which every file may still be changing.
     let always = SystemTime::UNIX_EPOCH;
-    assert!(held.has_taken(&HostScan::of(2, &read(), always)), "unchanged");
-    assert!(
-        held.has_taken(&HostScan::of(3, &read(), always)),
-        "unchanged again"
-    );
+    assert!(held.has_taken(&scan_of(2, &read(), always)), "unchanged");
+    assert!(held.has_taken(&scan_of(3, &read(), always)), "unchanged again");
     write(b"Last");
-    let scan = HostScan::of(4, &read(), always);
+    let scan = scan_of(4, &read(), always);
     assert!(!held.has_taken(&scan), "changed");
     assert_eq!(
         held.take(scan, &mut db).families,
@@ -252,29 +256,158 @@ fn test_a_file_that_changes_while_the_host_is_read_is_taken_as_it_became() {
     host.load_fonts_dir(&sub);
     std::fs::rename(&sub, dir.path().join("gone")).expect("the directory goes");
     std::fs::rename(&spare, &sub).expect("another takes its place");
-    held.take(HostScan::of(5, &host, since), &mut db);
+    held.take(scan_of(5, &host, since), &mut db);
     assert_eq!(held_in(&db), ["Spar Sans Hebrew"], "a directory in its place");
     std::fs::remove_dir_all(dir.path().join("gone")).expect("it goes");
     std::fs::remove_dir_all(&sub).expect("it goes");
     write(b"Last");
-    held.take(HostScan::of(6, &read(), always), &mut db);
+    held.take(scan_of(6, &read(), always), &mut db);
 
     // The same version under another content: two writes in one tick.
     let later = SystemTime::now() + Duration::from_secs(60);
-    let mut other = HostScan::of(7, &read(), always);
+    let mut other = scan_of(7, &read(), always);
     other.forge_content(1);
     assert!(!held.has_taken(&other), "another content under the same version");
     held.take(other, &mut db);
-    let settled = HostScan::of(8, &read(), later);
+    let settled = scan_of(8, &read(), later);
     assert!(!held.has_taken(&settled), "and once the version is certain");
     held.take(settled, &mut db);
-    assert!(held.has_taken(&HostScan::of(9, &read(), later)));
+    assert!(held.has_taken(&scan_of(9, &read(), later)));
 
     // A content kept, and confirmed by a scan that is certain of the version:
     // the face stays the one it was.
     write(b"Same");
-    held.take(HostScan::of(10, &read(), always), &mut db);
+    held.take(scan_of(10, &read(), always), &mut db);
     let ids: Vec<ID> = db.faces().map(|face| face.id).collect();
-    assert!(held.has_taken(&HostScan::of(11, &read(), later)), "settled");
+    assert!(held.has_taken(&scan_of(11, &read(), later)), "settled");
     assert_eq!(db.faces().map(|face| face.id).collect::<Vec<_>>(), ids);
+}
+
+/// **A directory reached through a chain of links is asked for at every link
+/// on the way.** `home/fonts` is a link to `profiles/current`, a link to
+/// `store/v1`, as a per-user Nix profile is laid out: an upgrade turns the
+/// second, which changes `profiles` alone, and every file under `store` says
+/// it is old. One made while the host is read is found, whichever link it
+/// turns.
+///
+/// The directory of the scratch directory is every other test's too, and one
+/// that writes there makes the answer right for the wrong reason, so each
+/// case is run until none has.
+///
+/// Controls: `moved_since` following no link turns the second link's case
+/// red, the old family held, and following one alone, the third's.
+#[cfg(unix)]
+#[test]
+fn test_a_directory_behind_a_chain_of_links_is_asked_for_at_each() {
+    use crate::font::host_faces::HeldFaces;
+    use crate::util::test_hosts::{hebrew, respelled};
+    use std::os::unix::fs::symlink;
+    use std::time::{Duration, SystemTime};
+    /// Longer than the step a file system writes times down in.
+    const STEP: Duration = Duration::from_millis(100);
+    let turn = |link: &Path, to: &str| {
+        let beside = link.with_file_name("beside");
+        symlink(to, &beside).expect("a link");
+        std::fs::rename(&beside, link).expect("it takes the other's place");
+    };
+    // Each link of the chain, and what the upgrade turns it to.
+    let links = [
+        ("home/fonts", "../profiles/next"),
+        ("profiles/current", "../channels/next"),
+        ("channels/stable", "../store/v2"),
+    ];
+    for (link, to) in links {
+        let mut quiet = false;
+        for _ in 0..100 {
+            let dir = crate::util::test_temp::TempDir::new("links");
+            let at = |name: &str| dir.path().join(name);
+            for name in ["home", "profiles", "channels", "store/v1", "store/v2"] {
+                std::fs::create_dir_all(at(name)).expect("a directory");
+            }
+            for (version, family) in [("store/v1", b"Oldd"), ("store/v2", b"Neww")] {
+                std::fs::write(at(version).join("a.ttf"), respelled(&hebrew(), family)).expect("a font");
+            }
+            for (link, to) in [
+                ("home/fonts", "../profiles/current"),
+                ("profiles/current", "../channels/stable"),
+                ("channels/stable", "../store/v1"),
+                ("profiles/next", "../store/v2"),
+                ("channels/next", "../store/v2"),
+            ] {
+                symlink(to, at(link)).expect("a link");
+            }
+            std::thread::sleep(STEP);
+            let since = SystemTime::now();
+            let mut host = Database::new();
+            host.load_fonts_dir(at("home/fonts"));
+            turn(&at(link), to);
+            let (mut held, mut db) = (HeldFaces::new(), Database::new());
+            held.take(scan_of(1, &host, since), &mut db);
+            let families: Vec<&str> = db.faces().map(|face| face.families[0].0.as_str()).collect();
+            assert_eq!(families, ["Neww Sans Hebrew"], "{link} turned to {to}");
+            let shared = std::fs::metadata(dir.path().parent().expect("a directory above"));
+            let changed = shared.and_then(|above| above.modified()).expect("its time");
+            quiet = changed + STEP / 2 < since;
+            if quiet {
+                break;
+            }
+        }
+        assert!(quiet, "precondition: {link}: no other test wrote beside this one");
+    }
+}
+
+/// **A face whose rank needed a file that could not be read is another face
+/// once it can be**: its file went between its being found and its being
+/// read, its directory moved away, and is the same file when it is back, so
+/// the version cannot tell. The next scan ranks it by what it reads, and so
+/// must be taken; one that cannot read it either says nothing.
+///
+/// Control: `HostScan::of` not keeping in the face's key that its file went
+/// unread turns "readable again" red: the older version stays first.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_a_face_ranked_without_its_file_is_ranked_again_once_it_can_be_read() {
+    do_a_face_ranked_without_its_file_is_ranked_again_once_it_can_be_read();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn do_a_face_ranked_without_its_file_is_ranked_again_once_it_can_be_read() {
+    use crate::font::host_faces::{HeldFaces, HostScan};
+    use crate::util::test_hosts::{hebrew, respelled, revised};
+    use std::time::{Duration, SystemTime};
+    let dir = crate::util::test_temp::TempDir::new("unread_rank");
+    let twin = respelled(&hebrew(), b"Twin");
+    for (name, revision) in [("new.ttf", 9), ("old.ttf", 1)] {
+        std::fs::write(dir.path().join(name), revised(&twin, revision)).expect("a font");
+    }
+    let later = SystemTime::now() + Duration::from_secs(60);
+    let mut host = Database::new();
+    host.load_fonts_dir(dir.path());
+    let without = |number| {
+        let read = |path: &Path| (!path.ends_with("new.ttf")).then(|| std::fs::read(path).ok())?;
+        HostScan::of(number, &host, later, read)
+    };
+    // The face tried first, by its file.
+    let first = |taken: &crate::font::host_faces::Taken, db: &Database| {
+        let (id, _) = taken
+            .ranks
+            .iter()
+            .min_by_key(|(_, rank)| rank)
+            .expect("two faces");
+        let Source::File(path) = &db.face(*id).expect("held").source else { panic!("of a file") };
+        path.file_name().expect("a name").to_owned()
+    };
+    let (mut held, mut db) = (HeldFaces::new(), Database::new());
+    let taken = held.take(without(1), &mut db);
+    assert_eq!(
+        first(&taken, &db),
+        "old.ttf",
+        "precondition: the other is not read"
+    );
+    assert!(held.has_taken(&without(2)), "still not readable");
+    let again = scan_of(3, &host, later);
+    assert!(!held.has_taken(&again), "readable again");
+    let taken = held.take(again, &mut db);
+    assert_eq!(first(&taken, &db), "new.ttf", "the newest revision first");
+    assert!(held.has_taken(&scan_of(4, &host, later)), "and once");
 }

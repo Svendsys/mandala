@@ -697,8 +697,7 @@ pub enum Action {
     ReplaceFontFamily { family: String, with: String },
     /// Read the host's installed fonts again, once the user has installed
     /// or removed one, and draw the map as a new launch would (#329, #402,
-    /// `font rescan`). Native only: the
-    /// browser reads no installed font.
+    /// `font rescan`). Native only: the browser reads no installed font.
     #[action(context = Document, wasm = NativeOnly)]
     RescanFonts,
     /// Set one text field of the selection: `slot` picks the size in

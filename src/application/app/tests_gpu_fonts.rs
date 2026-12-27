@@ -433,6 +433,15 @@ fn view(init: &InitState) -> &MapView {
 /// to the faces left, at once, after `held` has looked, and a frame later;
 /// then install it again, which must draw node 1 in it again.
 fn drop_zeta(init: &mut InitState, what: &str, held: impl FnOnce(&mut InitState)) {
+    drop_zeta_before_a_frame(init, what, |init| {
+        hold_no_gone_face(init, what);
+        held(init);
+    });
+}
+
+/// [`drop_zeta`], with `first` run straight after the rescan, before
+/// anything prepares a frame.
+fn drop_zeta_before_a_frame(init: &mut InitState, what: &str, first: impl FnOnce(&mut InitState)) {
     let drawn_in = |init: &InitState, face: ID| laid(view(init)).iter().any(|glyph| glyph.0 == face);
     let path = font_dir().join("zeta.ttf");
     let zeta = faces("ZetaSansHebrew-Regular")[0];
@@ -443,8 +452,7 @@ fn drop_zeta(init: &mut InitState, what: &str, held: impl FnOnce(&mut InitState)
         faces("ZetaSansHebrew-Regular").is_empty(),
         "{what}: precondition: it is gone"
     );
-    hold_no_gone_face(init, what);
-    held(init);
+    first(init);
     frame(init);
     hold_no_gone_face(init, &format!("{what}, a frame later"));
     std::fs::write(&path, holding(b"Zeta")).expect("a planted face");
@@ -625,8 +633,9 @@ fn presentations_playing(init: &mut InitState, map: &InUse) {
     });
 }
 
-/// A screenshot, larger than the window, before and after, and a recording
-/// begun before and stopped after: each frame is drawn.
+/// A screenshot, larger than the window, and a recording begun before the
+/// rescan: each is drawn, and the first frame prepared after a rescan being
+/// the capture's own, it is that one which lets the face go from the atlas.
 fn a_capture_and_a_recording(init: &mut InitState, _: &InUse) {
     let shot = |init: &mut InitState, name: &str| {
         let path = font_dir().with_file_name(name);
@@ -641,12 +650,30 @@ fn a_capture_and_a_recording(init: &mut InitState, _: &InUse) {
     let dir = font_dir().with_file_name("frames");
     let dir = dir.to_str().expect("a path in text");
     ask(init, json!({"id": 1, "cmd": "capture.record_start", "dir": dir}));
-    drop_zeta(init, "a capture and a recording", |init| {
-        shot(init, "after.png");
-        hold_no_gone_face(init, "a capture taken");
-        ask(init, json!({"id": 1, "cmd": "clock.step", "ms": 100}));
-        hold_no_gone_face(init, "a recording stepped");
-    });
+    // The atlas's faces that are gone, asked of it alone: `hold_no_gone_face`
+    // prepares a frame.
+    let gone = |init: &InitState| {
+        let font_system = acquire_font_system_write("tests_gpu_fonts::gone");
+        let faces = init.renderer.atlas_faces();
+        let gone = faces.iter().filter(|&&id| font_system.db().face(id).is_none());
+        gone.count()
+    };
+    for what in ["a screenshot", "a recorded frame"] {
+        drop_zeta_before_a_frame(init, what, |init| {
+            assert_eq!(
+                gone(init),
+                1,
+                "{what}: precondition: no frame has let the face go"
+            );
+            if what == "a screenshot" {
+                shot(init, "after.png");
+            } else {
+                ask(init, json!({"id": 1, "cmd": "clock.step", "ms": 100}));
+            }
+            assert_eq!(gone(init), 0, "{what}: the atlas holds a face that is gone");
+            hold_no_gone_face(init, what);
+        });
+    }
     let stopped = ask(init, json!({"id": 1, "cmd": "capture.record_stop"}));
     assert!(
         stopped["result"]["frames"].as_u64() > Some(1),
@@ -689,7 +716,11 @@ fn drops_a_face_in_use() {
 /// case's canvas red; the view's caret not following the text it lays again
 /// turns the caret's place red; `Stage::lift` leaving a run laid again
 /// without its presentation, the presentation's; and
-/// `GlyphAtlas::forget_faces` keeping every entry, the atlas.
+/// `GlyphAtlas::forget_faces` keeping every entry, the atlas. For the
+/// picker: a glyph of its wheel that `Zeta` alone draws, and `rescan_fonts`
+/// canceling its transaction. For a capture: `prepare_frame` not following
+/// the faces (`follow_face_set`) for a camera of another size than the
+/// window's.
 #[test]
 fn test_a_rescan_that_drops_a_face_in_use_leaves_nothing_drawn_in_it() {
     on_a_planted_host("tests_gpu_fonts_in_use", drops_a_face_in_use);
