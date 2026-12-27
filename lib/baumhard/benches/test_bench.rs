@@ -2372,6 +2372,10 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("flow_pitched_says_where_an_end_gap_is_not_kept", |b| {
         b.iter(do_flow_pitched_says_where_an_end_gap_is_not_kept)
     });
+    c.bench_function(
+        "flow_pitched_lays_the_more_even_of_what_its_slack_closed_on",
+        |b| b.iter(do_flow_pitched_lays_the_more_even_of_what_its_slack_closed_on),
+    );
     c.bench_function("flow_pitched_says_where_an_end_with_no_box_is_not_kept", |b| {
         b.iter(do_flow_pitched_says_where_an_end_with_no_box_is_not_kept)
     });

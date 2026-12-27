@@ -59,8 +59,11 @@
 //!   [`END_TOLERANCE`] together, 0.0011 of a point — but where the end's
 //!   `back` or `hold` holds its ink, the gap being no less there — and each
 //!   gap between two inks to [`EVEN_WITHIN`], a hundredth of a point; or
-//!   to the float steps of the positions they are measured between, where
-//!   those are wider; or
+//!   to two float steps of the largest position they are read from, where
+//!   those are wider ([`resolved`]): of the boxes, and of the places along
+//!   the path, which round an outline are counted from where it starts, so
+//!   that a short side of a very long one is read no nearer than the whole
+//!   ([`Track::magnitude`]); or
 //! - it says that it is uneven (`Pitched::uneven`), and its placement's
 //!   trace that it is (`RingLoss::Uneven`). It is laid all the same, the
 //!   most even of the lays found.
@@ -1099,7 +1102,7 @@ pub(super) fn pitch(
         if track.bracketed() {
             return bisect(&gap, want, start, length).max(limit);
         }
-        let tolerance = resolved(END_TOLERANCE, ends_at[at].max(length).max(want));
+        let tolerance = resolved(END_TOLERANCE, ends_at[at].max(track.magnitude()).max(want));
         let (s, miss) = refine(&gap, want, start);
         // Found, or held at its limit by a gap no less than asked there.
         if s >= limit && miss.abs() <= tolerance {
@@ -1180,12 +1183,13 @@ pub(super) fn pitch(
         }
     };
     // How far off the gaps of `lay` are as it lies, and how large the
-    // positions they are measured between.
+    // positions they are read from: the boxes', and those along the track,
+    // which round an outline are counted from its start, not the run's.
     let measure = |lay: &Lay| -> (Off, f32) {
         let (n, want) = (lay.centers.len(), end_gap + lay.slack);
         let first = ink_box(0, lay.centers[0]);
         let mut before = first;
-        let mut at = far(&before).max(length).max(want);
+        let mut at = far(&before).max(track.magnitude()).max(want);
         let mut between = 0.0_f32;
         for (k, &s) in lay.centers.iter().enumerate().skip(1) {
             let here = ink_box(k, s);
@@ -1463,6 +1467,8 @@ mod tests {
     struct Turning {
         length: f32,
         most: f32,
+        /// How large its places are read as being ([`Track::magnitude`]).
+        magnitude: f32,
     }
 
     impl Track for Turning {
@@ -1483,7 +1489,7 @@ mod tests {
         }
 
         fn magnitude(&self) -> f32 {
-            self.length
+            self.magnitude
         }
 
         fn gap(&self, a: &Rect, b: &Rect) -> f32 {
@@ -1498,6 +1504,62 @@ mod tests {
         fn bracketed(&self) -> bool {
             true
         }
+    }
+
+    /// A lay is held no nearer than the floats of the places it is read from
+    /// (#358): the two inks of
+    /// `test_flow_pitch_says_where_its_track_has_no_place_for_a_gap`, whose
+    /// gap is some points from their end gaps, on a track whose places are
+    /// 20 to 10⁹ large, as those of a side of an outline that long round
+    /// are. They say that they are uneven where their gap is off by more
+    /// than two float steps of such a place, and nothing where the floats
+    /// say no more; some of each.
+    #[test]
+    fn test_flow_pitch_calls_no_lay_uneven_by_less_than_its_floats_say() {
+        let mark = Mark {
+            cluster: 0,
+            ink: Ink {
+                min: Vec2::ZERO,
+                max: Vec2::splat(2.0),
+            },
+            gap: 2.9,
+        };
+        let no_end = PathEnd {
+            inks: &[],
+            back: 0.0,
+            hold: 0.0,
+        };
+        let mut said = [0; 2];
+        for k in 0..52_i32 {
+            let magnitude = 20.0 * 2.0_f32.powf(0.5 * k as f32);
+            let track = Turning {
+                length: 20.0,
+                most: 3.0,
+                magnitude,
+            };
+            let marks = std::slice::from_ref(&mark);
+            let pitched =
+                pitch(&track, marks, 2, -2.9, [no_end; 2], &|_| true).expect("the track holds an ink");
+            let [first, second] = pitched.centers[..] else {
+                panic!("precondition: two inks: {:?}", pitched.centers);
+            };
+            // Its end gap to the first ink's edge, which is where the slack
+            // sets it, and what the track says of the gap after it.
+            let boxed = |s: f32| Rect::new(Vec2::new(s - 1.0, -1.0), Vec2::splat(2.0));
+            let off = (track.gap(&boxed(first), &boxed(second)) - (first - 1.0)).abs();
+            let steps = 2.0 * f32::EPSILON * magnitude;
+            assert_eq!(
+                pitched.uneven,
+                off > steps.max(1e-2),
+                "places {magnitude:e} large, two float steps {steps}, the gap {off} off: {:?}",
+                pitched.centers
+            );
+            said[usize::from(pitched.uneven)] += 1;
+        }
+        assert!(
+            said.iter().all(|&lays| lays >= 5),
+            "precondition: lays on either side: {said:?}"
+        );
     }
 
     /// An end ink's place is found from outside (#358): the nearest to the
@@ -1627,7 +1689,11 @@ mod tests {
                 },
                 gap,
             };
-            let track = Turning { length: 20.0, most };
+            let track = Turning {
+                length: 20.0,
+                most,
+                magnitude: 20.0,
+            };
             let pitched = pitch(
                 &track,
                 std::slice::from_ref(&mark),

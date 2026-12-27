@@ -577,10 +577,8 @@ fn test_flow_pitched_says_where_an_end_gap_is_not_kept() {
 /// asked for grows, that end's ink is set past the third box at once, by
 /// some points, so that no slack lays the inks to both ends. With the third
 /// at the start the start's gap is off, and with it at the end the end's:
-/// by more than a point, a lone ink, its other gap kept. And three inks
-/// along 17, laid between the two lays the slack closed on, would end
-/// further off than the nearer of the two does, which is laid: half a
-/// point off, not a whole one.
+/// by more than a point, a lone ink, its other gap kept. So is it, by half
+/// a point, at the end of three inks, the gaps between them kept too.
 ///
 /// Measured between the placed ink boxes and the boxes at the ends.
 pub fn do_flow_pitched_says_where_an_end_gap_is_not_kept() {
@@ -649,6 +647,52 @@ pub fn do_flow_pitched_says_where_an_end_gap_is_not_kept() {
             "{what}: it says that it is uneven, its end gaps {gaps:?}"
         );
     }
+}
+
+#[test]
+fn test_flow_pitched_lays_the_more_even_of_what_its_slack_closed_on() {
+    do_flow_pitched_lays_the_more_even_of_what_its_slack_closed_on();
+}
+
+/// Where no slack lays the inks, they are laid as evenly as was found
+/// (#358): between the two lays the slack closed on, or, where that is
+/// further off, as the nearer of the two. Along a path that turns back
+/// twice, the inks past a turn lie on one of its legs in the one lay and
+/// on the next in the other, and between them neither's gaps are kept: one
+/// is 4.6 points off there, and 1.1 at the worst in the nearer lay, which
+/// is laid, and says that it is uneven.
+pub fn do_flow_pitched_lays_the_more_even_of_what_its_slack_closed_on() {
+    use crate::flow::place::pitch::place_pitched_capped;
+    use crate::flow::place::ring::RingLoss;
+    use crate::flow::place::Trace;
+    let run = dot();
+    let turns = [
+        Vec2::ZERO,
+        Vec2::new(120.0, 50.4),
+        Vec2::new(1.2, 92.4),
+        Vec2::new(55.2, 92.4),
+    ];
+    let path: Vec<Curve> = turns.windows(2).map(|w| Curve::Line(w[0], w[1])).collect();
+    let mut trace = Trace::default();
+    let placed = place_pitched_capped(
+        &run,
+        &path,
+        0.0,
+        [NO_END; 2],
+        crate::flow::MAX_PLACED_GLYPHS,
+        Some(&mut trace),
+    );
+    let laid = inks(&run, &placed);
+    let mut gaps: Vec<f64> = laid.windows(2).map(|pair| far_gap(&pair[0], &pair[1])).collect();
+    gaps.sort_by(f64::total_cmp);
+    let own = gaps[gaps.len() / 2];
+    let off = (own - gaps[0]).max(gaps[gaps.len() - 1] - own);
+    assert!(
+        (0.5..1.5).contains(&off),
+        "{} inks, a gap {off} off the {own} between most: 1.1, as in the nearer lay",
+        laid.len()
+    );
+    assert_eq!(trace.ring, Some(RingLoss::Uneven), "it says that it is uneven");
 }
 
 /// A path that folds back on itself, 0.6 across and 0.3 down, then most of
