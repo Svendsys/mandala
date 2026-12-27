@@ -1469,6 +1469,9 @@ mod tests {
         most: f32,
         /// How large its places are read as being ([`Track::magnitude`]).
         magnitude: f32,
+        /// Whether its gaps are to be no looser than their own
+        /// ([`Track::tight`]).
+        tight: bool,
     }
 
     impl Track for Turning {
@@ -1501,6 +1504,10 @@ mod tests {
             }
         }
 
+        fn tight(&self) -> bool {
+            self.tight
+        }
+
         fn bracketed(&self) -> bool {
             true
         }
@@ -1514,6 +1521,9 @@ mod tests {
     /// are. They say that they are uneven where their gap is off by more
     /// than two float steps of such a place, and nothing where the floats
     /// say no more; some of each.
+    ///
+    /// Control: the measure's floats taken from the track's length in place
+    /// of its magnitude, red ("places 5.24288e6 large").
     #[test]
     fn test_flow_pitch_calls_no_lay_uneven_by_less_than_its_floats_say() {
         let mark = Mark {
@@ -1536,6 +1546,7 @@ mod tests {
                 length: 20.0,
                 most: 3.0,
                 magnitude,
+                tight: false,
             };
             let marks = std::slice::from_ref(&mark);
             let pitched =
@@ -1566,12 +1577,19 @@ mod tests {
     /// end, but for its limit, past which its gap is never less than asked.
     /// On gaps that grow with the place, at its own rate and at a
     /// hundredth of it; that dip on the way out; that are met at the limit;
-    /// and that are short where the search begins. Each in no more measures
-    /// than its bound.
+    /// and that are short where the search begins, once with the place just
+    /// past a long stretch along which the secant gains little a round. Each
+    /// in no more measures than its bound.
+    ///
+    /// Controls: with no round halved, red ("a gap that grows at a hundredth
+    /// of the place's rate, then at its own", 1,524 found); searched from the
+    /// limit outward, red ("a gap that dips on the way out"); the nearest
+    /// place short of the gap returned, red ("a gap short where the search
+    /// begins").
     #[test]
     fn test_flow_pitch_finds_an_end_from_outside() {
         type Gap = fn(f32) -> f32;
-        let cases: [(&str, Gap, [f32; 2], f32, f32); 5] = [
+        let cases: [(&str, Gap, [f32; 2], f32, f32); 6] = [
             (
                 "a gap that grows as the place",
                 |s| s - 2.0,
@@ -1606,6 +1624,13 @@ mod tests {
                 [4.0, 0.0],
                 3.0,
                 6.0,
+            ),
+            (
+                "a gap that grows at a hundredth of the place's rate, then at its own",
+                |s| if s < 1000.0 { 0.01 * s } else { s - 990.0 },
+                [0.0, 0.0],
+                12.0,
+                1002.0,
             ),
         ];
         for (what, gap, [start, limit], want, place) in cases {
@@ -1662,13 +1687,16 @@ mod tests {
     /// no place at all; so the two are laid between those lays, the last at
     /// its end gap and the gap between them not the one its slack makes it.
     /// With a natural gap of 4 and no such cap, two have no place either, and
-    /// one, whose end gaps are the same, is laid in their stead; and where the
-    /// track has a place for every gap, three are laid evenly. Neither says
-    /// anything.
+    /// one, whose end gaps are the same, is laid in their stead; on a track
+    /// whose gaps are to be no looser than their own ([`Track::tight`]), as
+    /// the one's are, the two are kept, and say so. Where the track has a
+    /// place for every gap, three are laid evenly, and neither they nor the
+    /// one say anything.
     ///
     /// Controls: with no lay measured, red (`uneven` false); with an uneven
     /// count kept though the other is solved, red ("1 inks at a gap of 4",
-    /// two laid).
+    /// two laid); with a looser count laid on a tight track too, red ("2 inks
+    /// at a gap of 4", one laid).
     #[test]
     fn test_flow_pitch_says_where_its_track_has_no_place_for_a_gap() {
         let no_end = PathEnd {
@@ -1676,10 +1704,11 @@ mod tests {
             back: 0.0,
             hold: 0.0,
         };
-        for (gap, most, cap, inks, uneven) in [
-            (2.9, 3.0, 2, 2, true),
-            (4.0, 3.0, 10, 1, false),
-            (4.0, 30.0, 10, 3, false),
+        for (gap, most, cap, tight, inks, uneven) in [
+            (2.9, 3.0, 2, false, 2, true),
+            (4.0, 3.0, 10, false, 1, false),
+            (4.0, 3.0, 10, true, 2, true),
+            (4.0, 30.0, 10, false, 3, false),
         ] {
             let mark = Mark {
                 cluster: 0,
@@ -1693,6 +1722,7 @@ mod tests {
                 length: 20.0,
                 most,
                 magnitude: 20.0,
+                tight,
             };
             let pitched = pitch(
                 &track,
@@ -1706,7 +1736,7 @@ mod tests {
             assert_eq!(
                 pitched.centers.len(),
                 inks,
-                "{inks} inks at a gap of {gap}, {cap} at the most, no place past {most}"
+                "{inks} inks at a gap of {gap}, {cap} at the most, no place past {most}, tight: {tight}"
             );
             assert!(
                 (pitched.centers[inks - 1] - (20.0 - pitched.centers[0])).abs() <= 2e-3,

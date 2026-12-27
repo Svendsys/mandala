@@ -486,12 +486,16 @@ fn test_flow_pitched_says_where_no_slack_lays_it_evenly() {
 /// loop some 20 across, at the canvas's origin and 3,000 off it, along
 /// which the shares close a tenth of the miss a round and never pass the
 /// end; and an S and a bow between two pairs of boxes, along which they
-/// step to and fro between two slacks.
+/// step to and fro between two slacks, and one that lays the last ink where
+/// its end gap puts it is found for every one all the same, none of them
+/// laid between two.
 ///
 /// Controls: the late rounds stepping by the shares alone, red
-/// ("a loop: 0 of 12 unsolved at the most", up to 0.02 short); their step not doubled while no slack has passed the end,
-/// red ("a loop far off: 1 of 12", two laid short); a step back across the bracket taken, red
-/// ("an S between boxes: 0 of 12").
+/// ("a loop: 0 of 12 unsolved at the most", up to 0.02 short); their step
+/// not doubled while no slack has passed the end, red ("a loop far off: 1
+/// of 12 unsolved", two laid short); a step back across the bracket taken,
+/// red ("an S between boxes: 0 of 12 laid between two slacks", three laid
+/// so).
 ///
 /// Not a `do_*` body: it reads what the solve reached through a
 /// test-only record (`pitch::SOLVED`), which a bench build does not
@@ -525,13 +529,13 @@ fn test_flow_pitched_solves_round_a_turn_as_tight_as_its_inks() {
         Vec2::new(0.833_333_3, 0.333_333_34),
         Vec2::new(0.7, 0.8),
     ];
-    for (what, shape, size, at, boxed, unsolved) in [
-        ("a loop", looped, 20.0, 0.0, false, 0),
-        ("a loop far off", looped, 20.0, 3000.0, false, 1),
-        ("an S between boxes", bent, 60.0, 0.0, true, 0),
-        ("a bow between boxes", bow, 20.0, 0.0, true, 0),
+    for (what, shape, size, at, boxed, [unsolved, between]) in [
+        ("a loop", looped, 20.0, 0.0, false, [0, 3]),
+        ("a loop far off", looped, 20.0, 3000.0, false, [1, 5]),
+        ("an S between boxes", bent, 100.0, 0.0, true, [0, 0]),
+        ("a bow between boxes", bow, 20.0, 0.0, true, [0, 0]),
     ] {
-        let mut missed = Vec::new();
+        let (mut missed, mut halfway) = (Vec::new(), Vec::new());
         for i in 0..12_u8 {
             let size = size * (1.0 + 0.0137 * f32::from(i));
             let at = Vec2::splat(at);
@@ -558,10 +562,17 @@ fn test_flow_pitched_solves_round_a_turn_as_tight_as_its_inks() {
             if !solved.solved {
                 missed.push((size, solved));
             }
+            if solved.between {
+                halfway.push((size, solved));
+            }
         }
         assert!(
             missed.len() <= unsolved,
             "{what}: {unsolved} of 12 unsolved at the most: {missed:?}"
+        );
+        assert!(
+            halfway.len() <= between,
+            "{what}: {between} of 12 laid between two slacks at the most: {halfway:?}"
         );
     }
 }
@@ -581,6 +592,11 @@ fn test_flow_pitched_says_where_an_end_gap_is_not_kept() {
 /// a point, at the end of three inks, the gaps between them kept too.
 ///
 /// Measured between the placed ink boxes and the boxes at the ends.
+///
+/// Controls: with no end gap measured, red ("along 18, a box [9, 3] from
+/// its start: it says that it is uneven"); the end's measured and the
+/// start's not, red (the same line); a held end that lies short of its gap
+/// taken for one that keeps it, red ("its end gaps are [3.82, 0.74]").
 pub fn do_flow_pitched_says_where_an_end_gap_is_not_kept() {
     use crate::flow::place::pitch::place_pitched_capped;
     use crate::flow::place::ring::RingLoss;
@@ -661,6 +677,9 @@ fn test_flow_pitched_lays_the_more_even_of_what_its_slack_closed_on() {
 /// on the next in the other, and between them neither's gaps are kept: one
 /// is 4.6 points off there, and 1.1 at the worst in the nearer lay, which
 /// is laid, and says that it is uneven.
+///
+/// Control: the lay between the two kept whatever it is off by, red ("46
+/// inks, a gap 3.76 off").
 pub fn do_flow_pitched_lays_the_more_even_of_what_its_slack_closed_on() {
     use crate::flow::place::pitch::place_pitched_capped;
     use crate::flow::place::ring::RingLoss;
@@ -716,6 +735,8 @@ fn test_flow_pitched_says_where_an_end_with_no_box_is_not_kept() {
 /// 16 inks lie with every gap between them the same, and the last a fifth
 /// of a point further from the path's end than the first from its start.
 /// It says that it is uneven.
+///
+/// Control: an end with no box taken to be at its gap, red.
 pub fn do_flow_pitched_says_where_an_end_with_no_box_is_not_kept() {
     use crate::flow::place::pitch::place_pitched_capped;
     use crate::flow::place::ring::RingLoss;
@@ -771,6 +792,10 @@ fn test_flow_pitched_says_of_every_lay_whether_its_gaps_are_the_same() {
 /// between the placed ink boxes, over 240 paths: arches, esses, loops,
 /// elbows and folds, 40 to 400 across. Some of either kind, so that neither
 /// answer stands for all.
+///
+/// Control: a lay whose slack was solved taken for even with no gap of it
+/// looked at, red ("the elbow 47.5 across says that it is uneven, its gaps
+/// 0.027 apart").
 pub fn do_flow_pitched_says_of_every_lay_whether_its_gaps_are_the_same() {
     use crate::flow::place::pitch::place_pitched_capped;
     use crate::flow::place::ring::RingLoss;
@@ -846,6 +871,9 @@ fn test_flow_pitched_lays_a_solved_count_before_an_uneven_one() {
 /// lie nearest their natural gaps, but one of them has no place at the
 /// fold, and a gap was 4.5 points off. 101 lie there with every gap the
 /// same, and it says nothing.
+///
+/// Control: the count nearest its natural gap laid whether or not its slack
+/// is solved, red (102 inks).
 pub fn do_flow_pitched_lays_a_solved_count_before_an_uneven_one() {
     use crate::flow::place::pitch::place_pitched_capped;
     use crate::flow::place::Trace;
@@ -868,6 +896,47 @@ pub fn do_flow_pitched_lays_a_solved_count_before_an_uneven_one() {
     assert_eq!(laid.len(), 101, "one ink fewer than lies nearest its natural gap");
     assert!(most - least <= 1e-3, "every gap the same: {least} to {most}");
     assert_eq!(trace.ring, None, "it says nothing");
+}
+
+#[test]
+fn test_flow_pitched_keeps_an_uneven_count_where_the_other_is_less_even() {
+    do_flow_pitched_keeps_an_uneven_count_where_the_other_is_less_even();
+}
+
+/// A count no slack lays evenly gives way to the other only where that
+/// lies more evenly (#358, review 6518108571): along [`fold`] at 92.5, the
+/// 16 inks nearest their natural gaps lie with no gap further than 0.03 of
+/// a point off, their last end's, and say so; the other count's last ink
+/// lies where its end gap puts it, and one of its gaps is 2.65 off.
+///
+/// Control: the other count laid wherever its slack is solved, red ("the
+/// gaps of 17 inks").
+pub fn do_flow_pitched_keeps_an_uneven_count_where_the_other_is_less_even() {
+    use crate::flow::place::pitch::place_pitched_capped;
+    use crate::flow::place::ring::RingLoss;
+    use crate::flow::place::Trace;
+    let run = dot();
+    let path = fold(92.5);
+    let mut trace = Trace::default();
+    let placed = place_pitched_capped(
+        &run,
+        &path,
+        0.0,
+        [NO_END; 2],
+        crate::flow::MAX_PLACED_GLYPHS,
+        Some(&mut trace),
+    );
+    let laid = inks(&run, &placed);
+    let gaps: Vec<f64> = laid.windows(2).map(|pair| far_gap(&pair[0], &pair[1])).collect();
+    let least = gaps.iter().copied().fold(f64::INFINITY, f64::min);
+    let most = gaps.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        most - least <= 0.05,
+        "the gaps of {} inks are {least} to {most}",
+        laid.len()
+    );
+    assert_eq!(laid.len(), 16, "the count nearest its natural gap");
+    assert_eq!(trace.ring, Some(RingLoss::Uneven), "it says that it is uneven");
 }
 
 #[test]

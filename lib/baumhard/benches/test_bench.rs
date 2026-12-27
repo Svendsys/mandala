@@ -2386,6 +2386,10 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("flow_pitched_lays_a_solved_count_before_an_uneven_one", |b| {
         b.iter(do_flow_pitched_lays_a_solved_count_before_an_uneven_one)
     });
+    c.bench_function(
+        "flow_pitched_keeps_an_uneven_count_where_the_other_is_less_even",
+        |b| b.iter(do_flow_pitched_keeps_an_uneven_count_where_the_other_is_less_even),
+    );
     c.bench_function("flow_pitched_sets_a_lone_ink_midway_whatever_its_gap", |b| {
         b.iter(do_flow_pitched_sets_a_lone_ink_midway_whatever_its_gap)
     });

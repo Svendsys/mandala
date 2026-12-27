@@ -2657,6 +2657,10 @@ fn lines(p: &Projected) -> Vec<&LineState> {
 /// other is why it is held 33.8 out, where its gap is more than its own; it
 /// started 42.3 along, 8.5 past that, and said nothing.
 ///
+/// Controls: an end found as it was, by the refinement alone, red ("its
+/// first ink lies 42.33896 along, held 33.847794 out"); a held end taken
+/// for one off its gap, red ("the other says nothing").
+///
 /// Not a `do_*` body: it reads what the lay says through a test-only
 /// record (`flow::LAST_PITCHED`).
 #[test]
@@ -2758,6 +2762,10 @@ fn ordinary_map(c: &mut Choices) -> Value {
 /// fiftieth of a point, or is held there by its frame or its junction's
 /// hold with no less a gap — or says that it is uneven. All but one in a
 /// hundred of the ends keep it, whatever the lay says of its other gaps.
+///
+/// Controls: an end found as it was, red ("19 of 1222 ends are off their
+/// gap"); a lay whose slack was solved taken for even, red ("map 33: a
+/// connector's start is 0.046 off, and it says nothing").
 ///
 /// Not a `do_*` body: it reads what the lay says through a test-only
 /// record (`flow::LAST_PITCHED`).
