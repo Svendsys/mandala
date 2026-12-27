@@ -226,7 +226,7 @@ pub trait ReadRecorder {
     /// A text resolution ([`resolve_text_in`]) resolved to draw in `font`:
     /// what a recorder keyed on the faces its work draws in reads — the
     /// projection, whose units shaped in an installed family are shaped
-    /// again when a rescan adds that family's faces (#329). Called once
+    /// again when a rescan changes that family's faces (#329). Called once
     /// per text resolution, after its reads. Records nothing by default.
     fn font(&mut self, font: &FontRef) {
         let _ = font;

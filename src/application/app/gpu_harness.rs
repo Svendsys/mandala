@@ -120,6 +120,20 @@ fn unavailable(why: &str) {
     ));
 }
 
+/// Whether an adapter here can open a device; where none can, after a
+/// `SKIPPED:` note, or a failure when [`REQUIRE_ENV`] is set. For a test
+/// that builds its app in a child process, whose own note would be read
+/// by the test and shown to nobody: it asks before it starts one.
+pub(super) fn adapter_here() -> bool {
+    match probe() {
+        Ok(_) => true,
+        Err(why) => {
+            unavailable(why);
+            false
+        }
+    }
+}
+
 /// The real app, headless, on this machine's adapter. Holds the
 /// one-at-a-time guard for as long as it lives, so a test that needs a
 /// second app drops the first before building it.

@@ -617,12 +617,41 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
             "test_acquire_font_system_write_panics_on_timeout",
             DrivesAPanic,
         ),
+        // Reads how much the glyph caches hold, which only a test build
+        // tells (#402).
+        (
+            "font/tests/fonts_tests.rs",
+            "test_the_glyph_caches_start_again_when_the_faces_change",
+            CannotCompileIntoTheLibrary,
+        ),
         // Builds a font system of its own (`compiled_font_system`) and
         // reads the pin cache's size, both `cfg(test)` (#329).
         (
             "font/tests/fonts_tests.rs",
             "test_an_installed_pin_is_recomputed_right_after_its_cache_is_evicted",
             CannotCompileIntoTheLibrary,
+        ),
+        // Builds a font system of its own (`compiled_font_system`), which
+        // only a test build can (#402).
+        (
+            "font/tests/fonts_tests.rs",
+            "test_a_pin_whose_file_cannot_be_read_is_asked_again",
+            CannotCompileIntoTheLibrary,
+        ),
+        // Gives a scan a content its files do not have, which only a test
+        // build can (#402).
+        (
+            "font/tests/host_faces_tests.rs",
+            "test_a_file_that_changes_while_the_host_is_read_is_taken_as_it_became",
+            CannotCompileIntoTheLibrary,
+        ),
+        // Waits past the file system's step for each link of a chain, and
+        // again while another test writes beside it: the wait is the
+        // runtime, not the scan (#402).
+        (
+            "font/tests/host_faces_tests.rs",
+            "test_a_directory_behind_a_chain_of_links_is_asked_for_at_each",
+            EnumerationIsTheRuntime,
         ),
         // Calls every bench body of its file over and over, as a bench
         // does: the repetition is the subject, and each body it repeats

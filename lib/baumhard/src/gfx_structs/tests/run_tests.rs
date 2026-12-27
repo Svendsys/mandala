@@ -56,6 +56,7 @@ pub fn box_shape(size: Vec2, glyphs: usize) -> RunShape {
         buffer: Arc::new(Buffer::new_empty(Metrics::new(10.0, 12.0))),
         size,
         glyph_spans: (0..glyphs).map(|i| (0, i..i + 1)).collect(),
+        last_pass: false,
     }))
 }
 

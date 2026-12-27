@@ -532,37 +532,64 @@ fn test_an_installed_pin_is_recomputed_right_after_its_cache_is_evicted() {
     )];
     planted.id = cosmic_text::fontdb::ID::dummy();
     let id = fs.db_mut().push_face_info(planted);
-    let first = installed_pinned_family(&fs, "Planted Family").expect("the planted family pins");
+    let first = installed_pinned_family(&mut fs, "Planted Family").expect("the planted family pins");
     assert_eq!(first.faces, vec![id], "it pins the planted face alone");
     for k in 0..=INSTALLED_PINS_HELD {
-        assert_eq!(installed_pinned_family(&fs, &format!("Absent {k}")), None);
+        assert_eq!(installed_pinned_family(&mut fs, &format!("Absent {k}")), None);
         assert!(
             installed_pins_held() <= INSTALLED_PINS_HELD,
             "the cache holds at most its bound, at name {k}"
         );
     }
     assert_eq!(
-        installed_pinned_family(&fs, "Planted Family"),
+        installed_pinned_family(&mut fs, "Planted Family"),
         Some(first.clone()),
         "recomputed after the eviction, the same pin"
     );
     assert_eq!(
-        installed_pinned_family(&fs, "Absent 0"),
+        installed_pinned_family(&mut fs, "Absent 0"),
         None,
         "an evicted absence stays absent"
     );
-    let global = fonts::acquire_font_system_read("fonts_tests::installed_pin");
+    let mut global = fonts::acquire_font_system_write("fonts_tests::installed_pin");
     assert_eq!(
-        installed_pinned_family(&global, "Planted Family"),
+        installed_pinned_family(&mut global, "Planted Family"),
         None,
         "another font system, which lacks the family, pins nothing"
     );
     drop(global);
     assert_eq!(
-        installed_pinned_family(&fs, "Planted Family"),
+        installed_pinned_family(&mut fs, "Planted Family"),
         Some(first),
         "and is never answered for this one"
     );
+}
+
+/// A pin resolved while its face's file could not be read lacks the face's
+/// axis, so the font system is told of the face, and answers it once the
+/// file is there: a rescan then moves the generation, and the pin is
+/// resolved again. Control: `installed_pinned_family` noting no face turns
+/// it red. (No `do_*` twin: it builds a font system of its own.)
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_a_pin_whose_file_cannot_be_read_is_asked_again() {
+    use crate::font::fonts::installed_pinned_family;
+    let dir = crate::util::test_temp::TempDir::new("unread_pin");
+    let path = dir.path().join("away.ttf");
+    let mut fs = crate::font::fonts::compiled_font_system();
+    let hebrew = fonts::COMPILED_FONT_ID_MAP[&AppFont::NotoSansHebrewRegular][0];
+    let mut planted = fs.db().face(hebrew).cloned().expect("the compiled Hebrew face");
+    planted.families[0].0 = "Unread Family".to_string();
+    planted.source = cosmic_text::fontdb::Source::File(path.clone());
+    let id = fs.db_mut().push_face_info(planted);
+    assert!(!fs.has_unread_faces(), "precondition: nothing has asked for it");
+    installed_pinned_family(&mut fs, "Unread Family").expect("the family pins");
+    assert!(fs.has_unread_faces());
+    assert_eq!(fs.read_faces_again(), [], "it is still away");
+    assert!(fs.has_unread_faces(), "and still asked for");
+    std::fs::write(&path, crate::util::test_hosts::hebrew()).expect("the file");
+    assert_eq!(fs.read_faces_again(), [id], "it can be read now");
+    assert!(!fs.has_unread_faces(), "once");
 }
 
 #[test]
@@ -823,9 +850,10 @@ fn test_no_host_face_bears_a_compiled_name_or_comes_before_a_compiled_face() {
 ///   (ruling R30.1, `shadows_a_compiled_family`), so a pin, and the default
 ///   face, name the compiled faces alone;
 /// - every compiled face's id comes before every other face's, so in
-///   cosmic-text's last pass, which goes by id only among faces equal in
-///   emoji-ness, weight, stretch and slant distance, weight and stretch,
-///   such a tie falls to a compiled face (an emoji host face, or one
+///   cosmic-text's last pass, which goes by rank and then by id only among
+///   faces equal in emoji-ness, weight, stretch and slant distance, weight
+///   and stretch, such a tie falls to a compiled face, which has no rank
+///   where a host's has one (`font::host_faces`, #402; an emoji host face, or one
 ///   nearer the span's weight or slant, is ordered before it all the
 ///   same: `format/fonts.md` "Fallback");
 /// - the default face is named for every generic family, so text that
@@ -1197,4 +1225,41 @@ pub fn do_format_fonts_lists_exactly_the_compiled_families() {
         "format/fonts.md \"The families a map can name\": unlisted {unlisted:?}; \
          listed and not nameable {not_nameable:?}"
     );
+}
+
+/// A thread's glyph caches keep nothing of a face that is gone (#402):
+/// where the font system's faces have changed since they were read, they
+/// start again, and where they have not, they keep what they hold. The
+/// generation is handed in, a thread's caches being its own: no other test
+/// is told that the faces changed.
+///
+/// Controls: `follow_face_set` clearing neither cache turns the last arm
+/// red, and clearing one of them does; clearing at an equal generation
+/// too turns the first red, each cache let go as the other is read.
+#[test]
+fn test_the_glyph_caches_start_again_when_the_faces_change() {
+    // On a thread of its own, whose caches start empty.
+    std::thread::spawn(|| {
+        let mut font_system = acquire_font_system_write("the glyph caches test");
+        let mut swash_cache = SwashCache::new();
+        let face = fonts::COMPILED_FONT_ID_MAP[&AppFont::GalatiaSIL][0];
+        let regular = cosmic_text::fontdb::Weight::NORMAL;
+        let flags = cosmic_text::CacheKeyFlags::empty();
+        let glyph = (face, 1, regular, flags);
+        fonts::face_glyph_draws(&mut font_system, &mut swash_cache, glyph);
+        let (key, _, _) = cosmic_text::CacheKey::new(face, 1, 20.0, (0.0, 0.0), regular, flags);
+        fonts::cached_outline_bounds(&mut font_system, &mut swash_cache, key);
+        assert_eq!(
+            fonts::glyphs_kept(),
+            (1, 1),
+            "precondition: each cache holds the glyph"
+        );
+        let generation = fonts::face_set_generation();
+        fonts::follow_face_set(generation);
+        assert_eq!(fonts::glyphs_kept(), (1, 1), "the faces are those read before");
+        fonts::follow_face_set(generation + 1);
+        assert_eq!(fonts::glyphs_kept(), (0, 0), "the faces have changed");
+    })
+    .join()
+    .expect("the caches follow the faces");
 }

@@ -122,6 +122,7 @@ pub(crate) fn positioned(glyphs: &[(f32, f32, bool)], line_height: f32) -> Shape
             .collect(),
         line_height,
         pieces: Vec::new(),
+        last_pass: false,
     }
 }
 

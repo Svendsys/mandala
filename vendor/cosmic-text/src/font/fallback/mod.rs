@@ -275,6 +275,13 @@ impl<'a> FontFallbackIter<'a> {
         self.font_system
     }
 
+    /// MANDALA PATCH: whether the iterator has gone past the span's own
+    /// family and the fallback lists, to every other face
+    /// ([`crate::ShapeWork::last_pass`]).
+    pub(crate) fn past_the_lists(&self) -> bool {
+        self.other_i > 0
+    }
+
     fn face_contains_family(&self, id: fontdb::ID, family_name: &str) -> bool {
         self.font_system
             .db()
