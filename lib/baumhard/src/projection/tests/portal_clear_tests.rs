@@ -1366,7 +1366,8 @@ fn left_on_a_wall(ends: &[(f32, f32)], held: &[f32], walls: &[(f32, f32)], perim
 /// and it goes clockwise. In the next four, an end is held in the free
 /// place nearest the one it faces: before it, after it, before it across
 /// the outline's start, and after it across the outline's start. In the
-/// last, that is a free place before it, and there is another after it.
+/// last, that is the free place before it, though another starts later round
+/// the outline.
 ///
 /// Controls: one round of visits is red at the second; no end taken to a
 /// free place's stretch at the third, every one put at it itself; none put
@@ -1375,7 +1376,7 @@ fn left_on_a_wall(ends: &[(f32, f32)], held: &[f32], walls: &[(f32, f32)], perim
 /// a tie read counterclockwise at the sixth; at the next four in turn, no
 /// free place looked up after the one faced, none before it, none before it
 /// across the start, none after it across the start; and, at the last, only
-/// the outline's last free place looked up as the one before it.
+/// the free place that starts last looked up as the one before it.
 #[test]
 fn test_projection_held_clear_leaves_no_end_on_a_wall_beside_a_free_place() {
     type Row = (&'static [(f32, f32)], &'static [(f32, f32)], &'static [f32]);
@@ -1474,9 +1475,16 @@ fn test_projection_held_clear_leaves_no_end_on_a_wall_beside_a_free_place() {
             &[192.5, 127.5, 37.5],
         ),
         (
-            &[(5.0, 30.0), (85.0, 15.0), (90.0, 35.0)],
-            &[(80.0, 10.0), (120.0, 10.0), (185.0, 10.0)],
-            &[5.0, 32.5, 57.5],
+            &[(15.0, 5.0), (65.0, 70.0), (90.0, 70.0)],
+            &[
+                (10.0, 10.0),
+                (185.0, 10.0),
+                (30.0, 10.0),
+                (155.0, 10.0),
+                (75.0, 10.0),
+                (15.0, 10.0),
+            ],
+            &[2.5, 45.0, 115.0],
         ),
     ];
     let mut wrong = Vec::new();
