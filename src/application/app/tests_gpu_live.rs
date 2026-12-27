@@ -1304,6 +1304,111 @@ fn test_picker_hovers_then_cancel_leave_the_map_as_it_was() {
     assert_eq!(entries(init), 0);
 }
 
+/// **A color line that is refused changes nothing**: the picker open until
+/// then stays, with its wheel where it was — the palette and a contextual
+/// picker alike when nothing selected takes the color, the contextual one
+/// with its color still staged, and the palette when an editor holds the
+/// writer (D28), which stays open too. Each is held at once and two frames
+/// later; and a line that is granted replaces the palette, whose picker
+/// `color picker off` then closes with its wheel.
+///
+/// Controls: `open_contextual` closing the open picker before it asks turns
+/// every refusal red, no picker open and its wheel still drawn; before it
+/// asks the writer alone, the editor's.
+#[test]
+fn test_a_refused_picker_leaves_the_open_one_as_it_was() {
+    use crate::application::scene_host::OverlayRole;
+    let Some(mut app) = app() else { return };
+    let init = &mut app.init;
+    let n2 = node(init, 2);
+    let line =
+        |init: &mut InitState, line: &str| ipc(init, json!({"id": 1, "cmd": "act.console", "line": line}));
+    let shown = |init: &InitState| {
+        let wheel = init.app_scene.overlay_id(OverlayRole::ColorPicker);
+        (init.color_picker_state.is_open(), wheel.is_some())
+    };
+    let color = |init: &InitState| {
+        baumhard::document::resolve::resolve_text(document(init).doc().tree(), n2, &mut ()).color
+    };
+    let refused = |init: &mut InitState, why: &str, open: Option<Interaction>, case: &str| {
+        let (laid, staged) = (layout(init), color(init));
+        let standalone = init.color_picker_state.is_standalone();
+        let reply = line(init, "color text");
+        assert_eq!(reply["ok"], false, "{case}: {reply}");
+        assert_eq!(
+            reply["error"]["message"],
+            json!(format!("color: {why}")),
+            "{case}"
+        );
+        for when in ["at once", "a frame later", "two frames later"] {
+            assert_eq!(shown(init), (true, true), "{case}, {when}: open, its wheel drawn");
+            assert!(layout(init) == laid, "{case}, {when}: laid out as it was");
+            assert_eq!(
+                init.color_picker_state.is_standalone(),
+                standalone,
+                "{case}, {when}"
+            );
+            assert_eq!(document(init).open_interaction(), open, "{case}, {when}");
+            assert_eq!(color(init), staged, "{case}, {when}");
+            frame(init);
+        }
+    };
+    let (nothing, busy) = (
+        super::color_picker_flow::session::PickerRefusal::NOTHING,
+        super::color_picker_flow::session::PickerRefusal::BUSY,
+    );
+
+    // The palette, with nothing selected.
+    document_mut(init).selection.clear();
+    line(init, "color picker on");
+    frame(init);
+    assert_eq!(shown(init), (true, true), "precondition: the palette is open");
+    refused(init, nothing, None, "the palette, nothing selected");
+
+    // The palette, with an editor open on the node's text.
+    document_mut(init).selection.select_only(n2);
+    let edit = json!({"id": 1, "cmd": "act.action", "action": "EditSelection"});
+    let reply = ipc(init, edit);
+    assert_eq!(reply["ok"], true, "{reply}");
+    frame(init);
+    assert!(init.text_edit.is_open(), "precondition: the editor opens");
+    refused(
+        init,
+        busy,
+        Some(Interaction::TextEdit),
+        "the palette, an editor open",
+    );
+    assert!(init.text_edit.is_open(), "the editor stays open");
+    tap(init, "Escape");
+    frame(init);
+    assert!(
+        !init.text_edit.is_open(),
+        "precondition: Escape closes the editor"
+    );
+
+    // A contextual picker that replaced the palette, a color staged, once
+    // nothing is selected.
+    document_mut(init).selection.select_only(n2);
+    let before = color(init);
+    open_picker(init);
+    assert!(
+        !init.color_picker_state.is_standalone(),
+        "it replaced the palette"
+    );
+    let slot = layout(init).hue_slot_positions[6];
+    move_on_surface(init, slot);
+    frame(init);
+    assert_ne!(color(init), before, "precondition: the hover staged a color");
+    document_mut(init).selection.clear();
+    let open = Some(Interaction::ColorPicker);
+    refused(init, nothing, open, "a contextual picker, nothing selected");
+
+    line(init, "color picker off");
+    frame(init);
+    assert_eq!(shown(init), (false, false), "closed, its wheel gone");
+    assert_eq!(color(init), before, "and its color with it");
+}
+
 /// **Picking a color and committing it is one entry**: hover, click a hue
 /// cell, click ࿕ — the committed map is one apply of the picked color on
 /// the selection; an undo gives the saved map back.

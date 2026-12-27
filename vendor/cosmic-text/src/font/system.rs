@@ -25,12 +25,21 @@ pub struct FontMatchKey {
     pub(crate) font_style_diff: u8,
     pub(crate) font_weight: u16,
     pub(crate) font_stretch: u16,
+    // MANDALA PATCH: decides before `id` ([`FontSystem::set_face_ranks`]).
+    pub(crate) rank: u32,
     pub(crate) id: fontdb::ID,
     pub(crate) variable_weight_match: bool,
 }
 
 impl FontMatchKey {
-    fn new(attrs: &Attrs, face: &FaceInfo, db: &fontdb::Database) -> FontMatchKey {
+    fn new(
+        attrs: &Attrs,
+        face: &FaceInfo,
+        db: &fontdb::Database,
+        rank: u32,
+        // MANDALA PATCH: gains `face` where its file cannot be read.
+        unread: &mut BTreeSet<fontdb::ID>,
+    ) -> FontMatchKey {
         // TODO: smarter way of detecting emoji
         let not_emoji = !face.post_script_name.contains("Emoji");
         let font_weight_diff = attrs.weight.0.abs_diff(face.weight.0);
@@ -41,7 +50,12 @@ impl FontMatchKey {
                 let axis = font_ref.axes().get_by_tag(skrifa::Tag::new(b"wght"))?;
                 let w = attrs.weight.0 as f32;
                 Some(w >= axis.min_value() && w <= axis.max_value())
-            }) == Some(Some(true));
+            })
+            // MANDALA PATCH: noted, see `unread`.
+            .unwrap_or_else(|| {
+                unread.insert(face.id);
+                None
+            }) == Some(true);
         let font_weight = face.weight.0;
         let font_stretch_diff = attrs.stretch.to_number().abs_diff(face.stretch.to_number());
         let font_stretch = face.stretch.to_number();
@@ -63,10 +77,41 @@ impl FontMatchKey {
             font_style_diff,
             font_weight,
             font_stretch,
+            rank,
             id,
             variable_weight_match,
         }
     }
+}
+
+/// MANDALA PATCH: the face `query` picks, by rank ([`FontSystem::set_face_ranks`])
+/// among the faces it cannot tell apart: those of the same family name,
+/// stretch, slant and weight, of which [`fontdb::Database::query`] returns
+/// the first it holds. Cost: that query and, where faces are ranked, one
+/// more walk over the faces.
+fn query_ranked(
+    db: &fontdb::Database,
+    ranks: &HashMap<fontdb::ID, u32>,
+    query: &Query<'_>,
+) -> Option<fontdb::ID> {
+    let first = db.query(query)?;
+    if ranks.is_empty() {
+        return Some(first);
+    }
+    let picked = db.face(first)?;
+    let bears = |face: &FaceInfo, name: &str| face.families.iter().any(|(own, _)| own == name);
+    let name = query
+        .families
+        .iter()
+        .map(|family| db.family_name(family))
+        .find(|name| bears(picked, name))?;
+    db.faces()
+        .filter(|face| {
+            (face.stretch, face.style, face.weight) == (picked.stretch, picked.style, picked.weight)
+                && bears(face, name)
+        })
+        .map(|face| face.id)
+        .min_by_key(|id| (ranks.get(id).copied().unwrap_or(0), *id))
 }
 
 struct FontCachedCodepointSupportInfo {
@@ -141,6 +186,14 @@ pub struct FontSystem {
 
     /// The underlying font database.
     db: fontdb::Database,
+
+    /// MANDALA PATCH: each ranked face's rank
+    /// ([`FontSystem::set_face_ranks`]).
+    face_ranks: HashMap<fontdb::ID, u32>,
+
+    /// MANDALA PATCH: the faces whose file could not be read, or held no
+    /// font, when it was wanted ([`FontSystem::read_faces_again`]).
+    unread: BTreeSet<fontdb::ID>,
 
     /// Cache for loaded fonts from the database.
     font_cache: HashMap<(fontdb::ID, fontdb::Weight), Option<Arc<Font>>>,
@@ -267,6 +320,8 @@ impl FontSystem {
             db,
             monospace_font_ids,
             per_script_monospace_font_ids,
+            face_ranks: HashMap::default(),
+            unread: BTreeSet::default(),
             font_cache: HashMap::default(),
             font_matches_cache: HashMap::default(),
             font_codepoint_support_info_cache: HashMap::default(),
@@ -313,6 +368,106 @@ impl FontSystem {
         &mut self.db
     }
 
+    /// MANDALA PATCH (V1-B54, #402): give faces the ranks that decide
+    /// between faces equal in everything else a match compares — emoji or
+    /// not, weight, stretch and slant — lowest first; a face with no rank
+    /// has 0. The id still decides between equal ranks, so with none given
+    /// faces match as published, in the order they were loaded. `ranks`
+    /// replaces every rank given before.
+    ///
+    /// Call it after changing the database's faces ([`Self::db_mut`]): it
+    /// also lets go of what is kept for a face the database no longer
+    /// holds, the loaded font among it, so such a face can no longer be
+    /// drawn from this font system.
+    ///
+    /// Cost: one walk over the ranks and one over the kept fonts; every
+    /// kept match list is dropped.
+    pub fn set_face_ranks(&mut self, ranks: impl IntoIterator<Item = (fontdb::ID, u32)>) {
+        self.font_matches_cache.clear();
+        self.shape_buffer.undrawn.clear();
+        self.face_ranks = ranks.into_iter().collect();
+        let held = |id: &fontdb::ID| self.db.face(*id).is_some();
+        self.font_cache.retain(|(id, _), _| held(id));
+        self.font_codepoint_support_info_cache
+            .retain(|id, _| held(id));
+        self.monospace_font_ids.retain(held);
+        for ids in self.per_script_monospace_font_ids.values_mut() {
+            ids.retain(held);
+        }
+        self.unread.retain(held);
+        self.shape_buffer.forget_faces(held);
+    }
+
+    /// MANDALA PATCH (V1-B54, #402): whether some face's file could not be
+    /// read when it was wanted, and has not been since. O(1).
+    pub fn has_unread_faces(&self) -> bool {
+        !self.unread.is_empty()
+    }
+
+    /// MANDALA PATCH (V1-B54, #402): note that the file of the face `id`
+    /// could not be read, by a caller that read it through [`Self::db`], and
+    /// keeps what it made without it until [`Self::read_faces_again`]
+    /// answers the face. O(log n).
+    pub fn note_unread(&mut self, id: fontdb::ID) {
+        self.unread.insert(id);
+    }
+
+    /// MANDALA PATCH (V1-B54, #402): the faces whose file could not be read
+    /// when it was wanted, and can be now. A failed load is kept, and so is
+    /// a match made without the file, so such a face is not drawn, or not at
+    /// the weights it has, however long its file has been back; for each one
+    /// answered here both are let go. A face that still cannot be loaded is
+    /// not answered, and is asked again at the next call.
+    ///
+    /// Cost: one read of each such face's file; when one is answered, every
+    /// kept match list is dropped.
+    #[cfg(feature = "std")]
+    pub fn read_faces_again(&mut self) -> Vec<fontdb::ID> {
+        let mut read = Vec::new();
+        for id in core::mem::take(&mut self.unread) {
+            let failed = |((face, _), font): (&(fontdb::ID, _), &Option<_>)| {
+                *face == id && Option::is_none(font)
+            };
+            let loads = if self.font_cache.iter().any(failed) {
+                // SAFETY: as in `get_font`, whose load this repeats.
+                let shared = unsafe { self.db.make_shared_face_data(id) }.is_some();
+                shared
+                    && self
+                        .db
+                        .face(id)
+                        .map(|face| face.weight)
+                        .and_then(|weight| Font::new(&self.db, id, weight))
+                        .is_some()
+            } else {
+                self.db.with_face_data(id, |_, _| ()).is_some()
+            };
+            if loads {
+                read.push(id);
+            } else if self.db.face(id).is_some() {
+                self.unread.insert(id);
+            }
+        }
+        if !read.is_empty() {
+            self.font_cache
+                .retain(|(id, _), font| font.is_some() || !read.contains(id));
+            self.font_matches_cache.clear();
+            self.shape_buffer.undrawn.clear();
+        }
+        read
+    }
+
+    /// MANDALA PATCH: how many fonts, code point answers and shape plans
+    /// are kept for the face `id`: what a test counts to hold that none is
+    /// kept for one that is gone.
+    #[doc(hidden)]
+    pub fn kept_for(&self, id: fontdb::ID) -> [usize; 3] {
+        [
+            self.font_cache.keys().filter(|(face, _)| *face == id).count(),
+            usize::from(self.font_codepoint_support_info_cache.contains_key(&id)),
+            self.shape_buffer.plans_of(id),
+        ]
+    }
+
     /// Consume this [`FontSystem`] and return the locale and database.
     pub fn into_locale_and_db(self) -> (String, fontdb::Database) {
         (self.locale, self.db)
@@ -330,6 +485,8 @@ impl FontSystem {
                 if let Some(font) = Font::new(&self.db, id, weight) {
                     Some(Arc::new(font))
                 } else {
+                    // MANDALA PATCH: see `read_faces_again`.
+                    self.unread.insert(id);
                     log::warn!(
                         "failed to load font '{}'",
                         self.db.face(id)?.post_script_name
@@ -390,10 +547,13 @@ impl FontSystem {
                 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
                 let now = std::time::Instant::now();
 
+                // MANDALA PATCH: by rank (`FontSystem::set_face_ranks`)
+                // before id, here and in the query below.
+                let rank = |id| self.face_ranks.get(&id).copied().unwrap_or(0);
                 let mut font_match_keys = self
                     .db
                     .faces()
-                    .map(|face| FontMatchKey::new(attrs, face, &self.db))
+                    .map(|face| FontMatchKey::new(attrs, face, &self.db, rank(face.id), &mut self.unread))
                     .collect::<Vec<_>>();
 
                 // Sort so we get the keys with weight_offset=0 first
@@ -407,7 +567,7 @@ impl FontSystem {
                     style: attrs.style,
                 };
 
-                if let Some(id) = self.db.query(&query) {
+                if let Some(id) = query_ranked(&self.db, &self.face_ranks, &query) {
                     if let Some(i) = font_match_keys
                         .iter()
                         .enumerate()
@@ -419,7 +579,7 @@ impl FontSystem {
                         font_match_keys.insert(0, match_key);
                     } else if let Some(face) = self.db.face(id) {
                         // else insert in front
-                        let match_key = FontMatchKey::new(attrs, face, &self.db);
+                        let match_key = FontMatchKey::new(attrs, face, &self.db, rank(id), &mut self.unread);
                         font_match_keys.insert(0, match_key);
                     } else {
                         log::error!("Could not get face from db, that should've been there.");

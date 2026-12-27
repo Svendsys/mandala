@@ -13,9 +13,9 @@
 //! (`MindMapDocument::refresh_font_notice`). This module says it:
 //!
 //! - **[`on_open`]**, when a map is opened (at startup, and by `open` /
-//!   `new`), before its view is projected: on native, one targeted
-//!   rescan of the host for the families the map lacks, so a font
-//!   installed since launch is drawn without a restart; then the notice.
+//!   `new`), before its view is projected: on native, one rescan of the
+//!   host if the map lacks a family, so a font installed since launch is
+//!   drawn without a restart; then the notice.
 //! - **The notice** ([`notice`]), on the status line, on both targets,
 //!   until the user dismisses it (`ExitMode`, the status line's own
 //!   dismissal) or resolves the last missing family, and again whenever
@@ -47,8 +47,8 @@ use crate::application::document::MindMapDocument;
 use crate::application::fields::{self, Refused};
 
 /// What opening `doc` does about the fonts it names, before its view is
-/// projected: on native, look the host up again for the installed
-/// families it names that the font system lacks
+/// projected: on native, look the host up again if the font system
+/// lacks an installed family it names
 /// (`baumhard::font::fonts::rescan_installed`, native only), so a
 /// font installed since this process started is drawn; then set the
 /// notice. Returns the families still missing.
@@ -74,14 +74,15 @@ pub(crate) fn on_open(doc: &mut MindMapDocument, at_launch: bool) -> Vec<Missing
     #[cfg(not(target_arch = "wasm32"))]
     if !missing.is_empty() {
         let names = missing.iter().map(|missing| missing.family.as_str());
-        let found = if at_launch {
+        let changed = if at_launch {
             baumhard::font::fonts::rescan_installed_at_launch(names)
         } else {
             baumhard::font::fonts::rescan_installed(names)
         };
-        if !found.is_empty() {
-            log::info!("fonts: found {found:?} installed since this process started");
-            missing.retain(|missing| !found.iter().any(|name| name == missing.family.as_str()));
+        if !changed.is_empty() {
+            log::info!("fonts: the host's fonts have changed since they were last read: {changed:?}");
+            // Asked again: a rescan also drops a family uninstalled since.
+            missing = missing_families(doc.doc());
         }
     }
     if !missing.is_empty() {
@@ -253,26 +254,71 @@ pub(crate) fn replace(
     Ok(applied)
 }
 
-/// Look the host up again for the installed families `doc`'s map names
-/// that this machine lacks: what `font rescan` and the `RescanFonts`
-/// Action do once the user has installed one. Returns the families found
-/// and those still missing, and sets the notice. A caller that found any
-/// reshapes the units that drew in them (`MapView::faces_added`), since
-/// their glyphs move from the stand-in to the family's own faces. Native
-/// only: the browser reads no installed font.
-///
-/// Cost: [`missing_families`]; when one is missing, one host font scan.
+/// What a rescan of the host's fonts did ([`rescan`]).
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn rescan(doc: &mut MindMapDocument) -> (Vec<String>, Vec<MissingFamily>) {
-    let missing = missing_families(doc.doc());
-    let found =
-        baumhard::font::fonts::rescan_installed(missing.iter().map(|missing| missing.family.as_str()));
-    let still: Vec<MissingFamily> = missing
-        .into_iter()
-        .filter(|missing| !found.iter().any(|name| name == missing.family.as_str()))
-        .collect();
+pub(crate) struct Rescan {
+    /// Every family a face was added or removed of, sorted; empty when the
+    /// host's fonts are as they were. Whatever drew in one of them, or in
+    /// a face only tried last, may be drawn otherwise now, so the caller
+    /// hands them to the open view (`MapView::faces_changed`).
+    pub(crate) changed: Vec<String>,
+    /// What happened, in one line for the console.
+    pub(crate) report: String,
+}
+
+/// Look the host up again and bring the font system to the fonts installed
+/// on it now (`baumhard::font::fonts::rescan_host`), whether or not `doc`'s
+/// map lacks one: what `font rescan` and the `RescanFonts` Action do once
+/// the user has installed or removed a font. Sets the notice to what the
+/// map lacks after it. Native only: the browser reads no installed font.
+///
+/// Cost: one host font scan and [`missing_families`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn rescan(doc: &mut MindMapDocument) -> Rescan {
+    use baumhard::font::fonts::{installed_family_loaded, loaded_families, rescan_host};
+    let before = loaded_families();
+    let changed = rescan_host();
+    let still = missing_families(doc.doc());
     doc.note_missing_fonts(&still);
-    (found, still)
+    let (mut found, mut updated, mut removed) = (Vec::new(), Vec::new(), Vec::new());
+    for family in &changed {
+        if !installed_family_loaded(family) {
+            removed.push(family.as_str());
+        } else if before.iter().any(|loaded| loaded.name == *family) {
+            updated.push(family.as_str());
+        } else {
+            found.push(family.as_str());
+        }
+    }
+    let did = [("found", found), ("updated", updated), ("removed", removed)]
+        .into_iter()
+        .filter(|(_, families)| !families.is_empty())
+        .map(|(what, families)| format!("{what} {}", some_of(&families)))
+        .collect::<Vec<_>>();
+    let did = if did.is_empty() {
+        "the installed fonts have not changed".to_string()
+    } else {
+        did.join("; ")
+    };
+    let lacks = doc.font_notice().unwrap_or("no font is missing");
+    Rescan {
+        report: format!("font rescan: {did}; {lacks}"),
+        changed,
+    }
+}
+
+/// `families`, comma-separated, the first `NAMED` of them by name and
+/// the rest by their number: a rescan after a font package was installed
+/// can find hundreds.
+#[cfg(not(target_arch = "wasm32"))]
+fn some_of(families: &[&str]) -> String {
+    /// The most families named.
+    const NAMED: usize = 8;
+    let named = families[..families.len().min(NAMED)].join(", ");
+    match families.len().saturating_sub(NAMED) {
+        0 => named,
+        more => format!("{named} and {more} more"),
+    }
 }
 
 /// `query.fonts`' reply for `doc` (`format/ipc.md` §`query.fonts`):

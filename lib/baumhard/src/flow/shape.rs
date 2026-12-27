@@ -70,8 +70,8 @@ use crate::document::values::{Align, FontRef};
 use crate::flow::span::{span_attrs, FlowSpan, LINE_HEIGHT_FACTOR};
 use crate::flow::Rect;
 use crate::font::fonts::{
-    clamp_font_metric, glyph_draws, glyph_outline_ink, installed_pinned_family, pinned_family, AppFont,
-    FontSystemLease, PinnedFamily, MIN_FONT_SIZE_PT,
+    clamp_font_metric, glyph_draws, glyph_outline_ink, installed_pinned_family, pinned_family,
+    shapings_in_every_face, AppFont, FontSystemLease, PinnedFamily, MIN_FONT_SIZE_PT,
 };
 use crate::font::{Attrs, Buffer, FontSystem, LayoutGlyph, Metrics, SwashCache, Wrap, SHAPING_ADVANCED};
 use crate::util::grapheme_chad;
@@ -213,6 +213,12 @@ pub struct ShapedRun {
     /// how a glyph is mapped back to its span, and how the run is
     /// reshaped (rescaled, or given a filler) without its spans.
     pub(crate) pieces: Vec<Piece>,
+    /// Whether this shaping looked for any of its text in every face the
+    /// font system holds, the face its span names and the fallback list
+    /// lacking it: whether it may be drawn otherwise once the installed
+    /// faces change (#402). A run laid from another's shaping ([`reshape`])
+    /// looked for nothing itself.
+    pub(crate) last_pass: bool,
 }
 
 /// A contiguous stretch of one shaped line that came from one span.
@@ -292,6 +298,11 @@ pub struct ShapedBox {
     /// span its cluster starts in and its cluster as bytes of that
     /// span's text: how a hit on a glyph finds its span.
     pub glyph_spans: Vec<(usize /* span */, Range<usize> /* bytes */)>,
+    /// Whether any of its text was looked for in every face the font
+    /// system holds, the face its span names and the fallback list lacking
+    /// it: whether it may be drawn otherwise once the installed faces
+    /// change (#402).
+    pub(crate) last_pass: bool,
 }
 
 impl ShapedBox {
@@ -491,7 +502,7 @@ fn assemble<'f>(
 /// user installs it or picks a replacement (#329).
 fn families_of<'s>(
     styles: impl Iterator<Item = &'s ResolvedText>,
-    fs: &FontSystem,
+    fs: &mut FontSystem,
 ) -> Vec<Option<PinnedFamily>> {
     styles.map(|style| font_pin(fs, &style.font)).collect()
 }
@@ -500,7 +511,7 @@ fn families_of<'s>(
 /// span): `None` for the default face, and for an installed family this
 /// machine lacks, which is drawn in the default face. Cost: one
 /// [`pinned_family`] or [`installed_pinned_family`].
-pub(crate) fn font_pin(fs: &FontSystem, font: &FontRef) -> Option<PinnedFamily> {
+pub(crate) fn font_pin(fs: &mut FontSystem, font: &FontRef) -> Option<PinnedFamily> {
     match font {
         FontRef::Compiled(AppFont::Any) => None,
         FontRef::Compiled(font) => pinned_family(fs, *font),
@@ -1031,11 +1042,13 @@ pub fn shape_run(spans: &[FlowSpan<'_>], scale: f32, fs: &mut FontSystemLease) -
 /// [`shape_run`] in the font system `fs`, whichever it is: a test's own,
 /// built with no host face (#333), as well as the shared one.
 pub(crate) fn shape_run_in(spans: &[FlowSpan<'_>], scale: f32, fs: &mut FontSystem) -> ShapedRun {
+    let before = shapings_in_every_face();
     let families = families_of(spans.iter().map(|span| span.style), fs);
     let untabbed = untabbed(spans, &families, scale, fs);
     let spans = with_untabbed(spans, &untabbed);
     let assembly = assemble(&spans, &families, scale, Breaks::None);
-    let run = run_from_assembly(assembly, fs);
+    let mut run = run_from_assembly(assembly, fs);
+    run.last_pass = shapings_in_every_face() != before;
     #[cfg(test)]
     crate::flow::place::halves::SHAPED_STEPS
         .with(|count| count.set(count.get() + crate::flow::place::halves::shaping_steps(&run)));
@@ -1043,7 +1056,8 @@ pub(crate) fn shape_run_in(spans: &[FlowSpan<'_>], scale: f32, fs: &mut FontSyst
 }
 
 /// Build a run from assembled stretches: shape them on one buffer and
-/// measure its glyphs.
+/// measure its glyphs. Its caller says whether it was looked for in every
+/// face ([`ShapedRun::last_pass`]).
 fn run_from_assembly(assembly: Assembly<'_>, fs: &mut FontSystem) -> ShapedRun {
     let line_height = assembly.line_height;
     let buffer = new_buffer(fs, assembly.rich, assembly.font_size, line_height, None);
@@ -1053,6 +1067,7 @@ fn run_from_assembly(assembly: Assembly<'_>, fs: &mut FontSystem) -> ShapedRun {
         glyphs,
         line_height,
         pieces: assembly.pieces,
+        last_pass: false,
     }
 }
 
@@ -1092,6 +1107,7 @@ pub(crate) fn reshape(
     filler: Option<(&str, &ResolvedText)>,
     fs: &mut FontSystem,
 ) -> (ShapedRun, bool) {
+    let before = shapings_in_every_face();
     // The filler's text and family name outlive the attribute list that
     // borrows them.
     // The filler is one line, so no paragraph separator in it is drawn.
@@ -1191,6 +1207,7 @@ pub(crate) fn reshape(
         glyphs,
         line_height,
         pieces,
+        last_pass: shapings_in_every_face() != before,
     };
     #[cfg(test)]
     crate::flow::place::halves::SHAPED_STEPS
@@ -1311,6 +1328,7 @@ pub fn shape_box(
     align: Align,
     fs: &mut FontSystemLease,
 ) -> ShapedBox {
+    let before = shapings_in_every_face();
     let fs = fs.fonts();
     let families = families_of(spans.iter().map(|span| span.style), fs);
     let untabbed = untabbed(spans, &families, 1.0, fs);
@@ -1351,5 +1369,6 @@ pub fn shape_box(
         buffer: Arc::new(buffer),
         size,
         glyph_spans,
+        last_pass: shapings_in_every_face() != before,
     }
 }

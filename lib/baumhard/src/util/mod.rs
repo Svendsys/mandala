@@ -149,6 +149,11 @@ pub(crate) mod source_scan;
 /// draw, so no test reads the host's fonts by accident. Not
 /// `cfg(test)`-gated, for the reason `test_skip` is not.
 pub mod test_faces;
+/// Hosts whose installed fonts a test plants, read in a process of their
+/// own. Native-only and not `cfg(test)`-gated, for the reasons `test_temp`
+/// is not.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod test_hosts;
 /// A recording `log::Log` sink, so a test can assert that a degrade
 /// path emitted the `warn!` CODE_CONVENTIONS §9 promises.
 /// Native-only — the browser build installs `console_log`; not

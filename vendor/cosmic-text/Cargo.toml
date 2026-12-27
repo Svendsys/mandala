@@ -1,4 +1,5 @@
-# cosmic-text 0.19.0, vendored with a patch (V1-B14, #304).
+# cosmic-text 0.19.0, vendored with a patch (V1-B14, #304;
+# V1-B54, #402).
 #
 # This is the crate as published on crates.io (`Cargo.toml` as cargo
 # normalized it, `src/`, its licenses and README), with its test and
@@ -15,10 +16,14 @@
 # included), and is marked `MANDALA PATCH` where it is. In short: the
 # font fallback's merge is linear in the run instead of quadratic, a
 # code point no face draws is found once per font system instead of once
-# per shaping, a line can take another's shaping at other sizes, and the
-# shaper counts its work per thread (`shape_work`). Drop the patch when
-# upstream releases an equivalent fix; until then, upgrading cosmic-text
-# means re-applying it (PATCHES.md says how).
+# per shaping, a line can take another's shaping at other sizes, faces
+# equal in all else are ordered by ranks the caller gives, what is kept
+# for a face goes with it, a face whose file could not be read is read
+# again when asked, a font system has a number of its own, and the shaper
+# counts its work per thread (`shape_work`), the shapings that looked past
+# the fallback lists among it. Drop the patch when upstream releases an
+# equivalent fix; until then, upgrading cosmic-text means re-applying it
+# (PATCHES.md says how).
 
 [package]
 edition = "2021"
