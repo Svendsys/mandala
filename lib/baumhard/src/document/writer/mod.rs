@@ -434,7 +434,7 @@ impl Document {
     /// Hold at most `limit` entries, dropping the oldest — then, with
     /// none applied left, the undone ones furthest from a redo — and
     /// discarding their journals. A presentation instance that waited for
-    /// what one of them held ends here ([`Self::follow_map`]). O(1) plus
+    /// what one of them held ends here (`Self::follow_map`). O(1) plus
     /// the discards and the instances.
     pub fn set_history_limit(&mut self, limit: usize) {
         self.writer.history.set_limit(&mut self.tree, limit);
