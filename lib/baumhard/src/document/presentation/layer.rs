@@ -1146,6 +1146,7 @@ impl Document {
             }
             change.touched.push((element, Touch::Field));
             for applied in [previous, fresh].into_iter().flatten() {
+                change.rearranged |= applied.journal.rearranges();
                 field_inputs(&applied.journal, element, false, &mut change.inputs);
             }
         }

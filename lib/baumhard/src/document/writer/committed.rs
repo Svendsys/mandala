@@ -59,7 +59,8 @@ impl Document {
 ///
 /// Cost: the journals' touches, and for each element removed
 /// [`CommittedAddresses::address`]'s: the rows of its owning node and of
-/// what lies between them, each read once, up to its first child node.
+/// what lies between them, each read up to its first child node, once,
+/// and once more for each part that rearranged it.
 pub(super) fn removed_from_the_map(
     tree: &Tree<DocElement>,
     journals: &[Journal<DocElement>],

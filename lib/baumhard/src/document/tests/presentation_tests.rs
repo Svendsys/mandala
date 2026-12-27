@@ -1870,6 +1870,45 @@ fn test_the_notes_of_a_start_share_the_presentations_id() {
     }
 }
 
+/// The record of a presentation that gives a section another place in its
+/// row says so ([`ChangeRecord::rearranged`]), at its start and at its
+/// stop, and that of one which only moves its node does not.
+///
+/// Controls, each seen red: with an application compared with the one
+/// before it not asking the two journals, the start says that nothing was
+/// rearranged; with one written again or taken off not asking its own,
+/// the stop does.
+///
+/// [`ChangeRecord::rearranged`]: crate::document::ChangeRecord::rearranged
+#[test]
+fn test_a_presentations_records_say_whether_it_rearranged_a_row() {
+    let behind = r#"{"id":"behind","name":"B","play":"hold","target":"sections",
+"filter":{"fields":[[{"channel":0},{"Equals":false}]]},"mutations":[{"section":{"set_channel":3}}]}"#;
+    for (def, rearranged) in [(behind, true), (LIFT, false)] {
+        let def = presentation(def);
+        let mut doc = map();
+        let one = n(&doc, 1);
+        let mut said = Vec::new();
+        doc.start_presentation(&def, &[one], 0.0).unwrap();
+        doc.tick_presentations(1_000.0);
+        said.push(doc.take_changes());
+        doc.stop_presentation(def.id.as_str(), &[one], 1_000.0);
+        doc.tick_presentations(2_000.0);
+        said.push(doc.take_changes());
+        assert_eq!(doc.presentations().count(), 0, "precondition: it ended");
+        for (records, at) in said.iter().zip(["start", "stop"]) {
+            assert!(!records.is_empty(), "precondition: the {at} is recorded");
+            assert!(records.iter().all(|record| !record.committed));
+            assert_eq!(
+                records.iter().any(|record| record.rearranged),
+                rearranged,
+                "{} at its {at}",
+                def.id.as_str()
+            );
+        }
+    }
+}
+
 /// The notes `doc` has to hand out, as `(ended, instance)`.
 fn instance_notes(doc: &mut Document) -> Vec<(bool, u64)> {
     doc.take_instance_log()
