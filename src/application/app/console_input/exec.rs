@@ -144,8 +144,8 @@ pub(in crate::application::app) fn execute_console_line(
     }
 
     // So is a font rescan's: what it found, and what is still missing.
-    // One that found a font reshapes the units that drew in it, so the
-    // window owes a frame.
+    // One that changed the faces lays again what they may draw otherwise,
+    // so the window owes a frame.
     if let Some(ConsoleSideEffect::RescanFonts) = &side_effect {
         let (result, changed_view) = rescan_fonts(ctx);
         return Some(LineRun {
@@ -270,11 +270,26 @@ fn rescan_fonts(ctx: &mut InputHandlerContext<'_>) -> (ExecResult, bool) {
             }
             None => *ctx.view = Some(MapView::load(doc, ctx.renderer)),
         }
-        if let ConsoleState::Open { .. } = ctx.console_state {
-            super::rebuild_console_overlay(ctx.console_state, doc, ctx.app_scene, ctx.renderer, ctx.keybinds);
-        }
+        follow_faces(ctx);
     }
     (ExecResult::ok_msg(rescan.report), !rescan.changed.is_empty())
+}
+
+/// Lay an open console again where the installed faces changed since its
+/// overlay was laid (`Renderer::overlays_follow_faces`): its text can hold
+/// any character, so another face may draw it, and one it is laid in may be
+/// gone. Both places a line changes the faces from come here, `font rescan`
+/// ([`rescan_fonts`]) and a map opened in place of another
+/// ([`install_document`]); the third place, the launch, has no console yet,
+/// and the browser reads no installed font. The color picker needs none of
+/// it: it draws fixed glyphs, each held by a compiled face.
+fn follow_faces(ctx: &mut InputHandlerContext<'_>) {
+    let Some(doc) = ctx.document.as_ref() else {
+        return;
+    };
+    if matches!(ctx.console_state, ConsoleState::Open { .. }) && !ctx.renderer.overlays_follow_faces() {
+        super::rebuild_console_overlay(ctx.console_state, doc, ctx.app_scene, ctx.renderer, ctx.keybinds);
+    }
 }
 
 /// Perform the side effect a verb asked for. The nine that are a
@@ -329,7 +344,17 @@ fn install_document(ctx: &mut InputHandlerContext<'_>, new_doc: MindMapDocument)
     if super::open_missing_font_prompt(ctx.console_state, ctx.console_history, doc, &missing) {
         super::rebuild_console_overlay(ctx.console_state, doc, ctx.app_scene, ctx.renderer, ctx.keybinds);
     }
-    *ctx.color_picker_state = ColorPickerState::Closed;
+    follow_faces(ctx);
+    if ctx.color_picker_state.is_open() {
+        // Its wheel goes with it: nothing else takes down the overlay of a
+        // picker closed here.
+        *ctx.color_picker_state = ColorPickerState::Closed;
+        super::super::color_picker_flow::rebuild_color_picker_overlay(
+            ctx.color_picker_state,
+            ctx.app_scene,
+            ctx.renderer,
+        );
+    }
     *ctx.drag_state = DragState::None;
     *ctx.last_click = None;
     *ctx.interaction_mode = super::super::InteractionMode::Default;

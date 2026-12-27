@@ -35,6 +35,13 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
 impl Renderer {
+    /// Whether the overlays, the console's and the color picker's, are laid
+    /// in the faces the font system holds now. One atomic read.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn overlays_follow_faces(&self) -> bool {
+        self.overlay_shapes.faces == fonts::face_set_generation()
+    }
+
     /// Bring the chrome pass's buffers up to date with every visible
     /// overlay tree — the console's, the color picker's — in layer order
     /// and each tree in pre-order, so later areas draw over earlier ones
