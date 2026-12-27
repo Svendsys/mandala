@@ -33,6 +33,7 @@ use serde_json::{json, Value};
 use crate::application::color_picker::{ColorPickerState, OpenPicker, PickerGesture, PickerMode};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::application::console::{ConsoleLine, ConsoleState};
+use crate::application::ipc::event_item;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::application::view::inspect::f32_json;
 
@@ -67,20 +68,31 @@ impl InteractionMode {
         &self,
         doc: Option<&baumhard::document::ids::Document>,
     ) -> Value {
-        let ids = |sources: &[baumhard::arena::NodeId]| -> Vec<Value> {
-            sources
-                .iter()
-                .map(|&node| {
-                    doc.and_then(|doc| crate::application::view::inspect::ident_of(doc, node))
-                        .map_or(Value::Null, |ident| json!(ident.0))
-                })
-                .collect()
+        self.ipc_json(doc, |_, sources| sources.collect())
+    }
+
+    /// The mode as `query.mode` and `mode_changed` report it, its
+    /// `sources` what `list` makes of how many there are and of their ids.
+    pub(in crate::application) fn ipc_json(
+        &self,
+        doc: Option<&baumhard::document::ids::Document>,
+        list: impl FnOnce(usize, &mut dyn Iterator<Item = Value>) -> Value,
+    ) -> Value {
+        let id = |node: baumhard::arena::NodeId| {
+            doc.and_then(|doc| crate::application::view::inspect::ident_of(doc, node))
+                .map_or(Value::Null, |ident| json!(ident.0))
+        };
+        let ids = |sources: &[baumhard::arena::NodeId]| {
+            list(
+                sources.len(),
+                &mut sources.iter().map(|&node| event_item(id(node))),
+            )
         };
         match self {
             InteractionMode::Default => json!({ "kind": "Default" }),
             InteractionMode::Reparent { sources } => json!({ "kind": "Reparent", "sources": ids(sources) }),
             InteractionMode::Connect { sources } => json!({ "kind": "Connect", "sources": ids(sources) }),
-            InteractionMode::NodeEdit { node } => json!({ "kind": "NodeEdit", "node": ids(&[*node])[0] }),
+            InteractionMode::NodeEdit { node } => json!({ "kind": "NodeEdit", "node": id(*node) }),
             InteractionMode::Resize { target } => {
                 let (what, element) = match target {
                     super::interaction_mode::ResizeTarget::Node(node) => ("node", *node),

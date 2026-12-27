@@ -56,7 +56,7 @@ fn recording(dir: &Path) {
     std::fs::write(dir.join("frame_00000.png"), bytes).expect("frame");
     std::fs::write(
         dir.join("manifest.json"),
-        r#"{"protocol":1,"fps":30,"pacing":"realtime","width":8,"height":6,"scale":1.0,
+        r#"{"protocol":2,"fps":30,"pacing":"realtime","width":8,"height":6,"scale":1.0,
             "complete":true,"stopped":"client","duration_ms":100.0,
             "frames":[{"index":0,"t_ms":0.0,"file":"frame_00000.png","document_revision":1,"camera":{}}],
             "dropped_frames":0,"gaps":[]}"#,

@@ -59,8 +59,9 @@ pub(super) fn tick(
 }
 
 /// Whether a running animation owes the loop another frame: an animated
-/// edit is running, a presentation instance is on its way in or out, or
-/// a verb waits on the clock to go on (`MindMapDocument::animations_moving`),
+/// edit is running, a presentation instance is on its way in or out or
+/// is over and still to be taken off, or a verb waits on the clock to go
+/// on (`MindMapDocument::animations_moving`),
 /// and the clock moves on its own. One that holds at its end owes
 /// nothing. Under a virtual clock the frames that advance an animation
 /// are a step's, so it keeps nothing awake.

@@ -11,7 +11,7 @@ use crate::document::bounds::{BoundError, MAX_ANIMATE_MS, MAX_DEFINITION_PARTS};
 use crate::document::element::{DocElement, DocKind};
 use crate::document::format::presentations::GlyphOpDto;
 use crate::document::format::{load, Limits, LoadErrorKind};
-use crate::document::ids::Document;
+use crate::document::ids::{Document, NodeIdent};
 use crate::document::mutation::compose::{delete, insert_text};
 use crate::document::mutation::ops::{DocMutation, NodeOp};
 use crate::document::presentation::layer::work;
@@ -27,6 +27,7 @@ use crate::document::writer::feed::ChangeRecord;
 use crate::document::writer::{ChangeSource, EditRequest, Revision};
 use crate::engine::journal::Touch;
 use glam::Vec2;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// One presentation, from the JSON of its definition.
 fn presentation(json: &str) -> PresentationDef {
@@ -1539,6 +1540,434 @@ fn test_a_refused_start_leaves_a_restarted_instance_drawn_as_it_was() {
         "nothing moved at the same instant"
     );
     assert_eq!(first_span(&doc, 2), "two");
+}
+
+/// Every element of the tree as it is drawn now.
+fn drawn(doc: &Document) -> FxHashMap<NodeId, DocElement> {
+    doc.root()
+        .descendants(doc.tree().arena())
+        .filter_map(|id| Some((id, doc.get(id)?.clone())))
+        .collect()
+}
+
+/// The elements drawn otherwise in `now` than in `was`, those that came
+/// or went among them.
+fn redrawn(was: &FxHashMap<NodeId, DocElement>, now: &FxHashMap<NodeId, DocElement>) -> FxHashSet<NodeId> {
+    was.keys()
+        .chain(now.keys())
+        .copied()
+        .filter(|id| was.get(id) != now.get(id))
+        .collect()
+}
+
+/// The elements the feed names, which it then no longer holds.
+fn named(doc: &mut Document) -> FxHashSet<NodeId> {
+    doc.take_changes()
+        .into_iter()
+        .flat_map(|record| {
+            let removed = record.removed.into_iter().map(|(id, _)| id);
+            let touched = record.touched.into_iter().map(|(id, _)| id);
+            touched.chain(removed).collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Every instance as a reader sees it.
+fn listed(doc: &Document) -> Vec<String> {
+    doc.presentations()
+        .map(|instance| format!("{instance:?}"))
+        .collect()
+}
+
+/// **A refused start is as if it had not been asked for**, whatever
+/// stood when it was: nothing is drawn otherwise, nothing recorded,
+/// noted or counted, the same instances are listed, and what comes after
+/// draws, records and notes what it does on a copy that was never asked
+/// — for each ground a start is refused on, over each way an instance
+/// can stand where its time has moved on and no frame has written it: a
+/// `once` stopped at its end, a `while` stopped on its way in, one the
+/// start itself restarts, and two instances on one node, the older one
+/// stopped.
+///
+/// Control, seen red: with the ended instance dropped by the refused
+/// start, node 2 is drawn at the map's opacity and the feed names
+/// nothing; with the layer put back at the progress the lifecycles have
+/// reached, the stopped `while` is drawn on and the feed does not say so.
+#[test]
+fn test_a_refused_start_draws_records_and_notes_nothing() {
+    let fade = fading("fade", "once", 0.25, 50, 50);
+    let held = fading("held", "while", 0.5, 100, 200);
+    let lift = presentation(LIFT);
+    let wide = presentation(
+        r#"{"id":"wide","name":"W","play":"hold","target":"spans","mutations":[{"span":{"set_text":"0123456789"}}]}"#,
+    );
+    let lacking = presentation(
+        r#"{"id":"lacking","name":"L","play":"hold","target":"node","mutations":[{"node":{"set_palette":"nowhere"}}]}"#,
+    );
+    let mut still = fading("still", "loop", 0.5, 100, 100);
+    still.animate.ms = 0;
+    still.ret = None;
+    // The start's own `held`, on a node where it plays and on one whose
+    // span it has no room for.
+    let mut held_wide = wide.clone();
+    held_wide.id = held.id.clone();
+
+    type Setup<'a> = (&'a str, Box<dyn Fn(&mut Document) + 'a>);
+    let setups: Vec<Setup<'_>> = vec![
+        (
+            "a `once` stopped at its end",
+            Box::new(|doc| {
+                doc.start_presentation(&fade, &[n(doc, 2)], 0.0).unwrap();
+                doc.tick_presentations(75.0);
+                assert_eq!(doc.stop_presentation("fade", &[n(doc, 2)], 100.0), 1);
+            }),
+        ),
+        (
+            "a `while` stopped on its way in",
+            Box::new(|doc| {
+                doc.start_presentation(&held, &[n(doc, 2)], 0.0).unwrap();
+                doc.tick_presentations(50.0);
+                assert_eq!(doc.stop_presentation("held", &[n(doc, 2)], 100.0), 1);
+            }),
+        ),
+        (
+            "two on one node, the older over",
+            Box::new(|doc| {
+                doc.start_presentation(&fade, &[n(doc, 2)], 0.0).unwrap();
+                doc.start_presentation(&held, &[n(doc, 2)], 0.0).unwrap();
+                doc.start_presentation(&lift, &[n(doc, 2), n(doc, 4)], 0.0)
+                    .unwrap();
+                doc.tick_presentations(75.0);
+                assert_eq!(doc.stop_presentation("fade", &[n(doc, 2)], 100.0), 1);
+                assert_eq!(doc.stop_presentation("lift", &[n(doc, 4)], 100.0), 1);
+            }),
+        ),
+    ];
+    for (setup, stand) in &setups {
+        for def in [&wide, &held_wide, &lacking, &still] {
+            let case = format!("{setup}, then `{}`", def.id);
+            let mut doc = map();
+            let text = doc.derived().budget.text;
+            doc.set_limits(Limits {
+                bytes: Some(text + 3),
+                elements: None,
+            });
+            stand(&mut doc);
+            named(&mut doc);
+            instance_notes(&mut doc);
+            let mut never_asked = doc.clone();
+            let was = drawn(&doc);
+            assert!(
+                was[&n(&doc, 2)] != drawn(&map())[&n(&map(), 2)],
+                "{case}: precondition, node 2 is drawn off the map"
+            );
+
+            let nodes = [n(&doc, 2), n(&doc, 4)];
+            assert!(doc.start_presentation(def, &nodes, 100.0).is_err(), "{case}");
+            assert_eq!(redrawn(&was, &drawn(&doc)), FxHashSet::default(), "{case}");
+            assert_eq!(doc.take_changes(), [], "{case}: the feed");
+            assert_eq!(instance_notes(&mut doc), [], "{case}: the log");
+            assert_eq!(
+                doc.presentation_epoch(),
+                never_asked.presentation_epoch(),
+                "{case}"
+            );
+            assert_eq!(listed(&doc), listed(&never_asked), "{case}");
+
+            for now_ms in [100.0, 150.0, 1_000.0] {
+                assert_eq!(
+                    doc.tick_presentations(now_ms),
+                    never_asked.tick_presentations(now_ms),
+                    "{case}: the frame at {now_ms}"
+                );
+                assert_eq!(
+                    redrawn(&drawn(&never_asked), &drawn(&doc)),
+                    FxHashSet::default(),
+                    "{case}: at {now_ms}"
+                );
+                assert_eq!(
+                    doc.take_changes(),
+                    never_asked.take_changes(),
+                    "{case}: at {now_ms}"
+                );
+                assert_eq!(
+                    instance_notes(&mut doc),
+                    instance_notes(&mut never_asked),
+                    "{case}: at {now_ms}"
+                );
+            }
+            assert_eq!(
+                doc.presentation_epoch(),
+                never_asked.presentation_epoch(),
+                "{case}"
+            );
+        }
+    }
+}
+
+/// **The projector draws what stands after a refused start**: fed what
+/// the feed says, its layers are those of a full projection — over an
+/// instance stopped at its end that no frame has written — and so are
+/// they after the frame that takes that instance off, which it is owed:
+/// the instance is over, and still drawn.
+///
+/// Controls, each seen red: with the refused start dropping the ended
+/// instance, the layers keep node 2 faded and the full projection does
+/// not; with only the instances on their way counted as moving, no frame
+/// is owed.
+#[test]
+fn test_a_refused_start_leaves_the_projector_in_step() {
+    let mut projected = crate::projection::tests::support::Projected::new(map());
+    let two = n(&projected.doc, 2);
+    projected
+        .doc
+        .start_presentation(&fading("fade", "once", 0.25, 50, 50), &[two], 0.0)
+        .unwrap();
+    projected.doc.tick_presentations(75.0);
+    projected.sync_and_discard();
+    projected.check().expect("in step while it plays");
+    let before = opacity(&projected.doc, 2);
+
+    assert_eq!(projected.doc.stop_presentation("fade", &[two], 100.0), 1);
+    let wide = presentation(
+        r#"{"id":"wide","name":"W","play":"hold","target":"spans","mutations":[{"span":{"set_text":"0123456789"}}]}"#,
+    );
+    let text = projected.doc.derived().budget.text;
+    projected.doc.set_limits(Limits {
+        bytes: Some(text + 3),
+        elements: None,
+    });
+    assert!(projected.doc.start_presentation(&wide, &[two], 100.0).is_err());
+    projected.sync_and_discard();
+    projected.check().expect("in step after the refusal");
+    assert_eq!(opacity(&projected.doc, 2), before, "still drawn");
+    assert!(projected.doc.presentations_moving(), "a frame is owed");
+
+    assert!(projected.doc.tick_presentations(100.0));
+    projected.sync_and_discard();
+    projected.check().expect("in step after the frame");
+    assert_eq!(opacity(&projected.doc, 2), 1.0);
+    assert!(!projected.doc.presentations_moving(), "nothing is left");
+}
+
+/// **The feed names every element drawn otherwise**, whatever happened:
+/// over seeded runs of starts, refused ones among them, restarts, stops,
+/// frames, edits and undos, on a clock whose readings fall on the ends
+/// of the directions, everything that differs from one call to the next
+/// is named, and a refused start changes and names nothing.
+///
+/// Control, seen red: with an instance written at `0` recording nothing,
+/// a loop read at the end of its cycle leaves the feed without it.
+#[test]
+fn test_the_feed_names_every_element_drawn_otherwise() {
+    let defs = [
+        fading("once", "once", 0.25, 50, 50),
+        fading("loop", "loop", 0.5, 100, 50),
+        fading("while", "while", 0.75, 100, 100),
+        fading("instant", "once", 0.5, 0, 0),
+        presentation(LIFT),
+        presentation(GLOW),
+        presentation(CONCEALED),
+        presentation(
+            r#"{"id":"wide","name":"W","play":"hold","target":"spans","mutations":[{"span":{"set_text":"0123456789"}}],
+"animate":{"ms":100,"snap":"start"},"return":{"ms":100}}"#,
+        ),
+        presentation(
+            r#"{"id":"turn","name":"T","play":"while","target":"sections","mutations":[{"section":{"set_channel":3}}],
+"animate":{"ms":50},"return":{"ms":50}}"#,
+        ),
+    ];
+    let (mut refused, mut at_rest) = (0, 0);
+    for seed in 0..200u32 {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
+        let mut below = |n: u32| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 16) % n
+        };
+        let mut doc = map();
+        let text = doc.derived().budget.text;
+        doc.set_limits(Limits {
+            bytes: Some(text + 8),
+            elements: None,
+        });
+        let mut now_ms = 0.0;
+        let mut was = drawn(&doc);
+        for step in 0..60 {
+            let def = &defs[below(defs.len() as u32) as usize];
+            let nodes: Vec<NodeId> = (0..=below(2))
+                .filter_map(|_| doc.node_by_ident(NodeIdent(1 + below(5))))
+                .collect();
+            let act = below(8);
+            let mut turned_down = false;
+            match act {
+                0..=2 => {
+                    let before = (doc.presentation_epoch(), listed(&doc));
+                    if doc.start_presentation(def, &nodes, now_ms).is_err() {
+                        assert_eq!((doc.presentation_epoch(), listed(&doc)), before);
+                        turned_down = true;
+                        refused += 1;
+                    }
+                }
+                3 => {
+                    doc.stop_presentation(def.id.as_str(), &nodes, now_ms);
+                }
+                4 | 5 => {
+                    now_ms += f64::from(below(4)) * 25.0;
+                    doc.tick_presentations(now_ms);
+                    at_rest += doc
+                        .presentations()
+                        .filter(|instance| instance.t == 0.0 && instance.unending)
+                        .count();
+                }
+                6 => {
+                    let edit = place(nodes, Vec2::new(f32::from(step as u8), 0.0));
+                    let _ = doc.apply(edit, ChangeSource::Action);
+                }
+                _ => {
+                    doc.undo();
+                }
+            }
+            // A stop, or a start, between two frames.
+            now_ms += f64::from(below(3)) * 25.0;
+            let now = drawn(&doc);
+            let differ = redrawn(&was, &now);
+            let named = named(&mut doc);
+            assert!(
+                differ.is_subset(&named),
+                "seed {seed}, step {step}, act {act}: {differ:?} differ and {named:?} are named"
+            );
+            if turned_down {
+                assert_eq!(named, FxHashSet::default(), "seed {seed}, step {step}");
+            }
+            was = now;
+        }
+    }
+    assert!(refused > 100, "only {refused} starts were refused");
+    assert!(
+        at_rest > 20,
+        "only {at_rest} loops were read at the end of a cycle"
+    );
+}
+
+/// The notes of one start's instances, and of their ends, share one copy
+/// of the presentation's id: a note costs what a note costs, however long
+/// the id.
+///
+/// Control, seen red: with the id copied into each note, every note holds
+/// its own.
+#[test]
+fn test_the_notes_of_a_start_share_the_presentations_id() {
+    let mut doc = map();
+    let nodes = [n(&doc, 2), n(&doc, 4), n(&doc, 5)];
+    doc.start_presentation(&fading("fade", "once", 0.25, 50, 50), &nodes, 0.0)
+        .unwrap();
+    doc.tick_presentations(1_000.0);
+    let notes = doc.take_instance_log();
+    assert_eq!(notes.len(), 6, "three began and three ended");
+    for note in &notes {
+        assert_eq!(&*note.presentation, "fade");
+        assert_eq!(note.presentation.as_ptr(), notes[0].presentation.as_ptr());
+    }
+}
+
+/// The record of a presentation that gives a section another place in its
+/// row says so ([`ChangeRecord::rearranged`]), at its start and at its
+/// stop, and that of one which only moves its node does not.
+///
+/// Controls, each seen red: with an application compared with the one
+/// before it not asking the two journals, the start says that nothing was
+/// rearranged; with one written again or taken off not asking its own,
+/// the stop does.
+///
+/// [`ChangeRecord::rearranged`]: crate::document::ChangeRecord::rearranged
+#[test]
+fn test_a_presentations_records_say_whether_it_rearranged_a_row() {
+    let behind = r#"{"id":"behind","name":"B","play":"hold","target":"sections",
+"filter":{"fields":[[{"channel":0},{"Equals":false}]]},"mutations":[{"section":{"set_channel":3}}]}"#;
+    for (def, rearranged) in [(behind, true), (LIFT, false)] {
+        let def = presentation(def);
+        let mut doc = map();
+        let one = n(&doc, 1);
+        let mut said = Vec::new();
+        doc.start_presentation(&def, &[one], 0.0).unwrap();
+        doc.tick_presentations(1_000.0);
+        said.push(doc.take_changes());
+        doc.stop_presentation(def.id.as_str(), &[one], 1_000.0);
+        doc.tick_presentations(2_000.0);
+        said.push(doc.take_changes());
+        assert_eq!(doc.presentations().count(), 0, "precondition: it ended");
+        for (records, at) in said.iter().zip(["start", "stop"]) {
+            assert!(!records.is_empty(), "precondition: the {at} is recorded");
+            assert!(records.iter().all(|record| !record.committed));
+            assert_eq!(
+                records.iter().any(|record| record.rearranged),
+                rearranged,
+                "{} at its {at}",
+                def.id.as_str()
+            );
+        }
+    }
+}
+
+/// The notes `doc` has to hand out, as `(ended, instance)`.
+fn instance_notes(doc: &mut Document) -> Vec<(bool, u64)> {
+    doc.take_instance_log()
+        .into_iter()
+        .map(|note| (note.ended, note.instance.0))
+        .collect()
+}
+
+/// **An instance that is over but still listed gets its end noted by the
+/// start that drops it.** A `once` stopped at the end of its way in and
+/// back is over before any tick, so the next start is what removes it
+/// from the list. A refused start removes nothing, and the next tick
+/// notes the end.
+///
+/// Controls, each seen red: with the start noting nothing it drops,
+/// instance 0 begins and never ends; with a refused start keeping what it
+/// dropped off the list, the same.
+#[test]
+fn test_a_start_notes_the_end_of_an_instance_it_drops() {
+    let once = presentation(
+        r#"{"id":"o","name":"O","play":"once","target":"spans","mutations":[{"span":{"set_text":"x"}}],
+"animate":{"ms":50},"return":{"ms":50}}"#,
+    );
+    let wide = presentation(
+        r#"{"id":"w","name":"W","play":"hold","target":"spans","mutations":[{"span":{"set_text":"0123456789"}}]}"#,
+    );
+    for refused in [false, true] {
+        let mut doc = map();
+        let text = doc.derived().budget.text;
+        doc.set_limits(Limits {
+            bytes: Some(text),
+            elements: None,
+        });
+        let two = n(&doc, 2);
+        doc.start_presentation(&once, &[two], 0.0).unwrap();
+        assert_eq!(doc.stop_presentation("o", &[two], 100.0), 1);
+        assert_eq!(doc.presentations().count(), 1, "precondition: still listed");
+        assert_eq!(instance_notes(&mut doc), [(false, 0)]);
+        let epoch = doc.presentation_epoch();
+        if refused {
+            assert!(matches!(
+                doc.start_presentation(&wide, &[two], 100.0),
+                Err(PresentError::Refused { .. })
+            ));
+            assert_eq!(doc.presentations().count(), 1, "still listed");
+            assert_eq!(instance_notes(&mut doc), [], "refused");
+            doc.tick_presentations(100.0);
+            assert_eq!(instance_notes(&mut doc), [(true, 0)], "the frame after");
+        } else {
+            doc.start_presentation(&once, &[n(&doc, 4)], 100.0).unwrap();
+            assert_eq!(instance_notes(&mut doc), [(true, 0), (false, 1)]);
+        }
+        assert!(doc.presentation_epoch() > epoch, "the list changed");
+        doc.tick_presentations(1_000.0);
+        assert!(
+            instance_notes(&mut doc).iter().all(|&(_, id)| id != 0),
+            "noted once"
+        );
+    }
 }
 
 /// A glyph-layer instance lives in the layer and writes nothing to the

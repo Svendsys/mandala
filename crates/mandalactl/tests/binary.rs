@@ -81,7 +81,7 @@ fn serve_once(at: &Endpoint, answer: impl Fn(&Value) -> Value + Send + 'static) 
         let (reader, writer) = stream.split();
         #[cfg(windows)]
         let mut writer = &writer;
-        let hello = json!({"event": "hello", "data": {"protocol": 1, "app": "mandala", "version": "0.1.0", "pid": 1, "map": null}});
+        let hello = json!({"event": "hello", "data": {"protocol": 2, "app": "mandala", "version": "0.1.0", "pid": 1, "map": null}});
         let _ = writeln!(writer, "{hello}");
         let mut reader = BufReader::new(reader);
         let mut line = String::new();

@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 
 use baumhard::document::format;
 
+use crate::application::ipc::event_item;
 use crate::application::view::inspect::element_ref;
 
 use super::selection::every_node;
@@ -93,29 +94,40 @@ pub(crate) struct DocumentReply<'a> {
 }
 
 impl MindMapDocument {
-    /// The selection as `query.selection` and `selection_changed` carry
-    /// it: `{"count", "elements"}`, each element by its wire name, in the
-    /// order they were selected. O(the selection, times each element's
-    /// depth within its node).
+    /// The selection as `query.selection` carries it: `{"count",
+    /// "elements"}`, each element by its wire name, in the order they were
+    /// selected. O(the selection, times each element's depth within its
+    /// node).
     pub(crate) fn ipc_selection_json(&self) -> Value {
-        let elements: Vec<Value> = self
-            .selection
-            .iter()
-            .map(|id| element_ref(&self.doc, id))
-            .collect();
-        json!({ "count": elements.len(), "elements": elements })
+        self.ipc_selection(|_, elements| elements.collect())
     }
 
-    /// The undo history as `query.undo` reports it: how many entries it
-    /// holds each way, and the newest `limit` applied ones, newest first
-    /// — the order Undo takes them — each with its label, its source and
-    /// the revision it made.
+    /// The selection as `query.selection` and `selection_changed` carry
+    /// it, its `elements` what `list` makes of how many there are and of
+    /// their names, in the order they were selected. A name costs its
+    /// element's depth within its node, when `list` asks for it.
+    pub(crate) fn ipc_selection(
+        &self,
+        list: impl FnOnce(usize, &mut dyn Iterator<Item = Value>) -> Value,
+    ) -> Value {
+        let selected = self.selection.items();
+        let mut elements = selected.iter().map(|&id| event_item(element_ref(&self.doc, id)));
+        let count = selected.len();
+        json!({ "count": count, "elements": list(count, &mut elements) })
+    }
+
+    /// The undo history as `query.undo` reports it: the newest `limit`
+    /// applied entries, oldest first, so the newest is last — each with
+    /// its label, the source the writer recorded and the revision it
+    /// made — then how many are applied (`cursor`), how many a redo can
+    /// reach (`redo`) and the history's limit (D18). O(the applied
+    /// entries, which the limit bounds).
     pub(crate) fn ipc_undo_json(&self, limit: usize) -> Value {
-        let applied: Vec<_> = self.doc.history().collect();
-        let entries: Vec<Value> = applied
-            .iter()
-            .rev()
-            .take(limit)
+        let cursor = self.doc.history().count();
+        let entries: Vec<Value> = self
+            .doc
+            .history()
+            .skip(cursor.saturating_sub(limit))
             .map(|entry| {
                 json!({
                     "label": entry.label,
@@ -125,15 +137,17 @@ impl MindMapDocument {
             })
             .collect();
         json!({
-            "depth": applied.len(),
-            "redo_depth": self.doc.redo_len(),
             "entries": entries,
+            "cursor": cursor,
+            "redo": self.doc.redo_len(),
+            "limit": self.doc.history_limit(),
         })
     }
 
-    /// The animations as `query.animations` reports them: whether time
-    /// moves what is drawn, the presentation epoch, the animated edit
-    /// running (where it is at `now_ms`, the app clock's reading), and
+    /// The animations as `query.animations` reports them: whether one
+    /// owes a frame ([`Self::animations_moving`]), the presentation
+    /// epoch, the animated edit running (where it is at `now_ms`, the app
+    /// clock's reading), and
     /// every presentation instance playing, in start order — its
     /// presentation, its node by id (`null` for a node an edit took out
     /// of the map), its layer, its lifecycle, its progress as of the
@@ -339,20 +353,28 @@ mod tests {
         assert_eq!(DocumentField::parse("mindmap"), None);
     }
 
-    /// The undo history is newest first, labeled, and bounded by `limit`.
+    /// Three edits and one undo leave two entries applied and one a redo
+    /// can reach; the entries are labeled, oldest first so the newest is
+    /// last, and `limit` keeps the newest of them.
     #[test]
-    fn test_the_undo_history_is_newest_first_and_bounded() {
+    fn test_the_undo_history_reports_its_cursor_and_redo_with_the_newest_last() {
         let mut doc = MindMapDocument::new_blank(None, 50);
-        doc.create_root_for_test();
-        doc.create_root_for_test();
+        for _ in 0..3 {
+            doc.create_root_for_test();
+        }
+        doc.undo();
         let all = doc.ipc_undo_json(10);
-        assert_eq!(all["depth"], json!(2));
-        assert_eq!(all["entries"].as_array().unwrap().len(), 2);
-        let newest = &all["entries"][0];
-        assert_eq!(newest["label"], json!("test: create root"));
-        assert_eq!(newest["source"], json!("action"));
-        assert!(newest["revision"].as_u64() > all["entries"][1]["revision"].as_u64());
-        assert_eq!(doc.ipc_undo_json(1)["entries"].as_array().unwrap().len(), 1);
+        assert_eq!((&all["cursor"], &all["redo"]), (&json!(2), &json!(1)));
+        assert_eq!(all["limit"], json!(50), "the history's limit, not the request's");
+        let entries = all["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[1]["label"], json!("test: create root"));
+        assert_eq!(entries[1]["source"], json!("action"));
+        assert!(entries[1]["revision"].as_u64() > entries[0]["revision"].as_u64());
+        let newest = doc.ipc_undo_json(1);
+        assert_eq!(newest["entries"], json!([entries[1].clone()]), "the newest");
+        assert_eq!(newest["cursor"], json!(2), "not bounded by the limit asked");
+        assert_eq!(doc.ipc_undo_json(0)["entries"], json!([]));
     }
 
     /// The selection names each element by its integer node id, the
