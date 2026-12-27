@@ -348,11 +348,11 @@ pub(crate) const TRACK_BUDGET: usize = 400_000;
 /// [`TRACK_BUDGET`] (ruling R44.2): ten times the most any frame of the
 /// aspect sweep took a glyph, rounded up, while a step counted tracking
 /// alone; five times its 597 once a step counted all of a frame's work
-/// (rulings R46, R47.1); about nine times its 335 since #304, 342 since, which counts a
-/// reshape at a size and an inking as they run. A frame's work grows with its
-/// text, so a fixed count would cut real text past some length — a
-/// 2,000-word frame took more than 400,000 — where this bounds the work
-/// a glyph, and the glyph cap ([`MAX_PLACED_GLYPHS`]) bounds the glyphs.
+/// (rulings R46, R47.1); about nine times its 335 since #304, 342 since,
+/// which counts a reshape at a size and an inking as they run. A frame's
+/// work grows with its text, so a fixed count would cut real text past
+/// some length — a 2,000-word frame took more than 400,000 — where this
+/// bounds the work a glyph, and the glyph cap ([`MAX_PLACED_GLYPHS`]) bounds the glyphs.
 pub(crate) const STEPS_PER_GLYPH: usize = 3_000;
 
 /// A frame's work budget, in glyph steps, for a text of `glyphs`
@@ -5741,10 +5741,9 @@ impl Layout<'_> {
     /// against that ([`CLOSING_ROUNDS`], #400): a letter that turns a sharp
     /// corner wants an offset that changes by many times what the curve
     /// moved by, and a clearance grown afresh at each offset would move it
-    /// by more; what the clearance then lacks is grown on from there. A
-    /// frame that no offset tried holds to what its inks want is kept where
-    /// it stood best ([`Layout::settles_nearer`]): outward, where its every
-    /// ink clears the outline.
+    /// by more; what the clearance then lacks is grown on from there. The
+    /// offset it settles at is the least tried that every ink clears the
+    /// outline at ([`nearer`]).
     ///
     /// Cost: a lay of each line at `seed` for each offset tried, one where
     /// the frame's last offset holds; a clearance search for each offset
@@ -5767,7 +5766,6 @@ impl Layout<'_> {
         let settled = self.settle(run, lines, seed, span, OFFSET_ROUNDS, search);
         self.offset.set(settled);
         let tolerance = self.halves.offset_tolerance();
-        let mut kept: Option<((f32, f32), Cleared)> = None;
         let mut last: Option<(f32, f32)> = None;
         let mut from = seed;
         let mut round = 0;
@@ -5776,22 +5774,14 @@ impl Layout<'_> {
             round += 1;
             let offset = self.offset.get();
             let miss = self.wants(&cleared.lines) - offset;
-            if miss.abs().partial_cmp(&tolerance) != Some(Ordering::Greater) {
+            if miss.abs().partial_cmp(&tolerance) != Some(Ordering::Greater)
+                || round >= OFFSET_ROUNDS
+                || self.spent_all()
+            {
                 return cleared;
             }
-            let grown = cleared.clear;
-            let laid = ((offset, miss), cleared);
-            let best = match kept.take() {
-                Some(before) if !self.settles_nearer(&laid, &before) => before,
-                _ => laid,
-            };
-            if round >= OFFSET_ROUNDS || self.spent_all() {
-                self.offset.set(best.0 .0);
-                return best.1;
-            }
-            kept = Some(best);
             let next = if self.outward && round >= 2 {
-                from = grown;
+                from = cleared.clear;
                 self.settle(run, lines, from, span, CLOSING_ROUNDS, search)
             } else {
                 next_offset(offset, miss, last, offset + miss, self.offset_bound.get())
@@ -5827,20 +5817,6 @@ impl Layout<'_> {
             &|| self.spent_all(),
         );
         settled
-    }
-
-    /// Whether a frame laid at one offset is kept before one laid at
-    /// another, each with the offset and by how much it misses what its
-    /// inks want: the [`nearer`], but of two whose every ink clears the
-    /// outline, one that holds its lines before one with a line pressed,
-    /// whose text is cut or shrunk for it.
-    fn settles_nearer(&self, laid: &((f32, f32), Cleared), before: &((f32, f32), Cleared)) -> bool {
-        let pressed = |(_, cleared): &((f32, f32), Cleared)| cleared.lines.iter().any(|l| l.pressed);
-        let both_clear = self.outward && laid.0 .1 < 0.0 && before.0 .1 < 0.0;
-        if both_clear && pressed(laid) != pressed(before) {
-            return pressed(before);
-        }
-        nearer(laid.0, before.0, self.outward)
     }
 
     /// The lines laid at `span` with each line's clearance grown from
