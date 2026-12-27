@@ -13,8 +13,9 @@
 
 use baumhard::arena::NodeId;
 use baumhard::document::element::{DocElement, DocKind};
+use baumhard::document::mutation::compose::delete;
 use baumhard::document::presentation::{parse_presentations, PresentationDef};
-use baumhard::document::writer::ChangeSource;
+use baumhard::document::writer::{ChangeSource, EditRequest};
 use glam::Vec2;
 
 use crate::application::clock::{AppClock, ClockMode};
@@ -263,6 +264,58 @@ fn test_a_loop_owes_frames_until_it_is_stopped_and_a_hold_owes_none() {
     assert_eq!(shown(&doc, node).1, 0.0);
     assert!(!doc.animations_moving() && !doc.presentation_loops());
     assert!(!animation::keeps_ticking(Some(&doc), &running_clock()));
+}
+
+/// **With its node deleted a presentation keeps no loop awake; an idle
+/// one is woken when it ends** (#408): the loop is told how long it may
+/// sleep on a clock that runs, and nothing on one only a step moves; a
+/// loop, which never ends, never wakes it, and is not what a wait that
+/// ran out names.
+///
+/// Controls, each seen red: with an absent instance owing frames,
+/// `keeps_ticking` after the deletion; with an absent loop named as what
+/// loops, `presentation_loops` there; with the wake read under any clock,
+/// the stopped clock's.
+#[test]
+fn test_a_deleted_nodes_presentation_wakes_an_idle_loop_only_for_its_end() {
+    let defs = parse_presentations(
+        r#"{"presentations":[
+        {"id":"breathe","name":"Breathe","play":"loop","target":"node",
+        "mutations":[{"node":{"set_opacity":0.5}}],"animate":{"ms":100},"return":{"ms":100}},
+        {"id":"once","name":"Once","play":"once","target":"node",
+        "mutations":[{"node":{"set_opacity":0.5}}],"animate":{"ms":60000},"return":{"ms":60000}}]}"#,
+    )
+    .expect("reads");
+    let running = running_clock();
+    let (stopped, _) = stopped_clock();
+    for def in &defs {
+        let ends = def.id == "once";
+        let mut doc = testament();
+        let node = a_node(&doc);
+        let started = running.now_ms();
+        doc.start_presentation(def, &[node], started).expect("starts");
+        assert!(animation::keeps_ticking(Some(&doc), &running));
+        assert_eq!(
+            animation::wakes_in_ms(Some(&doc), &running),
+            None,
+            "the frames it owes find its end"
+        );
+        let steps = delete(doc.doc(), &[node]).expect("composes");
+        doc.apply_for_test(EditRequest::new(steps, "delete"))
+            .expect("applies");
+        assert!(!animation::keeps_ticking(Some(&doc), &running), "{}", def.id);
+        assert!(!doc.presentation_loops(), "{}", def.id);
+        let wakes = animation::wakes_in_ms(Some(&doc), &running);
+        assert_eq!(wakes.is_some(), ends, "{}: {wakes:?}", def.id);
+        assert_eq!(animation::wake_at(Some(&doc), &running).is_some(), ends);
+        if let Some(wait) = wakes {
+            let left = started + 120_000.0 - running.now_ms();
+            assert!((left..=120_000.0).contains(&wait), "{wait}, with {left} left");
+        }
+        assert_eq!(animation::wakes_in_ms(Some(&doc), &stopped), None);
+        doc.undo();
+        assert!(animation::keeps_ticking(Some(&doc), &running), "it is back");
+    }
 }
 
 /// An animated edit runs under a presentation: each frame shows the

@@ -29,11 +29,13 @@ fn test_generated_presentations_hold_every_property() {
             check_presentations_generated(&mut choices).unwrap_or_else(|why| panic!("seed {seed}: {why}"));
         played.started += one.started;
         played.edited += one.edited;
+        played.returned += one.returned;
     }
     // Held from below: a sweep whose every start was refused, or whose
     // every edit changed nothing, would hold nothing.
     assert!(played.started >= 55, "{played:?}");
     assert!(played.edited >= 190, "{played:?}");
+    assert!(played.returned >= 500, "{played:?}");
     // Precondition: the generator reaches what the properties are about.
     let texts: Vec<String> = (0..400)
         .map(|seed| generate(&mut Choices::seeded(seed)))

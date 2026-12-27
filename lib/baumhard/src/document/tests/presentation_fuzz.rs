@@ -26,7 +26,12 @@
 //! - **a change is the map's own** (ruling D2.1 §2 on #251): an edit
 //!   built from the map itself and applied under what plays leaves the
 //!   history journals, image for image, and the saved bytes that it
-//!   leaves with nothing playing, and so do its undo and its redo.
+//!   leaves with nothing playing, and so do its undo and its redo;
+//! - **an instance nothing of which is in the map is owed nothing, and
+//!   comes back on time** (#408): with every node it plays on deleted, no
+//!   frame is owed and none draws, the one that ends next ends at the
+//!   reading the document names, and an undo shows each one that is left
+//!   where the same instances stand with nothing deleted.
 //!
 //! A glyph-layer body is not held to the run-mutation properties here:
 //! they hold for every run mutation, whatever spells it, and the
@@ -46,9 +51,10 @@ use crate::document::edit::{parse_edits, EditDef};
 use crate::document::element::{DocElement, DocKind};
 use crate::document::format::{load, save, LoadErrorKind};
 use crate::document::ids::Document;
-use crate::document::presentation::parse_presentations;
+use crate::document::mutation::compose::delete;
+use crate::document::presentation::{parse_presentations, Direction, InstanceId};
 use crate::document::tests::edit_fuzz::{self, Boxes, FIELDS, MUTATIONS, TARGETS};
-use crate::document::writer::ChangeSource;
+use crate::document::writer::{ChangeSource, EditRequest};
 use crate::edit_handlers::registry;
 use crate::engine::journal::Touch;
 use crate::util::tests::choices::Choices;
@@ -92,6 +98,8 @@ pub struct Played {
     pub started: usize,
     /// Edits that changed the map under an instance.
     pub edited: usize,
+    /// Instances that came back with their node, over every frame.
+    pub returned: usize,
 }
 
 /// Every property of `bytes` read as a presentations file.
@@ -391,6 +399,61 @@ fn edit_under(
     Ok(true)
 }
 
+/// Where every instance on `doc` stands.
+fn standing(doc: &Document) -> Vec<(InstanceId, f32, Direction)> {
+    doc.presentations()
+        .map(|instance| (instance.id, instance.t, instance.direction))
+        .collect()
+}
+
+/// Delete `anchors`, all that `doc`'s instances play on, let the clock
+/// run from `now` past the next end, and undo: the absent instances are
+/// owed nothing meanwhile, and stand after it where they do on a copy
+/// nothing was deleted from. `doc` is a copy of the run's own: what the
+/// deletion leaves in the history is not held to a second map here.
+/// Returns how many instances came back.
+fn away_and_back(mut doc: Document, anchors: &[NodeId], now: f64) -> Result<usize, String> {
+    let mut stayed = doc.clone();
+    let steps = delete(&doc, anchors).map_err(|error| format!("a deletion composes: {error}"))?;
+    doc.apply(EditRequest::new(steps, "delete"), ChangeSource::Edit)
+        .map_err(|error| format!("a deletion applies: {error}"))?;
+    if doc.presentations_moving() || doc.presentations().any(|instance| instance.moving) {
+        return Err("an instance nothing of which is in the map owes a frame".into());
+    }
+    let (count, epoch) = (doc.presentations().count(), doc.presentation_epoch());
+    let ends = doc.absent_presentation_ends_ms();
+    // Half way to the next end nothing has changed; at it, one is gone.
+    let next = ends.unwrap_or(now + 777.0).max(now);
+    let half = now + (next - now) / 2.0;
+    if doc.tick_presentations(half) && half < next {
+        return Err("a frame draws an instance nothing of which is in the map".into());
+    }
+    if half < next && (doc.presentations().count(), doc.presentation_epoch()) != (count, epoch) {
+        return Err(format!(
+            "an absent instance changed the layer before its end at {next}"
+        ));
+    }
+    if doc.tick_presentations(next) {
+        return Err("the end of an absent instance is drawn".into());
+    }
+    if ends.is_some() != (doc.presentations().count() < count) {
+        return Err(format!("the next absent instance was to end at {ends:?}"));
+    }
+    let later = next + 13.0;
+    doc.advance_absent_presentations(later);
+    doc.undo();
+    doc.tick_presentations(later);
+    stayed.tick_presentations(later);
+    if standing(&doc) != standing(&stayed) {
+        return Err(format!(
+            "after an undo the instances stand at {:?}, and at {:?} where nothing was deleted",
+            standing(&doc),
+            standing(&stayed)
+        ));
+    }
+    Ok(doc.presentations().count())
+}
+
 /// The properties, on the presentations file `text`; `generated` when
 /// it is one of [`generate`]'s, which are always JSON of the file's
 /// shape, so a refusal must be inside a presentation.
@@ -469,6 +532,7 @@ fn check_text(
         maps.performed.tick_presentations(*reading);
         progress_is_whole(&maps.performed, "at a frame")?;
         maps.same_save("at a frame")?;
+        played.returned += away_and_back(maps.performed.clone(), &anchors, *reading)?;
         // An edit under what plays, between two frames.
         if let Some(edit) = edits.get(at) {
             let changed = edit_under(&mut maps, edit, &anchors, from_the_map)?;
