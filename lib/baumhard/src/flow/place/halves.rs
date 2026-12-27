@@ -7604,6 +7604,169 @@ impl Layout<'_> {
     }
 }
 
+/// The most offsets a frame is laid at in climbing to the nearest one it
+/// stands at ([`Layout::nearest`], #400), and the share of the offset it
+/// stood at that each is past the last by, at least.
+const CLIMB_ROUNDS: usize = 64;
+
+/// A frame as it stands on its band curve ([`Layout::nearest`]).
+struct Stand<'a> {
+    lines: &'a [Line],
+    met: [bool; 2],
+    sides: Option<&'a LaidSides>,
+}
+
+impl Stand<'_> {
+    /// The most its lines' inks reach toward the outline, and the most its
+    /// lines' and its side copies' do ([`offset_from`]). Not a number with
+    /// no ink.
+    fn wants(&self) -> (f32, f32) {
+        let reaches: Vec<Reach> = self
+            .lines
+            .iter()
+            .flat_map(|l| l.tracked.reaches.iter().copied())
+            .collect();
+        let copies = self.sides.and_then(|laid| laid.want);
+        (
+            offset_from(&reaches, true, None),
+            offset_from(&reaches, true, copies),
+        )
+    }
+
+    /// How many junctions have no copy, those the curve at `offset` leaves
+    /// a copy across the outline round among them.
+    fn empty(&self, offset: f32) -> usize {
+        self.sides.map_or(0, |laid| {
+            let lost = |j: usize| laid.losses.contains(&(j, SideLoss::Empty));
+            let across = |j: usize| {
+                laid.arcs
+                    .iter()
+                    .any(|(at, _, want)| at[j] && want.toward > offset)
+            };
+            (0..2).filter(|&j| lost(j) || across(j)).count()
+        })
+    }
+
+    /// Whether a line is pressed ([`Line`]).
+    fn pressed(&self) -> bool {
+        self.lines.iter().any(|l| l.pressed)
+    }
+}
+
+impl Layout<'_> {
+    /// Outward, the frame laid at the nearest offset found at which every
+    /// ink of its lines clears the outline and it keeps its side copies
+    /// round as many junctions as it can (#400; rulings B15.1, R48.3), and
+    /// its offset set to that; `None`, with its offset as it was, where an
+    /// ink of the frame as it stands (`held`) touches the outline and none
+    /// crosses it, or where no nearer one is found. None that presses a
+    /// line, or leaves a junction short of a break, that `held` does not.
+    ///
+    /// **What it promises.** What a frame wants of its offset is neither
+    /// monotone in the offset it is laid at nor continuous: a hair further
+    /// out, a letter crosses a corner or a side arc takes one more copy,
+    /// every ink moves along, and the frame may want points more, or less.
+    /// So the offsets it stands at may be several ranges with gaps between,
+    /// its nearest ink may touch the outline at none of them, and no search
+    /// short of laying every one finds the least for certain. This climbs
+    /// from the outline, each offset past the last by half of what the
+    /// frame laid there wants more, a [`CLIMB_ROUNDS`]th of the offset it
+    /// stood at the least, to the first it stands at; and halves the step
+    /// back until it is no wider than the offset's tolerance. So the frame
+    /// stands where every ink clears and, that tolerance nearer, does not;
+    /// a range narrower than a step may be passed over.
+    ///
+    /// Where a side arc's copies cross at the offset `held` stands at, the
+    /// climb is for an offset that holds them too, however far; with none
+    /// found, for a nearer one that leaves no more junctions empty.
+    ///
+    /// Cost: two climbs of [`CLIMB_ROUNDS`] lays at most and a halving
+    /// each, a lay a clearance search at whole and at `span` and the side
+    /// ornament's fill; none for a frame an ink of which touches. A spent
+    /// budget ends it with the frame as it stood, or the nearest found.
+    fn nearest(
+        &self,
+        drawn: &ShapedRun,
+        lines: &[Prepared],
+        sides: Option<&Range<usize>>,
+        span: f32,
+        held: &Stand,
+    ) -> Option<(Cleared, Option<LaidSides>)> {
+        let own = self.offset.get();
+        let tolerance = self.halves.offset_tolerance();
+        let (text, all) = held.wants();
+        let across = all > own + tolerance;
+        let kept = held.sides.map_or(text, |laid| {
+            let within = laid.arcs.iter().map(|(_, _, want)| want.toward);
+            within.filter(|w| *w <= own + tolerance).fold(text, f32::max)
+        });
+        let floats = kept < own - tolerance;
+        let mut search = Search {
+            memo: LayMemo::default(),
+            backtracks: BACKTRACKS,
+        };
+        let mut lay = |offset: f32| {
+            self.offset.set(offset);
+            let side = sides.map(|range| (drawn, range));
+            let mut cleared = self.grow(drawn, lines, side, 1.0, [[0.0; 2]; 2], &mut search);
+            if span < 1.0 {
+                cleared = self.grow(drawn, lines, side, span, cleared.clear, &mut search);
+            }
+            let laid = sides.map(|range| self.lay_sides(drawn, range, &cleared.lines));
+            let stand = Stand {
+                lines: &cleared.lines,
+                met: cleared.met,
+                sides: laid.as_ref(),
+            };
+            let (text, all) = stand.wants();
+            let empty = stand.empty(offset + tolerance);
+            let holds = text <= offset + tolerance
+                && (held.pressed() || !stand.pressed())
+                && (0..2).all(|j| stand.met[j] || !held.met[j])
+                && !overlapping(&cleared.lines, &self.work)
+                && !self.spent_all();
+            ((cleared, laid), all, holds.then_some(empty))
+        };
+        // The junctions `held` leaves empty whatever its curve; and, on
+        // the curve it stands at, those its copies cross at too.
+        let goals = [
+            across.then(|| (held.empty(f32::INFINITY), self.offset_bound.get())),
+            floats.then(|| (held.empty(own + tolerance), own - tolerance)),
+        ];
+        for (empty, bound) in goals.into_iter().flatten() {
+            let (mut short, mut at) = (0.0_f32, 0.0_f32);
+            let step = (own / CLIMB_ROUNDS as f32).max(tolerance);
+            for _ in 0..CLIMB_ROUNDS {
+                if !at.is_finite() || self.spent_all() {
+                    break;
+                }
+                let (laid, wanted, stands) = lay(at);
+                if stands.is_some_and(|e| e <= empty) {
+                    let (mut near, mut found) = (at, laid);
+                    while near - short > tolerance && !self.spent_all() {
+                        let mid = short + 0.5 * (near - short);
+                        let (laid, _, stands) = lay(mid);
+                        if stands.is_some_and(|e| e <= empty) {
+                            (near, found) = (mid, laid);
+                        } else {
+                            short = mid;
+                        }
+                    }
+                    self.offset.set(near);
+                    return Some(found);
+                }
+                if at >= bound {
+                    break;
+                }
+                short = at;
+                at = (at + (0.5 * (wanted - at)).max(step)).min(bound);
+            }
+        }
+        self.offset.set(own);
+        None
+    }
+}
+
 /// A frame's side ornament as laid ([`Layout::lay_sides`]): its glyphs,
 /// the arcs it lost (by junction), and what its copies want of the
 /// frame's offset (#308).
@@ -8439,28 +8602,29 @@ pub(super) fn place_halves(
             .as_ref()
             .map(|range| fs.unlocked(|| lay.lay_sides(&drawn, range, &lines)));
     }
-    // Outward, a frame none of whose copies the curve holds — each arc
-    // empty on it, or left empty below — has no copy to stand off for: its
-    // lines are laid on the curve their own inks want, unless that would
-    // press a line or leave two inks touching (#400).
-    let off_the_curve = |want: &SideWant| outward && want.toward > lay.offset.get() + tolerance;
-    let holds_none = laid_sides
-        .as_ref()
-        .is_some_and(|laid| laid.arcs.iter().all(|(_, _, want)| off_the_curve(want)));
-    if outward && holds_none && lay.sides.borrow().is_some() && !lay.spent_all() {
-        let offset = lay.offset.get();
-        let share = lay.sides.replace(None);
-        let cleared = fs.unlocked(|| lay.lay_clear(&drawn, &prepared, side_of, span, clear, BACKTRACKS));
-        let pressed = lines.iter().any(|l| l.pressed);
-        if lay.offset.get() >= offset
-            || (!pressed && cleared.lines.iter().any(|l| l.pressed))
-            || overlapping(&cleared.lines, &lay.work)
-        {
-            lay.offset.set(offset);
-            lay.sides.replace(share);
-        } else {
+    // Outward, a frame that nothing holds where it stands — its nearest ink
+    // off the outline, or an arc's copies across it — is laid as near as
+    // its every ink clears (#400): what it wants changes in jumps, which
+    // the rounds above may stop between.
+    #[cfg(test)]
+    let searched =
+        RELAY_ROUNDS_OVERRIDE.with(Cell::get).is_none() && OFFSET_OVERRIDE.with(Cell::get).is_none();
+    #[cfg(not(test))]
+    let searched = true;
+    if outward && !overlap && searched {
+        let of = laid_sides.is_some().then_some(side.as_ref()).flatten();
+        let found = fs.unlocked(|| {
+            let held = Stand {
+                lines: &lines,
+                met,
+                sides: laid_sides.as_ref(),
+            };
+            lay.nearest(&drawn, &prepared, of, span, &held)
+        });
+        if let Some((cleared, laid)) = found {
             (lines, clear, met) = (cleared.lines, cleared.clear, cleared.met);
             unheld = unheld_of(&lines, met, overlap);
+            laid_sides = laid;
         }
     }
 
@@ -8476,7 +8640,7 @@ pub(super) fn place_halves(
         let mut kept = vec![true; laid.glyphs.len()];
         let mut emptied = [false; 2];
         for (at, glyphs, want) in &laid.arcs {
-            if off_the_curve(want) {
+            if outward && want.toward > lay.offset.get() + tolerance {
                 for k in glyphs.clone() {
                     kept[k] = false;
                 }

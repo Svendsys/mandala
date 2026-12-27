@@ -135,8 +135,7 @@ fn test_projection_the_frames_fixture_keeps_its_ring_off_its_sharp_node() {
 ///
 /// Control: each ink's reach taken as its box's ellipse's again
 /// (`Reach::of`, its `bends` read as `None`), red: a letter 1.39 into the
-/// node 400 × 300. Control: the clearance grown afresh at each offset
-/// tried, never held (`Layout::clear_at`), red: a `●` 9.8 into it.
+/// node 400 × 300.
 #[test]
 fn test_projection_a_text_frame_turns_a_sharp_corner_clear_of_it() {
     for (frame, rings) in [
@@ -179,41 +178,62 @@ fn test_projection_a_text_frame_turns_a_sharp_corner_clear_of_it() {
 }
 
 /// Frames whose offset is hard to settle: a letter crossing a corner of
-/// the node changes what the frame wants by many times what the curve
-/// moved by, so the offsets tried swing past the answer. Each is found:
-/// no ink lies in its node, and the nearest lies on it.
+/// the node, or a side arc that takes one more copy, changes what the
+/// frame wants by many times what the curve moved by. No ink of any lies in
+/// its node, and each keeps its side copies. Its nearest ink lies on the
+/// node, or no further off it than such a jump holds it: 0.01 nearer, an
+/// ink of each of those crosses, or, of the frame round 304 × 295, a line
+/// is pressed.
 ///
-/// Controls, each red: 12 offsets tried in closing in, not
-/// `CLOSING_ROUNDS` (an ink 0.51 into the node 216 × 208); no bracket
-/// round the answer (`Tried::next` the secant alone: the frame of the
-/// node 179 × 33 floats 36.2 off it); the least miss kept, on either side
-/// of the outline (`nearer` as for a frame laid inward: an ink 0.026 into
-/// that node); the clearance grown afresh at each offset
-/// (`Layout::clear_at`: the frame of the node 259 × 254 floats 3.4 off
-/// it); a frame left standing where side copies it does not keep wanted
-/// it (`place_halves`: the frame of the node 353 × 101 floats 11.2 off
-/// it).
+/// Controls, each red: the frame kept where the rounds before left it
+/// (`Layout::nearest` not run: 15 of the frames, the one round 386 × 249
+/// 11.1 off it, the one round 353 × 101 with 4 inks of its 24); no offset
+/// further out tried for the copies that cross (its `across` goal: ten
+/// lose an arc's copies); no halving back from the offset the climb finds
+/// (14, by up to 11.1); the climb ended short of the offset the frame
+/// stood at (386 × 249, 11.1); a climb by all of what is wanted, not half
+/// (185 × 155, 0.37). And of the rounds before: 12 offsets tried in
+/// closing in, not `CLOSING_ROUNDS` (185 × 155, 0.55); no bracket round the
+/// answer (`Tried::next`: 185 × 155, 0.58); the least miss kept on either
+/// side of the outline (`nearer`: 179 × 33 loses a copy); the clearance
+/// grown afresh at each offset (`Layout::clear_at`: 259 × 254, 3.4).
 #[test]
-fn test_projection_a_text_frame_whose_offset_jumps_at_a_corner_settles_on_its_outline() {
-    let ring = |size: f64, fit: &str, span: Value, text: &str| json!({"size": size, "fit": fit, "span": span, "spans": [{"text": text}]});
-    let sided = |mut ring: Value, sides: &str| {
-        ring["sides"] = json!(sides);
-        ring
-    };
-    let natural = json!("natural");
-    let half = json!(0.5);
+fn test_projection_a_text_frame_whose_offset_jumps_stands_as_near_as_its_inks_clear() {
     let hard = [
-        ([216.0, 208.0], ring(0.51, "once", natural.clone(), "LEFT HAND")),
-        ([189.0, 222.0], ring(0.51, "once", natural.clone(), TEXTS[0])),
-        ([179.0, 33.0], sided(ring(0.46, "fit", natural, TEXTS[1]), "✦")),
+        // The node, the ring's size, fit, span, text and sides; the most
+        // its nearest ink may stand off the node, and its inks.
+        (([216, 208], 0.51, "once", 0.0, "LEFT HAND", ""), 0.0, 8),
+        (([189, 222], 0.51, "once", 0.0, TEXTS[0], ""), 0.0, 9),
+        (([179, 33], 0.46, "fit", 0.0, TEXTS[1], "✦"), 0.0, 29),
+        (([259, 254], 0.41, "once", 0.5, TEXTS[3], "✦"), 0.0, 18),
+        (([353, 101], 0.19, "fit", 0.5, TEXTS[5], "✦"), 0.2, 24),
+        (([407, 282], 0.31, "once", 0.0, TEXTS[5], "✦"), 0.0, 27),
+        (([415, 118], 0.25, "fit", 0.0, TEXTS[5], "✦"), 0.0, 30),
+        (([362, 229], 0.05, "fit", 0.0, TEXTS[5], "✦"), 0.0, 86),
+        (([414, 251], 0.23, "spread", 0.0, TEXTS[5], "✦"), 0.0, 39),
+        (([76, 61], 0.35, "once", 0.0, TEXTS[5], "✦"), 0.0, 21),
+        (([310, 212], 0.07, "spread", 0.0, TEXTS[5], "✦"), 0.0, 117),
+        (([55, 123], 0.42, "spread", 0.5, "jjj ggg", "✦"), 0.0, 17),
         (
-            [259.0, 254.0],
-            sided(ring(0.41, "once", half.clone(), TEXTS[3]), "✦"),
+            ([184, 284], 0.5, "fit", 0.5, "roses, thyme and lavender", "─═"),
+            0.0,
+            28,
         ),
-        ([353.0, 101.0], sided(ring(0.19, "fit", half, TEXTS[5]), "✦")),
+        (([238, 254], 0.52, "once", 0.5, TEXTS[1], "|"), 0.0, 20),
+        (([185, 155], 0.3, "spread", 0.5, "LEFT HAND", "|"), 0.2, 35),
+        (([240, 147], 0.51, "spread", 0.0, TEXTS[5], "─═"), 0.9, 40),
+        (([304, 295], 0.3, "spread", 0.5, TEXTS[0], "|"), 1.2, 27),
+        (([393, 238], 0.27, "once", 0.5, TEXTS[5], "✦"), 3.7, 19),
+        (([390, 207], 0.35, "fit", 0.0, TEXTS[5], "✦"), 7.5, 15),
+        (([386, 249], 0.49, "fit", 0.0, TEXTS[5], "✦"), 9.7, 10),
     ];
     let mut missed = Vec::new();
-    for (size, ring) in hard {
+    for ((size, scale, fit, span, text, sides), most, inks) in hard {
+        let span = if span > 0.0 { json!(span) } else { json!("natural") };
+        let mut ring = json!({"size": scale, "fit": fit, "span": span, "spans": [{"text": text}]});
+        if !sides.is_empty() {
+            ring["sides"] = json!(sides);
+        }
         let p = Projected::new(load_map(json!({"nodes": [node(1, None, json!({
             "min_size": size, "sections": [{"spans": []}],
             "frame": {"inset": 0.0, "gap": 0.0, "rings": [ring]},
@@ -221,19 +241,18 @@ fn test_projection_a_text_frame_whose_offset_jumps_at_a_corner_settles_on_its_ou
         let id = ident(&p.doc, 1);
         let rect = p.projector.node_rect(id).expect("drawn");
         let ring = kids(&p.doc, kids(&p.doc, id, DocKind::Frame)[0], DocKind::Ring)[0];
-        let nearest = p
-            .projector
-            .ring_inks(ring)
+        let laid = p.projector.ring_inks(ring);
+        let nearest = laid
             .iter()
             .map(|ink| clearance(&sharp(rect), (ink.origin, ink.max())))
             .fold(f32::INFINITY, f32::min);
-        if nearest.abs() > REACH_TOLERANCE {
-            missed.push(format!("round {size:?}: {nearest} off it"));
+        if !(-REACH_TOLERANCE..=most + REACH_TOLERANCE).contains(&nearest) || laid.len() < inks {
+            missed.push(format!("round {size:?}: {nearest} off it, {} inks", laid.len()));
         }
     }
     assert!(
         missed.is_empty(),
-        "the nearest ink of each lies on its node, and none in it: {missed:#?}"
+        "none in its node, and none further off it, nor with fewer inks, than held to: {missed:#?}"
     );
 }
 

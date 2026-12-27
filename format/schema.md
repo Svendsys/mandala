@@ -754,8 +754,14 @@ Outward, the curve lies as near the outline as lets every ink of the
 frame clear it (the outline is `inset` and `gap` out from what it
 frames), each ink taken as the box round the marks it makes: so no
 letter of a frame at `inset` `0` enters the node, one that turns a
-sharp corner included; inward, the frame's ink is centered on the outline. Where an
-outline is thinner than twice the curve's distance inside it — the
+sharp corner included. A small step of the curve can turn a letter
+across a corner, or give a side one ornament more, and move every ink
+after it; so the nearest curve that clears may leave even the frame's
+nearest ink off the outline, by a few points where its letters or
+ornaments are large beside the node. The curve is then the nearest one
+found: a hundredth of a point nearer, an ink would cross the outline, an
+ornament would be lost, or a line would no longer fit its half. Inward,
+the frame's ink is centered on the outline. Where an outline is thinner than twice the curve's distance inside it — the
 tips of a long, thin ellipse with a frame laid inward — no curve lies
 that far inside it all round, and there the curve folds over the far
 side.
