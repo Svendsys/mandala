@@ -861,6 +861,65 @@ pub fn do_flow_pitched_says_of_every_lay_whether_its_gaps_are_the_same() {
 }
 
 #[test]
+fn test_flow_pitched_calls_no_long_line_uneven_for_its_rounding() {
+    do_flow_pitched_calls_no_long_line_uneven_for_its_rounding();
+}
+
+/// A long line's lay is not called uneven for the rounding of its places
+/// (#358): along 400 lines of 16,500 to 22,600, level and slanting, where a
+/// float step is 2e-3 of a point, the last ink is set to two of them of
+/// where its end gap puts it, or its hold, and that place is itself read to
+/// two. Every gap between the placed ink boxes is the same to a hundredth,
+/// and the placement says nothing. Half end at a box 20 off, whose gap the
+/// slack makes; half at one 900 off, further than that gap, where the
+/// path's hold sets the last ink.
+///
+/// Control: an end gap held to the two tolerances summed and then to two
+/// float steps, in place of each to its two, red ("level, 16669.07 long, a
+/// box 900 off").
+pub fn do_flow_pitched_calls_no_long_line_uneven_for_its_rounding() {
+    use crate::flow::place::pitch::place_pitched_capped;
+    use crate::flow::place::Trace;
+    let run = dot();
+    for i in 0..400_u16 {
+        let k = f32::from(i);
+        let length = 16_500.0 + 15.37 * k;
+        for (way, dir) in [("level", Vec2::X), ("slanting", Vec2::new(0.8, 0.6))] {
+            for box_at in [20.0, 900.0] {
+                let what = format!("{way}, {length} long, a box {box_at} off");
+                let end = dir * length;
+                let beyond = [Rect::new(end + Vec2::splat(box_at), Vec2::splat(4.0))];
+                let held = PathEnd {
+                    inks: &beyond,
+                    back: 8.0,
+                    hold: 6.0 + 0.0137 * (k % 100.0),
+                };
+                let mut trace = Trace::default();
+                let placed = place_pitched_capped(
+                    &run,
+                    &Curve::Line(Vec2::ZERO, end),
+                    450.0,
+                    [NO_END, held],
+                    crate::flow::MAX_PLACED_GLYPHS,
+                    Some(&mut trace),
+                );
+                let laid = inks(&run, &placed);
+                let gaps = laid.windows(2).map(|pair| far_gap(&pair[0], &pair[1]));
+                let (least, most) = gaps.fold((f64::INFINITY, f64::NEG_INFINITY), |(least, most), gap| {
+                    (least.min(gap), most.max(gap))
+                });
+                assert!(
+                    laid.len() > 30 && most - least <= 1e-2,
+                    "precondition: {what}: the gaps of {} inks are {least} to {most}",
+                    laid.len()
+                );
+                assert_eq!(trace.ring, None, "{what}: it says nothing");
+            }
+        }
+    }
+}
+
+#[test]
 fn test_flow_pitched_lays_a_solved_count_before_an_uneven_one() {
     do_flow_pitched_lays_a_solved_count_before_an_uneven_one();
 }
@@ -904,7 +963,7 @@ fn test_flow_pitched_keeps_an_uneven_count_where_the_other_is_less_even() {
 }
 
 /// A count no slack lays evenly gives way to the other only where that
-/// lies more evenly (#358, review 6518108571): along [`fold`] at 92.5, the
+/// lies more evenly (#358, review 6518108571): along the `fold` at 92.5, the
 /// 16 inks nearest their natural gaps lie with no gap further than 0.03 of
 /// a point off, their last end's, and say so; the other count's last ink
 /// lies where its end gap puts it, and one of its gaps is 2.65 off.

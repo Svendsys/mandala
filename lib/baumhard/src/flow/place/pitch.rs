@@ -56,14 +56,14 @@
 //! box to box, and either
 //!
 //! - each end gap is the slack's to [`SLACK_TOLERANCE`] and
-//!   [`END_TOLERANCE`] together, 0.0011 of a point — but where the end's
-//!   `back` or `hold` holds its ink, the gap being no less there — and each
-//!   gap between two inks to [`EVEN_WITHIN`], a hundredth of a point; or
-//!   to two float steps of the largest position they are read from, where
-//!   those are wider ([`resolved`]): of the boxes, and of the places along
-//!   the path, which round an outline are counted from where it starts, so
-//!   that a short side of a very long one is read no nearer than the whole
-//!   ([`Track::magnitude`]); or
+//!   [`END_TOLERANCE`] together, 0.0011 of a point ([`end_within`]) — but
+//!   where the end's `back` or `hold` holds its ink, the gap being no less
+//!   there — and each gap between two inks to [`EVEN_WITHIN`], a hundredth
+//!   of a point; each of the three being two float steps of the largest
+//!   position the gap is read from, where those are wider ([`resolved`]):
+//!   of the boxes, and of the places along the path, which round an outline
+//!   are counted from where it starts, so that a short side of a very long
+//!   one is read no nearer than the whole ([`Track::magnitude`]); or
 //! - it says that it is uneven (`Pitched::uneven`), and its placement's
 //!   trace that it is (`RingLoss::Uneven`). It is laid all the same, the
 //!   most even of the lays found.
@@ -71,10 +71,11 @@
 //! An end's place is searched for past its refinements ([`end_place`]), so
 //! an end gap is off only where that spends its rounds or the slack is not
 //! solved: where there is no place for one, as between two holds that
-//! together are longer than the path. A gap between two inks is refined a fixed number of times
-//! ([`REFINE`]) and no further, along a connector; that leaves some of
-//! them more than a hundredth off round a tight bend, tenths of a point at
-//! a sharp corner, and points where a path folds back (#410).
+//! together are longer than the path. A gap between two inks is refined a
+//! fixed number of times ([`REFINE`]) and no further, along a connector;
+//! that leaves some of them more than a hundredth off round a tight bend,
+//! tenths of a point at a sharp corner, and points where a path folds back
+//! (#410).
 
 use std::cell::Cell;
 
@@ -138,6 +139,16 @@ const EVEN_WITHIN: f32 = 1e-2;
 /// least: what a round is solved to, but where the path's positions are
 /// wider apart than this ([`resolved`]).
 const SLACK_TOLERANCE: f32 = 1e-3;
+
+/// How far from the slack's, in points, an end gap of an even lay may be,
+/// the positions it is read from as large as `at`: what the slack leaves
+/// the last ink short by ([`SLACK_TOLERANCE`]) and what the search leaves
+/// its place ([`END_TOLERANCE`]), each at the least [`resolved`] of `at` —
+/// one after the other, so that a solved lay far along a long path is not
+/// called uneven for the rounding of the two.
+fn end_within(at: f32) -> f32 {
+    resolved(SLACK_TOLERANCE, at) + resolved(END_TOLERANCE, at)
+}
 
 /// The least share of what a round's move of the slack asks of the lay —
 /// that move over each of its gaps — that the lay must move by for the
@@ -1198,7 +1209,7 @@ pub(super) fn pitch(
             at = at.max(far(&here));
             before = here;
         }
-        let allowed = resolved(SLACK_TOLERANCE + END_TOLERANCE, at);
+        let allowed = end_within(at);
         let ends = [
             (0, lay.centers[0], &first),
             (n - 1, length - lay.centers[n - 1], &before),
@@ -1212,9 +1223,7 @@ pub(super) fn pitch(
     // Whether a lay so far off, its positions as large as `at`, is even:
     // its end gaps to what the slack is solved to, those between two inks
     // to [`EVEN_WITHIN`], and each to the float steps of `at`.
-    let even = |(off, at): (Off, f32)| {
-        off.between <= resolved(EVEN_WITHIN, at) && off.end <= resolved(SLACK_TOLERANCE + END_TOLERANCE, at)
-    };
+    let even = |(off, at): (Off, f32)| off.between <= resolved(EVEN_WITHIN, at) && off.end <= end_within(at);
     // The slack that lays `n` inks from end gap to end gap, if any does.
     // A miss is met to the float steps of the track's positions.
     let tolerance = resolved(SLACK_TOLERANCE, track.magnitude());
@@ -1374,7 +1383,7 @@ pub(super) fn pitch(
         } else {
             below.0.between.max(above.0.between)
         };
-        let allowed = resolved(SLACK_TOLERANCE + END_TOLERANCE, at);
+        let allowed = end_within(at);
         let solved = off.between <= kept + allowed && off.end <= allowed;
         let (nearer, its) = if low.missed <= -high.missed {
             (low, below)

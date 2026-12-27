@@ -2405,6 +2405,9 @@ fn criterion_benchmark(c: &mut Criterion) {
         "flow_pitched_says_of_every_lay_whether_its_gaps_are_the_same",
         |b| b.iter(do_flow_pitched_says_of_every_lay_whether_its_gaps_are_the_same),
     );
+    c.bench_function("flow_pitched_calls_no_long_line_uneven_for_its_rounding", |b| {
+        b.iter(do_flow_pitched_calls_no_long_line_uneven_for_its_rounding)
+    });
     c.bench_function("flow_pitched_lays_a_solved_count_before_an_uneven_one", |b| {
         b.iter(do_flow_pitched_lays_a_solved_count_before_an_uneven_one)
     });
