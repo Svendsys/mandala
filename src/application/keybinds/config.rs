@@ -350,7 +350,7 @@ keybind_surface! {
         /// Delete the selected section (`section delete`). Errors
         /// when the node has only one section — the model invariant.
         DeleteSection => delete_section = [],
-        /// Look for the map's missing fonts again (`font rescan`).
+        /// Read the installed fonts again (`font rescan`).
         RescanFonts => rescan_fonts = [],
     }
 

@@ -35,6 +35,13 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
 impl Renderer {
+    /// Whether the overlays, the console's and the color picker's, are laid
+    /// in the faces the font system holds now. One atomic read.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn overlays_follow_faces(&self) -> bool {
+        self.overlay_shapes.faces == fonts::face_set_generation()
+    }
+
     /// Bring the chrome pass's buffers up to date with every visible
     /// overlay tree — the console's, the color picker's — in layer order
     /// and each tree in pre-order, so later areas draw over earlier ones
@@ -208,6 +215,9 @@ pub(crate) struct OverlayShapes {
     /// Per area — its overlay tree and its element — its reuse key and
     /// the run of [`Self::elements`] its stamps are.
     index: FxHashMap<(SceneTreeId, NodeId), (u64, Range<usize>)>,
+    /// The face-set generation (`fonts::face_set_generation`) the buffers
+    /// were shaped at.
+    pub(crate) faces: u64,
     /// How many areas have been shaped, over the life of the store.
     /// Test builds only.
     #[cfg(test)]
@@ -216,19 +226,26 @@ pub(crate) struct OverlayShapes {
 
 /// Bring `shapes` up to date with the overlay trees `ids` names in
 /// `scene`: an area whose reuse key ([`reuse_key`]) is the one it was
-/// shaped under keeps its buffers, moved into place with their
-/// positions written anew; every other area is shaped. An area that is
-/// gone drops its buffers. Pure over its inputs and the font system, so
-/// the tests drive it without a renderer.
+/// shaped under, in the faces the font system holds now, keeps its
+/// buffers, moved into place with their positions written anew; every
+/// other area is shaped. An area that is gone drops its buffers. Pure over
+/// its inputs and the font system, so the tests drive it without a
+/// renderer.
 ///
 /// Cost: O(the trees' elements) for the walk and the keys; one shaping
-/// per area whose key changed, under one font guard taken at the first.
+/// per area whose key changed, or per area when the faces did, under one
+/// font guard taken at the first.
 pub(crate) fn reshape_overlays(shapes: &mut OverlayShapes, scene: &Scene, ids: &[SceneTreeId]) {
     let mut previous: Vec<Option<MindMapTextBuffer>> = std::mem::take(&mut shapes.elements)
         .into_iter()
         .map(Some)
         .collect();
-    let old = std::mem::take(&mut shapes.index);
+    let mut old = std::mem::take(&mut shapes.index);
+    // The faces have changed: what drew an area may be gone, or another
+    // draw it now (#402).
+    if shapes.faces != fonts::face_set_generation() {
+        old.clear();
+    }
     let mut font_system = None;
     for &id in ids {
         let Some(entry) = scene.get(id) else {
@@ -285,10 +302,12 @@ pub(crate) fn reshape_overlays(shapes: &mut OverlayShapes, scene: &Scene, ids: &
                 .insert((id, element_id), (key, start..shapes.elements.len()));
         }
     }
+    // Read last: the first shaping builds the font system, faces and all.
+    shapes.faces = fonts::face_set_generation();
 }
 
-/// Everything shaping an area reads, hashed: its text and regions, its
-/// scale, line height and bounds, its alignment and its halo (its
+/// Everything shaping an area reads of it, hashed: its text and regions,
+/// its scale, line height and bounds, its alignment and its halo (its
 /// color and width, through `OutlineStyle`'s own `Hash`). Its
 /// position is not in it — a moved area keeps its buffers, placed at
 /// [`GlyphArea::text_stamp_offsets`], the order

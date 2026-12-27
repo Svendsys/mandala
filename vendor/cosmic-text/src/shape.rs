@@ -31,6 +31,14 @@
 //! - **A line can take another's shaping at other sizes**
 //!   ([`ShapeLine::with_sizes_of`], [`BufferLine::adopt_shape`](crate::BufferLine::adopt_shape)), so a
 //!   text rescaled is laid out again without being shaped again.
+//! - **A run whose glyphs depend on every face held is counted**
+//!   ([`ShapeWork::last_pass`], V1-B54, #402): one that looked for a
+//!   glyph past the span's own face and the fallback lists, so that a
+//!   caller knows which shapings a face added or removed can change.
+//! - **The shape plans of a face that is gone go with it**
+//!   (`ShapeBuffer::forget_faces`, V1-B54, #402), as the font system lets
+//!   go of all it keeps for one, and a test can count those left
+//!   (`ShapeBuffer::plans_of`).
 //! - **The published merge stays selectable per thread**
 //!   ([`set_reference_merge`]), so a test can hold the linear merge, and
 //!   the early stop, to the same glyphs and see the counted work they
@@ -148,6 +156,12 @@ pub struct ShapeWork {
     /// direction and weight, per font system. Counted in
     /// [`shapes`](Self::shapes) too.
     pub coverage_probes: u64,
+    /// Runs with a glyph neither the span's own face nor the fallback
+    /// lists hold, looked for in every other face, whether one drew it or
+    /// none did (V1-B54, #402). What such a run is drawn in depends on
+    /// every face the font system holds; what any other is, on the span's
+    /// own face and the listed ones alone.
+    pub last_pass: u64,
 }
 
 impl ShapeWork {
@@ -160,6 +174,7 @@ impl ShapeWork {
             fallback_rounds: self.fallback_rounds - before.fallback_rounds,
             merge_steps: self.merge_steps - before.merge_steps,
             coverage_probes: self.coverage_probes - before.coverage_probes,
+            last_pass: self.last_pass - before.last_pass,
         }
     }
 
@@ -170,6 +185,7 @@ impl ShapeWork {
         self.fallback_rounds += other.fallback_rounds;
         self.merge_steps += other.merge_steps;
         self.coverage_probes += other.coverage_probes;
+        self.last_pass += other.last_pass;
     }
 }
 
@@ -183,6 +199,7 @@ std::thread_local! {
             fallback_rounds: 0,
             merge_steps: 0,
             coverage_probes: 0,
+            last_pass: 0,
         })
     };
 }
@@ -246,6 +263,21 @@ pub struct ShapeBuffer {
     /// when the font system's database is handed out to change
     /// ([`FontSystem::db_mut`]).
     pub(crate) undrawn: crate::HashMap<(char, bool, u16), bool>,
+}
+
+impl ShapeBuffer {
+    /// MANDALA PATCH: let go of the shape plans kept for a face `held`
+    /// says the font system's database no longer holds
+    /// ([`FontSystem::set_face_ranks`]).
+    pub(crate) fn forget_faces(&mut self, held: impl Fn(&fontdb::ID) -> bool) {
+        self.shape_plan_cache.retain(|(id, _)| held(id));
+    }
+
+    /// MANDALA PATCH: how many shape plans are kept for the face `id`
+    /// ([`FontSystem::kept_for`]).
+    pub(crate) fn plans_of(&self, id: fontdb::ID) -> usize {
+        self.shape_plan_cache.iter().filter(|(face, _)| *face == id).count()
+    }
 }
 
 impl fmt::Debug for ShapeBuffer {
@@ -863,9 +895,11 @@ fn only_undrawn(
 /// a character-map miss is the missing glyph whatever the features, and
 /// normalization decomposes a code point the same alone or in a run.
 ///
-/// The kept answers are never let go but by [`FontSystem::db_mut`]: they
-/// grow with the distinct code points, directions and weights a process
-/// asks about, one small entry each.
+/// The kept answers are let go only when the faces may answer otherwise
+/// ([`FontSystem::db_mut`], [`FontSystem::set_face_ranks`],
+/// [`FontSystem::read_faces_again`]): they grow with the distinct code
+/// points, directions and weights a process asks about, one small entry
+/// each.
 fn drawn_by_no_face(
     font_system: &mut FontSystem,
     ch: char,
@@ -967,12 +1001,15 @@ fn shape_run(
     let mut work = ShapeWork::default();
     let mut merge = (!missing.is_empty() && !reference_merge())
         .then(|| FallbackMerge::new(start_run, end_run, &missing));
+    // MANDALA PATCH: whether glyphs are left that no face draws.
+    let mut given_up = true;
     loop {
         let left = match &merge {
             Some(merge) => merge.count > 0,
             None => !missing.is_empty(),
         };
         if !left {
+            given_up = false;
             break;
         }
         // MANDALA PATCH: no face after this one can draw what is left.
@@ -1012,6 +1049,8 @@ fn shape_run(
         }
     }
 
+    // MANDALA PATCH: which faces the font system holds decided the run.
+    work.last_pass += u64::from(given_up || font_iter.past_the_lists());
     count(&work);
 
     // Debug missing font fallbacks

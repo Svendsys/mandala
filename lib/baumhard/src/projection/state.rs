@@ -419,6 +419,22 @@ pub(crate) enum UnitBody {
 }
 
 impl UnitBody {
+    /// Whether any shaping the unit keeps looked for its text in every
+    /// face the font system holds ([`ShapedRun::last_pass`]). O(its flows).
+    pub(crate) fn reached_last_pass(&self) -> bool {
+        let run = |flow: &PathFlow| flow.flow.as_ref().is_some_and(|flow| flow.shaped.last_pass);
+        let boxed = |flow: &Option<BoxFlow>| flow.as_ref().is_some_and(|flow| flow.shaped.last_pass);
+        match self {
+            UnitBody::Section(section) => boxed(&section.flow),
+            UnitBody::Ring(ring) => run(&ring.flow),
+            UnitBody::Line(line) => line.flows.iter().any(run) || boxed(&line.label.flow),
+            UnitBody::Portal(portal) => portal
+                .end
+                .iter()
+                .any(|end| run(&end.marker) || boxed(&end.label.flow)),
+        }
+    }
+
     /// Drop every shaping the unit keeps, its placements left as they
     /// are: what makes its next resolution shape again, though its keys
     /// are unchanged, when the faces they name have changed (#329,

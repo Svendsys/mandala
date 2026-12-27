@@ -180,14 +180,20 @@ impl Renderer {
         camera: &Camera2D,
         modal: ModalLayer,
     ) -> Result<PreparedFrame, FrameSkip> {
+        // Before anything is drawn from an atlas: nothing in one is of a
+        // face that is gone.
+        if !self.follow_face_set() {
+            log::debug!("renderer: font_system lock contended in follow_face_set, skipping");
+            return Err(FrameSkip::FontSystemContended);
+        }
         let (width, height) = camera.viewport_size;
         self.viewport.update(&self.queue, Resolution { width, height });
 
         // Collect the chrome's text areas, run its glyphon prepare
-        // against the atlas and the glyph-run pass's. Shared with `prewarm()` (through `render`) so the
-        // warm-up sees exactly the same glyph set that the next real
-        // frame will draw — no risk of warming a different set than
-        // gets rasterized.
+        // against the atlas and the glyph-run pass's. Shared with
+        // `prewarm()` (through `render`) so the warm-up sees exactly the
+        // same glyph set that the next real frame will draw — no risk of
+        // warming a different set than gets rasterized.
         self.prepare_text_for_pass(camera, modal)?;
         Ok(PreparedFrame { _prepared: () })
     }

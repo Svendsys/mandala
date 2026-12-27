@@ -59,10 +59,10 @@
 //!   cache records the face-set generation its entries were measured
 //!   at ([`face_set_generation`](crate::font::fonts::face_set_generation)),
 //!   as the projector's shaping cache does, and lets every entry go
-//!   when it moves: a rescan that adds an installed family's faces
-//!   (#329) can change what a cluster no compiled face holds measures,
-//!   since cosmic-text's last fallback pass may now find it in a new
-//!   face. A value measured under faces the cache has moved past is
+//!   when it moves: a rescan that adds or removes installed faces
+//!   (#329, #402) can change what a cluster no compiled face holds
+//!   measures, since cosmic-text's last fallback pass may now find it in
+//!   another face. A value measured under faces the cache has moved past is
 //!   dropped, not stored. Otherwise, when the user swaps the active
 //!   font, the new `AppFont` discriminator produces a different
 //!   outer key; the previous face's inner map becomes dead memory
@@ -172,7 +172,7 @@ impl<V> Default for MetricCache<V> {
 /// replaced took.
 ///
 /// A value measured under another face set than the font system's now
-/// is a miss: what a rescan that added faces leaves behind (#329).
+/// is a miss: what a rescan that changed the faces leaves behind (#329).
 ///
 /// Cost: one read-guard acquire, one atomic load and two hash lookups.
 /// No allocation.
@@ -291,8 +291,8 @@ lazy_static! {
 ///
 /// First call per `(face, size_pt, grapheme)` shapes through
 /// cosmic-text and caches. Subsequent calls return the cached
-/// value until the face set changes (a rescan that added faces,
-/// #329), when the cache starts again.
+/// value until the face set changes (a rescan that changed the
+/// installed ones, #329), when the cache starts again.
 pub fn glyph_advance(face: Option<AppFont>, size_pt: f32, grapheme: &str) -> f32 {
     // Fast path: a cache hit needs no `FONT_SYSTEM` access at all,
     // and probes with the borrowed cluster rather than an owned copy.
@@ -325,7 +325,7 @@ pub fn glyph_advance_with(
         return v;
     }
     // The caller holds the font system's lock, so the generation read
-    // here is the one the measurement is of: a rescan adds faces under it.
+    // here is the one the measurement is of: a rescan changes faces under it.
     let generation = face_set_generation();
     let measured = shape_advance_with(font_system, face, size_pt, grapheme);
     store(&ADVANCE_CACHE, generation, face, size_pt, grapheme, measured);

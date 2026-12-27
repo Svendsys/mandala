@@ -20,8 +20,8 @@
 //! `font replace <family> <font>` rewrites every reference the map makes
 //! to the installed family `<family>` to `<font>`, as one undoable edit
 //! (`missing_fonts::replace`, the `ReplaceFontFamily` Action's body);
-//! `font rescan` looks the host up again for the families the map lacks
-//! (`missing_fonts::rescan`), once the user has installed one.
+//! `font rescan` reads the host's installed fonts again
+//! (`missing_fonts::rescan`), once the user has installed or removed one.
 
 use super::Command;
 use crate::application::console::completion::{prefix_filter, Completion};
@@ -118,7 +118,7 @@ const SUBVERBS: &[Subverb] = &[
     Subverb::bare(
         "rescan",
         "family",
-        "look for the map's missing fonts again, once installed",
+        "read the installed fonts again, after installing or removing one",
     ),
 ];
 
