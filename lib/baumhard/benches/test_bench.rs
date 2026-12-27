@@ -2057,6 +2057,9 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("presentation_starts_and_stops_on_every_node", |b| {
         b.iter(do_presentation_starts_and_stops_on_every_node)
     });
+    c.bench_function("presentation_absent_instances_are_owed_nothing", |b| {
+        b.iter(do_presentation_absent_instances_are_owed_nothing)
+    });
     c.bench_function("writer_one_transaction_at_a_time", |b| {
         b.iter(do_writer_one_transaction_at_a_time)
     });

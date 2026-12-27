@@ -609,7 +609,11 @@ fn test_an_overlay_and_an_instance_share_a_run_and_the_end_leaves_the_overlays_r
     assert_eq!(run_data(&view, runs[0]).overrides().color()[1], tint);
     doc.tick_presentations(100.0);
     doc.stop_presentation("swell", &[a], 100.0);
+    // Half way out it stands where it was last drawn, half way in: there
+    // is nothing to write, and so no pass.
     doc.tick_presentations(150.0);
+    assert!(view.sync_for_test(&mut doc).is_none());
+    doc.tick_presentations(175.0);
     view.sync_for_test(&mut doc).expect("on its way out");
     doc.tick_presentations(200.0);
     view.sync_for_test(&mut doc).expect("ended");

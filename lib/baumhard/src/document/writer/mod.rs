@@ -218,15 +218,23 @@ impl Document {
     /// only the change, a save writes only the map, and a presentation
     /// always sits on the map as it now stands. With no instance writing
     /// the document, or the layer set aside
-    /// ([`Self::suspend_presentations`]), it runs `f` and nothing else.
+    /// ([`Self::suspend_presentations`]), it runs `f` and writes nothing.
+    ///
+    /// **Which instances are still in the map is worked out after `f`**
+    /// ([`Self::follow_map`]), set aside or not and on either layer: a
+    /// change is the one thing that takes what an instance plays on out
+    /// of the map, brings it back, or lets go of it for good.
     ///
     /// Cost: `f`'s, plus the layer's reach, out and back.
     fn mutate<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         if !self.layer_follows_changes() {
-            return f(self);
+            let result = f(self);
+            self.follow_map();
+            return result;
         }
         let layer = self.lift_presentations();
         let result = f(self);
+        self.follow_map();
         self.restore_presentations(layer);
         result
     }
@@ -425,9 +433,12 @@ impl Document {
 
     /// Hold at most `limit` entries, dropping the oldest — then, with
     /// none applied left, the undone ones furthest from a redo — and
-    /// discarding their journals. O(1) plus the discards.
+    /// discarding their journals. A presentation instance that waited for
+    /// what one of them held ends here ([`Self::follow_map`]). O(1) plus
+    /// the discards and the instances.
     pub fn set_history_limit(&mut self, limit: usize) {
         self.writer.history.set_limit(&mut self.tree, limit);
+        self.follow_map();
     }
 
     /// The most entries the history holds. O(1).

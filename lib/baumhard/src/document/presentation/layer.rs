@@ -29,6 +29,15 @@
 //! oldest instance that moved through the newest, and applies those
 //! again. Instances started before it are not touched.
 //!
+//! **An instance none of whose elements is in the map is absent**: an
+//! edit took out what it plays on, and an undo or a redo may bring it
+//! back. It is written nowhere and owes no frame; its time runs on. Its
+//! lifecycle is a function of the clock, so it is not walked: whoever
+//! owns the clock ticks the layer once at the reading an absent
+//! instance ends at ([`Document::absent_presentation_ends_ms`]), and
+//! brings it to the clock before a change that may bring it back
+//! ([`Document::advance_absent_presentations`]).
+//!
 //! **Nothing here is in the history, the revision, the saved state or
 //! the document's derived indexes.** What the layer writes reaches the
 //! change feed as records of
@@ -96,12 +105,19 @@ pub struct InstanceInfo<'a> {
     pub layer: PresentationLayer,
     /// How it lives.
     pub play: Play,
-    /// Its progress, `0..=1`, at the last clock reading it was given.
+    /// Its progress, `0..=1`, at the last clock reading it was given:
+    /// the last frame's, or an earlier one for an instance that is
+    /// absent, whose time runs on without a frame.
     pub t: f32,
     /// Which way it is going.
     pub direction: Direction,
-    /// Whether its `t` moves with time: on its way in or out.
+    /// Whether time moves what it shows: it is on its way in or out, and
+    /// not absent.
     pub moving: bool,
+    /// Whether none of its elements is in the map: nothing of it is
+    /// shown, and its time runs on without a frame until a change brings
+    /// one back.
+    pub absent: bool,
     /// Whether it plays on until somebody stops it: a loop that was not
     /// stopped.
     pub unending: bool,
@@ -194,9 +210,18 @@ struct Instance {
     life: Lifecycle,
     applied: Option<Applied>,
     refusal: Option<ApplyError>,
+    /// Whether none of its elements is in the map: it is applied
+    /// nowhere, and owes no frame. Kept by [`Document::follow_map`].
+    absent: bool,
 }
 
 impl Instance {
+    /// Whether it owes the next frame: time moves what it shows, or it is
+    /// over and still to be taken off. Never while it is absent.
+    fn owes_frame(&self) -> bool {
+        !self.absent && (self.life.moving() || self.life.ended())
+    }
+
     fn on_document(&self) -> bool {
         matches!(self.started.body, Body::Document(_))
     }
@@ -544,6 +569,7 @@ impl Document {
                         life: Lifecycle::start(def.play, def.animate, out, now_ms),
                         applied: None,
                         refusal: None,
+                        absent: false,
                     };
                     added.push((instance.note(false), instance.life.ended()));
                     layer.instances.push(instance);
@@ -656,17 +682,25 @@ impl Document {
     /// oldest that moved through the newest, then on again (see the
     /// [module docs](self)) — and drop the ones that ended. Returns
     /// whether a frame owes a draw: something was written here, or a
-    /// glyph-layer instance moved or ended.
+    /// glyph-layer instance moved or ended. An absent instance is brought
+    /// to the reading like the others and its end is noted, and neither
+    /// is anything to draw.
     ///
     /// Cost: O(the instances) to read the clock into each, and the reach
     /// of the instances from the oldest that moved on.
     pub fn tick_presentations(&mut self, now_ms: f64) -> bool {
-        self.drop_instances_of_freed_nodes();
         let layer = &mut self.presentations;
         let mut first_written: Option<usize> = None;
         let mut owes_draw = false;
         let mut moved = false;
         for (index, instance) in layer.instances.iter_mut().enumerate() {
+            if instance.absent {
+                instance.life.advance(now_ms);
+                // Its end is a change to the layer; its progress, which
+                // nobody sees, is not.
+                moved |= instance.life.ended();
+                continue;
+            }
             let (direction, was) = (instance.life.direction(), instance.life.t());
             let t = instance.life.advance(now_ms);
             let ended = instance.life.ended();
@@ -718,7 +752,8 @@ impl Document {
             play: instance.started.play,
             t: instance.life.t(),
             direction: instance.life.direction(),
-            moving: instance.life.moving(),
+            moving: !instance.absent && instance.life.moving(),
+            absent: instance.absent,
             unending: instance.life.unending(),
             snap: instance.life.snap(),
             elements: &instance.elements,
@@ -747,21 +782,52 @@ impl Document {
     /// How often the instances themselves have changed: advanced by
     /// every start and restart, every stop, and every clock reading at
     /// which an instance moved, turned or ended. Never by an edit's own
-    /// writes underneath; an edit that frees the node an instance waits
-    /// on ends that instance, and that advances it. The document's
-    /// revision moves for none of these. O(1).
+    /// writes underneath; an edit that frees what an absent instance
+    /// waits for ends that instance, and that advances it, and so does a
+    /// change that brings an absent one back, whose time ran on
+    /// meanwhile. The progress of one that is still absent does not. The
+    /// document's revision moves for none of these. O(1).
     pub fn presentation_epoch(&self) -> u64 {
         self.presentations.epoch
     }
 
     /// Whether an instance owes another frame: it is on its way in or
     /// out, so that time moves what is drawn, or it is over and still
-    /// listed, so that the next tick takes it off. O(the instances).
+    /// listed, so that the next tick takes it off. One that is absent —
+    /// none of its elements is in the map — owes none: nothing of it is
+    /// drawn, and its end is [`Self::absent_presentation_ends_ms`]'s to
+    /// announce. O(the instances).
     pub fn presentations_moving(&self) -> bool {
+        self.presentations.instances.iter().any(Instance::owes_frame)
+    }
+
+    /// The clock reading at which the next absent instance ends, if any
+    /// will end by itself: when [`Self::tick_presentations`] must run
+    /// although no frame is owed, so that the end is noted when it
+    /// happens. One that is over already ends at `f64::NEG_INFINITY`,
+    /// which every reading has reached. `None` with no absent instance,
+    /// and for one that waits to be stopped: a loop, a `while` or a
+    /// `hold` on its way in or held. O(the instances).
+    pub fn absent_presentation_ends_ms(&self) -> Option<f64> {
         self.presentations
             .instances
             .iter()
-            .any(|instance| instance.life.moving() || instance.life.ended())
+            .filter(|instance| instance.absent)
+            .filter_map(|instance| instance.life.ends_ms())
+            .min_by(f64::total_cmp)
+    }
+
+    /// Bring every absent instance to the clock reading `now_ms`, and
+    /// change nothing else: what is done before a change that may bring
+    /// one back, so that it comes back where its time stands and not
+    /// where the last tick left it. One that is over stays listed for the
+    /// next tick to take off and note. O(the instances).
+    pub fn advance_absent_presentations(&mut self, now_ms: f64) {
+        for instance in &mut self.presentations.instances {
+            if instance.absent {
+                instance.life.advance(now_ms);
+            }
+        }
     }
 
     /// Set the document layer aside: every instance is written back out
@@ -939,7 +1005,6 @@ impl Document {
     /// The funnel's second half: apply every instance again, and record
     /// what the layer now shows differently.
     pub(in crate::document) fn restore_presentations(&mut self, out: LayerOut) {
-        self.drop_instances_of_freed_nodes();
         let change = self.restore_layer(0, out.0, None);
         self.push_change(ChangeSource::Presentation, change);
     }
@@ -1302,25 +1367,48 @@ impl Document {
         Ok(Some(journal))
     }
 
-    /// Drop every instance whose node the arena no longer holds: the
-    /// history entry that removed it is gone, so nothing can bring it
-    /// back. One whose node is only out of the tree stays, applied
-    /// nowhere, and plays again if an undo puts the node back.
-    fn drop_instances_of_freed_nodes(&mut self) {
+    /// Follow the map after a change to it, whoever holds the layer: end
+    /// every instance that nothing can bring back, and work out which are
+    /// absent.
+    ///
+    /// - An instance whose node, or every element of which, the arena no
+    ///   longer holds is dropped, and its end noted: the history entry
+    ///   that removed it is gone.
+    /// - One none of whose elements is in the tree, all of them held by a
+    ///   journal, is absent until an undo or a redo puts one back.
+    /// - One that comes back was moved by the time it was away, which
+    ///   advances the epoch.
+    ///
+    /// Cost: O(the instances), and the elements of each absent one.
+    pub(in crate::document) fn follow_map(&mut self) {
         let Document {
             tree, presentations, ..
         } = self;
-        let before = presentations.instances.len();
-        let Presentations { instances, log, .. } = presentations;
-        instances.retain(|instance| {
-            let kept = tree.get(instance.node).is_some();
-            if !kept {
+        let Presentations {
+            instances,
+            log,
+            epoch,
+            ..
+        } = presentations;
+        let mut changed = false;
+        instances.retain_mut(|instance| {
+            // A start on a node with none makes no instance, so there is
+            // an element to ask after.
+            let on = &instance.elements;
+            let absent = !on.iter().any(|&element| tree.contains(element));
+            let held = tree.get(instance.node).is_some()
+                && (!absent || on.iter().any(|&element| tree.get(element).is_some()));
+            if !held {
                 log.push(instance.note(true));
+                changed = true;
+                return false;
             }
-            kept
+            changed |= instance.absent && !absent;
+            instance.absent = absent;
+            true
         });
-        if presentations.instances.len() != before {
-            presentations.epoch += 1;
+        if changed {
+            *epoch += 1;
         }
     }
 }

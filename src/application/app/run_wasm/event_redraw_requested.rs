@@ -27,7 +27,9 @@
 //! On a real clock the frame also writes the running animations at its
 //! instant (`app::animation::tick`) before the sync draws them, and asks
 //! for the next frame while one is running
-//! (`app::animation::keeps_ticking`, through `needs_continuation`).
+//! (`app::animation::keeps_ticking`, through `needs_continuation`). An
+//! instance none of whose elements is in the map asks for none: its end
+//! is a timer's (`run_wasm::wake`).
 
 #![cfg(target_arch = "wasm32")]
 
