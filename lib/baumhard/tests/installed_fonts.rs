@@ -179,13 +179,13 @@ fn test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned() {
     // #329: a map naming a family this machine lacks loads, reports it
     // missing, and draws its text in the stand-in, the default face, at
     // the span's weight. Once the family is installed, a rescan adds its
-    // faces, renumbering none the font system holds, and the map, projected again, draws in it — and so does a projection
-    // kept from before, updated for the found family alone
-    // (`Projector::update_faces`). A rescan that finds
-    // nothing new changes nothing: the faces and the face-set generation
-    // are exactly as they were. Two rescans that overlap — both looking
-    // at the host before either adds — add the face once and move the
-    // generation once.
+    // faces, renumbering none the font system holds, and the map, projected
+    // again, draws in it — and so does a projection kept from before,
+    // updated for the found family alone (`Projector::update_faces`). A
+    // rescan that finds nothing new changes nothing: the faces and the
+    // face-set generation are exactly as they were. Two rescans that
+    // overlap — both looking at the host before either adds — add the face
+    // once and move the generation once.
     //
     // The child's fontconfig names three directories, in order: the
     // compiled Noto Sans Hebrew unrenamed, which shadows a compiled family

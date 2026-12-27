@@ -1274,16 +1274,18 @@ fn test_projection_found_faces_reach_exactly_the_units_that_drew_in_the_family()
 /// holds it, so a family no span names may take it. Here one map lays a
 /// character no face draws at each place a unit shapes text — a section, a
 /// frame's text, its side ornament, its `once` filler, a line's body, its
-/// filler and its label, a portal's marker and label — beside the same places in text
-/// the listed faces draw. `update_faces` with a family no unit names
-/// resolves exactly the first; with none, nothing. Both end on the oracle.
+/// filler and its label, a portal's marker and label — beside the same
+/// places in text the listed faces draw. `update_faces` with a family no
+/// unit names resolves exactly the first; with none, nothing. Both end on
+/// the oracle.
 ///
 /// Controls: `note_last_pass` recording nothing turns the first arm red,
 /// the section, the frame's text and the paths' missing; the placement's
 /// read not recorded turns it red, the ornament's and the filler's frames
-/// missing (`ring_place`) or the line with the filler (`line_place`); `reached_last_pass` answering `true` for every
-/// unit turns it red, the drawn ones resolved; `update_faces` marking
-/// `LastPass` with no family turns the second red.
+/// missing (`ring_place`) or the line with the filler (`line_place`);
+/// `reached_last_pass` answering `true` for every unit turns it red, the
+/// drawn ones resolved; `update_faces` marking `LastPass` with no family
+/// turns the second red.
 #[test]
 fn test_projection_a_rescan_reaches_exactly_the_text_looked_for_in_every_face() {
     // U+FFFE: `test_faces::drawn_by_no_face`.

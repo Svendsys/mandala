@@ -1389,8 +1389,9 @@ fn chrome_literal_chars() -> Vec<(char, String)> {
 /// Each is shaped as the chrome shapes it, with no family, and every
 /// glyph must be the default face's or the ornament face's, and not a
 /// `.notdef`; and none may be looked for past the fallback list, in every
-/// installed face, so a rescan of them changes none of the chrome (#402). A character a surface draws in a pinned face is listed
-/// with its face instead, and held to that face.
+/// installed face, so a rescan of them changes none of the chrome (#402). A
+/// character a surface draws in a pinned face is listed with its face
+/// instead, and held to that face.
 ///
 /// The chrome's named glyphs are the scan's precondition: it must find
 /// each of them. Controls: with the pre-chrome `Mandala Ornaments`

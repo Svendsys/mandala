@@ -272,8 +272,9 @@ Italic would take every italic span of default text from the compiled
 upright face, and the Noto Sans Hebrew a Debian desktop installs would
 answer for the compiled one. So of the host's faces, every one that
 bears a compiled family's name is left out
-(`shadows_a_compiled_family`), checked before it is added (#329). A pin, and the default family, then name the
-compiled faces on every machine. The host's other families stay.
+(`shadows_a_compiled_family`), checked before it is added (#329). A pin,
+and the default family, then name the compiled faces on every machine.
+The host's other families stay.
 
 ## Fallback
 
@@ -411,7 +412,8 @@ an installed one hinted `installed`; `font list` prints every loaded
 family, the host's included on native, an installed one marked
 `(installed)`. `font replace <family> <font>`, and `font rescan` once a
 font has been installed or removed, are the missing-font prompt's two ways
-out ([Installed families](#installed-families)); the first slot of `font replace` completes the installed families the
-map names, hinted `missing` or `installed`. A `console_font` that names
-no compiled family is drawn in the default face, with a `warn!` when it
-names no loaded family at all.
+out ([Installed families](#installed-families)); the first slot of `font
+replace` completes the installed families the map names, hinted
+`missing` or `installed`. A `console_font` that names no compiled family
+is drawn in the default face, with a `warn!` when it names no loaded
+family at all.

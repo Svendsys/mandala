@@ -320,9 +320,10 @@ impl MapView {
     /// Proportional to those units, as any pass is to what it
     /// reaches (design §20 rules 4–5): nothing is projected whole. The
     /// chrome's outlines stay as they are: a compiled face draws their
-    /// glyphs, whatever is installed. The change records the document held are drained into the feed as any
-    /// pass drains them, so none is lost, and the view's mode and status
-    /// line are its own and stay. Returns whether it did anything.
+    /// glyphs, whatever is installed. The change records the document held
+    /// are drained into the feed as any pass drains them, so none is lost,
+    /// and the view's mode and status line are its own and stay. Returns
+    /// whether it did anything.
     ///
     /// Cost: [`Self::sync`]'s, and those units.
     #[cfg(not(target_arch = "wasm32"))]
