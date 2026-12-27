@@ -410,17 +410,49 @@ fn test_a_rescan_that_found_a_font_keeps_the_feed_and_the_mode() {
         .expect("node 1");
     view.follow_mode(&InteractionMode::Reparent { sources: vec![a] });
     view.sync_for_test(&mut doc);
-    let before = view.pending_feed().len();
+    let before = view.pending_feed().changes.len();
     let revision = doc.create_root_for_test();
-    view.faces_added_for_test(&mut doc, &["Nope Sans".to_string()]);
+    view.faces_changed_for_test(&mut doc, &["Nope Sans".to_string()]);
     assert!(
-        view.pending_feed()[before.min(view.pending_feed().len())..]
+        view.pending_feed().changes[before.min(view.pending_feed().changes.len())..]
             .iter()
             .any(|record| record.revision == revision),
         "the change made just before the rescan reaches the feed"
     );
     assert_eq!(view.sources(), [a], "the mode's sources survive");
     assert!(view.mode_line.is_some(), "and its status line");
+}
+
+/// A sync takes the document's lifecycle logs into the feed whether or
+/// not anyone reads them, so a log holds no more than what happened
+/// since the last sync; clearing the feed drops them and counts them.
+#[test]
+fn test_a_sync_drains_the_lifecycle_logs() {
+    let mut doc = MindMapDocument::from_json_str(
+        r#"{"format":1,"name":"f","nodes":[{"id":1,"position":[0.0,0.0]}]}"#,
+        None,
+        50,
+    )
+    .expect("the map loads");
+    let mut view = MapView::for_test(&doc);
+    let node = doc
+        .doc()
+        .node_by_ident(baumhard::document::ids::NodeIdent(1))
+        .expect("node 1");
+    let dim = baumhard::document::presentation::parse_presentations(
+        r#"{"presentations":[{"id":"dim","name":"Dim","play":"hold","target":"node",
+        "mutations":[{"node":{"set_opacity":0.5}}]}]}"#,
+    )
+    .expect("reads")
+    .remove(0);
+    doc.start_presentation(&dim, &[node], 0.0).expect("starts");
+    assert_eq!(doc.doc().instance_log().len(), 1);
+    view.sync_for_test(&mut doc);
+    assert!(doc.doc().instance_log().is_empty());
+    assert_eq!(view.pending_feed().lifecycles.instances.len(), 1);
+    view.clear_feed();
+    assert!(view.pending_feed().lifecycles.instances.is_empty());
+    assert_eq!(view.pending_feed().cleared, [1, 0, 0]);
 }
 
 /// `src/application/app/dispatch/families/fixtures/<name>.mandala.json`.
@@ -595,87 +627,66 @@ fn test_every_outline_is_opaque() {
     }
 }
 
-/// **Faces added measure and lay the outlines again** (second-round ruling
-/// 7 on #249): with NodeEdit's frames and a rubber band out, both placed by
-/// strokes measured wrong — what a face replaced by another would have left
-/// — a rescan that found a font leaves each as a fresh view lays it, its
-/// runs written again; and without one a pass leaves them alone. With both
-/// measured right, what a face that draws the same glyphs in the same
-/// places leaves (third-round ruling 5), the frames stay where they are and
-/// every run of them is shaped again all the same: the face it was shaped
-/// in may not be the one that draws it now.
+/// **No installed face draws the outlines, on any machine** (#402): with
+/// NodeEdit's frames, one of them focused, and a rubber band out, measuring,
+/// laying and shaping them looks for no glyph past the face a span names and
+/// the fallback list, which name compiled faces alone. So the installed
+/// faces cannot change what draws them, and a rescan writes none of their
+/// runs.
 ///
-/// Controls, seen red: the models kept when faces are added, the frames'
-/// and then the band's; and the frames that did not move left as they were
-/// shaped (`SectionFrames::update` asking `same` alone).
+/// Controls: a corner of `BAND` or of `THIN` that no compiled face draws
+/// (U+05EB) turns it red, and frames written at every pass (`due`
+/// whenever a node is edited, `update` comparing nothing) the last assertion.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn test_faces_added_measure_the_outlines_again() {
-    use super::outline::StrokeModel;
+fn test_no_installed_face_draws_the_outlines() {
     use crate::application::app::InteractionMode;
     use baumhard::document::ids::NodeIdent;
+    use baumhard::font::fonts::shapings_in_every_face;
+    use baumhard::gfx_structs::run::RunShape;
     let mut doc = families_fixture("frames");
     let a = doc.doc().node_by_ident(NodeIdent(1)).expect("in the fixture");
-    let wrong = StrokeModel {
-        advance: 5.0,
-        pitch: 11.0,
-        h_center: 3.0,
-        h_half: 1.0,
-        v_center: 1.0,
-        v_half: 1.0,
-        h_stride: 5.0,
-        v_stride: 11.0,
-    };
+    let mut view = MapView::for_test(&doc);
+    let section = doc.doc().children(a).find(|&child| {
+        crate::application::document::selection::kind_of(doc.doc(), child)
+            == Some(baumhard::document::element::DocKind::Section)
+    });
+    doc.selection.select_only(section.expect("a section"));
+    let before = shapings_in_every_face();
+    view.follow_node_edit(&InteractionMode::NodeEdit { node: a });
+    view.sync_for_test(&mut doc).expect("the frames are drawn");
     let band = baumhard::flow::Rect::new(glam::Vec2::new(-300.0, -200.0), glam::Vec2::new(150.0, 90.0));
-    // The view of the map with its frames and its band drawn, its outlines
-    // measured as `model` says.
-    let drawn = |doc: &mut MindMapDocument, model: Option<StrokeModel>| {
-        let mut view = MapView::for_test(doc);
-        view.frames.models = model.map(|model| [model; 2]);
-        view.band_model = model;
-        view.follow_node_edit(&InteractionMode::NodeEdit { node: a });
-        view.sync_for_test(doc).expect("the frames are drawn");
-        let mutators = view.band_mutators(Some(band));
-        let journal = view.journal_chrome(&mutators).expect("the band is drawn");
-        journal.discard(&mut view.chrome);
-        view.band_rect = Some(band);
-        view
+    let mutators = view.band_mutators(Some(band));
+    let journal = view.journal_chrome(&mutators).expect("the band is drawn");
+    journal.discard(&mut view.chrome);
+    view.band_rect = Some(band);
+    let outlines: Vec<_> = view
+        .frames
+        .runs()
+        .iter()
+        .flatten()
+        .chain(&view.band)
+        .copied()
+        .collect();
+    let drawn = |id: &baumhard::arena::NodeId| {
+        let run = view.chrome.arena()[*id].get().glyph_run().expect("a run");
+        let RunShape::Box(shaped) = run.shaped() else { return false };
+        shaped.buffer.layout_runs().any(|line| !line.glyphs.is_empty())
     };
-    let origins = |view: &MapView| {
-        view.band
-            .map(|id| view.chrome.arena()[id].get().glyph_run().expect("a run").origin())
-    };
-    let mut right = drawn(&mut doc, None);
-    let mut view = drawn(&mut doc, Some(wrong));
+    assert!(outlines.iter().all(drawn), "precondition: each has glyphs");
     assert!(
-        view.frames.shown() != right.frames.shown() && origins(&view) != origins(&right),
-        "precondition: strokes measured wrong are laid elsewhere"
+        view.frames.shown().iter().flatten().count() == 3,
+        "precondition: three frames"
     );
-    assert!(view.sync_for_test(&mut doc).is_none(), "a pass leaves them alone");
-
-    let report = view
-        .faces_added_for_test(&mut doc, &["Nope Sans".to_string()])
-        .expect("the outlines are laid again");
+    assert_eq!(
+        shapings_in_every_face(),
+        before,
+        "none of them is looked for in the installed faces"
+    );
+    let report = view.faces_changed_for_test(&mut doc, &["Nope Sans".to_string()]);
+    let written = report.map(|report| report.chrome).unwrap_or_default();
     assert!(
-        view.frames.shown() == right.frames.shown(),
-        "the frames are laid again"
+        !outlines.iter().any(|run| written.contains(run)),
+        "a rescan writes none"
     );
-    assert_eq!(origins(&view), origins(&right), "and the band");
-    for run in view.frames.runs().iter().flatten().chain(&view.band) {
-        assert!(report.chrome.contains(run), "each run is shaped again");
-    }
-    assert!(view.sync_for_test(&mut doc).is_none(), "once");
-
-    let laid = right.frames.shown().to_vec();
-    assert!(laid.iter().flatten().count() == 3, "precondition: three frames");
-    let report = right
-        .faces_added_for_test(&mut doc, &["Nope Sans".to_string()])
-        .expect("the outlines are shaped again");
-    assert!(right.frames.shown() == laid, "nothing of the frames moved");
-    for run in right.frames.runs().iter().flatten() {
-        assert!(
-            report.chrome.contains(run),
-            "each run is shaped again, moved or not"
-        );
-    }
 }

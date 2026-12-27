@@ -50,6 +50,7 @@ use baumhard::font::tests::attrs_tests::*;
 use baumhard::font::tests::color_tests::*;
 use baumhard::font::tests::fonts_tests::*;
 use baumhard::font::tests::hex_tests::*;
+use baumhard::font::tests::host_faces_tests::*;
 use baumhard::font::tests::metric_cache_tests::*;
 use baumhard::font::tests::metrics_tests::*;
 use baumhard::font::tests::name_rules_tests::*;
@@ -1176,6 +1177,18 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("format_fonts_lists_exactly_the_compiled_families", |b| {
         b.iter(do_format_fonts_lists_exactly_the_compiled_families)
     });
+    // The order between equal installed faces (#402).
+    c.bench_function(
+        "host_faces_are_ranked_alike_in_every_order_they_are_found_in",
+        |b| b.iter(do_host_faces_are_ranked_alike_in_every_order_they_are_found_in),
+    );
+    c.bench_function("ranking_reads_each_file_once", |b| {
+        b.iter(do_ranking_reads_each_file_once)
+    });
+    c.bench_function(
+        "a_face_ranked_without_its_file_is_ranked_again_once_it_can_be_read",
+        |b| b.iter(do_a_face_ranked_without_its_file_is_ranked_again_once_it_can_be_read),
+    );
     // The ornament fallback (#297): two character-map reads, one file
     // read and parse, and a pinned-family lookup under the font guard.
     c.bench_function("each_ornament_face_holds_exactly_its_listed_code_points", |b| {
@@ -1993,6 +2006,9 @@ fn criterion_benchmark(c: &mut Criterion) {
         "writer_feed_reports_input_kinds_and_undo_and_redo_report_them_again",
         |b| b.iter(do_writer_feed_reports_input_kinds_and_undo_and_redo_report_them_again),
     );
+    c.bench_function("writer_feed_says_which_records_committed", |b| {
+        b.iter(do_writer_feed_says_which_records_committed)
+    });
     c.bench_function(
         "writer_feed_a_stage_replacing_a_stage_reports_both_journals",
         |b| b.iter(do_writer_feed_a_stage_replacing_a_stage_reports_both_journals),
@@ -2008,6 +2024,12 @@ fn criterion_benchmark(c: &mut Criterion) {
         "writer_feed_a_move_and_a_restyle_in_one_request_report_the_style",
         |b| b.iter(do_writer_feed_a_move_and_a_restyle_in_one_request_report_the_style),
     );
+    c.bench_function("writer_feed_addresses_are_of_the_committed_map", |b| {
+        b.iter(do_writer_feed_addresses_are_of_the_committed_map)
+    });
+    c.bench_function("writer_feed_a_transactions_removals_are_named_before_it", |b| {
+        b.iter(do_writer_feed_a_transactions_removals_are_named_before_it)
+    });
     c.bench_function("writer_holds_edits_to_the_platform_budget", |b| {
         b.iter(do_writer_holds_edits_to_the_platform_budget)
     });
@@ -3074,6 +3096,10 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("journal_rows_before_name_each_siblings_predecessor", |b| {
         b.iter(do_journal_rows_before_name_each_siblings_predecessor)
     });
+    c.bench_function(
+        "journal_arrangement_before_reads_back_through_several_journals",
+        |b| b.iter(do_journal_arrangement_before_reads_back_through_several_journals),
+    );
     c.bench_function("journal_builder_names_what_it_recorded_and_created", |b| {
         b.iter(do_journal_builder_names_what_it_recorded_and_created)
     });

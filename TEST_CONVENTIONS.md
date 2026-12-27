@@ -190,13 +190,11 @@ declared explicitly with `harness = false` to exist at all.
 - **A test shapes text that draws alike on every host.** The font system holds
   the faces compiled into the binary and then the host's, so a glyph no
   compiled face holds is drawn by whichever installed face has it, and
-  its size, its advance and its work are that machine's. Two machines
-  with the same fonts can still differ, since equal faces are tried in
-  the order they were loaded (`format/fonts.md` §Fallback): a test that
-  reads such a glyph passes on one and fails on the other (#401). Where
-  no host face has it either, it is a compiled face's `.notdef`, which is
-  a third answer. A compiled face is enough only where nothing comes
-  before it: one of the fallback list's
+  its size, its advance and its work are that machine's: a test that
+  reads such a glyph passes on one and fails on another with other fonts
+  (#401). Where no host face has it either, it is a compiled face's
+  `.notdef`, which is a third answer. A compiled face is enough only
+  where nothing comes before it: one of the fallback list's
   (`baumhard::font::fallback::fallback_families`), or the face the span
   asks for by name. A character only another compiled face holds, as `♠`
   or an italic `█`, may be drawn by an installed face first. So every
@@ -820,6 +818,13 @@ decoders and every regression test compile and run on stable, in every
 | `presentations_structured` | the same, presentations and the edits under them built from choices | `document::tests::presentation_fuzz::check_presentations_structured` |
 | `verbs_raw` | a map's verbs (D3), any bytes as its `verbs` value, each verb that loads invoked, framed through its waits and released | `document::tests::verb_fuzz::check_verbs_json` |
 | `verbs_structured` | the same, verbs built from choices and held to a reference model's verdict, and span links of drawn schemes at load and at apply | `document::tests::verb_fuzz::check_verbs_structured` |
+| `ipc_frames` | the IPC line reader and protocol-2 frame decoder, any bytes as a connection's lines | `application::app::ipc_fuzz::check_frames` |
+| `ipc_dispatch` | those frames run against a loaded document, with slow-reading subscribers to every event class, virtual time and console effects | `application::app::ipc_fuzz::check_dispatch` |
+
+The two `ipc_*` targets are the app's, not baumhard's: their properties
+are in `src/application/app/ipc_fuzz.rs`, their seeds are replayed by
+that module's tests, and since `mandala` is a binary crate each target
+compiles `src/application` itself, under the `fuzzing` cfg.
 
 What they hold, in short (each module's docs are the full list):
 

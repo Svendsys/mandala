@@ -63,8 +63,7 @@ pub(super) fn plant(chrome: &mut GfxTree) -> BandRuns {
 /// `rect`, or hides them with `None`: its strokes at the distances the
 /// band always stood at ([`StrokeModel::standing`]), its corners meeting
 /// its edges and sides. `model` is where its glyphs draw them, measured
-/// here when it is `None`: at the band's first draw and after faces were
-/// added, not at every move.
+/// here when it is `None`: at the band's first draw, not at every move.
 ///
 /// Cost: four box shapings, of at most [`outline::MAX_CELLS`] glyphs and
 /// one more each.

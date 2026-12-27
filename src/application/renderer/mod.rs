@@ -272,13 +272,14 @@ pub struct Renderer {
     queue: Queue,
     viewport: Viewport,
     swash_cache: SwashCache,
-    /// glyphon's shader / bind-group cache. Held, not read: it is
-    /// borrowed once each by `TextAtlas::new` and `Viewport::new` at
-    /// construction, and both keep their own handle to it. Dropping
-    /// the field would end the renderer's share of a resource its
-    /// two consumers still use.
-    #[allow(dead_code)]
+    /// glyphon's shader / bind-group cache, which `Viewport::new` and
+    /// each glyphon atlas made are built from ([`Self::glyphon_text`]):
+    /// one when the renderer is, and one per change of the font system's
+    /// faces ([`Self::follow_face_set`]).
     glyphon_cache: Cache,
+    /// The face-set generation (`fonts::face_set_generation`) the atlases
+    /// hold glyphs of ([`Self::follow_face_set`]).
+    faces: u64,
     atlas: TextAtlas,
     /// The glyphon TextRenderer for the screen-space chrome, the one
     /// glyphon pass: the console or the color picker over its backdrop,
@@ -333,9 +334,11 @@ pub struct Renderer {
     /// `mode_status_text` is `None`.
     mode_status_overlay_buffers: Vec<MindMapTextBuffer>,
     /// The `self.mode_status_text` value that was shaped into
-    /// `mode_status_overlay_buffers` last. Used to skip re-shaping
-    /// when the text hasn't changed.
-    last_mode_status_shaped: Option<String>,
+    /// `mode_status_overlay_buffers` last, and the face-set generation it
+    /// was shaped at. Used to skip re-shaping when neither has changed:
+    /// a refusal or a missing font's name is the map's text, which an
+    /// installed face may draw.
+    last_mode_status_shaped: (Option<String>, u64),
     /// Wall-clock timestamp of the previous rendered frame. The
     /// difference between consecutive values is the actual frame
     /// interval, which is what FPS is derived from. Measuring
@@ -619,15 +622,8 @@ impl Renderer {
         // an sRGB target and writes it as it is for a linear one, as the
         // clear and the glyph-run pass do (`target_encoding`).
         let encoding = TargetEncoding::of(surface_format);
-        let glyphon_color_mode = encoding.glyphon_color_mode();
-        let mut atlas = TextAtlas::with_color_mode(
-            &device,
-            &queue,
-            &glyphon_cache,
-            surface_format,
-            glyphon_color_mode,
-        );
-        let console_text_renderer = TextRenderer::new(&mut atlas, &device, MultisampleState::default(), None);
+        let (atlas, console_text_renderer) =
+            Self::glyphon_text(&device, &queue, &glyphon_cache, surface_format);
         let viewport = Viewport::new(&device, &glyphon_cache);
         let glyph_runs = glyph_runs::GlyphRunPass::new(&device, surface_format, encoding);
         let camera = Camera2D::new(size.width, size.height);
@@ -638,6 +634,7 @@ impl Renderer {
             surface_size: (size.width, size.height),
             device,
             queue,
+            faces: fonts::face_set_generation(),
             atlas,
             swash_cache: SwashCache::new(),
             console_text_renderer,
@@ -651,7 +648,7 @@ impl Renderer {
             last_fps_shaped: None,
             mode_status_text: None,
             mode_status_overlay_buffers: Vec::new(),
-            last_mode_status_shaped: None,
+            last_mode_status_shaped: (None, 0),
             last_frame_instant: None,
             fps_clock: 0,
             fps_ring: FrameIntervalRing::new(),
@@ -666,7 +663,7 @@ impl Renderer {
             #[cfg(test)]
             fill_census: backdrop::FillCensus::default(),
             #[cfg(test)]
-            glyphon_color_mode,
+            glyphon_color_mode: encoding.glyphon_color_mode(),
             clear_color: Color {
                 r: 0.0,
                 g: 0.0,
@@ -674,6 +671,84 @@ impl Renderer {
                 a: 1.0,
             },
         }
+    }
+
+    /// glyphon's atlas for a target of `format`, empty, and the text
+    /// renderer that draws from it.
+    fn glyphon_text(
+        device: &Device,
+        queue: &Queue,
+        cache: &Cache,
+        format: TextureFormat,
+    ) -> (TextAtlas, TextRenderer) {
+        let color_mode = TargetEncoding::of(format).glyphon_color_mode();
+        let mut atlas = TextAtlas::with_color_mode(device, queue, cache, format, color_mode);
+        let text = TextRenderer::new(&mut atlas, device, MultisampleState::default(), None);
+        (atlas, text)
+    }
+
+    /// Let go of the atlases' glyphs of faces the font system no longer
+    /// holds, where its faces have changed since the last frame (#402).
+    /// The glyph-run pass's atlas keeps every other glyph. glyphon's
+    /// cannot be reached from outside it. It keeps a glyph until its room
+    /// is wanted, and panics on one whose face is gone if it grows while
+    /// it holds it, as it can after a frame that was prepared and never
+    /// trimmed (a capture whose readback failed). So it is made anew,
+    /// empty. `false` when the font system's lock is held elsewhere: the
+    /// frame is to be skipped.
+    ///
+    /// Cost: one atomic read while the faces have not changed; else
+    /// glyphon's atlas and one walk of the other's entries.
+    fn follow_face_set(&mut self) -> bool {
+        if self.faces == fonts::face_set_generation() {
+            return true;
+        }
+        let Some(font_system) = fonts::try_acquire_font_system_write("renderer::follow_face_set") else {
+            return false;
+        };
+        (self.atlas, self.console_text_renderer) =
+            Self::glyphon_text(&self.device, &self.queue, &self.glyphon_cache, self.format);
+        self.glyph_runs
+            .forget_faces(|id| font_system.db().face(id).is_some());
+        self.faces = fonts::face_set_generation();
+        true
+    }
+
+    /// The faces the glyph-run pass's atlas holds glyphs of, for the
+    /// GPU-backed test of [`Self::follow_face_set`].
+    #[cfg(test)]
+    pub(crate) fn atlas_faces(&self) -> Vec<glyphon::fontdb::ID> {
+        self.glyph_runs.atlas_faces()
+    }
+
+    /// The faces the glyphon text buffers are laid in: the status line's
+    /// and an open console's or picker's. For the GPU-backed test of a
+    /// rescan.
+    #[cfg(test)]
+    pub(crate) fn chrome_faces(&self) -> Vec<glyphon::fontdb::ID> {
+        let mut faces: Vec<_> = self
+            .mode_status_overlay_buffers
+            .iter()
+            .chain(&self.overlay_shapes.elements)
+            .flat_map(|text| text.buffer.layout_runs())
+            .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.font_id))
+            .collect();
+        faces.sort();
+        faces.dedup();
+        faces
+    }
+
+    /// Prepare a frame `ratio` times the window's size and leave it there,
+    /// its glyphs not trimmed, as a capture whose readback fails does. For
+    /// the GPU-backed test of [`Self::follow_face_set`].
+    #[cfg(test)]
+    pub(crate) fn prepare_and_abandon(&mut self, ratio: f32) -> Result<(), render::FrameSkip> {
+        self.rebuild_mode_status_overlay_if_needed();
+        let mut camera = self.camera;
+        camera.pixel_ratio = ratio;
+        let (width, height) = camera.viewport_size;
+        camera.viewport_size = ((width as f32 * ratio) as u32, (height as f32 * ratio) as u32);
+        self.prepare_frame(&camera, render::ModalLayer::Drawn).map(drop)
     }
 
     /// How many glyphon text buffers the renderer holds: the overlays'
@@ -942,8 +1017,8 @@ impl Renderer {
     }
 
     /// Re-shape the cyan mode-status line when `self.mode_status_text`
-    /// has changed since the last shape. Sibling of
-    /// [`Self::rebuild_fps_overlay_if_needed`]; same caching
+    /// or the font system's faces have changed since the last shape.
+    /// Sibling of [`Self::rebuild_fps_overlay_if_needed`]; same caching
     /// discipline (skip when nothing changed). Silent on font-system
     /// lock contention — the cache key advance is gated on a
     /// successful shaping, so a missed lock retries on the next
@@ -953,7 +1028,10 @@ impl Renderer {
         // Same-string short-circuit — no parse / no allocation when
         // the active mode hasn't changed (every drag-drain frame
         // hits this path).
-        if self.mode_status_text.as_deref() == self.last_mode_status_shaped.as_deref() {
+        let (shaped, faces) = &self.last_mode_status_shaped;
+        if self.mode_status_text.as_deref() == shaped.as_deref()
+            && (shaped.is_none() || *faces == fonts::face_set_generation())
+        {
             return;
         }
         let Some(mut font_system) = fonts::try_acquire_font_system_write("renderer::mode_status_overlay")
@@ -980,7 +1058,7 @@ impl Renderer {
         }
         // Cache key advances only after a successful shape (or an
         // empty-text path that explicitly cleared the buffers).
-        self.last_mode_status_shaped = self.mode_status_text.clone();
+        self.last_mode_status_shaped = (self.mode_status_text.clone(), fonts::face_set_generation());
     }
 
     /// Re-shape the yellow "FPS: N" screen-space overlay when the

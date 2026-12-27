@@ -22,6 +22,14 @@ fn create_root(doc: &MindMapDocument) -> EditRequest {
     }
 }
 
+/// What a test's animated edit is called.
+fn played() -> super::AnimatedAs {
+    super::AnimatedAs {
+        edit: "test".into(),
+        anchors: Vec::new(),
+    }
+}
+
 /// **An open interactive transaction refuses every other change, and the
 /// refusal is reported once, on the status line.** `begin` holds the
 /// handle; `apply` while it is open returns `TransactionOpen`, leaves the
@@ -157,7 +165,7 @@ fn test_an_interaction_begun_mid_animation_outlives_the_edits_end() {
         easing: baumhard::document::edit::Easing::Linear,
         snap: baumhard::engine::interpolate::Snap::End,
     };
-    doc.run_edit(nudge(50.0), Some(animate), ChangeSource::Edit, 0.0)
+    doc.run_edit(nudge(50.0), Some((animate, played())), ChangeSource::Edit, 0.0)
         .expect("the edit starts");
     doc.tick_animation(100.0);
     assert!(doc.is_animating());

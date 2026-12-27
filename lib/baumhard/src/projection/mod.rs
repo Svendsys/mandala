@@ -239,16 +239,19 @@ impl Projector {
         self.update_faces(doc, changes, &[], layers, fonts)
     }
 
-    /// [`Self::update`], when the font system has also gained the faces of
-    /// the installed `families` since the last call — what a rescan that
-    /// found them did (#329): every unit whose text resolved to draw in
-    /// one is resolved and shaped again in the new faces, though its
-    /// shape key did not change, in the same pass as `changes`, and
-    /// nothing else is. Found through the dependency index
-    /// ([`ProjectionInput::InstalledFamily`]), never by a walk.
+    /// [`Self::update`], when the font system has also gained or lost
+    /// faces of the installed `families` since the last call — what a
+    /// rescan answers with (#329, #402): every unit whose text resolved to
+    /// draw in one of them, and every unit with text looked for in every
+    /// face held — a character neither the faces its spans name nor the
+    /// fallback list holds — is resolved and shaped again in the faces held
+    /// now, though its shape key did not change, in the same pass as
+    /// `changes`, and nothing else is. Found through the dependency index
+    /// ([`ProjectionInput::InstalledFamily`], [`ProjectionInput::LastPass`]),
+    /// never by a walk. No families, no such unit.
     ///
-    /// Cost: [`Self::update`]'s, and per family the units that drew in it
-    /// resolved, shaped and placed again.
+    /// Cost: [`Self::update`]'s, and those units resolved, shaped and
+    /// placed again.
     pub fn update_faces(
         &mut self,
         doc: &Document,
@@ -270,14 +273,16 @@ impl Projector {
         let touched = structure::TouchedElements::of(changes);
         self.restructure(tree, &touched, &mut work, layers, &mut out);
         self.seed(tree, changes, &touched, &mut work);
-        for family in families {
-            let input = input::installed_family(family);
+        let changed = families.iter().map(|family| input::installed_family(family));
+        for input in changed.chain((!families.is_empty()).then_some(ProjectionInput::LastPass)) {
             let readers: Vec<Dependent> = self.deps.dependents(&input).to_vec();
-            for reader in readers {
-                if let Some(unit) = self.units.get_mut(&reader.unit) {
+            for Dependent { unit: id, .. } in readers {
+                if let Some(unit) = self.units.get_mut(&id) {
                     unit.body.forget_shapings();
                 }
-                self.queue(&mut work, reader);
+                // From its resolution, whichever stage read the faces: it
+                // is what shapes the flows just let go.
+                self.queue(&mut work, Dependent::new(id, Stage::Resolve));
             }
         }
         self.run_phases(doc, &mut work, fonts);

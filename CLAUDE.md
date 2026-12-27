@@ -260,27 +260,29 @@ the parity trajectory (or why none is owed):
   reach no other app. Parity is the async-clipboard integration, not
   yet scheduled.
 - **Installed font families** (`baumhard::font::fonts`'
-  `complete_font_system` and `rescan_installed`,
-  `src/application/missing_fonts.rs`; #329) — a map may name a font
-  family installed on the machine it was made on (`format/fonts.md`
-  "Installed families"). Native loads the host's installed fonts, draws
-  a named family that is there, and rescans for a missing one when a
-  map is opened after launch (at launch the font system's own scan has
-  just run) or on `font rescan` (`RescanFonts`, a `NativeOnly` Action,
-  which `act.action` refuses `unsupported` on the browser as it refuses
-  every `NativeOnly` Action; `describe` lists IPC commands, not
-  Actions). A rescan that finds a family reshapes only the units that
-  drew in it (`Projector::update_faces`). **The browser reads no
-  installed font**, so every installed family a map names is missing
-  there: the map loads, its text is drawn in the stand-in (the default
-  face), the name is saved back as it was read, the status line says so,
-  and IPC offers the same report and replacement (`query.fonts`,
-  `act.action ReplaceFontFamily`), both served on both targets. The
-  console prompt is native because the console shell is (above). Parity
-  is the Local Font Access API (`window.queryLocalFonts`), which only
-  Chromium-based browsers have, behind a permission prompt the user
-  must trigger, and which hands back font bytes the wasm font system
-  would load asynchronously after the map; not yet scheduled.
+  `complete_font_system` and `rescan_host`,
+  `baumhard::font::host_faces`, `src/application/missing_fonts.rs`;
+  #329, #402) — a map may name a font family installed on the machine
+  it was made on (`format/fonts.md` "Installed families"). Native loads
+  the host's installed fonts, draws a named family that is there, and
+  reads the host's fonts again when a map that lacks one is opened
+  after launch (at launch the font system's own scan has just run) and
+  on every `font rescan` (`RescanFonts`, a `NativeOnly` Action, which
+  `act.action` refuses `unsupported` on the browser as it refuses every
+  `NativeOnly` Action; `describe` lists IPC commands, not Actions). A
+  rescan ends with the faces, and the order between them, a launch
+  would load, and reshapes only the units the change can draw otherwise
+  (`Projector::update_faces`). **The browser reads no installed font**,
+  so every installed family a map names is missing there: the map
+  loads, its text is drawn in the stand-in (the default face), the name
+  is saved back as it was read, the status line says so, and IPC offers
+  the same report and replacement (`query.fonts`, `act.action
+  ReplaceFontFamily`), both served on both targets. The console prompt
+  is native because the console shell is (above). Parity is the Local
+  Font Access API (`window.queryLocalFonts`), which only Chromium-based
+  browsers have, behind a permission prompt the user must trigger, and
+  which hands back font bytes the wasm font system would load
+  asynchronously after the map; not yet scheduled.
 - **Reparent and connect modes** (`EnterReparentMode`,
   `EnterConnectMode` and the click that ends them;
   `app/dispatch/families/structure.rs`, `app/event_mouse_click.rs`,

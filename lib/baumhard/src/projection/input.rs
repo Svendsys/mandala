@@ -61,12 +61,23 @@ pub enum ProjectionInput {
     /// ([`installed_family`]): read by every resolution of a unit whose
     /// text resolved to draw in it, whether or not this machine has it.
     /// Marked by [`Projector::update_faces`](crate::projection::Projector::update_faces)
-    /// when a rescan added the family's faces (#329): a unit's shape key
-    /// names the family, not its faces, so it does not change when they
-    /// come, and its readers are resolved and shaped again with their
+    /// when a rescan added or removed a face of the family (#329, #402): a
+    /// unit's shape key names the family, not its faces, so it does not
+    /// change when they do, and its readers are resolved and shaped again with their
     /// kept shapings dropped. Two names that hash alike only reshape a
     /// unit more often than they need, never less.
     InstalledFamily(u64),
+    /// The whole set of faces the font system holds: read by a unit with
+    /// text neither the faces its spans name nor the fallback list holds,
+    /// which cosmic-text looks for in every other face, last, by whether
+    /// each is an emoji face, by weight, stretch and slant and then by the
+    /// order `format/fonts.md` "Fallback" gives. Marked by
+    /// [`Projector::update_faces`](crate::projection::Projector::update_faces)
+    /// when a rescan added or removed a face of any family (#402): any one
+    /// may take such a glyph, or have drawn it. Known once the unit is
+    /// shaped, so it is recorded then (`DepIndex::add`), beside what the
+    /// stage read before.
+    LastPass,
 }
 
 /// The [`ProjectionInput::InstalledFamily`] of the family `name`: a hash
@@ -184,6 +195,18 @@ impl DepIndex {
         self.reverse.insert(dep, entries);
     }
 
+    /// Add `input` to what `dep` read, if it is not among it: a read known
+    /// only once the work has run. O(what it read).
+    pub(crate) fn add(&mut self, dep: Dependent, input: ProjectionInput) {
+        let entries = self.reverse.entry(dep).or_default();
+        if entries.iter().any(|(read, _)| *read == input) {
+            return;
+        }
+        let list = self.forward.entry(input).or_default();
+        entries.push((input, list.len() as u32));
+        list.push(dep);
+    }
+
     /// The work that read `input`. O(1).
     pub(crate) fn dependents(&self, input: &ProjectionInput) -> &[Dependent] {
         self.forward.get(input).map_or(&[], Vec::as_slice)
@@ -207,8 +230,8 @@ impl ReadRecorder for Reads<'_> {
     }
 
     /// An installed family is read as its faces
-    /// ([`ProjectionInput::InstalledFamily`]); a compiled face's are
-    /// never added to, so it is no input.
+    /// ([`ProjectionInput::InstalledFamily`]); a compiled face's never
+    /// change, so it is no input.
     fn font(&mut self, font: &crate::document::values::FontRef) {
         if let Some(family) = font.installed() {
             self.0.push(installed_family(family.as_str()));

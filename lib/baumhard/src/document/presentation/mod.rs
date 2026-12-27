@@ -39,7 +39,7 @@ pub mod lifecycle;
 pub(crate) mod load;
 mod mentions;
 
-pub use layer::{InstanceId, InstanceInfo};
+pub use layer::{InstanceId, InstanceInfo, InstanceNote};
 pub use lifecycle::Direction;
 pub use load::{parse_presentations, PresentationsError};
 

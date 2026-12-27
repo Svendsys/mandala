@@ -362,7 +362,7 @@ fn reader_loop(stream: impl io::Read, generation: u64, outbound: SyncSender<Outb
 
 /// What [`read_capped_line`] found.
 #[derive(Debug, PartialEq, Eq)]
-enum LineRead {
+pub(crate) enum LineRead {
     /// A line (without its newline) is in the buffer. A final line the
     /// peer did not terminate before closing counts as one.
     Line,
@@ -380,7 +380,11 @@ enum LineRead {
 /// sends.
 ///
 /// Cost: one copy of each kept byte out of the reader's buffer.
-fn read_capped_line(reader: &mut impl BufRead, line: &mut Vec<u8>, cap: usize) -> io::Result<LineRead> {
+pub(crate) fn read_capped_line(
+    reader: &mut impl BufRead,
+    line: &mut Vec<u8>,
+    cap: usize,
+) -> io::Result<LineRead> {
     line.clear();
     let mut oversized = false;
     let mut read_any = false;

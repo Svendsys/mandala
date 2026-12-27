@@ -34,6 +34,8 @@
 //! `util::document_surface` holds every `pub` item under it to returning
 //! no `&mut` into them (§8.4).
 
+/// The addresses elements have in the committed map.
+pub mod committed;
 /// Why the writer refused a change.
 pub mod error;
 /// The change feed's records.
@@ -51,17 +53,18 @@ pub use history::HistoryInfo;
 pub(crate) use upkeep::Derived;
 
 use crate::arena::NodeId;
+use crate::document::element::DocElement;
 use crate::document::format::{self, Limits, SaveError};
 use crate::document::ids::Document;
 use crate::document::mutation::step::DocStep;
 use crate::document::writer::error::ApplyError;
 use crate::document::writer::feed::{
-    addresses, effects, reversed, Arrangement, ChangeRecord, RemovedAddress,
+    addresses, effects, reversed, Arrangement, ChangeRecord, ElementAddress,
 };
 use crate::document::writer::history::History;
-use crate::document::writer::transaction::{inserted_by, removed_by, Open, TransactionKind};
+use crate::document::writer::transaction::{inserted_by, leaving, removed_by, Open, TransactionKind};
 use crate::document::writer::upkeep::Direction;
-use crate::engine::journal::Touch;
+use crate::engine::journal::{Journal, Touch};
 use log::error;
 
 /// How many entries the history holds unless the app sets another limit
@@ -264,11 +267,11 @@ impl Document {
             let removed = addresses(&doc.tree, removed_by(&journal), Arrangement::Before(&journal));
             doc.account(&journal, Direction::Forward);
             let mut change = Change {
-                touched: journal.touched().collect(),
+                committed: true,
                 removed,
                 ..Change::default()
             };
-            effects(&journal, false, &mut change.inputs, &mut change.rows);
+            change.wrote(&journal, false);
             let revision = doc.advance();
             doc.writer
                 .history
@@ -299,9 +302,12 @@ impl Document {
                 Settled::Nothing | Settled::Committed => {}
             }
             let mut entry = doc.writer.history.take_applied()?;
-            let mut change = Change::default();
+            let mut change = Change {
+                committed: true,
+                removed: leaving(&doc.tree, entry.journals.iter().rev().flat_map(inserted_by)),
+                ..Change::default()
+            };
             for (i, journal) in entry.journals.iter().enumerate().rev() {
-                let leaving = addresses(&doc.tree, inserted_by(journal), Arrangement::Current);
                 if let Err(error) = journal.revert(&mut doc.tree) {
                     error!("document writer: could not undo {:?}: {error}", entry.label);
                     // Put back what was undone, so the entry stays whole.
@@ -317,11 +323,7 @@ impl Document {
                     return None;
                 }
                 doc.account(journal, Direction::Backward);
-                change
-                    .touched
-                    .extend(journal.touched().map(|(id, touch)| (id, reversed(touch))));
-                change.removed.extend(leaving);
-                effects(journal, true, &mut change.inputs, &mut change.rows);
+                change.wrote(journal, true);
             }
             let revision = doc.advance();
             entry.revision = revision;
@@ -352,9 +354,12 @@ impl Document {
             let Some(mut entry) = doc.writer.history.take_undone() else {
                 return (settled == Settled::Committed).then(|| doc.revision());
             };
-            let mut change = Change::default();
+            let mut change = Change {
+                committed: true,
+                removed: leaving(&doc.tree, entry.journals.iter().flat_map(removed_by)),
+                ..Change::default()
+            };
             for (i, journal) in entry.journals.iter().enumerate() {
-                let leaving = addresses(&doc.tree, removed_by(journal), Arrangement::Current);
                 if let Err(error) = journal.replay(&mut doc.tree) {
                     error!("document writer: could not redo {:?}: {error}", entry.label);
                     for redone in entry.journals[..i].iter().rev() {
@@ -369,9 +374,7 @@ impl Document {
                     return None;
                 }
                 doc.account(journal, Direction::Forward);
-                change.touched.extend(journal.touched());
-                change.removed.extend(leaving);
-                effects(journal, false, &mut change.inputs, &mut change.rows);
+                change.wrote(journal, false);
             }
             let revision = doc.advance();
             entry.revision = revision;
@@ -521,8 +524,10 @@ impl Document {
     /// touched nothing. O(1).
     pub(in crate::document) fn push_change(&mut self, source: ChangeSource, change: Change) {
         let Change {
+            committed,
             touched,
             removed,
+            rearranged,
             inputs,
             rows,
         } = change;
@@ -535,24 +540,46 @@ impl Document {
         self.writer.feed.push(ChangeRecord {
             source,
             revision: self.revision(),
+            committed,
             touched,
             removed,
+            rearranged,
             inputs,
             rows,
         });
     }
 }
 
-/// What a change has done, for its record: the four lists a
+/// What a change has done so far, for its record: what a
 /// [`ChangeRecord`] carries beside its source and revision.
 #[derive(Debug, Default)]
 pub(in crate::document) struct Change {
+    /// [`ChangeRecord::committed`].
+    pub(in crate::document) committed: bool,
     /// [`ChangeRecord::touched`].
     pub(in crate::document) touched: Vec<(NodeId, Touch)>,
     /// [`ChangeRecord::removed`].
-    pub(in crate::document) removed: Vec<(NodeId, RemovedAddress)>,
+    pub(in crate::document) removed: Vec<(NodeId, ElementAddress)>,
+    /// [`ChangeRecord::rearranged`].
+    pub(in crate::document) rearranged: bool,
     /// [`ChangeRecord::inputs`].
     pub(in crate::document) inputs: Vec<(NodeId, crate::document::deps::InputKind)>,
     /// [`ChangeRecord::rows`].
     pub(in crate::document) rows: Vec<NodeId>,
+}
+
+impl Change {
+    /// `journal` written forward, or backward when `back`: its touches,
+    /// whether it rearranged a row, and what it changed for the readers
+    /// ([`effects`]). Not what it removed, whose addresses are read while
+    /// or after it is written, by whoever knows which map they are of.
+    fn wrote(&mut self, journal: &Journal<DocElement>, back: bool) {
+        self.touched.extend(
+            journal
+                .touched()
+                .map(|(id, touch)| (id, if back { reversed(touch) } else { touch })),
+        );
+        self.rearranged |= journal.rearranges();
+        effects(journal, back, &mut self.inputs, &mut self.rows);
+    }
 }
