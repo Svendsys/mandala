@@ -206,7 +206,9 @@ narrowest unset end's width, and never more than a hundred-thousandth of
 the outline's perimeter, or of the unset ends' widths summed where those
 are longer. Places along an outline are 32-bit floats, though, and
 nothing is read closer than their rounding allows, some 5e-7 of that same
-length. On an outline more than some 20 000 times as long as its
+length. That is one place's rounding, however many ends there are: what
+is summed along the outline is summed in 64 bits, and each end's place
+rounded once. On an outline more than some 20 000 times as long as its
 narrowest end is wide that rounding is the wider, and past some two
 million times it is wider than the end itself, which may then be left on
 a path or on a set end beside a free place.

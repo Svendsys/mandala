@@ -811,7 +811,7 @@ fn test_projection_held_clear_lets_walls_yield_before_ends_overlap() {
 /// alone is red.
 #[test]
 fn test_projection_held_round_leaves_its_bounds_by_the_least_in_all() {
-    let end = |at: f32, width: f32, bounds| RoundEnd { at, width, bounds };
+    let end = |at: f64, width: f64, bounds| RoundEnd { at, width, bounds };
     let ends = [
         end(0.0, 20.0, Some((0.0, 30.0))),
         end(40.0, 40.0, None),
@@ -843,48 +843,221 @@ fn test_projection_held_apart_holds_ends_that_fill_the_outline_across_the_seam()
     all_clear(&ends, &held, &[], 100.0).unwrap_or_else(|e| panic!("{e}: {held:?}"));
 }
 
-/// **Many ends that just fill a long outline are held apart too**: 400
-/// rings of 160 ends round an outline 20 000 long, one end 0.8 wide, so
-/// that the tolerance is its least, a few roundings of the perimeter. The
-/// widths summed one by one in `f32` round by more than that, and a ring
-/// that fits, read as too full, is left as its first cut holds it.
-///
-/// Control: the widths summed in `f32` is red.
-#[test]
-fn test_projection_held_apart_holds_many_ends_that_just_fill_a_long_outline() {
-    let mut seed = 398_u32;
-    let mut unit = move || {
+/// Random numbers of `0..1`, in millionths, from `seed`.
+fn units(mut seed: u32) -> impl FnMut() -> f64 {
+    move || {
         seed ^= seed << 13;
         seed ^= seed >> 17;
         seed ^= seed << 5;
         f64::from(seed % 1_000_000) / 1_000_000.0
-    };
-    let (n, perimeter, narrow) = (160_usize, 20_000.0_f32, 0.8_f64);
-    let (mut fit, mut overlapping, mut worst) = (0, 0, 0.0_f64);
-    for _ in 0..400 {
-        let raw: Vec<f64> = (1..n).map(|_| 0.1 + unit()).collect();
-        let scale = (f64::from(perimeter) - narrow) / raw.iter().sum::<f64>();
-        let widths = std::iter::once(narrow).chain(raw.iter().map(|w| w * scale));
-        let mut ends: Vec<(f32, f32)> = widths
-            .map(|w| ((unit() * f64::from(perimeter)) as f32, w as f32))
-            .collect();
-        ends.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if ends.iter().map(|e| f64::from(e.1)).sum::<f64>() > f64::from(perimeter) {
-            continue;
-        }
-        fit += 1;
-        let held = held_apart(&ends, perimeter);
-        let over = (0..n)
-            .map(|i| {
-                let j = (i + 1) % n;
-                0.5 * (ends[i].1 + ends[j].1) - round(held[i], held[j], perimeter)
-            })
-            .fold(0.0_f32, f32::max);
-        overlapping += usize::from(over > 1.0);
-        worst = worst.max(f64::from(over));
     }
-    assert!(fit > 100, "precondition: only {fit} rings fit");
-    assert_eq!(overlapping, 0, "of {fit} rings that fit, by {worst} at most");
+}
+
+/// `n` ends round an outline `perimeter` long, at random places, that just
+/// fill it: one `narrow` wide, the others of random widths, scaled to take
+/// the rest. Only rounding each width to an `f32` leaves them over the
+/// perimeter or short of it, by half a rounding of it at most.
+fn filled_ring(unit: &mut impl FnMut() -> f64, n: usize, perimeter: f32, narrow: f64) -> Vec<(f32, f32)> {
+    let length = f64::from(perimeter);
+    let raw: Vec<f64> = (1..n).map(|_| 0.1 + unit()).collect();
+    let scale = (length - narrow) / raw.iter().sum::<f64>();
+    let mut ends: Vec<(f32, f32)> = std::iter::once(narrow)
+        .chain(raw.iter().map(|w| w * scale))
+        .map(|width| ((unit() * length) as f32, width as f32))
+        .collect();
+    ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+    ends
+}
+
+/// The most by which any two neighbors of `ends`, in their order round an
+/// outline `perimeter` long, overlap where they are held, in `f64`: half
+/// their widths summed less how far apart their places are.
+fn most_overlap(ends: &[(f32, f32)], held: &[f32], perimeter: f32) -> f64 {
+    let (n, perimeter) = (ends.len(), f64::from(perimeter));
+    (0..n)
+        .map(|i| {
+            let j = (i + 1) % n;
+            let on = (f64::from(held[j]) - f64::from(held[i])).rem_euclid(perimeter);
+            0.5 * (f64::from(ends[i].1) + f64::from(ends[j].1)) - on.min(perimeter - on)
+        })
+        .fold(0.0, f64::max)
+}
+
+/// The most that ends which fit may overlap by where they are held: the
+/// tolerance — a hundred-thousandth of the perimeter, a hundredth of the
+/// narrowest end at most, four roundings of the perimeter at least — and
+/// the one rounding that the places of two ends are off by together.
+fn overlap_allowed(perimeter: f32, narrow: f64) -> f64 {
+    let (length, rounding) = (f64::from(perimeter), f64::from(f32::EPSILON * perimeter));
+    (1e-5 * length).min(0.01 * narrow).max(4.0 * rounding) + rounding
+}
+
+/// **Many ends that just fill a long outline are held apart too**, one of
+/// them narrow, so that the tolerance is its least, four roundings of the
+/// perimeter: 160 ends round 20 000, whose widths summed one by one in
+/// `f32` round by more than that; and 400 round 200 000, whose levels
+/// summed in `f32` for the one level nearest all of them put it off, and the
+/// draws of the ends from it, summed up to a cut, off by as much for each.
+///
+/// Controls: the widths summed in `f32` is red at the first, by 137.6, the
+/// ring read as too full and left as its first cut holds it; a block's
+/// levels summed in `f32` is red at the second, by 33.6, the wrong cut
+/// found.
+#[test]
+fn test_projection_held_apart_holds_many_ends_that_just_fill_a_long_outline() {
+    for (seed, n, perimeter, narrow) in [(56, 160, 20_000.0_f32, 0.8), (38_809, 400, 200_000.0, 8.0)] {
+        let ends = filled_ring(&mut units(seed), n, perimeter, narrow);
+        let widths: f64 = ends.iter().map(|e| f64::from(e.1)).sum();
+        assert!(
+            widths <= f64::from(perimeter),
+            "precondition: {n} ends fit, {widths} wide"
+        );
+        let over = most_overlap(&ends, &held_apart(&ends, perimeter), perimeter);
+        let allowed = overlap_allowed(perimeter, narrow);
+        assert!(
+            over <= allowed,
+            "{n} ends round {perimeter} overlap by {over}, not {allowed} at most"
+        );
+    }
+}
+
+/// **Nor do any that just fill it, in 1200 random rings**: 160 ends round
+/// 20 000, 400 round 200 000, and from two to sixty round outlines from 100
+/// to a million long, the narrowest from a millionth of the outline to an
+/// even share of it. Their widths, each rounded to an `f32`, come to a hair
+/// more than the outline in half of them: those fit it too.
+///
+/// Precondition: a third of the rings are such a hair over.
+///
+/// Controls: the widths summed in `f32`; the ends packed tight in `f32`; and
+/// a tolerance with no floor for rounding, with which a ring a hair over is
+/// read as too full, are each red.
+#[test]
+fn test_projection_held_apart_holds_any_ends_that_just_fill_the_outline() {
+    let mut unit = units(423);
+    let (mut hair, mut wrong) = (0, Vec::new());
+    for ring in 0..1200 {
+        let (n, perimeter, narrow) = match ring % 4 {
+            0 => (160, 20_000.0, 0.8),
+            1 if ring % 8 == 1 => (400, 200_000.0, 8.0),
+            _ => {
+                let n = 2 + (59.0 * unit()) as usize;
+                let perimeter = 100.0 * 10_f64.powf(4.0 * unit()) as f32;
+                let share = 10_f64.powf(-6.0 * unit()) / n as f64;
+                (n, perimeter, f64::from(perimeter) * share.max(1e-6))
+            }
+        };
+        let ends = filled_ring(&mut unit, n, perimeter, narrow);
+        hair += usize::from(ends.iter().map(|e| f64::from(e.1)).sum::<f64>() > f64::from(perimeter));
+        let over = most_overlap(&ends, &held_apart(&ends, perimeter), perimeter);
+        let allowed = overlap_allowed(perimeter, narrow);
+        if over > allowed {
+            wrong.push(format!(
+                "ring {ring}, {n} ends round {perimeter}: by {over}, not {allowed}"
+            ));
+        }
+    }
+    assert!(hair > 400, "precondition: only {hair} rings are a hair over");
+    assert!(
+        wrong.is_empty(),
+        "{} rings overlap: {}",
+        wrong.len(),
+        wrong[..wrong.len().min(5)].join("; ")
+    );
+}
+
+/// **Ends that just fill the stretch they face stay in it**, on an outline
+/// 20 000 long whose other stretch is free: an end 1 wide and 100 alike,
+/// facing a free 8050 between two walls, whose widths summed one by one in
+/// `f32` come to more than it by over the tolerance; and one 0.01 wide and
+/// 100 alike facing 12 850, whose widths, each rounded to an `f32`, do come
+/// to more than it, by less than a thousandth. One end was passed on across
+/// a wall at the first.
+///
+/// Controls: each stretch's widths summed in `f32` is red at the first, and
+/// a tolerance with no floor for rounding, for what a stretch overflows by,
+/// at the second: one end past a wall.
+#[test]
+fn test_projection_held_clear_keeps_ends_that_just_fill_their_stretch_in_it() {
+    let perimeter = 20_000.0_f32;
+    for (free, narrow, hair) in [(8050.0_f32, 1.0_f32, false), (12_850.0, 0.01, true)] {
+        let walls = [(0.0, 10.0), (free + 10.0, 10.0)];
+        let width = (free - narrow) / 100.0;
+        let mut ends = vec![(5.0, narrow)];
+        ends.extend((0..100).map(|i| (5.0 + free * (i as f32 + 0.5) / 100.0, width)));
+        let widths: f64 = ends.iter().map(|e| f64::from(e.1)).sum();
+        assert_eq!(
+            widths > f64::from(free),
+            hair,
+            "precondition: {widths} wide, {free} free"
+        );
+        let held = held_clear(&ends, &walls, perimeter);
+        let away: Vec<usize> = (0..ends.len())
+            .filter(|&k| !(5.0..=5.0 + free).contains(&held[k]))
+            .collect();
+        assert!(
+            away.is_empty(),
+            "{free} free: ends {away:?} left the stretch they fill"
+        );
+        let allowed = overlap_allowed(perimeter, f64::from(narrow));
+        let over = over_walls(&ends, &held, &walls, perimeter);
+        assert!(
+            f64::from(over) <= 2.0 * allowed,
+            "{free} free: over the walls by {over} in all"
+        );
+        let over = most_overlap(&ends, &held, perimeter);
+        assert!(
+            over <= allowed,
+            "{free} free: ends overlap by {over}, not {allowed} at most"
+        );
+    }
+}
+
+/// **An end held just clear of a wall is read as clear of it**, whatever
+/// its place rounds off: round an outline 1000 long, an end 59.57 wide
+/// facing into a wall goes to its nearer edge, and pushes the end facing
+/// the outline before that, a ten-thousandth wide, on. That narrow one
+/// makes the tolerance its least. In the second row, one 59.55 wide is
+/// held so on a wall across the start.
+///
+/// Controls: a tolerance with no floor for rounding, for how far an end is
+/// over a wall, is red at the first, and one with a floor of one rounding,
+/// not four, at the second: the end is read as on the wall it is clear of,
+/// and is taken past it to a free place.
+#[test]
+fn test_projection_held_clear_reads_an_end_held_at_a_wall_as_clear_of_it() {
+    for (ends, wall, want) in [
+        (
+            [(8.7_f32, 1e-4_f32), (14.09, 59.57)],
+            (36.4, 41.7),
+            [955.98_f32, 985.765],
+        ),
+        ([(37.89, 1e-4), (72.84, 59.55)], (93.54, 71.18), [998.4, 28.175]),
+    ] {
+        let held = held_clear(&ends, &[wall], 1000.0);
+        assert!(
+            held.iter().zip(want).all(|(&a, b)| round(a, b, 1000.0) < 1e-3),
+            "held at {held:?}, not {want:?}"
+        );
+    }
+}
+
+/// **An end held at the outline's start is held at 0, not at the
+/// perimeter**, the same point at the end of its last side: the first of
+/// two ends, 0.7 and 2.1 wide, that push each other to 0 and 1.4, a hair
+/// before the start in `f64`. With no walls, and clear of one far off.
+///
+/// Control: a place rounded up to the perimeter left there is red at both.
+#[test]
+fn test_projection_held_apart_holds_an_end_at_the_start_not_the_perimeter() {
+    let ends = [(0.2, 0.7), (1.199_999_9, 2.1)];
+    for walls in [&[][..], &[(50.0, 10.0)]] {
+        let held = held_clear(&ends, walls, 100.0);
+        assert!(
+            held[0] < 1e-6 && (held[1] - 1.4).abs() < 1e-6,
+            "held at {held:?}, not 0 and 1.4, round {walls:?}"
+        );
+    }
 }
 
 /// The ends' places nearest `ends`' in all — the least squares — that
@@ -895,14 +1068,14 @@ fn test_projection_held_apart_holds_many_ends_that_just_fill_a_long_outline() {
 /// shares nothing with the isotonic fit but the problem.
 fn projected(ends: &[RoundEnd], perimeter: f64) -> Vec<f64> {
     let n = ends.len();
-    let mut x: Vec<f64> = ends.iter().map(|e| f64::from(e.at)).collect();
+    let mut x: Vec<f64> = ends.iter().map(|e| e.at).collect();
     let mut apart = vec![(0.0_f64, 0.0_f64); n];
     let mut within = vec![0.0_f64; n];
     for _ in 0..3000 {
         for i in 0..n {
             let j = (i + 1) % n;
             let seam = if j == 0 { perimeter } else { 0.0 };
-            let need = 0.5 * f64::from(ends[i].width + ends[j].width);
+            let need = 0.5 * (ends[i].width + ends[j].width);
             let (a, b) = (x[i] + apart[i].0, x[j] + apart[i].1);
             let push = (0.5 * (need - (b + seam - a))).max(0.0);
             apart[i] = (push, -push);
@@ -911,7 +1084,7 @@ fn projected(ends: &[RoundEnd], perimeter: f64) -> Vec<f64> {
         for i in 0..n {
             if let Some((low, high)) = ends[i].bounds {
                 let a = x[i] + within[i];
-                x[i] = a.clamp(f64::from(low), f64::from(high));
+                x[i] = a.clamp(low, high);
                 within[i] = a - x[i];
             }
         }
@@ -929,20 +1102,14 @@ fn projected(ends: &[RoundEnd], perimeter: f64) -> Vec<f64> {
 /// and a block placed at its mean whatever its bounds, are each red.
 #[test]
 fn test_projection_held_round_is_the_least_squares_of_the_moves() {
-    let mut seed = 398_u32;
-    let mut unit = move || {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        (seed % 1_000_000) as f32 / 1_000_000.0
-    };
-    let perimeter = 100.0_f32;
+    let mut unit = units(398);
+    let perimeter = 100.0_f64;
     for ring in 0..200 {
         let n = 3 + (unit() * 4.0) as usize;
         let fill = [50.0, 80.0, 95.0, 99.9][ring % 4];
-        let raw: Vec<f32> = (0..n).map(|_| 5.0 + 35.0 * unit()).collect();
-        let sum: f32 = raw.iter().sum();
-        let widths: Vec<f32> = raw.iter().map(|w| w * fill / sum).collect();
+        let raw: Vec<f64> = (0..n).map(|_| 5.0 + 35.0 * unit()).collect();
+        let sum: f64 = raw.iter().sum();
+        let widths: Vec<f64> = raw.iter().map(|w| w * fill / sum).collect();
         // A placement that holds them all apart, from a random turn on:
         // each just past the one before, by an even share of what is free.
         let mut from = 20.0 * unit();
@@ -950,7 +1117,7 @@ fn test_projection_held_round_is_the_least_squares_of_the_moves() {
             .iter()
             .map(|&width| {
                 let there = from + 0.5 * width;
-                from += width + (perimeter - fill) / n as f32;
+                from += width + (perimeter - fill) / n as f64;
                 let bounds = (unit() < 0.5).then(|| (there - 6.0 * unit(), there + 6.0 * unit()));
                 RoundEnd {
                     at: 0.0,
@@ -959,16 +1126,16 @@ fn test_projection_held_round_is_the_least_squares_of_the_moves() {
                 }
             })
             .collect();
-        let mut places: Vec<f32> = (0..n).map(|_| perimeter * unit()).collect();
-        places.sort_by(f32::total_cmp);
+        let mut places: Vec<f64> = (0..n).map(|_| perimeter * unit()).collect();
+        places.sort_by(f64::total_cmp);
         for (end, at) in ends.iter_mut().zip(places) {
             end.at = at;
         }
-        let held = held_round(&ends, perimeter);
-        let want = projected(&ends, f64::from(perimeter));
+        let held = held_round(&ends, 100.0);
+        let want = projected(&ends, perimeter);
         for k in 0..n {
             assert!(
-                round(held[k], want[k].rem_euclid(100.0) as f32, perimeter) < 1e-2,
+                round(held[k], want[k].rem_euclid(perimeter) as f32, 100.0) < 1e-2,
                 "ring {ring}: end {k} held at {}, the least squares are at {:?}: {ends:?} at {held:?}",
                 held[k],
                 want
@@ -1004,17 +1171,17 @@ fn test_projection_held_apart_keeps_the_first_cut_where_the_widths_do_not_fit() 
 /// `TOUCH` of the perimeter, are left so; by more, they are held apart**:
 /// two ends 100 wide round an outline 1000 long, one bounded to 0 and one
 /// to 900 and a little more, so that across the seam they are nearer than
-/// 100 by that little. A hundredth is what `TOUCH` allows there: at half of it each
-/// stays within its bounds, and at twice it the second yields to 900. An
-/// end of no width between them makes the tolerance no narrower.
+/// 100 by that little. A hundredth is what `TOUCH` allows there: at half of
+/// it each stays within its bounds, and at twice it the second yields to
+/// 900. An end of no width between them makes the tolerance no narrower.
 ///
 /// Controls: a `TOUCH` of 0 is red at the first row, as is one that takes
 /// the end of no width for the narrowest; a `TOUCH` ten times as large, or
 /// a tolerance of the narrowest end alone, at the second.
 #[test]
 fn test_projection_held_round_reads_ends_within_the_tolerance_as_touching() {
-    for (little, want) in [(0.005_f32, 900.005_f32), (0.02, 900.0)] {
-        let end = |at: f32, low: f32, high: f32| RoundEnd {
+    for (little, want) in [(0.005_f64, 900.005_f32), (0.02, 900.0)] {
+        let end = |at: f64, low: f64, high: f64| RoundEnd {
             at,
             width: 100.0,
             bounds: Some((low, high)),
@@ -1043,7 +1210,7 @@ fn test_projection_held_round_reads_ends_within_the_tolerance_as_touching() {
 /// Control: only the first reading tried is red.
 #[test]
 fn test_projection_held_round_reads_a_bound_at_the_common_level_both_ways() {
-    let end = |at: f32, width: f32, bounds| RoundEnd { at, width, bounds };
+    let end = |at: f64, width: f64, bounds| RoundEnd { at, width, bounds };
     let ends = [
         end(30.0, 10.0, None),
         end(40.0, 25.0, None),
@@ -1075,21 +1242,15 @@ fn test_projection_held_round_reads_a_bound_at_the_common_level_both_ways() {
 #[test]
 fn test_projection_held_round_grows_as_a_sort_with_its_ends() {
     use crate::projection::geometry::{BOUNDS_HANDLED, LINES_HELD};
-    let mut seed = 398_u32;
-    let mut unit = move || {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        (seed % 1_000_000) as f32 / 1_000_000.0
-    };
-    let perimeter = 1000.0_f32;
+    let mut unit = units(398);
+    let perimeter = 1000.0_f64;
     let (mut again, mut joined) = (false, false);
     for n in [200_usize, 400, 800] {
-        for fill in [0.95_f32, 0.999, 1.1] {
+        for fill in [0.95_f64, 0.999, 1.1] {
             for (piled, bounded) in [(false, false), (false, true), (true, true)] {
-                let raw: Vec<f32> = (0..n).map(|_| 0.2 + unit()).collect();
-                let sum: f32 = raw.iter().sum();
-                let mut places: Vec<f32> = (0..n)
+                let raw: Vec<f64> = (0..n).map(|_| 0.2 + unit()).collect();
+                let sum: f64 = raw.iter().sum();
+                let mut places: Vec<f64> = (0..n)
                     .map(|_| {
                         if piled {
                             0.5 * perimeter
@@ -1098,7 +1259,7 @@ fn test_projection_held_round_grows_as_a_sort_with_its_ends() {
                         }
                     })
                     .collect();
-                places.sort_by(f32::total_cmp);
+                places.sort_by(f64::total_cmp);
                 let ends: Vec<RoundEnd> = raw
                     .iter()
                     .zip(places)
@@ -1110,7 +1271,7 @@ fn test_projection_held_round_grows_as_a_sort_with_its_ends() {
                     .collect();
                 LINES_HELD.with(|lines| lines.set(0));
                 BOUNDS_HANDLED.with(|bounds| bounds.set(0));
-                held_round(&ends, perimeter);
+                held_round(&ends, 1000.0);
                 let lines = LINES_HELD.with(std::cell::Cell::get);
                 let handled = BOUNDS_HANDLED.with(std::cell::Cell::get);
                 let row = format!("{n} ends, fill {fill}, piled {piled}, bounded {bounded}");
