@@ -51,7 +51,7 @@ use crate::document::edit::reach::elements;
 use crate::document::edit::resolve;
 use crate::document::edit::Reach;
 use crate::document::element::DocElement;
-use crate::document::ids::Document;
+use crate::document::ids::{Document, NodeIdent};
 use crate::document::mutation::error::MutationError;
 use crate::document::mutation::inherited::inherited_seed;
 use crate::document::mutation::ops::DocMutatorTree;
@@ -118,11 +118,32 @@ pub struct InstanceInfo<'a> {
     pub refusal: Option<&'a ApplyError>,
 }
 
+/// One end of an instance's life, as [`Document::take_instance_log`]
+/// hands it out: that it began, or that it has fully ended. An instance
+/// has one of each, under one [`InstanceId`]: a restart of one still
+/// playing, on its way out included, is neither, and one that is over as
+/// it starts has both, in that order. An instance of a document that is
+/// replaced gets no end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstanceNote {
+    /// Whether the instance has ended; `false` when it began.
+    pub ended: bool,
+    /// Which instance.
+    pub instance: InstanceId,
+    /// The presentation's id, shared by the notes of one start's
+    /// instances: a note copies no name.
+    pub presentation: Arc<str>,
+    /// The node it was started on, by the id the node had then.
+    pub node: NodeIdent,
+    /// How it lives.
+    pub play: Play,
+}
+
 /// What a start made of a definition, shared by the instances of that
 /// start: the body with its names resolved against the map.
 #[derive(Debug)]
 struct Started {
-    id: String,
+    id: Arc<str>,
     play: Play,
     body: Body,
 }
@@ -168,6 +189,7 @@ struct Instance {
     id: InstanceId,
     started: Arc<Started>,
     node: NodeId,
+    ident: NodeIdent,
     elements: Vec<NodeId>,
     life: Lifecycle,
     applied: Option<Applied>,
@@ -177,6 +199,17 @@ struct Instance {
 impl Instance {
     fn on_document(&self) -> bool {
         matches!(self.started.body, Body::Document(_))
+    }
+
+    /// The note of this instance beginning, or `ended`.
+    fn note(&self, ended: bool) -> InstanceNote {
+        InstanceNote {
+            ended,
+            instance: self.id,
+            presentation: Arc::clone(&self.started.id),
+            node: self.ident,
+            play: self.started.play,
+        }
     }
 }
 
@@ -210,6 +243,32 @@ pub(in crate::document) struct Presentations {
     /// How many suspensions are open.
     suspensions: u32,
     aside: Option<Aside>,
+    /// The instances that began or ended since the log was last taken,
+    /// in that order.
+    log: Vec<InstanceNote>,
+}
+
+impl Presentations {
+    /// The journals the instances have written to the tree, oldest first:
+    /// in start order.
+    pub(in crate::document) fn journals(&self) -> impl Iterator<Item = &Journal<DocElement>> {
+        self.instances
+            .iter()
+            .filter_map(|instance| instance.applied.as_ref())
+            .map(|applied| &applied.journal)
+    }
+
+    /// Drop the instances that are over, noting each one's end.
+    fn drop_ended(&mut self) {
+        let Presentations { instances, log, .. } = self;
+        instances.retain(|instance| {
+            let ended = instance.life.ended();
+            if ended {
+                log.push(instance.note(true));
+            }
+            !ended
+        });
+    }
 }
 
 impl Document {
@@ -245,9 +304,12 @@ impl Document {
     ///   before it, and the layer is judged whole when it comes back,
     ///   where one that does not fit shows nothing and says why.
     ///
-    /// All or nothing: a refusal starts no instance and restarts none,
-    /// in what is drawn as in the lifecycles, and leaves no record in the
-    /// change feed.
+    /// All or nothing: a refusal starts no instance, restarts none and
+    /// ends none, in what is drawn as in the lifecycles. Each instance is
+    /// put back where the last frame drew it, so one that was stopped
+    /// since, or is over, is written — and recorded, and its end noted —
+    /// by the next frame, as if nothing had been asked. So a refused start
+    /// leaves no record in the change feed: there is nothing to redraw.
     ///
     /// Errors: [`PresentError::UnknownName`] and [`PresentError::Value`]
     /// for a name this map lacks, a value its field does not take, a
@@ -258,23 +320,33 @@ impl Document {
     /// [`ApplyError::TooMuchText`]).
     ///
     /// Cost: the layer's reach, out and back, and per node the
-    /// resolution of its elements and one application.
+    /// resolution of its elements and one application; a refusal takes
+    /// the layer out and back once more.
     pub fn start_presentation(
         &mut self,
         def: &PresentationDef,
         nodes: &[NodeId],
         now_ms: f64,
     ) -> Result<Vec<InstanceId>, PresentError> {
-        // Where the feed stood: a refused start takes its records back.
-        let feed = (self.writer.feed.len(), self.writer.drains);
-        let lifted = (self.presentations.suspensions == 0).then(|| self.lift_layer(0));
-        let result = self.start_on_the_map(def, nodes, now_ms, lifted.is_none());
-        let Some(lifted) = lifted else {
-            return self.started(result.map(|plan| plan.ids));
+        if self.presentations.suspensions > 0 {
+            let plan = self.start_on_the_map(def, nodes, now_ms, true)?;
+            return Ok(self.started(plan));
+        }
+        let lifted = self.lift_layer(0);
+        // Where the last frame drew each instance, for a refusal.
+        let stood: Vec<Stood> = lifted
+            .journals
+            .iter()
+            .map(|(id, applied)| (*id, applied.t, applied.snap))
+            .collect();
+        let plan = match self.start_on_the_map(def, nodes, now_ms, false) {
+            Ok(plan) => plan,
+            Err(refusal) => {
+                self.put_back(lifted, &stood);
+                return Err(refusal);
+            }
         };
-        let change = self.restore_layer(0, lifted);
-        self.push_change(ChangeSource::Presentation, change);
-        let plan = result?;
+        let change = self.restore_layer(0, lifted, None);
         // Judged where the layer put them: the first new one refused is
         // the start's answer.
         let refused = self
@@ -284,61 +356,64 @@ impl Document {
             .filter(|instance| instance.id >= plan.first_new)
             .find_map(|instance| instance.refusal.clone());
         let Some(refusal) = refused else {
-            return self.started(Ok(plan.ids));
+            self.push_change(ChangeSource::Presentation, change);
+            return Ok(self.started(plan));
         };
-        self.take_back_start(&plan, feed);
+        self.take_back_start(plan, &stood);
         Err(PresentError::Refused {
             presentation: def.id.to_string(),
             error: Box::new(refusal),
         })
     }
 
-    /// `result`, after advancing the epoch when it started or restarted
-    /// an instance.
-    fn started(
-        &mut self,
-        result: Result<Vec<InstanceId>, PresentError>,
-    ) -> Result<Vec<InstanceId>, PresentError> {
-        if result.as_ref().is_ok_and(|started| !started.is_empty()) {
-            self.presentations.epoch += 1;
+    /// The instances of `plan`, a start that stands: note the end of each
+    /// instance it dropped and the beginning of each it added, and
+    /// advance the epoch for either.
+    fn started(&mut self, plan: StartPlan) -> Vec<InstanceId> {
+        let Presentations { log, epoch, .. } = &mut self.presentations;
+        if !plan.dropped.is_empty() {
+            *epoch += 1;
         }
-        result
+        log.extend(plan.dropped.iter().map(|instance| instance.note(true)));
+        if !plan.ids.is_empty() {
+            *epoch += 1;
+        }
+        for (note, over) in plan.added {
+            let ended = over.then(|| InstanceNote {
+                ended: true,
+                ..note.clone()
+            });
+            log.push(note);
+            log.extend(ended);
+        }
+        plan.ids
     }
 
     /// Take a refused start back off the layer: the instances it added
-    /// written out of the tree and dropped, and the ones it restarted
-    /// living — and drawn — as they were before it. The layer is written
-    /// out from the first instance the start added or restarted, so a
-    /// restarted one is put back on at the progress and snap it had, not
-    /// left showing the restart. The tree is then what it was before the
-    /// start, so the records the start and its taking back left in the
-    /// feed are taken out of it too — when nothing drained the feed in
-    /// between, which nothing inside a start does (`feed` is where it
-    /// stood, and how often it had been drained, when the start began).
-    fn take_back_start(&mut self, plan: &StartPlan, feed: (usize, u64)) {
-        let restarted = |id: InstanceId| plan.restarted.iter().any(|(was, _)| *was == id);
-        let from = self
-            .presentations
-            .instances
-            .iter()
-            .position(|instance| instance.id >= plan.first_new || restarted(instance.id))
-            .unwrap_or(self.presentations.instances.len());
-        let lifted = self.lift_layer(from);
-        self.presentations
-            .instances
-            .retain(|instance| instance.id < plan.first_new);
-        for (id, life) in &plan.restarted {
-            if let Some(instance) = self.presentations.instances.iter_mut().find(|i| i.id == *id) {
-                instance.life = *life;
+    /// written out of the tree and dropped, the ones it dropped listed
+    /// again, the ones it restarted living as they were before it, and
+    /// each drawn where it `stood`. The tree is then what it was before
+    /// the start.
+    fn take_back_start(&mut self, plan: StartPlan, stood: &[Stood]) {
+        let lifted = self.lift_layer(0);
+        let instances = &mut self.presentations.instances;
+        instances.retain(|instance| instance.id < plan.first_new);
+        for (id, life) in plan.restarted {
+            if let Some(instance) = instances.iter_mut().find(|i| i.id == id) {
+                instance.life = life;
             }
         }
-        let change = self.restore_layer(from, lifted);
-        let (len, drains) = feed;
-        if drains == self.writer.drains && len <= self.writer.feed.len() {
-            self.writer.feed.truncate(len);
-        } else {
-            self.push_change(ChangeSource::Presentation, change);
-        }
+        instances.extend(plan.dropped);
+        instances.sort_by_key(|instance| instance.id);
+        self.put_back(lifted, stood);
+    }
+
+    /// Put the layer `lifted` took out back on the tree with each
+    /// instance where it `stood`, for a call that changes nothing. What
+    /// that shows differently from `lifted` is what the call had written,
+    /// which nobody has seen, so it is not recorded.
+    fn put_back(&mut self, lifted: Lifted, stood: &[Stood]) {
+        self.restore_layer(0, lifted, Some(stood));
     }
 
     /// The body of [`Self::start_presentation`], with the layer out of
@@ -394,7 +469,7 @@ impl Document {
             None => None,
         };
         let started = Arc::new(Started {
-            id: def.id.to_string(),
+            id: Arc::from(def.id.as_str()),
             play: def.play,
             body,
         });
@@ -403,7 +478,7 @@ impl Document {
         // instance is touched.
         enum Planned {
             Restart(usize),
-            Fresh(NodeId, Vec<NodeId>),
+            Fresh(NodeId, NodeIdent, Vec<NodeId>),
         }
         let mut plan: Vec<Planned> = Vec::new();
         for &given in nodes {
@@ -421,7 +496,7 @@ impl Document {
                 .presentations
                 .instances
                 .iter()
-                .position(|instance| instance.node == node && instance.started.id == def.id);
+                .position(|instance| instance.node == node && *instance.started.id == *def.id.as_str());
             if let Some(index) = playing {
                 plan.push(Planned::Restart(index));
                 continue;
@@ -438,12 +513,17 @@ impl Document {
                     }
                 })?;
             }
-            plan.push(Planned::Fresh(node, reached));
+            // `owning_node` returned it, so it is a node.
+            let Some(DocElement::Node(data)) = self.get(node) else {
+                continue;
+            };
+            plan.push(Planned::Fresh(node, data.ident, reached));
         }
         let layer = &mut self.presentations;
         let mut ids = Vec::with_capacity(plan.len());
         let first_new = InstanceId(layer.next_id);
         let mut restarted = Vec::new();
+        let mut added = Vec::new();
         for planned in plan {
             match planned {
                 Planned::Restart(index) => {
@@ -452,29 +532,42 @@ impl Document {
                     instance.life.restart(now_ms);
                     ids.push(instance.id);
                 }
-                Planned::Fresh(node, reached) => {
+                Planned::Fresh(node, ident, reached) => {
                     let id = InstanceId(layer.next_id);
                     layer.next_id += 1;
-                    layer.instances.push(Instance {
+                    let instance = Instance {
                         id,
                         started: Arc::clone(&started),
                         node,
+                        ident,
                         elements: reached,
                         life: Lifecycle::start(def.play, def.animate, out, now_ms),
                         applied: None,
                         refusal: None,
-                    });
+                    };
+                    added.push((instance.note(false), instance.life.ended()));
+                    layer.instances.push(instance);
                     ids.push(id);
                 }
             }
         }
         // One that is over as it starts — an instant `once` — played
-        // nothing, and is not kept.
-        layer.instances.retain(|instance| !instance.life.ended());
+        // nothing, and is not kept; its start and end are noted from
+        // `added`. One that was already listed can be over too — a stop
+        // or a restart settled it and no tick has run since — and leaves
+        // here, to be noted once the start stands.
+        let mut dropped = Vec::new();
+        for instance in layer.instances.extract_if(.., |instance| instance.life.ended()) {
+            if instance.id < first_new {
+                dropped.push(instance);
+            }
+        }
         Ok(StartPlan {
             ids,
             first_new,
             restarted,
+            added,
+            dropped,
         })
     }
 
@@ -493,7 +586,7 @@ impl Document {
             .collect();
         let mut stopped = 0;
         for instance in &mut self.presentations.instances {
-            if instance.started.id == id && owners.contains(&instance.node) {
+            if *instance.started.id == *id && owners.contains(&instance.node) {
                 instance.life.stop(now_ms);
                 stopped += 1;
             }
@@ -595,19 +688,18 @@ impl Document {
         }
         layer.epoch += 1;
         let Some(first) = first_written else {
-            layer.instances.retain(|instance| !instance.life.ended());
+            layer.drop_ended();
             return owes_draw;
         };
         let lifted = self.lift_layer(first);
         // The ended ones before `first` hold no application: dropping
         // them moves `first` down by as many.
-        let instances = &mut self.presentations.instances;
-        let dropped_before = instances[..first]
+        let dropped_before = self.presentations.instances[..first]
             .iter()
             .filter(|instance| instance.life.ended())
             .count();
-        instances.retain(|instance| !instance.life.ended());
-        let change = self.restore_layer(first - dropped_before, lifted);
+        self.presentations.drop_ended();
+        let change = self.restore_layer(first - dropped_before, lifted, None);
         self.push_change(ChangeSource::Presentation, change);
         owes_draw
     }
@@ -638,6 +730,20 @@ impl Document {
         })
     }
 
+    /// Drain the notes of the instances that began and ended since the
+    /// last call, in order ([`InstanceNote`]). Whoever drains the change
+    /// feed drains this with it, so it never outgrows what happened
+    /// between two drains. O(1); the notes are moved out.
+    pub fn take_instance_log(&mut self) -> Vec<InstanceNote> {
+        std::mem::take(&mut self.presentations.log)
+    }
+
+    /// The notes [`Self::take_instance_log`] has not yet taken, for a
+    /// reader that comes before whoever drains them. O(1).
+    pub fn instance_log(&self) -> &[InstanceNote] {
+        &self.presentations.log
+    }
+
     /// How often the instances themselves have changed: advanced by
     /// every start and restart, every stop, and every clock reading at
     /// which an instance moved, turned or ended. Never by an edit's own
@@ -648,13 +754,14 @@ impl Document {
         self.presentations.epoch
     }
 
-    /// Whether an instance is on its way in or out, so that time moves
-    /// what is drawn. O(the instances).
+    /// Whether an instance owes another frame: it is on its way in or
+    /// out, so that time moves what is drawn, or it is over and still
+    /// listed, so that the next tick takes it off. O(the instances).
     pub fn presentations_moving(&self) -> bool {
         self.presentations
             .instances
             .iter()
-            .any(|instance| instance.life.moving())
+            .any(|instance| instance.life.moving() || instance.life.ended())
     }
 
     /// Set the document layer aside: every instance is written back out
@@ -718,7 +825,7 @@ impl Document {
         let Some(Aside { lifted, record }) = layer.aside.take() else {
             return;
         };
-        let mut change = self.restore_layer(0, lifted);
+        let mut change = self.restore_layer(0, lifted, None);
         match record {
             // Nobody read the record of the setting aside: it comes back
             // out of the feed, and what is left is the difference from
@@ -833,7 +940,7 @@ impl Document {
     /// what the layer now shows differently.
     pub(in crate::document) fn restore_presentations(&mut self, out: LayerOut) {
         self.drop_instances_of_freed_nodes();
-        let change = self.restore_layer(0, out.0);
+        let change = self.restore_layer(0, out.0, None);
         self.push_change(ChangeSource::Presentation, change);
     }
 
@@ -882,7 +989,10 @@ impl Document {
     /// before it whose snapping fields switched is not written forward
     /// as it was, so every instance after one that switched is judged
     /// again.
-    fn restore_layer(&mut self, from: usize, lifted: Lifted) -> Change {
+    ///
+    /// With `stood`, in start order, an instance it names is applied where
+    /// it stood instead of at the progress its lifecycle has reached.
+    fn restore_layer(&mut self, from: usize, lifted: Lifted, stood: Option<&[Stood]>) -> Change {
         let mut change = Change::default();
         // What the map and the instances before the one at hand cost,
         // written whole; kept only where a bound is.
@@ -899,7 +1009,13 @@ impl Document {
         let mut rewritten: FxHashSet<NodeId> = FxHashSet::default();
         for index in from..self.presentations.instances.len() {
             let instance = &self.presentations.instances[index];
-            let (id, t, snap) = (instance.id, instance.life.t(), instance.life.snap());
+            let id = instance.id;
+            let (t, snap) = stood
+                .and_then(|stood| {
+                    let at = stood.binary_search_by_key(&id, |&(id, ..)| id).ok()?;
+                    Some((stood[at].1, stood[at].2))
+                })
+                .unwrap_or_else(|| (instance.life.t(), instance.life.snap()));
             let on_document = instance.on_document();
             // The ones set aside are in start order, as the instances
             // are: any before this one belongs to an instance dropped.
@@ -935,12 +1051,16 @@ impl Document {
                         work::count(work::Kind::Rewritten);
                         let same_side = snap.takes_after(t) == applied.snap.takes_after(applied.t);
                         if applied.t != t || applied.snap != snap {
+                            // One that goes to `0` shows nothing any
+                            // more, so what it showed is redrawn too.
+                            if applied.t > 0.0 || t > 0.0 {
+                                touch_journal(&self.tree, &applied.journal, &mut change);
+                            }
                             let now = Applied {
                                 journal: applied.journal,
                                 t,
                                 snap,
                             };
-                            touch_all(&self.tree, &now, &mut change);
                             rewritten.extend(now.journal.touched().map(|(element, _)| element));
                             in_step &= same_side;
                             Some(now)
@@ -1026,6 +1146,7 @@ impl Document {
             }
             change.touched.push((element, Touch::Field));
             for applied in [previous, fresh].into_iter().flatten() {
+                change.rearranged |= applied.journal.rearranges();
                 field_inputs(&applied.journal, element, false, &mut change.inputs);
             }
         }
@@ -1190,9 +1311,14 @@ impl Document {
             tree, presentations, ..
         } = self;
         let before = presentations.instances.len();
-        presentations
-            .instances
-            .retain(|instance| tree.get(instance.node).is_some());
+        let Presentations { instances, log, .. } = presentations;
+        instances.retain(|instance| {
+            let kept = tree.get(instance.node).is_some();
+            if !kept {
+                log.push(instance.note(true));
+            }
+            kept
+        });
         if presentations.instances.len() != before {
             presentations.epoch += 1;
         }
@@ -1201,13 +1327,21 @@ impl Document {
 
 /// What a start did to the layer, to answer with or to take back: the
 /// instances it now plays as, the id of the first it added (every id from
-/// it on is one), and the lifecycles of the ones it restarted as they
-/// were before.
+/// it on is one), the lifecycles of the ones it restarted as they were
+/// before, and the ones it dropped.
 struct StartPlan {
     ids: Vec<InstanceId>,
     first_new: InstanceId,
     restarted: Vec<(InstanceId, Lifecycle)>,
+    /// The note of each instance it added, and whether that one was over
+    /// as it started.
+    added: Vec<(InstanceNote, bool)>,
+    /// The instances that were over and still listed, in start order.
+    dropped: Vec<Instance>,
 }
+
+/// Where an instance was last written: its progress and its snap.
+type Stood = (InstanceId, f32, Snap);
 
 /// The whole layer, written back out by the writer's funnel.
 pub(in crate::document) struct LayerOut(Lifted);
@@ -1215,13 +1349,19 @@ pub(in crate::document) struct LayerOut(Lifted);
 /// Note every element of `applied` that it shows away from what is under
 /// it — all of them, unless it is written at `0` — in `change`.
 fn touch_all(tree: &Tree<DocElement>, applied: &Applied, change: &mut Change) {
-    if applied.t <= 0.0 {
-        return;
+    if applied.t > 0.0 {
+        touch_journal(tree, &applied.journal, change);
     }
-    for (element, _) in applied.journal.touched() {
+}
+
+/// Note every element of an application's `journal` that is in the tree
+/// in `change`.
+fn touch_journal(tree: &Tree<DocElement>, journal: &Journal<DocElement>, change: &mut Change) {
+    change.rearranged |= journal.rearranges();
+    for (element, _) in journal.touched() {
         if tree.contains(element) {
             change.touched.push((element, Touch::Field));
-            field_inputs(&applied.journal, element, false, &mut change.inputs);
+            field_inputs(journal, element, false, &mut change.inputs);
         }
     }
 }
@@ -1296,7 +1436,7 @@ mod tests {
         );
         // Control: the field write alone applies.
         let fields_only = Started {
-            id: "p".to_string(),
+            id: "p".into(),
             play: Play::Hold,
             body: Body::Document(MutatorTree::new_with(hide.clone())),
         };
@@ -1313,7 +1453,7 @@ mod tests {
             )
             .unwrap();
         let structural = Started {
-            id: "p".to_string(),
+            id: "p".into(),
             play: Play::Hold,
             body: Body::Document(mutator),
         };

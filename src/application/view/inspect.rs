@@ -24,6 +24,7 @@
 use baumhard::arena::NodeId;
 use baumhard::document::element::{DocElement, DocKind};
 use baumhard::document::ids::{Document, NodeIdent};
+use baumhard::document::writer::feed::ElementAddress;
 use baumhard::flow::Rect;
 use baumhard::gfx_structs::camera::Camera2D;
 use baumhard::gfx_structs::run::GlyphRunData;
@@ -228,6 +229,41 @@ pub(crate) fn element_ref(doc: &Document, element: NodeId) -> Value {
         name.insert(word.to_string(), value);
     }
     Value::Object(name)
+}
+
+/// The name of a part of the map that belongs to no node, or `None` for
+/// a kind that does: `{"map": true}`, `{"theme": true}`, `{"defaults":
+/// true}`, `{"palette": <name>}`.
+fn map_part(kind: DocKind, palette: Option<&str>) -> Option<Value> {
+    match kind {
+        DocKind::Map => Some(serde_json::json!({ "map": true })),
+        DocKind::Theme => Some(serde_json::json!({ "theme": true })),
+        DocKind::Defaults => Some(serde_json::json!({ "defaults": true })),
+        DocKind::Palette => Some(serde_json::json!({ "palette": palette? })),
+        _ => None,
+    }
+}
+
+/// The name of the element at `address` ([module docs](self)), and of a
+/// part of the map that belongs to no node: what `document_changed` lists
+/// ([`Document::committed_addresses`], and the address the change feed
+/// kept of an element a change removed). `None` for no address. O(1).
+pub(crate) fn address_ref(address: &ElementAddress) -> Option<Value> {
+    let Some(node) = address.node else {
+        return map_part(address.kind, address.palette.as_deref());
+    };
+    let mut name = Map::new();
+    name.insert("node".to_string(), Value::from(node.0));
+    for &(kind, rank) in address.path.iter().flatten() {
+        let (word, unique) = kind_word(kind)?;
+        let value = if unique {
+            Value::Bool(true)
+        } else {
+            Value::from(rank)
+        };
+        name.insert(word.to_string(), value);
+    }
+    Some(Value::Object(name))
 }
 
 /// The node a request names by its integer ident, or the message to

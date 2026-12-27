@@ -1,0 +1,5 @@
+{"id":1,"cmd":"act.console","line":"node shape=ellipse"}
+ 
+{"id":2,"cmd":"act.console","line":"present start lift 1"}
+
+{"id":3,"cmd":"events.revision"}
