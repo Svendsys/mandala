@@ -194,9 +194,11 @@ that machine has the family.
   lacks it, and one replaced by another version is drawn in the new one.
   A font whose file could not be read when it was wanted, its directory
   moved away or its volume not mounted, is drawn after the first rescan
-  that can read it. A file that was only touched counts as another version,
-  since telling the two apart would need the content of every font at every
-  launch. `font rescan` says which families it found, updated and removed.
+  that can read it. A file that a rescan lists and cannot read tells it
+  nothing, so a font the app has stays as it was, neither updated nor
+  removed, until a rescan can read the file. A file that was only touched
+  counts as another version, since telling the two apart would need the
+  content of every font at every launch. `font rescan` says which families it found, updated and removed.
   The text laid again is the text that names one of them, and the text with
   a character that neither the face it names nor the [fallback](#fallback)
   list holds, which may be drawn in another installed face now; the rest
@@ -377,9 +379,10 @@ told apart by what the faces themselves say, in this order (V1-B54, #402):
 3. the place in a font collection;
 4. the font file: the shorter first, then by its bytes.
 
-A face whose file cannot be read comes after the others of its names. Two
-that tie in all of that are one face installed twice, and draw alike. So
-no tie is left to where a font file is, what it is called, or when it was
+A face whose file cannot be read comes after the others of its names, until
+a rescan can read it; one that was ranked before keeps its place among them
+as long as none of them is new. Two that tie in all of that are one face
+installed twice, and draw alike. So no tie is left to where a font file is, what it is called, or when it was
 found: a machine with the same fonts installed draws every character in
 the same face, at every launch and after every `font rescan`. The same
 order decides between two installed faces of one family that a span names
