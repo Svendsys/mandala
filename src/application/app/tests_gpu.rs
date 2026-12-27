@@ -1035,7 +1035,7 @@ fn test_an_app_driven_change_reports_its_source_through_the_change_feed() {
     init.document.as_mut().expect("document").create_root_for_test();
     frame(init);
     assert!(
-        !view(init).pending_feed().is_empty(),
+        !view(init).pending_feed().changes.is_empty(),
         "the frame kept the records"
     );
     session.observe(&init.observed(), Driver::App);
@@ -1046,7 +1046,7 @@ fn test_an_app_driven_change_reports_its_source_through_the_change_feed() {
     );
     clear(init);
     assert!(
-        view(init).pending_feed().is_empty(),
+        view(init).pending_feed().changes.is_empty(),
         "the iteration's end clears the feed"
     );
 
@@ -1061,7 +1061,7 @@ fn test_an_app_driven_change_reports_its_source_through_the_change_feed() {
         "Ctrl+Z on the keyboard"
     );
     clear(init);
-    assert!(view(init).pending_feed().is_empty());
+    assert!(view(init).pending_feed().changes.is_empty());
 
     // What a feed that never reached the stream would read.
     init.document.as_mut().expect("document").create_root_for_test();

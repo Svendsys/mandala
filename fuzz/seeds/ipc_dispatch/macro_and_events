@@ -1,0 +1,4 @@
+{"id":1,"cmd":"act.macro","steps":[{"kind":"ConsoleLine","line":"node shape=ellipse"},{"kind":"Action","action":"Undo"}]}
+{"id":2,"cmd":"events.unsubscribe"}
+{"id":3,"cmd":"events.subscribe","classes":["document_changed"],"verbose":true}
+{"id":4,"cmd":"events.revision"}

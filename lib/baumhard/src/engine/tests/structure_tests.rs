@@ -17,11 +17,11 @@ use crate::arena::NodeId;
 use crate::engine::anchor::Anchors;
 use crate::engine::element::TreeElement;
 use crate::engine::interpolate::Snap;
-use crate::engine::journal::{children_before, Journal, JournalBuilder, Touch};
+use crate::engine::journal::{children_before, ArrangementBefore, Journal, JournalBuilder, Touch};
 use crate::engine::mutator::Mutator;
 use crate::engine::structure::{StructOp, Subtree};
 use crate::engine::tests::journal_fixtures::{
-    run_structural, snapshot, state_above, StructuralRun, StructuralStats, SEEDS,
+    run_structural, snapshot, state_above, structural_scenario, StructuralRun, StructuralStats, SEEDS,
 };
 use crate::engine::tests::test_element::{
     add, add_mutator, marked, plain, value, SpatialTestElement, TestElement, TestKind, TestMutation,
@@ -1543,6 +1543,93 @@ pub fn do_journal_rows_before_name_each_siblings_predecessor() {
         differed >= SEEDS as usize,
         "the runs must change the siblings they are read back from: {differed}"
     );
+}
+
+#[test]
+fn test_journal_arrangement_before_reads_back_through_several_journals() {
+    do_journal_arrangement_before_reads_back_through_several_journals();
+}
+
+/// For every seeded structural run, each call closed into a journal of
+/// its own: the arrangement read back through all of them holds the nodes
+/// of the snapshot taken before the first and none of the others, hangs
+/// each where it hung, and gives every row in the order it had — whole,
+/// and cut at the first child of the second kind, which sorts behind
+/// every child of the first. Then the newest is undone, and the read is the
+/// same though that journal is still among the ones given. The expected
+/// rows are read from the snapshot, which shares no code with the
+/// journals; the runs must rearrange rows more than once, and through
+/// more than one journal, or a reader of the oldest alone would pass.
+pub fn do_journal_arrangement_before_reads_back_through_several_journals() {
+    let (mut several, mut differed, mut cut) = (0, 0, 0);
+    for seed in 0..SEEDS {
+        let mut scenario = structural_scenario(seed);
+        let mut tree = scenario.tree.clone();
+        let before = snapshot(&tree);
+        let mut rows: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
+        for (id, parent, _) in &before {
+            rows.entry(*id).or_default();
+            if let Some(parent) = parent {
+                rows.entry(*parent).or_default().push(*id);
+            }
+        }
+        let mut journals = Vec::new();
+        for _ in 0..scenario.calls {
+            let (call, _) = scenario.next_call(&tree);
+            let mut builder = JournalBuilder::new();
+            if call.run(&mut tree, &mut builder).is_ok() {
+                journals.push(builder.close(&tree));
+            }
+        }
+        let undone = journals.len().checked_sub(1);
+        for undo in [None, undone] {
+            if let Some(last) = undo {
+                journals[last].revert(&mut tree).unwrap();
+            }
+            let read = ArrangementBefore::new(&journals);
+            let now = snapshot(&tree);
+            for (id, _, _) in &now {
+                assert_eq!(
+                    read.contains(&tree, *id),
+                    rows.contains_key(id),
+                    "seed {seed}: whether the tree held {id}"
+                );
+            }
+            for (id, parent, _) in &before {
+                assert!(read.contains(&tree, *id), "seed {seed}: the tree held {id}");
+                assert_eq!(
+                    read.parent(&tree, *id),
+                    *parent,
+                    "seed {seed}: the parent of {id}"
+                );
+                let row = &rows[id];
+                assert_eq!(
+                    &read.row_front(&tree, *id, |_| true),
+                    row,
+                    "seed {seed}: the row of {id}"
+                );
+                let is_plain = |id: &NodeId| tree.arena().at(*id).get().kind == TestKind::Plain;
+                let front: Vec<NodeId> = row.iter().copied().take_while(is_plain).collect();
+                cut += usize::from(front.len() < row.len());
+                assert_eq!(
+                    read.row_front(&tree, *id, |e| e.kind == TestKind::Plain),
+                    front,
+                    "seed {seed}: the plain children of {id}"
+                );
+                differed += usize::from(id.children(tree.arena()).ne(row.iter().copied()));
+            }
+        }
+        several += usize::from(journals.len() > 2);
+    }
+    assert!(
+        several >= 100,
+        "only {several} runs closed more than two journals"
+    );
+    assert!(
+        differed >= SEEDS as usize,
+        "only {differed} rows differ from the arrangement read"
+    );
+    assert!(cut >= 100, "only {cut} rows were cut");
 }
 
 #[test]

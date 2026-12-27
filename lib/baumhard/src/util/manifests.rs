@@ -1447,6 +1447,68 @@ name = "test_bench"
         assert_eq!(resolved(&read("fuzz/Cargo.toml"), "fuzz"), root);
     }
 
+    /// Each dependency `text` declares under one of the `tables`, as
+    /// `name = spec` with the spaces and a path's leading `./` and `../`
+    /// taken out, and `name.workspace = true` replaced by the spec
+    /// `workspace` has for the name.
+    fn specs(text: &str, tables: &[&str], workspace: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+        let mut specs = BTreeMap::new();
+        let mut wanted = false;
+        for (line, _) in logical_lines(text) {
+            if line.starts_with('[') {
+                wanted = tables.contains(&line.trim_matches(['[', ']']));
+                continue;
+            }
+            let Some((name, spec)) = line.split_once('=').filter(|_| wanted) else {
+                continue;
+            };
+            let spec: String = spec.split_whitespace().collect();
+            let spec = spec.replace("../", "").replace("./", "");
+            match name.trim().strip_suffix(".workspace") {
+                Some(name) => {
+                    let declared = workspace
+                        .get(name)
+                        .unwrap_or_else(|| panic!("the workspace declares no {name}"));
+                    specs.insert(name.to_string(), declared.clone());
+                }
+                None => {
+                    specs.insert(name.trim().to_string(), spec);
+                }
+            }
+        }
+        specs
+    }
+
+    /// The fuzz crate compiles the app's own source for the `ipc_*`
+    /// targets, so it declares what the app depends on where it runs, at
+    /// the app's requirements and features: the root's plain, non-wasm and
+    /// unix tables, less the generated `workspace-hack` (#254).
+    #[test]
+    fn test_the_fuzz_crate_depends_on_what_the_app_does() {
+        let read =
+            |path: &str| std::fs::read_to_string(repo_path(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let root = read("Cargo.toml");
+        let workspace = specs(&root, &["workspace.dependencies"], &BTreeMap::new());
+        let unix = "target.'cfg(unix)'.dependencies";
+        let mut app = specs(
+            &root,
+            &[
+                "dependencies",
+                "target.'cfg(not(target_arch = \"wasm32\"))'.dependencies",
+                unix,
+            ],
+            &workspace,
+        );
+        assert!(app.remove("workspace-hack").is_some(), "precondition");
+        assert!(app.contains_key("rustix"), "precondition: the unix table is read");
+        let mut fuzz = specs(&read("fuzz/Cargo.toml"), &["dependencies", unix], &workspace);
+        assert!(
+            fuzz.remove("libfuzzer-sys").is_some(),
+            "precondition: the fuzzer's own"
+        );
+        assert_eq!(fuzz, app);
+    }
+
     /// Where a patched crate's `mandala.patch`, a unified diff against
     /// its published release, disagrees with the vendored files it names
     /// (read through `read`, by path relative to the crate) and with the

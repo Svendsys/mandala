@@ -60,6 +60,15 @@ struct FakeApp {
 
 impl FakeApp {
     fn connect(relay: &Relay, answer: impl Fn(&Value) -> Vec<Value> + Send + 'static) -> FakeApp {
+        FakeApp::connect_greeting(relay, hello(), answer)
+    }
+
+    /// [`Self::connect`] greeting every controller with `greeting`.
+    fn connect_greeting(
+        relay: &Relay,
+        greeting: Value,
+        answer: impl Fn(&Value) -> Vec<Value> + Send + 'static,
+    ) -> FakeApp {
         let (mut socket, _) = connect_until_up(&relay.url(Role::App));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let attached = Arc::new(Mutex::new(0));
@@ -72,7 +81,7 @@ impl FakeApp {
             };
             if text == BRIDGE_ATTACHED {
                 *count.lock().expect("not poisoned") += 1;
-                send(&mut socket, &hello());
+                send(&mut socket, &greeting);
                 continue;
             }
             if text == BRIDGE_DETACHED {
@@ -165,6 +174,41 @@ fn test_each_invocation_is_a_fresh_controller_greeted_afresh() {
     }
     wait_attachments(&app, 3);
     assert_eq!(app.requests().len(), 3);
+}
+
+/// The protocol check holds over `--ws` as over `--ipc`: a page that
+/// speaks protocol 1 is refused with exit 2 and nothing is sent to it.
+#[test]
+fn test_a_protocol_1_page_is_refused_over_ws() {
+    let relay = Relay::start();
+    let greeting = json!({"event": "hello", "data": {"protocol": 1, "app": "mandala", "version": "0.0.9", "pid": null, "map": null}});
+    let app = FakeApp::connect_greeting(&relay, greeting, |request| vec![ok(&request["id"], json!({}))]);
+    let outcome = relay.invoke("ping");
+    assert_eq!(outcome.exit, Exit::TransportError, "{}", outcome.err);
+    assert!(outcome.err.contains("protocol 1"), "{}", outcome.err);
+    assert!(app.requests().is_empty());
+}
+
+/// A page's protocol-2 events cross the relay to the subscribed client,
+/// each printed as its class and data.
+#[test]
+fn test_a_pages_presentation_events_reach_a_subscriber_over_ws() {
+    let relay = Relay::start();
+    let _app = FakeApp::connect(&relay, |request| {
+        vec![
+            ok(&request["id"], json!({"subscribed": ["presentation_started"]})),
+            json!({"event": "presentation_started", "data": {"instances": [], "presentation_epoch": 1, "revision": 1}}),
+        ]
+    });
+    let outcome = relay.invoke("events.subscribe presentation_started --count 1");
+    assert_eq!(outcome.exit, Exit::Success, "{}", outcome.err);
+    assert!(
+        outcome
+            .out
+            .ends_with("presentation_started {\"instances\":[],\"presentation_epoch\":1,\"revision\":1}\n"),
+        "{}",
+        outcome.out
+    );
 }
 
 #[test]
@@ -385,7 +429,7 @@ fn screenshot_app_then(relay: &Relay, with_sidecar: bool, first: impl Fn() + Sen
             "png_base64": PNG_BASE64,
         });
         if with_sidecar {
-            result["sidecar"] = json!({"protocol": 1, "nodes": []});
+            result["sidecar"] = json!({"protocol": 2, "nodes": []});
         }
         vec![ok(&request["id"], result)]
     })
@@ -404,7 +448,7 @@ fn test_a_screenshot_over_ws_is_written_by_the_client_with_its_sidecar_and_repor
     let sidecar_path = dir.path().join("shot.png.geometry.json");
     let sidecar: Value =
         serde_json::from_slice(&std::fs::read(&sidecar_path).expect("the sidecar")).expect("JSON");
-    assert_eq!(sidecar, json!({"protocol": 1, "nodes": []}));
+    assert_eq!(sidecar, json!({"protocol": 2, "nodes": []}));
     assert!(
         outcome
             .out
@@ -655,7 +699,7 @@ fn test_a_link_at_the_sidecars_name_is_written_through_with_overwrite() {
     let outcome = relay.invoke(&format!("capture.screenshot {} overwrite=true", path.display()));
     assert_eq!(outcome.exit, Exit::Success, "{}", outcome.err);
     let written: Value = serde_json::from_slice(&std::fs::read(&kept).expect("replaced")).expect("JSON");
-    assert_eq!(written, json!({"protocol": 1, "nodes": []}));
+    assert_eq!(written, json!({"protocol": 2, "nodes": []}));
     assert_eq!(std::fs::read_link(&sidecar).expect("still a link"), kept);
 }
 

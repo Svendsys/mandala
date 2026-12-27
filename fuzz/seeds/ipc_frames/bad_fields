@@ -1,0 +1,5 @@
+{"cmd":"ping"}
+{"id":{},"cmd":"ping"}
+{"id":1}
+{"id":1,"cmd":7}
+{"id":1.5,"cmd":"ping"}
