@@ -8439,6 +8439,30 @@ pub(super) fn place_halves(
             .as_ref()
             .map(|range| fs.unlocked(|| lay.lay_sides(&drawn, range, &lines)));
     }
+    // Outward, a frame none of whose copies the curve holds — each arc
+    // empty on it, or left empty below — has no copy to stand off for: its
+    // lines are laid on the curve their own inks want, unless that would
+    // press a line or leave two inks touching (#400).
+    let off_the_curve = |want: &SideWant| outward && want.toward > lay.offset.get() + tolerance;
+    let holds_none = laid_sides
+        .as_ref()
+        .is_some_and(|laid| laid.arcs.iter().all(|(_, _, want)| off_the_curve(want)));
+    if outward && holds_none && lay.sides.borrow().is_some() && !lay.spent_all() {
+        let offset = lay.offset.get();
+        let share = lay.sides.replace(None);
+        let cleared = fs.unlocked(|| lay.lay_clear(&drawn, &prepared, side_of, span, clear, BACKTRACKS));
+        let pressed = lines.iter().any(|l| l.pressed);
+        if lay.offset.get() >= offset
+            || (!pressed && cleared.lines.iter().any(|l| l.pressed))
+            || overlapping(&cleared.lines, &lay.work)
+        {
+            lay.offset.set(offset);
+            lay.sides.replace(share);
+        } else {
+            (lines, clear, met) = (cleared.lines, cleared.clear, cleared.met);
+            unheld = unheld_of(&lines, met, overlap);
+        }
+    }
 
     let mut text = Vec::new();
     let mut line_ranges = Vec::new();
@@ -8449,11 +8473,10 @@ pub(super) fn place_halves(
     let mut sides = Vec::new();
     let mut side_arcs = 0;
     if let Some(laid) = laid_sides {
-        let offset = lay.offset.get();
         let mut kept = vec![true; laid.glyphs.len()];
         let mut emptied = [false; 2];
         for (at, glyphs, want) in &laid.arcs {
-            if outward && want.toward > offset + tolerance {
+            if off_the_curve(want) {
                 for k in glyphs.clone() {
                     kept[k] = false;
                 }

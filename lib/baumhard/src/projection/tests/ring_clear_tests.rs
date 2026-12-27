@@ -190,6 +190,8 @@ fn test_projection_a_text_frame_turns_a_sharp_corner_clear_of_it() {
 /// of the outline (`nearer` as for a frame laid inward: an ink 0.026 into
 /// that node); the clearance grown afresh at each offset
 /// (`Layout::clear_at`: the frame of the node 259 × 254 floats 3.4 off
+/// it); a frame left standing where side copies it does not keep wanted
+/// it (`place_halves`: the frame of the node 353 × 101 floats 11.2 off
 /// it).
 #[test]
 fn test_projection_a_text_frame_whose_offset_jumps_at_a_corner_settles_on_its_outline() {
@@ -199,14 +201,16 @@ fn test_projection_a_text_frame_whose_offset_jumps_at_a_corner_settles_on_its_ou
         ring
     };
     let natural = json!("natural");
+    let half = json!(0.5);
     let hard = [
         ([216.0, 208.0], ring(0.51, "once", natural.clone(), "LEFT HAND")),
         ([189.0, 222.0], ring(0.51, "once", natural.clone(), TEXTS[0])),
         ([179.0, 33.0], sided(ring(0.46, "fit", natural, TEXTS[1]), "✦")),
         (
             [259.0, 254.0],
-            sided(ring(0.41, "once", json!(0.5), TEXTS[3]), "✦"),
+            sided(ring(0.41, "once", half.clone(), TEXTS[3]), "✦"),
         ),
+        ([353.0, 101.0], sided(ring(0.19, "fit", half, TEXTS[5]), "✦")),
     ];
     let mut missed = Vec::new();
     for (size, ring) in hard {
