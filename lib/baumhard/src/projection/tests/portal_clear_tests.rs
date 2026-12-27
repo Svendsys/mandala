@@ -1346,7 +1346,7 @@ fn left_on_a_wall(ends: &[(f32, f32)], held: &[f32], walls: &[(f32, f32)], perim
 }
 
 /// **No end is left on a wall while a whole free place for it stands
-/// open**: the third review's two layouts, the fourth's two, and six
+/// open**: the third review's two layouts, the fourth's two, and seven
 /// more, round an outline 200 long, each held as worked out here.
 ///
 /// In the first, one round of visits leaves three ends in a stretch 75.5
@@ -1363,21 +1363,23 @@ fn left_on_a_wall(ends: &[(f32, f32)], held: &[f32], walls: &[(f32, f32)], perim
 /// In the fifth, more than one end is on a wall beside a free place, and
 /// the one with least far to go is taken first, not the first of them. In
 /// the sixth, the last end's nearest free places are as far either way,
-/// and it goes clockwise. In the last four, an end is held in the free
+/// and it goes clockwise. In the next four, an end is held in the free
 /// place nearest the one it faces: before it, after it, before it across
-/// the outline's start, and after it across the outline's start.
+/// the outline's start, and after it across the outline's start. In the
+/// last, that is a free place before it, and there is another after it.
 ///
 /// Controls: one round of visits is red at the second; no end taken to a
 /// free place's stretch at the third, every one put at it itself; none put
 /// at it itself at the fourth; one round and none of either at the first;
 /// the first end on a wall taken, however far it has to go, at the fifth;
-/// a tie read counterclockwise at the sixth; and, at the last four in
-/// turn, no free place looked up after the one faced, none before it, none
-/// before it across the start, none after it across the start.
+/// a tie read counterclockwise at the sixth; at the next four in turn, no
+/// free place looked up after the one faced, none before it, none before it
+/// across the start, none after it across the start; and, at the last, only
+/// the outline's last free place looked up as the one before it.
 #[test]
 fn test_projection_held_clear_leaves_no_end_on_a_wall_beside_a_free_place() {
     type Row = (&'static [(f32, f32)], &'static [(f32, f32)], &'static [f32]);
-    let rows: [Row; 10] = [
+    let rows: [Row; 11] = [
         (
             &[(7.0, 24.0), (45.0, 25.0), (102.0, 58.0), (161.0, 30.0)],
             &[(6.0, 6.0), (88.0, 7.0), (103.0, 4.0), (163.0, 5.0), (186.0, 7.0)],
@@ -1470,6 +1472,11 @@ fn test_projection_held_clear_leaves_no_end_on_a_wall_beside_a_free_place() {
                 (90.0, 10.0),
             ],
             &[192.5, 127.5, 37.5],
+        ),
+        (
+            &[(5.0, 30.0), (85.0, 15.0), (90.0, 35.0)],
+            &[(80.0, 10.0), (120.0, 10.0), (185.0, 10.0)],
+            &[5.0, 32.5, 57.5],
         ),
     ];
     let mut wrong = Vec::new();
@@ -1564,40 +1571,44 @@ fn test_projection_held_clear_leaves_no_end_on_a_wall_beside_a_free_place_in_any
 }
 
 /// **Of two ends alike on a wall, the first is taken first**, though a free
-/// place beside it is as wide as it is to within an `f32`'s rounding: round
-/// an outline 2176 long, the third and fourth ends face one place and are
-/// as wide as each other, and both go counterclockwise past the seam. The
-/// first of them is held at the seam, and the other beyond it.
+/// place beside it is as wide as it is to within an `f32`'s rounding: ends
+/// and walls laid out in whole units round an outline of 40, 24 and 20 of
+/// them, the unit such that its multiples round. The third and fourth ends
+/// face one place and are as wide as each other, and both go
+/// counterclockwise past the seam. The first of them is held at the seam,
+/// and the other beyond it. The first layout is the one this was found in,
+/// by the `f32` fit; the others are read so by this one.
 ///
 /// Control: the free place on one side of an end alone, its own place left
 /// out, offered to it as well, rounds to nearer for the third end than the
-/// whole one does, and the two are held in each other's places.
+/// whole one does, and the two are held in each other's places: red at the
+/// second and third.
 #[test]
 fn test_projection_held_clear_takes_the_first_of_two_ends_alike() {
-    let ends = [
-        (0.0, 0.0),
-        (54.40161, 0.0),
-        (54.40161, 54.40161),
-        (54.40161, 54.40161),
-        (163.20483, 54.40161),
-        (217.60645, 54.40161),
-        (217.60645, 54.40161),
-        (272.00806, 0.0),
-    ];
-    let walls = [
-        (272.00806, 163.20483),
-        (54.40161, 54.40161),
-        (326.40967, 108.80322),
-    ];
-    let want = [
-        2094.462, 81.60242, 0.0, 2121.6628, 108.80322, 163.20483, 408.0121, 190.40564,
-    ];
-    let perimeter = 2176.0645;
-    let held = held_clear(&ends, &walls, perimeter);
-    assert!(
-        held.iter().zip(want).all(|(&a, b)| round(a, b, perimeter) < 1e-2),
-        "held at {held:?}, not {want:?}"
-    );
+    let mut wrong = Vec::new();
+    for (unit, turn) in [(54.401_61_f64, 40.0), (34.112_21, 24.0), (10.580_45, 20.0)] {
+        let on = |units: f64| (unit * units) as f32;
+        let both = |(along, width): (f64, f64)| (on(along), on(width));
+        let ends = [
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (1.0, 1.0),
+            (3.0, 1.0),
+            (4.0, 1.0),
+            (4.0, 1.0),
+            (5.0, 0.0),
+        ]
+        .map(both);
+        let walls = [(5.0, 3.0), (1.0, 1.0), (6.0, 2.0)].map(both);
+        let want = [turn - 1.5, 1.5, 0.0, turn - 1.0, 2.0, 3.0, 7.5, 3.5].map(on);
+        let perimeter = on(turn);
+        let held = held_clear(&ends, &walls, perimeter);
+        if held.iter().zip(want).any(|(&a, b)| round(a, b, perimeter) > 1e-2) {
+            wrong.push(format!("round {perimeter}: held at {held:?}, not {want:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
 }
 
 /// What [`held_clear`] reads for `ends` round `walls`: every end, wall,
@@ -1748,17 +1759,17 @@ fn held_in_time(ends: &[(f32, f32)], walls: &[(f32, f32)], perimeter: f32) -> (V
 }
 
 /// **The visits end whatever the widths are**: five ends, some 1e30 times
-/// as wide in all as the outline is long, round eight walls; four ends four
-/// times as wide in all as the outline, beside one so narrow that no part
-/// of it is as much as the sums of those widths round off; and three ends
-/// thirty million times as wide in all, whose sums are rounded by more than
-/// any part of the perimeter. Two stretches could pass an end to each other
-/// for such a rounding, over and over; no more ends are shed than there
-/// are.
+/// as wide in all as the outline is long, round eight walls; three ends
+/// wider in all than the outline beside three so narrow that no part of
+/// them is as much as the `f64` sums of the wide ones round off; and three
+/// some 1e10 times as wide beside three narrow ones, whose sums are rounded
+/// by more than any part of the perimeter. Two stretches could pass an end
+/// to each other for such a rounding, over and over; no more ends are shed
+/// than there are.
 ///
-/// Controls: a tolerance with no floor for rounding sheds 5 484 223 ends on
-/// the second; one of the perimeter alone, not of the widths summed,
-/// 6 220 622 on the last.
+/// Controls: a tolerance with no floor for rounding sheds 13 of the six
+/// ends of the second; one of the perimeter alone, not of the widths
+/// summed, passes them on without end at the last.
 #[test]
 fn test_projection_held_clear_ends_whatever_the_widths() {
     type Row = (&'static [(f32, f32)], &'static [(f32, f32)]);
@@ -1784,21 +1795,30 @@ fn test_projection_held_clear_ends_whatever_the_widths() {
         ),
         (
             &[
-                (11.804, 234.90135),
-                (135.19699, 261.84164),
-                (157.2988, 114.65713),
-                (163.0304, 1e-7),
-                (181.92659, 246.1241),
+                (36.8281, 54.42419),
+                (47.98658, 1.192357e-12),
+                (54.84496, 2.320379e-13),
+                (56.70097, 3.820384e-14),
+                (190.1647, 161.312),
+                (197.033, 80.84229),
             ],
-            &[(79.788605, 7.982128), (149.825, 5.891689)],
+            &[
+                (21.03813, 2.526107),
+                (79.21041, 7.737092),
+                (186.5141, 3.53349),
+                (36.65179, 3.33418),
+            ],
         ),
         (
             &[
-                (127.7, 2678309600.0),
-                (150.8, 1635607200.0),
-                (174.2, 2015260000.0),
+                (90.84825, 1.619408e12),
+                (113.7182, 0.008468936),
+                (119.7797, 0.0002126764),
+                (172.218, 0.0006775404),
+                (181.5618, 1.497787e12),
+                (184.7302, 8.121812e11),
             ],
-            &[(70.5, 5.2), (152.5, 6.6)],
+            &[(185.1608, 2.942834), (14.17689, 4.308786)],
         ),
     ];
     for (row, (ends, walls)) in rows.into_iter().enumerate() {
@@ -1812,9 +1832,9 @@ fn test_projection_held_clear_ends_whatever_the_widths() {
 }
 
 /// **The holds end for an outline no map has**: one end round an outline
-/// so short that half a width rounds off as much as lengths there are told
+/// so short that half a width rounds off more than lengths there are told
 /// apart by, so that the free place it is put at leaves it on the wall
-/// again, from the fourth review; and three ends round an outline of no
+/// again, as the fourth review found; and three ends round an outline of no
 /// length, and of a length that is no number, which are held apart as on an
 /// open line, no walls asked.
 ///
@@ -1822,14 +1842,9 @@ fn test_projection_held_clear_ends_whatever_the_widths() {
 /// never ends at the first.
 #[test]
 fn test_projection_held_clear_ends_whatever_the_perimeter() {
-    let ends = [(1.7966e-41, 1.924e-42)];
-    let walls = [
-        (1.7965e-41, 4.68e-43),
-        (1.8318e-41, 1.02e-43),
-        (2.286e-42, 2.304e-42),
-        (1.959e-42, 1.29e-42),
-    ];
-    let perimeter = 2.5802e-41;
+    let ends = [(1.267e-41, 3.841e-42)];
+    let walls = [(1.2724e-41, 1.844e-42)];
+    let perimeter = 3.4857e-41;
     let (held, shed) = held_in_time(&ends, &walls, perimeter);
     assert!(shed <= 1, "{shed} ends shed");
     assert!((0.0..=perimeter).contains(&held[0]), "held at {held:?}");
