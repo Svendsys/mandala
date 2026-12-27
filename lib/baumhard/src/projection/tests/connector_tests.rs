@@ -13,16 +13,17 @@ use serde_json::{json, Value};
 use crate::arena::NodeId;
 use crate::document::element::DocKind;
 use crate::document::values::Anchor;
-use crate::flow::{Curve, Rect};
+use crate::flow::{place_pitched, Curve, PathEnd, Rect, LAST_PITCHED};
 use crate::projection::geometry::{
     fixed_samples, held_apart, near_pairs, path_through, sample, side_point, side_toward, untangle, Lane,
     CLEARANCE, SPLAY_CAP, UNTANGLE_CLOSE, UNTANGLE_GRIDDED, UNTANGLE_GRIDS, UNTANGLE_LISTED,
     UNTANGLE_MEASURED, UNTANGLE_ROUNDS, UNTANGLE_SCRATCH,
 };
-use crate::projection::state::{Placed, UnitBody};
+use crate::projection::state::{Attach, LineState, Placed, UnitBody};
 use crate::projection::tests::maps::{ident, kid, load_map, node, text_section};
 use crate::projection::tests::support::Projected;
 use crate::projection::Projector;
+use crate::util::tests::choices::Choices;
 
 /// A ring of middle dots `size` of the node's shorter side, round a node
 /// at least `w × h`.
@@ -2499,4 +2500,293 @@ fn test_projection_untangle_keeps_one_stamp_a_lane_on_a_very_wide_side() {
         rounds * count,
         "entries over {rounds} rounds for {count} paths"
     );
+}
+
+/// How one end of a connector lies, read from the placed inks.
+#[derive(Debug)]
+struct EndRead {
+    /// How far its end ink's gap to the boxes beside it is from the one
+    /// between two of its inks, none of it where the end's limit holds it.
+    off: f32,
+    /// How far along the path from the end its ink's center lies.
+    along: f32,
+    /// The end's gap, and the median gap between two inks.
+    gap: f32,
+    own: f32,
+}
+
+/// The two ends of the connector `state` lays, or `None` where it lays
+/// fewer than `at_least` inks; and whether its lay says that it is uneven.
+/// The gaps are read between the placed ink boxes, and the way along on the
+/// path's points. What the lay says is read from laying it again, from the
+/// same boxes and limits: the same glyphs, or a panic.
+fn ends_read(p: &Projected, state: &LineState, at_least: usize) -> Option<([EndRead; 2], bool)> {
+    let body = state.flows[0].placed.as_ref()?;
+    let own = inks(body);
+    if own.len() < at_least {
+        return None;
+    }
+    let (Some((from, to)), [Some(start), Some(end)]) = (state.ends, state.attach) else {
+        panic!("a drawn line has its ends");
+    };
+    let between = median(own.windows(2).map(|w| gap(&w[0], &w[1])).collect());
+    let boxes = [from, to].map(|node| {
+        let rings = ring_inks(&p.projector, node);
+        if rings.is_empty() {
+            vec![p.projector.nodes[&node].rect]
+        } else {
+            rings
+        }
+    });
+    // How far back the end glyph's ink may reach: through the frame, never
+    // into the node.
+    let back = |at: &Attach| {
+        let (inner, _) = side_point(p.projector.nodes[&at.node].rect, at.side);
+        (at.point - inner).dot(at.normal).max(0.0)
+    };
+    let backs = [back(&start), back(&end)];
+    let ends = [0, 1].map(|k| PathEnd {
+        inks: &boxes[k],
+        back: backs[k],
+        hold: state.fans[k].hold,
+    });
+    let spacing = state
+        .resolved
+        .as_ref()
+        .expect("a placed line is resolved")
+        .0
+        .spacing;
+    let again = place_pitched(&body.run, &state.path, spacing, ends);
+    assert_eq!(
+        again, *body.placed,
+        "precondition: laid again, it is laid the same"
+    );
+    let uneven = LAST_PITCHED
+        .with(std::cell::Cell::get)
+        .is_some_and(|last| last.2.is_some());
+
+    let points: Vec<Vec2> = state
+        .path
+        .iter()
+        .flat_map(|c| (0..=2000_u16).map(move |i| c.point(f32::from(i) / 2000.0)))
+        .collect();
+    let reads = [0, 1].map(|k| {
+        let ink = if k == 0 { own[0] } else { own[own.len() - 1] };
+        let (first, towards) = if k == 0 {
+            (points[0], state.path[0].derivative(0.0))
+        } else {
+            let last = state.path.len() - 1;
+            (points[points.len() - 1], -state.path[last].derivative(1.0))
+        };
+        let towards = towards.normalize_or(Vec2::X);
+        let center = ink.center();
+        // Back past the end it lies on straight; else at the nearest point
+        // of the path, walked to from the end.
+        let on = (center - first).dot(towards);
+        let along = if on < 0.0 {
+            on
+        } else {
+            let (mut walked, mut nearest) = (0.0, (f32::INFINITY, 0.0));
+            for i in 1..points.len() {
+                let at = |i: usize| {
+                    if k == 0 {
+                        points[i]
+                    } else {
+                        points[points.len() - 1 - i]
+                    }
+                };
+                let (a, step) = (at(i - 1), at(i) - at(i - 1));
+                let t = if step == Vec2::ZERO {
+                    0.0
+                } else {
+                    ((center - a).dot(step) / step.length_squared()).clamp(0.0, 1.0)
+                };
+                let off = (a + step * t).distance(center);
+                if off < nearest.0 {
+                    nearest = (off, walked + step.length() * t);
+                }
+                walked += step.length();
+            }
+            nearest.1
+        };
+        let half = 0.5 * (ink.max() - ink.origin);
+        let edge = (half.x / towards.x.abs().max(1e-6))
+            .min(half.y / towards.y.abs().max(1e-6))
+            .min(half.max_element());
+        let limit = (edge - backs[k]).max(if state.fans[k].hold > 0.0 {
+            state.fans[k].hold
+        } else {
+            f32::NEG_INFINITY
+        });
+        let near = boxes[k]
+            .iter()
+            .map(|b| gap(&ink, b))
+            .fold(f32::INFINITY, f32::min);
+        // Held by its limit, to a thousandth of the way there: how far
+        // along the path's own table puts a point.
+        let off = if along <= limit + 1e-2 + 1e-3 * along.abs() {
+            (between - near).max(0.0)
+        } else {
+            (near - between).abs()
+        };
+        EndRead {
+            off,
+            along,
+            gap: near,
+            own: between,
+        }
+    });
+    Some((reads, uneven))
+}
+
+/// Every drawn line's state, in tree order.
+fn lines(p: &Projected) -> Vec<&LineState> {
+    p.doc
+        .tree()
+        .descendants()
+        .filter_map(|id| match p.projector.units.get(&id).map(|u| &u.body) {
+            Some(UnitBody::Line(line)) => Some(&**line),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A connector leaves its frame where its hold puts it, not points past it
+/// (#358, review 6518108571's map): two children of one node, the one's
+/// connector a line of `─` 984 long that leaves beside the other's. The
+/// other is why it is held 33.8 out, where its gap is more than its own; it
+/// started 42.3 along, 8.5 past that, and said nothing.
+///
+/// Not a `do_*` body: it reads what the lay says through a test-only
+/// record (`flow::LAST_PITCHED`).
+#[test]
+fn test_projection_a_held_connector_starts_at_its_hold() {
+    let framed = |text: &str, w: f32, h: f32| {
+        json!({
+            "min_size": [w, h],
+            "frame": {"inset": 4.0, "rings": [{"fit": "repeat", "size": 0.25, "spans": [{"text": text}]}]}
+        })
+    };
+    let p = Projected::new(load_map(json!({"nodes": [
+        node(1, None, framed("~", 73.0, 64.0)),
+        node(2, Some(1), with(framed("·", 258.0, 41.0), json!({
+            "position": [669.0, -442.0],
+            "connector": {"content": "─", "fit": "repeat", "size": 40.0}
+        }))),
+        node(3, Some(1), with(framed("·", 132.0, 40.0), json!({
+            "position": [264.0, -218.0],
+            "connector": {"content": "· ─", "fit": "repeat", "size": 40.0}
+        }))),
+    ]})));
+    let connector = kid(&p.doc, ident(&p.doc, 2), DocKind::Connector);
+    let Some(UnitBody::Line(state)) = p.projector.units.get(&connector).map(|u| &u.body) else {
+        panic!("the connector is a drawn line");
+    };
+    let hold = state.fans[0].hold;
+    let ([start, end], _) = ends_read(&p, state, 100).expect("a connector of a hundred inks");
+    assert!(
+        hold > 20.0 && start.gap > start.own + 5.0,
+        "precondition: it is held out, further than its gap asks: {hold}, {start:?}"
+    );
+    assert!(
+        (start.along - hold).abs() <= 0.05,
+        "its first ink lies {} along, held {hold} out",
+        start.along
+    );
+    assert!(end.off <= 1e-2, "its last ink keeps its gap: {end:?}");
+    // The other is held out as far, its gap more than its own there, and
+    // even: held where its limit puts it, an end is not off.
+    let other = kid(&p.doc, ident(&p.doc, 3), DocKind::Connector);
+    let Some(UnitBody::Line(state)) = p.projector.units.get(&other).map(|u| &u.body) else {
+        panic!("the other connector is a drawn line");
+    };
+    let ([start, _], uneven) = ends_read(&p, state, 8).expect("a connector of eight inks");
+    assert!(
+        start.gap > start.own + 5.0,
+        "precondition: the other is held out, further than its gap asks: {start:?}"
+    );
+    assert!(!uneven, "the other says nothing");
+}
+
+/// A map of two to six nodes, near or far from each other, most of them
+/// framed, each but the first joined to one before it by a connector of
+/// one glyph over and over: straight, or curved, or through a point.
+fn ordinary_map(c: &mut Choices) -> Value {
+    let count = 2 + c.below(5);
+    let mut fields = Vec::new();
+    let mut parents = Vec::new();
+    for i in 0..count {
+        let (w, h) = (40 + c.below(240), 30 + c.below(90));
+        let mut node = json!({"min_size": [w, h]});
+        if !c.one_in(4) {
+            let (size, text) = (*c.pick(&[0.12, 0.25, 0.4]), *c.pick(&["·", "~", "─", "✦ "]));
+            node["frame"] =
+                json!({"inset": 4.0, "rings": [{"fit": "repeat", "size": size, "spans": [{"text": text}]}]});
+        }
+        if i > 0 {
+            let (x, y) = (c.below(1400) as f32 - 700.0, c.below(1000) as f32 - 500.0);
+            let (text, size) = (
+                *c.pick(&["─", "·", "~", "•", "→"]),
+                *c.pick(&[8.0, 14.0, 24.0, 40.0, 72.0]),
+            );
+            node["position"] = json!([x, y]);
+            node["connector"] = json!({"content": text, "fit": "repeat", "size": size});
+            if c.one_in(4) {
+                node["connector"]["straight"] = json!(true);
+            } else if c.one_in(3) {
+                let via = [c.below(160) as f32 - 80.0, c.below(160) as f32 - 80.0];
+                node["connector"]["control_points"] = json!([via]);
+            }
+        }
+        fields.push(node);
+        parents.push((i > 0).then(|| 1 + c.below(i)));
+    }
+    // Depth first, as a map lists its nodes.
+    let mut nodes = Vec::new();
+    let mut stack = vec![1];
+    while let Some(id) = stack.pop() {
+        let at = id as usize - 1;
+        nodes.push(node(id, parents[at], fields[at].take()));
+        stack.extend((1..=count).rev().filter(|&k| parents[k as usize - 1] == Some(id)));
+    }
+    json!({ "nodes": nodes })
+}
+
+/// On ordinary maps, no connector's end is off its gap in silence (#358,
+/// review 6518108571): over 240 random maps, every connector of eight inks
+/// or more keeps at each end the gap its inks keep between them, to a
+/// fiftieth of a point, or is held there by its frame or its junction's
+/// hold with no less a gap — or says that it is uneven. All but one in a
+/// hundred of the ends keep it, whatever the lay says of its other gaps.
+///
+/// Not a `do_*` body: it reads what the lay says through a test-only
+/// record (`flow::LAST_PITCHED`).
+#[test]
+fn test_projection_no_connector_end_is_off_in_silence() {
+    let (mut ends, mut held, mut off) = (0, 0, 0);
+    for seed in 1..=240_u64 {
+        let p = Projected::new_shared(load_map(ordinary_map(&mut Choices::seeded(seed * 7919))));
+        for state in lines(&p) {
+            let Some((reads, uneven)) = ends_read(&p, state, 8) else {
+                continue;
+            };
+            for (which, read) in ["start", "end"].iter().zip(&reads) {
+                ends += 1;
+                held += usize::from(read.gap > read.own + 0.1);
+                if read.off > 0.02 {
+                    off += 1;
+                    assert!(
+                        uneven,
+                        "map {seed}: a connector's {which} is {} off, and it says nothing: {read:?}",
+                        read.off
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        ends >= 800 && held >= 40,
+        "precondition: {ends} ends, {held} of them held out"
+    );
+    assert!(100 * off <= ends, "{off} of {ends} ends are off their gap");
 }
