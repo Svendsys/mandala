@@ -374,10 +374,11 @@ pub(crate) enum RingLoss {
     /// gaps, or a stretch tighter than its walk's. Along an open path, a
     /// `fit`'s scale was not solved to the end, and it is laid at the
     /// scale it reached. A pitched lay — a connector's whole-glyph pattern,
-    /// or a run of a directional ring — is uneven where the slack of its
-    /// gaps was not solved, whatever stopped it: its rounds, or that no
-    /// slack sets its last ink at its end gap with every other gap kept
-    /// (`pitch`'s module docs, #358).
+    /// or a run of a directional ring — is measured as it is laid, and is
+    /// uneven where an end gap is more than 0.0011 of a point from what its
+    /// slack makes it, or a gap between two inks more than a hundredth, or
+    /// than the float steps of the canvas where those are wider — whatever
+    /// left it so (`pitch`'s module docs, #358).
     Uneven,
     /// Its copies fill the path, but their spacing was not solved to
     /// close its seam: laid as walked, the seam a part-copy wide. A closed

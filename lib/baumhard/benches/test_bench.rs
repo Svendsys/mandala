@@ -2369,6 +2369,19 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("flow_pitched_leaves_no_end_gap_below_none", |b| {
         b.iter(do_flow_pitched_leaves_no_end_gap_below_none)
     });
+    c.bench_function("flow_pitched_says_where_an_end_gap_is_not_kept", |b| {
+        b.iter(do_flow_pitched_says_where_an_end_gap_is_not_kept)
+    });
+    c.bench_function("flow_pitched_says_where_an_end_with_no_box_is_not_kept", |b| {
+        b.iter(do_flow_pitched_says_where_an_end_with_no_box_is_not_kept)
+    });
+    c.bench_function(
+        "flow_pitched_says_of_every_lay_whether_its_gaps_are_the_same",
+        |b| b.iter(do_flow_pitched_says_of_every_lay_whether_its_gaps_are_the_same),
+    );
+    c.bench_function("flow_pitched_lays_a_solved_count_before_an_uneven_one", |b| {
+        b.iter(do_flow_pitched_lays_a_solved_count_before_an_uneven_one)
+    });
     c.bench_function("flow_pitched_sets_a_lone_ink_midway_whatever_its_gap", |b| {
         b.iter(do_flow_pitched_sets_a_lone_ink_midway_whatever_its_gap)
     });

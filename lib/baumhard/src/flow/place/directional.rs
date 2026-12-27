@@ -75,9 +75,9 @@
 //! ([`LAYS_HELD`]) and the glyphs of the inks it would then hold, which
 //! are counted once the run is laid (#313, ruling B18.1 §4); once it is
 //! spent no further run is laid. A ring its
-//! budget stops, or its cap holds, is short ([`RingLoss::Short`]); one of
-//! whose runs' spacing was not solved, uneven ([`RingLoss::Uneven`];
-//! `pitch`'s module docs, #358).
+//! budget stops, or its cap holds, is short ([`RingLoss::Short`]); one with
+//! a run whose gaps, measured as they are laid, are not what its spacing
+//! makes them, uneven ([`RingLoss::Uneven`]; `pitch`'s module docs, #358).
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -168,9 +168,10 @@ thread_local! {
 /// The lays of a run held back for whenever its count or its spacing
 /// asks whether it may go on: the two counts its spacing is solved for
 /// each begin with a lay the budget is not asked about, a round of the
-/// spacing is one more, and the lay at the spacing found one more — or,
-/// for a lay between two, the measure of its gaps and of theirs, three
-/// reads an ink, which is less than a lay.
+/// spacing is one more, and what is laid at the end one more: a lay at a
+/// spacing none was tried at, or the measures of what was — of a lay
+/// between two, of those two, and of the other count's — four reads an ink
+/// at the most, which is less than a lay ([`INK_READS`]).
 const LAYS_HELD: usize = 4;
 
 /// The glyph steps a lay of a run of `inks` inks takes at most.

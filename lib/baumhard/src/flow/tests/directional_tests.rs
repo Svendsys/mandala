@@ -1483,18 +1483,19 @@ fn test_flow_directional_says_where_a_run_is_not_laid_evenly() {
     do_flow_directional_says_where_a_run_is_not_laid_evenly();
 }
 
-/// A ring with a run whose slack was not solved says that it is uneven
-/// (#358, `RingLoss::Uneven`): round an ellipse 600 by 150, whose path
+/// A ring with a run whose gaps are not all the same says that it is uneven
+/// (#358, `RingLoss::Uneven`): round an ellipse 505 by 145, whose path
 /// steps under an ink of its long runs at the slack that would lay them to
-/// their ends, one gap is a hundredth of a point off the rest; round one
-/// 300 by 140 every gap is the same to half that, and the ring says
-/// nothing.
+/// their ends, two gaps of a run are more than two hundredths of a point
+/// apart, so that one is more than a hundredth from the one its slack
+/// makes it; round one 300 by 140 every gap is the same to half a
+/// hundredth, and the ring says nothing.
 ///
 /// Control: with the ring telling its trace nothing of its runs, red (its
-/// gaps 0.0116 apart, and the trace `None`).
+/// gaps 0.021 apart, and the trace `None`).
 pub fn do_flow_directional_says_where_a_run_is_not_laid_evenly() {
     use crate::flow::place::ring::RingLoss;
-    for (size, uneven) in [(Vec2::new(600.0, 150.0), true), (Vec2::new(300.0, 140.0), false)] {
+    for (size, uneven) in [(Vec2::new(505.0, 145.0), true), (Vec2::new(300.0, 140.0), false)] {
         let path = Outline::Ellipse {
             rect: Rect::new(Vec2::ZERO, size),
         };
@@ -1525,9 +1526,8 @@ pub fn do_flow_directional_says_where_a_run_is_not_laid_evenly() {
             apart.len() >= 2 && widest < 0.1,
             "precondition: round {size}: each run is read as one: {apart:?}"
         );
-        assert_eq!(
-            widest > 5e-3,
-            uneven,
+        assert!(
+            if uneven { widest > 2e-2 } else { widest <= 5e-3 },
             "precondition: round {size}: the gaps of a run are {widest} apart at the most"
         );
         assert_eq!(
