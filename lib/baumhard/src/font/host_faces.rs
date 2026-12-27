@@ -105,6 +105,11 @@ impl Version {
 /// later. A file system writes a time down in its own steps, down from the
 /// true one: a time of whole seconds may be two seconds early (FAT's step),
 /// any other a tick of the system's clock (10 ms at the slowest).
+///
+/// The two times are of one clock where the file system is this machine's. A
+/// file server whose clock is behind can give a file changed during the read
+/// a time before it, and such a change is found once the file changes again,
+/// or at the next launch.
 fn changed_since(changed: SystemTime, since: SystemTime) -> bool {
     let whole = changed
         .duration_since(SystemTime::UNIX_EPOCH)
