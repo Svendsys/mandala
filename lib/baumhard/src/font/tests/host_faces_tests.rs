@@ -575,7 +575,7 @@ fn test_a_file_that_cannot_be_read_says_nothing_of_what_it_holds() {
 /// is not taken for the one the host listed: it is read once it can be.
 ///
 /// Controls: `HostScan::of` taking a file that is gone for one it cannot ask
-/// about turns "gone" red, and the other way about, "not to be asked"; a file
+/// about turns "gone" red, and the other way about, "never asked"; a file
 /// of no version held without a doubt, "asked at last"; a file that is only
 /// in a moved directory, and unread, held without one, "read at last".
 #[cfg(unix)]
@@ -663,7 +663,7 @@ fn test_a_file_the_scan_can_no_longer_ask_about_is_told_from_one_that_is_gone() 
 /// Controls: `Seen::is_still` taking a face the scan could not rank for
 /// another turns "unread" red; `take` ranking every face as the scan does,
 /// "beside another font"; and its not keeping that a face was ranked unread
-/// beside a new one, "ranked anew".
+/// beside a new one, the scan that ranks it anew, which has nothing to say.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn test_a_face_keeps_its_place_while_its_file_cannot_be_read() {
