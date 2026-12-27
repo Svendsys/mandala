@@ -22,6 +22,8 @@
 //! never a frame of an animation, a performance of the map, or a
 //! projection a change has not reached.
 
+use crate::application::document::AnimatedAs;
+use crate::application::view::inspect::ident_of;
 use baumhard::arena::NodeId;
 use baumhard::document::edit::{Animate, EditDef};
 use baumhard::document::ids::{Document, NodeIdent};
@@ -238,6 +240,21 @@ fn run_which(
         });
     };
     let (request, animate) = request_of(doc.doc(), geometry, edits, def, anchors)?;
+    let animate = animate.map(|animate| {
+        let doc = doc.doc();
+        let mut ids: Vec<u32> = anchors
+            .iter()
+            .filter_map(|&anchor| ident_of(doc, doc.owning_node(anchor)?))
+            .map(|ident| ident.0)
+            .collect();
+        let mut seen = rustc_hash::FxHashSet::default();
+        ids.retain(|id| seen.insert(*id));
+        let played = AnimatedAs {
+            edit: which.named(doc),
+            anchors: ids,
+        };
+        (animate, played)
+    });
     doc.run_edit(request, animate, source, now_ms)
         .map_err(|error| format!("edit `{}`: {error}", which.named(doc.doc())))
 }

@@ -39,15 +39,16 @@ pub(crate) use ipc_state::{DocumentField, PointerMiss};
 pub use selection::Selection;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use baumhard::arena::NodeId;
 use baumhard::document::edit::Animate;
 use baumhard::document::format;
 use baumhard::document::format::file::MAP_EXTENSION;
 use baumhard::document::ids::Document;
-use baumhard::document::presentation::{InstanceId, PresentError, PresentationDef};
+use baumhard::document::presentation::{InstanceId, InstanceNote, PresentError, PresentationDef};
 use baumhard::document::values::PresentationId;
-use baumhard::document::verb::{RunId, Runs};
+use baumhard::document::verb::{RunId, RunNote, Runs};
 use baumhard::document::writer::error::ApplyError;
 use baumhard::document::writer::feed::ChangeRecord;
 use baumhard::document::writer::transaction::{Transaction, TransactionKind};
@@ -70,8 +71,44 @@ struct EditAnimation {
     tx: Transaction,
     /// Its timing.
     animate: Animate,
+    /// What the event stream calls it.
+    played: Arc<AnimatedAs>,
     /// The app clock's reading when it started.
     started_ms: f64,
+}
+
+/// What an animated edit is, for the event stream: the edit and the
+/// nodes it was run at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnimatedAs {
+    /// The edit's id.
+    pub edit: String,
+    /// The nodes it was run at, by id.
+    pub anchors: Vec<u32>,
+}
+
+/// One end of an animated edit's life: that it began, or that it was
+/// committed — run to its end, or fast-forwarded by whatever came next
+/// (D28). An edit of a document that is replaced gets no end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditNote {
+    /// Whether it has completed; `false` when it began.
+    pub completed: bool,
+    /// Which edit, where: shared by the note of its start, the animation
+    /// and the note of its end.
+    pub played: Arc<AnimatedAs>,
+}
+
+/// The logs of what began and ended on a document since they were last
+/// drained, which travel with its change feed (`view::Feed`).
+#[derive(Debug, Default)]
+pub struct Lifecycles {
+    /// Presentation instances (`Document::take_instance_log`).
+    pub instances: Vec<InstanceNote>,
+    /// Verb runs (`Runs::take_log`).
+    pub runs: Vec<RunNote>,
+    /// Animated edits.
+    pub edits: Vec<EditNote>,
 }
 
 /// The status line a change refused by an open interactive transaction
@@ -125,6 +162,9 @@ pub struct MindMapDocument {
     /// The animated edit in progress ([`Self::run_edit`]), which holds
     /// its own transaction; the per-frame tick writes it.
     animation: Option<EditAnimation>,
+    /// The animated edits that began and completed since the logs were
+    /// last drained.
+    edit_notes: Vec<EditNote>,
     /// The one open interaction's transaction (D28) and which interaction
     /// it is for, or `None`: interactions only — an animated edit holds
     /// its own ([`EditAnimation`]). Opened by [`Self::begin`], staged into
@@ -187,6 +227,7 @@ impl MindMapDocument {
             selection: Selection::new(),
             transaction: None,
             animation: None,
+            edit_notes: Vec::new(),
             status: None,
             font_notice: None,
             missing_fonts: Vec::new(),
@@ -325,6 +366,9 @@ impl MindMapDocument {
                 Ok(revision)
             }
             Err(error) => {
+                // A refused change still commits an animated edit first
+                // (D28).
+                self.forget_closed_transaction();
                 self.report_refusal(&label, &error);
                 Err(error)
             }
@@ -349,6 +393,7 @@ impl MindMapDocument {
                 true
             }
             Err(error) => {
+                self.forget_closed_transaction();
                 self.report_refusal("begin", &error);
                 false
             }
@@ -595,8 +640,40 @@ impl MindMapDocument {
             self.transaction = None;
         }
         if self.animation.as_ref().is_some_and(|a| !self.doc.is_open(&a.tx)) {
-            self.animation = None;
+            if let Some(animation) = self.animation.take() {
+                self.note_completed(animation.played);
+            }
         }
+    }
+
+    /// Note that the animated edit `played` was committed.
+    fn note_completed(&mut self, played: Arc<AnimatedAs>) {
+        self.edit_notes.push(EditNote {
+            completed: true,
+            played,
+        });
+    }
+
+    /// The change records not yet drained ([`Self::take_changes`]), for
+    /// an observation that comes before the view's sync. O(1).
+    pub fn pending_changes(&self) -> &[ChangeRecord] {
+        self.doc.pending_changes()
+    }
+
+    /// The animated edits that began and completed and have not been
+    /// drained. O(1).
+    pub fn pending_edit_notes(&self) -> &[EditNote] {
+        &self.edit_notes
+    }
+
+    /// Append the logs of what began and ended to `into`, leaving them
+    /// empty: called wherever the change feed is drained, so no log
+    /// outgrows what happened between two drains, subscribed or not.
+    /// Cost: the notes moved.
+    pub fn drain_lifecycles(&mut self, into: &mut Lifecycles) {
+        into.instances.extend(self.doc.take_instance_log());
+        into.runs.extend(self.runs.take_log());
+        into.edits.append(&mut self.edit_notes);
     }
 
     /// Fast-forward the animated edit in progress to its end and commit
@@ -608,6 +685,7 @@ impl MindMapDocument {
         if let Some(animation) = self.animation.take() {
             let from = self.doc.pending_changes().len();
             self.doc.commit(animation.tx);
+            self.note_completed(animation.played);
             self.refresh_font_notice(from);
         }
     }
@@ -627,11 +705,11 @@ impl MindMapDocument {
     pub fn run_edit(
         &mut self,
         req: EditRequest,
-        animate: Option<Animate>,
+        animate: Option<(Animate, AnimatedAs)>,
         source: ChangeSource,
         now_ms: f64,
     ) -> Result<(), ApplyError> {
-        let Some(animate) = animate else {
+        let Some((animate, played)) = animate else {
             return self.apply(req, source).map(|_| ());
         };
         let label = req.label.clone();
@@ -658,9 +736,15 @@ impl MindMapDocument {
             self.report_refusal(&label, &error);
             return Err(error);
         }
+        let played = Arc::new(played);
+        self.edit_notes.push(EditNote {
+            completed: false,
+            played: Arc::clone(&played),
+        });
         self.animation = Some(EditAnimation {
             tx,
             animate,
+            played,
             started_ms: now_ms,
         });
         self.status = None;
@@ -799,9 +883,9 @@ impl MindMapDocument {
         self.doc.tick_presentations(now_ms)
     }
 
-    /// Whether a presentation instance is on its way in or out: what
-    /// keeps the frame loop ticking beside an animated edit. O(the
-    /// instances).
+    /// Whether a presentation instance owes another frame
+    /// (`Document::presentations_moving`): what keeps the frame loop
+    /// ticking beside an animated edit. O(the instances).
     pub fn presentations_moving(&self) -> bool {
         self.doc.presentations_moving()
     }
@@ -836,8 +920,9 @@ impl MindMapDocument {
         MapItself { doc: self }
     }
 
-    /// Whether an animation is moving: an animated edit is running, a
-    /// presentation instance is on its way in or out, or a verb run waits
+    /// Whether something that animates owes a frame: an animated edit is
+    /// running, a presentation instance is on its way or is over and still
+    /// to be taken off, or a verb run waits
     /// on the clock to go on with its steps. What `clock.wait
     /// until=animations_complete` waits out. O(the instances and the
     /// runs).

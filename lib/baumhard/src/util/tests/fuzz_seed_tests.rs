@@ -22,6 +22,7 @@ use crate::gfx_structs::mutator::GfxMutation;
 use crate::gfx_structs::run::RunOverrideOp;
 use crate::gfx_structs::tests::glyph_layer_fuzz;
 use crate::util::doc_fixtures::repo_path;
+use crate::util::test_skip::note_skipped;
 use crate::util::tests::choices::Choices;
 
 /// A target's property function.
@@ -102,6 +103,24 @@ const TARGETS: [(&str, &str, Check); 14] = [
     ),
 ];
 
+/// The targets whose properties are the app's, which baumhard cannot
+/// call: each with the call its file makes. The app's own tests replay
+/// their seeds (`src/application/app/ipc_fuzz/tests.rs`).
+const APP_TARGETS: [(&str, &str); 2] = [
+    ("ipc_frames", "ipc_fuzz::check_frames"),
+    ("ipc_dispatch", "ipc_fuzz::check_dispatch"),
+];
+
+/// Every target's name.
+fn target_names() -> BTreeSet<String> {
+    TARGETS
+        .iter()
+        .map(|(name, _, _)| *name)
+        .chain(APP_TARGETS.iter().map(|(name, _)| *name))
+        .map(str::to_string)
+        .collect()
+}
+
 /// The files directly in `dir`, by name, sorted.
 fn files(dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
     let mut out: Vec<(String, Vec<u8>)> = std::fs::read_dir(dir)
@@ -124,10 +143,10 @@ fn test_every_fuzz_seed_holds_its_targets_properties() {
         .into_iter()
         .filter_map(|(name, _)| name.strip_suffix(".rs").map(str::to_string))
         .collect();
-    let rows: BTreeSet<String> = TARGETS.iter().map(|(name, _, _)| name.to_string()).collect();
     assert_eq!(
-        declared, rows,
-        "the targets in fuzz/fuzz_targets/ and this table name the same set"
+        declared,
+        target_names(),
+        "the targets in fuzz/fuzz_targets/ and these tables name the same set"
     );
     let manifest = std::fs::read_to_string(fuzz.join("Cargo.toml")).unwrap();
     for (name, call, check) in TARGETS {
@@ -142,6 +161,18 @@ fn test_every_fuzz_seed_holds_its_targets_properties() {
         for (seed, bytes) in &seeds {
             check(bytes).unwrap_or_else(|why| panic!("{name}/{seed}: {why}"));
         }
+    }
+    for (name, call) in APP_TARGETS {
+        let source = std::fs::read_to_string(fuzz.join("fuzz_targets").join(format!("{name}.rs"))).unwrap();
+        assert!(source.contains(call), "{name}.rs calls {call}");
+        assert!(
+            manifest.contains(&format!("name = \"{name}\"")),
+            "fuzz/Cargo.toml declares {name}"
+        );
+        assert!(
+            !files(&fuzz.join("seeds").join(name)).is_empty(),
+            "{name} has seeds"
+        );
     }
 }
 
@@ -609,6 +640,27 @@ fn fuzz_lock_problems(root: &str, fuzz: &str, dev_only: &BTreeMap<String, BTreeS
     problems
 }
 
+/// Ask cargo whether `fuzz/Cargo.lock` satisfies `fuzz/Cargo.toml` as it
+/// stands, for the host the fuzz jobs run on.
+fn check_the_fuzz_lockfile_is_current() {
+    let manifest = repo_path("fuzz/Cargo.toml");
+    let asked = std::process::Command::new(env!("CARGO"))
+        .args(["metadata", "--offline", "--locked", "--format-version", "1"])
+        .args(["--filter-platform", "x86_64-unknown-linux-gnu", "--manifest-path"])
+        .arg(&manifest)
+        .output()
+        .expect("cargo runs");
+    let said = String::from_utf8_lossy(&asked.stderr);
+    if asked.status.success() {
+        return;
+    }
+    assert!(
+        !said.contains("--locked was passed") && said.contains("--offline"),
+        "fuzz/Cargo.lock does not satisfy fuzz/Cargo.toml (refresh it as this test's doc says):\n{said}"
+    );
+    note_skipped("the fuzz lockfile's freshness: the fuzz crate's dependencies are not downloaded");
+}
+
 /// `fuzz/Cargo.lock` builds baumhard with the dependencies the
 /// workspace's `Cargo.lock` does: a fuzz run on other versions would
 /// hold other code to the properties (review of #293, blocking item 3,
@@ -630,8 +682,16 @@ fn fuzz_lock_problems(root: &str, fuzz: &str, dev_only: &BTreeMap<String, BTreeS
 /// (`cargo update -p mandala-fuzz`, the recipe this said before, fails
 /// on the copied lockfile: the root lockfile has no `mandala-fuzz` for
 /// `-p` to name.)
+///
+/// A lockfile that lags `fuzz/Cargo.toml` shows in neither file's text
+/// when only a feature changed, so cargo is asked: `metadata --locked`,
+/// offline. Where the fuzz crate's dependencies were never downloaded it
+/// cannot answer, and that half is skipped with a note; CI's fuzz jobs
+/// build with `--locked`.
 #[test]
 fn test_the_fuzz_lockfile_locks_what_the_workspace_locks() {
+    check_the_fuzz_lockfile_is_current();
+
     let root = std::fs::read_to_string(repo_path("Cargo.lock")).unwrap();
     let fuzz = std::fs::read_to_string(repo_path("fuzz/Cargo.lock")).unwrap();
     let workspace = locked(&root);
@@ -1005,14 +1065,14 @@ fn script_corpora(script: &str, target: &str) -> (Vec<String>, bool) {
 fn test_every_fuzz_input_fits_its_targets_max_len() {
     let script = std::fs::read_to_string(repo_path("scripts/fuzz.sh")).unwrap();
     let lengths = max_lens(&script);
-    let names: BTreeSet<String> = TARGETS.iter().map(|(name, _, _)| name.to_string()).collect();
     assert_eq!(
         lengths.keys().cloned().collect::<BTreeSet<String>>(),
-        names,
+        target_names(),
         "scripts/fuzz.sh sets a -max_len for exactly the targets"
     );
     let mut longest = 0;
-    for (name, _, _) in TARGETS {
+    for name in &target_names() {
+        let name = name.as_str();
         let ceiling = lengths[name];
         let (dirs, maps) = script_corpora(&script, name);
         if name.starts_with("load_") {

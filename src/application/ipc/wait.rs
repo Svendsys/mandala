@@ -44,8 +44,9 @@ pub(crate) enum Until {
     /// The rendered scene is the final consequence of every command so
     /// far: nothing continuing, nothing owed to the window.
     Settled,
-    /// No animation is moving: no animated edit is running, and every
-    /// presentation instance is at rest — holding, or gone.
+    /// Nothing that animates owes a frame: no animated edit is running,
+    /// no verb waits on the clock, and every presentation instance is at
+    /// rest — holding, or gone from the list.
     AnimationsComplete,
 }
 
@@ -80,9 +81,12 @@ pub(crate) struct Settling {
     /// The clock is virtual, so time moves only by `clock.step` — what
     /// a timeout says when the condition waits on time.
     pub(crate) virtual_clock: bool,
-    /// An animation is moving, on either kind of clock: an animated edit
-    /// is running, or a presentation instance is on its way in or out
-    /// (`MindMapDocument::animations_moving`).
+    /// Something that animates still owes a frame, on either kind of
+    /// clock: an animated edit is running, a verb waits on the clock, a
+    /// presentation instance is on its way in or out, or one is over and
+    /// the next frame has yet to take it off
+    /// (`MindMapDocument::animations_moving`). Under a virtual clock that
+    /// lasts until a step, so [`Until::Settled`] does not read it.
     pub(crate) animating: bool,
     /// A presentation plays on with nobody stopping it — a `loop` — so
     /// the animations never come to rest by themselves.
@@ -110,9 +114,9 @@ impl Settling {
                 "a looping presentation is playing, which ends only when it is stopped (`present stop`)"
             }
             Until::AnimationsComplete if self.virtual_clock => {
-                "an animation was still moving, and the clock is virtual: only `clock.step` moves it"
+                "an animation or a verb still owed a frame, and the clock is virtual: only `clock.step` runs one"
             }
-            Until::AnimationsComplete => "an animated edit or a presentation was still moving",
+            Until::AnimationsComplete => "an animated edit, a presentation or a verb still owed a frame",
         }
     }
 }
@@ -259,7 +263,8 @@ mod tests {
         assert_eq!(wait.deadline(), at);
     }
 
-    /// `animations_complete` holds exactly when nothing is moving: an
+    /// `animations_complete` holds exactly when nothing that animates
+    /// owes a frame: an
     /// owed frame or queued input is `settled`'s to wait for, not its,
     /// and an animation alone does not unsettle a virtual clock.
     ///
@@ -297,16 +302,16 @@ mod tests {
         };
         assert_eq!(
             message(moving),
-            "`animations_complete` did not hold within 10 ms: an animated edit or a presentation was \
-             still moving"
+            "`animations_complete` did not hold within 10 ms: an animated edit, a presentation or a \
+             verb still owed a frame"
         );
         assert_eq!(
             message(Settling {
                 virtual_clock: true,
                 ..moving
             }),
-            "`animations_complete` did not hold within 10 ms: an animation was still moving, and the \
-             clock is virtual: only `clock.step` moves it"
+            "`animations_complete` did not hold within 10 ms: an animation or a verb still owed a \
+             frame, and the clock is virtual: only `clock.step` runs one"
         );
         // A loop is named before the clock: stepping does not end it.
         for virtual_clock in [false, true] {

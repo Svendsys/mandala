@@ -310,7 +310,7 @@ pub const VERBS: &[Verb] = &[
     Verb {
         name: "query.animations",
         summary:
-            "What is animating: each presentation instance playing (node, t, direction) and a running animated edit.",
+            "What is animating: each presentation instance playing (node, t, direction), a running animated edit and the map verbs running; moving is whether any of them still owes a frame, an instance that is over included.",
         params: &[],
         positional: &[],
         effect: Effect::Reads,
@@ -566,7 +566,7 @@ pub const VERBS: &[Verb] = &[
     Verb {
         name: "clock.wait",
         summary:
-            "Wait until the app is settled (no frames left to run, the latest one drawn) or animations_complete (no animated edit or presentation still moving); timeout_ms= is wall-clock, default 10000.",
+            "Wait until the app is settled (no frames left to run, the latest one drawn) or animations_complete (no animated edit, presentation or waiting verb owes a frame; on a virtual clock only clock.step runs one); timeout_ms= is wall-clock, default 10000.",
         params: &[param("until", STRING, true), param("timeout_ms", INTEGER, false)],
         positional: &["until"],
         effect: Effect::Reads,
@@ -576,7 +576,7 @@ pub const VERBS: &[Verb] = &[
     Verb {
         name: "events.subscribe",
         summary:
-            "Subscribe to change events and stay connected, printing each as it happens; --count N stops after N.",
+            "Subscribe to change events and stay connected, printing each as it happens; --count N stops after N. Where document_changed says structural, a section, span or link number in touched may be out of date: read the whole node again by its id.",
         params: &[param("classes", ARRAY, true), param("verbose", BOOLEAN, false)],
         positional: &["classes"],
         effect: Effect::Reads,
@@ -595,7 +595,7 @@ pub const VERBS: &[Verb] = &[
     },
     Verb {
         name: "events.revision",
-        summary: "The revision counters: revision (any change) and document_revision (the model's), no subscription.",
+        summary: "The three counters: revision (any observed change), document_revision (the map's) and presentation_epoch (what plays on it); no subscription.",
         params: &[],
         positional: &[],
         effect: Effect::Reads,

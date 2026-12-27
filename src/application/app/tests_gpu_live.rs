@@ -397,7 +397,7 @@ fn test_moves_between_frames_stage_once_at_the_frame() {
     move_to(init, from + Vec2::new(8.0, 0.0), &[]);
     frame(init);
     let staged = position(init, n3);
-    let fed = init.view.as_ref().expect("a view").pending_feed().len();
+    let fed = init.view.as_ref().expect("a view").pending_feed().changes.len();
     for k in 1..=5 {
         move_to(init, from + Vec2::new(8.0 + 4.0 * k as f32, 0.0), &[]);
     }
@@ -407,7 +407,7 @@ fn test_moves_between_frames_stage_once_at_the_frame() {
         (position(init, n3) - (p3 + Vec2::new(28.0, 0.0))).length() < 1e-3,
         "the frame staged all five"
     );
-    let records = &init.view.as_ref().expect("a view").pending_feed()[fed..];
+    let records = &init.view.as_ref().expect("a view").pending_feed().changes[fed..];
     assert_eq!(records.len(), 1, "one stage, one change record: {records:?}");
 }
 

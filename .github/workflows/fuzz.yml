@@ -36,10 +36,15 @@ on:
     # vendored cosmic-text and the workspace-hack), the manifests and
     # lockfiles that pick its dependencies, the fuzzing itself, and the
     # repository's maps, which the loader targets read as seeds.
+    # The ipc_* targets compile the app's module tree as well, which
+    # embeds the bundled assets and uses `lib/mandala_derive`.
     paths:
       - "lib/baumhard/src/**"
       - "lib/baumhard/build.rs"
       - "lib/baumhard/Cargo.toml"
+      - "src/application/**"
+      - "assets/**"
+      - "lib/mandala_derive/**"
       - "lib/guarded_file/**"
       - "vendor/cosmic-text/**"
       - "crates/workspace-hack/**"
@@ -99,6 +104,8 @@ jobs:
           - presentations_structured
           - verbs_raw
           - verbs_structured
+          - ipc_frames
+          - ipc_dispatch
     steps:
       - uses: actions/checkout@v7
 
