@@ -75,8 +75,8 @@ pub(super) fn tick(
 /// on (`MindMapDocument::animations_moving`),
 /// and the clock moves on its own. One that holds at its end owes
 /// nothing, and neither does one none of whose elements is in the map,
-/// whose end is [`wakes_in_ms`]'s. Under a virtual clock the frames that advance an animation
-/// are a step's, so it keeps nothing awake.
+/// whose end is [`wakes_in_ms`]'s. Under a virtual clock the frames that
+/// advance an animation are a step's, so it keeps nothing awake.
 pub(super) fn keeps_ticking(document: Option<&MindMapDocument>, clock: &AppClock) -> bool {
     document.is_some_and(MindMapDocument::animations_moving) && clock.mode() == ClockMode::Real
 }
