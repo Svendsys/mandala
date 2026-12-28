@@ -14,6 +14,7 @@
 //! `font_state` hosts do.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use baumhard::document::fonts::{installed_families, missing_families, STAND_IN};
 use baumhard::document::format::{load, save};
@@ -1007,6 +1008,38 @@ fn test_a_directory_listed_twice_holds_each_font_once() {
     }
 }
 
+/// Longer than the step a file system writes times down in, 20 ms at the
+/// slowest of those a test runs on (`font::host_faces`): a scan begun this
+/// long after a font file changed tells the file by its version alone.
+const PAST_THE_STEP: Duration = Duration::from_millis(100);
+
+/// Have the font system hold the faces of the font file at `path` in doubt:
+/// put a file of the same bytes in its place, and take in a scan begun within
+/// the step of that, which cannot tell the file by its version alone. A scan
+/// that took longer than the step may have begun outside it, so it is
+/// dropped, and another file put there. `family` is what the scan taken in
+/// must find changed, and nothing else.
+fn hold_in_doubt(path: &Path, family: &str) {
+    let data = std::fs::read(path).expect("the font");
+    let beside = font_dir().with_file_name("beside.ttf");
+    for _ in 0..1000 {
+        std::fs::write(&beside, &data).expect("a font of the same bytes");
+        std::fs::rename(&beside, path).expect("it takes the other's place");
+        let look = scan_host();
+        let ended = SystemTime::now();
+        let changed = std::fs::metadata(path).and_then(|data| data.modified());
+        if changed.expect("its time") + Duration::from_millis(20) >= ended {
+            assert_eq!(
+                adopt_scan(look),
+                [family],
+                "precondition: the scan is taken in, and holds the file put there"
+            );
+            return;
+        }
+    }
+    panic!("precondition: no scan ended within the step of the file's time");
+}
+
 #[test]
 fn test_a_font_that_could_not_be_read_for_a_while_is_drawn_after_a_rescan() {
     // A font's directory is moved away and back, or its volume was not
@@ -1024,6 +1057,15 @@ fn test_a_font_that_could_not_be_read_for_a_while_is_drawn_after_a_rescan() {
     // no axis to read, so the other draws the letter, and nothing tries to
     // load the one away.
     //
+    // A face is held in one of two ways, and each host is run in both,
+    // whatever the machine's pace: "certain", by a scan begun long after its
+    // file changed, or "in doubt", by one begun so soon after that the file's
+    // content is kept beside its version, and compared at the next scan.
+    //
+    // `HeldFaces::settle` taking a file it cannot read for one that changed
+    // turns "still away" red on both hosts in doubt, and on neither certain
+    // (what CI met, where the child started within the step of the planting).
+    //
     // Controls: `adopt_scan` not asking for faces to read again turns "back"
     // red on both hosts (nothing reported, U+05EB still `.notdef`), and
     // moving the generation whenever there is one turns "still away" red.
@@ -1035,27 +1077,27 @@ fn test_a_font_that_could_not_be_read_for_a_while_is_drawn_after_a_rescan() {
     const TEST: &str = "test_a_font_that_could_not_be_read_for_a_while_is_drawn_after_a_rescan";
     const ZETA: &str = "Zeta Sans Hebrew";
     let child = test_hosts::child();
-    let (host, launch) = match child.as_deref() {
-        Some("matched") => ("matched", false),
-        Some("varying") => ("varying", false),
-        Some("matched, launched") => ("matched", true),
-        Some("varying, launched") => ("varying", true),
-        _ => {
+    let (host, held) = match child.as_deref().and_then(|child| child.split_once(", ")) {
+        Some(child) => child,
+        None => {
             let zeta = respelled(&mapping_unassigned(&hebrew()), b"Zeta");
             // It maps each letter to another glyph than `zeta` does.
             let stays = varying(&respelled(&hebrew(), b"Zeta"));
             let nearer = varying(&weighing(&zeta, 600));
             for (what, goes, stays) in [("matched", zeta, None), ("varying", nearer, Some(stays))] {
-                let host = Host::new("away", &["fonts"]);
-                let dir = host.dir("fonts").join("sub");
-                std::fs::create_dir(&dir).expect("a directory");
-                std::fs::write(dir.join("zeta.ttf"), goes).expect("a planted face");
-                let planted = 1 + usize::from(stays.is_some());
-                if let Some(stays) = stays {
-                    std::fs::write(host.dir("fonts").join("stays.ttf"), stays).expect("a planted face");
+                for held in ["certain", "in doubt"] {
+                    let host = Host::new("away", &["fonts"]);
+                    let dir = host.dir("fonts").join("sub");
+                    std::fs::create_dir(&dir).expect("a directory");
+                    std::fs::write(dir.join("zeta.ttf"), &goes).expect("a planted face");
+                    if let Some(stays) = &stays {
+                        std::fs::write(host.dir("fonts").join("stays.ttf"), stays).expect("a planted face");
+                    }
+                    std::thread::sleep(PAST_THE_STEP);
+                    let report = host.run(TEST, &format!("{what}, {held}"));
+                    let planted = 1 + usize::from(stays.is_some());
+                    reads_its_host(&report[0], &["ZetaSansHebrew-Regular"; 2][..planted]);
                 }
-                let report = host.run(TEST, what);
-                reads_its_host(&report[0], &["ZetaSansHebrew-Regular"; 2][..planted]);
             }
             return;
         }
@@ -1064,7 +1106,7 @@ fn test_a_font_that_could_not_be_read_for_a_while_is_drawn_after_a_rescan() {
         "matched" => map(&[(UNASSIGNED, None, 400), (UNASSIGNED, None, 700)]),
         _ => map(&[(SHIN, Some(ZETA), 700)]),
     };
-    if launch {
+    if held == "launched" {
         println!("REPORT {}", as_list(&laid(&text)));
         return;
     }
@@ -1082,13 +1124,17 @@ fn test_a_font_that_could_not_be_read_for_a_while_is_drawn_after_a_rescan() {
         "precondition: a launch draws it: {launched:?}"
     );
     // The font system is built, and three later looks at the host taken,
-    // while the font is there.
+    // each certain of every file, while the font is there.
     assert!(
         faces()
             .iter()
             .any(|(_, face)| face.ends_with("ZetaSansHebrew-Regular")),
         "precondition: the font system holds it"
     );
+    if held == "in doubt" {
+        hold_in_doubt(&here.join("zeta.ttf"), ZETA);
+        std::thread::sleep(PAST_THE_STEP);
+    }
     let looks = [scan_host(), scan_host(), scan_host()];
     let doc = load(&text).expect("the map loads");
     laid(&match host {
