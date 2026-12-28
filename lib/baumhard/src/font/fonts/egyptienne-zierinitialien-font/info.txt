@@ -1,2 +1,3 @@
 ﻿license: Freeware
 link: https://www.fontspace.com/egyptienne-zierinitialien-font-f2016
+terms: "I am giving out my fonts to everyone for free for commercial purposes without any restrictions" (Dieter Steffmann, https://www.1001fonts.com/users/steffmann; the font file says he digitized it)

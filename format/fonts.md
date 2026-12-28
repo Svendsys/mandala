@@ -321,7 +321,10 @@ holds to the default face or `Mandala Ornaments`. A code point the
 default face holds is not added: the default face draws it, and the
 test that holds the ornament faces apart from it refuses it. The two
 licenses cannot share one font file, which is why there are two ornament
-faces. Each face's `info.txt` and `misc/` record its source and license.
+faces. Each face's `info.txt` and `misc/` record its source and license. An
+`info.txt` whose `license:` line is a label and no named license quotes
+the terms and their source on a `terms:` line, which
+`font/tests/license_tests.rs` holds every bundled face to.
 
 ### Between installed faces
 
