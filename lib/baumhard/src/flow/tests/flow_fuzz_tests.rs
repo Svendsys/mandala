@@ -325,12 +325,13 @@ fn test_generated_far_frames_lay_their_sides_as_their_twins_at_the_origin() {
 }
 
 /// The sweep above over [`every_face`]: `faces()`, the ornament
-/// fallback's two (#297) and the default face (#228), which a map's `font` can pin as it pins any other. `faces()`
-/// stays as it is, since every committed structured seed and finding
-/// chose its faces from that list; this sweep and the
-/// flow_structured_every_face target are where a span pins `Mandala
-/// Ornaments`, `Mandala Emoji` — the first compiled face with no outline
-/// and no space — or `Inter Variable`, the first variable one.
+/// fallback's two (#297) and the default face (#228), which a map's
+/// `font` can pin as it pins any other. `faces()` stays as it is, since
+/// every committed structured seed and finding chose its faces from that
+/// list; this sweep and the flow_structured_every_face target are where a
+/// span pins `Mandala Ornaments`, `Mandala Emoji` — the first compiled
+/// face with no outline and no space — or `Inter Variable`, the first
+/// variable one.
 /// The seeds are other inputs than the sweep above's, the list being
 /// longer.
 ///

@@ -6,11 +6,12 @@
 
 use std::path::{Path, PathBuf};
 
-/// The licenses whose name alone says their terms.
+/// The licenses whose name alone says their terms. Creative Commons is
+/// named with its variant: some of its variants forbid what the app does.
 const NAMED_LICENSES: [&str; 3] = [
     "SIL Open Font License",
     "Bitstream Vera Fonts license",
-    "Creative Commons",
+    "Creative Commons (by-sa)",
 ];
 
 /// The directories let through although their `info.txt` states no
@@ -72,12 +73,15 @@ fn face_directories(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// **A bare label is no license**, and the forms that are one pass.
 /// Controls: `license_fault` accepting any `license:` line turns the
-/// refusals red; accepting a `terms:` line with no source, the third.
+/// refusals red; accepting a `terms:` line with no source, the
+/// `Postcardware` one; naming `Creative Commons` with no variant, its two.
 #[test]
 fn test_a_bare_label_states_no_license() {
     for refused in [
         "license: Freeware\nlink: https://example.org",
         "license: Public Domain",
+        "license: Creative Commons",
+        "license: Creative Commons (by-nc-nd) Attribution Non-commercial No Derivatives",
         "license: Postcardware\nterms: \"Share it.\"",
         "license: Freeware\nterms: \"\" (somewhere)",
         "link: https://example.org",
@@ -86,6 +90,7 @@ fn test_a_bare_label_states_no_license() {
     }
     for accepted in [
         "\u{feff}license: SIL Open Font License (OFL)\n",
+        "license: Creative Commons (by-sa) Attribution Share Alike",
         "license: Freeware\nterms: \"Share it.\" (misc/terms.txt)\n",
     ] {
         assert_eq!(license_fault(accepted), None, "{accepted:?}");

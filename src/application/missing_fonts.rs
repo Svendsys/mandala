@@ -443,7 +443,7 @@ mod tests {
     }
 
     /// Every glyph `doc` draws, as its face, glyph id and position on its
-    /// line. `Evilz` is compiled in no longer (#407).
+    /// line.
     fn drawn(doc: &MindMapDocument) -> Vec<String> {
         use baumhard::gfx_structs::element::GfxElement;
         use baumhard::gfx_structs::run::RunShape;
@@ -474,9 +474,9 @@ mod tests {
         glyphs
     }
 
-    /// **A map naming a family the app no longer bundles** (#407) opens,
-    /// draws it in the stand-in, reports it and offers a replacement, as
-    /// any family the machine lacks. Controls: the map naming a compiled
+    /// **A map naming a family the app no longer bundles** (#407), here
+    /// `Evilz`, opens, draws it in the stand-in, reports it and offers a
+    /// replacement, as any family the machine lacks. Controls: the map naming a compiled
     /// family draws other glyphs than the unpinned one; `Evilz` read as
     /// that family (`format::font` answering `Public Pixel` for it) turns
     /// the stand-in and report arms red.
@@ -587,18 +587,18 @@ mod tests {
     /// face — on a compiled family whose face maps every character of
     /// the sample, and on no other row. Checked on every completion row
     /// and every `font list` line, against the families' character maps:
-    /// `Noto Sans Egyptian Hieroglyphs` (which
-    /// maps no `Aa`) has none, `skullphabet` (whose `Aa` are skulls, but
-    /// mapped) and `Inter Variable` have theirs,
-    /// and an installed family has none, where this machine has one —
-    /// none here skips that arm with a note, and fails where
-    /// `MANDALA_REQUIRE_FONTCONFIG_HOSTS` is set, as CI sets it.
+    /// `Noto Sans Egyptian Hieroglyphs` (which maps no `Aa`) has none,
+    /// `skullphabet` (whose `Aa` are skulls, but mapped) and
+    /// `Inter Variable` have theirs, and an installed family has none,
+    /// where this machine has one — none here skips that arm with a note,
+    /// and fails where `MANDALA_REQUIRE_FONTCONFIG_HOSTS` is set, as CI
+    /// sets it.
     ///
     /// Controls: `sample_face` sampling every family turns the
-    /// `Noto Sans Egyptian Hieroglyphs` arm red; dropping the sample on every row turns the
-    /// `Inter Variable` arm red; giving installed rows the sample of a
-    /// compiled family (`sample` ignoring the source) turns the
-    /// installed arm red on a machine with an installed family.
+    /// `Noto Sans Egyptian Hieroglyphs` arm red; dropping the sample on
+    /// every row turns the `Inter Variable` arm red; giving installed rows
+    /// the sample of a compiled family (`sample` ignoring the source)
+    /// turns the installed arm red on a machine with an installed family.
     #[test]
     fn test_every_font_row_is_its_name_then_a_sample_the_face_can_draw() {
         use crate::application::console::commands::font::font_family_completions;

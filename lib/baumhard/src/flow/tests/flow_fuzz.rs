@@ -2107,9 +2107,9 @@ pub(crate) fn pair_model_held(choices: &mut Choices<'_>) -> Result<[bool; 2], St
 /// from [`every_face`]: the flow_structured_every_face target's whole
 /// body (#297). The same generator as [`check_flow_structured`], over a
 /// list that also holds `later_faces`, so an input pins `Mandala
-/// Ornaments`, `Mandala Emoji` or `Inter Variable` as a map may; a finding here
-/// replays in the face it was found in, as a flow_structured one does in
-/// `faces()`.
+/// Ornaments`, `Mandala Emoji` or `Inter Variable` as a map may; a
+/// finding here replays in the face it was found in, as a
+/// flow_structured one does in `faces()`.
 pub fn check_flow_structured_every_face(bytes: &[u8]) -> Result<(), String> {
     check_generated(&mut Choices::new(bytes), true, &every_face())
 }

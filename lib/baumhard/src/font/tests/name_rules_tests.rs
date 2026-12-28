@@ -424,12 +424,12 @@ fn test_select_font_variants_prefers_ttf_container() {
 /// tree, not a problem worth a build warning.
 pub fn do_select_font_variants_prefers_ttf_container() {
     let selection = select_font_variants(scrambled_sample());
-    let apple_tea = selection
+    let amber_leaf = selection
         .fonts
         .iter()
         .find(|font| font.variant == "AmberLeaf")
         .expect("AmberLeaf survives family dedup");
-    assert_eq!(apple_tea.relative_path, "amber-leaf-font/AmberLeaf-z8R1a.ttf");
+    assert_eq!(amber_leaf.relative_path, "amber-leaf-font/AmberLeaf-z8R1a.ttf");
     assert!(selection.warnings.is_empty());
 }
 
