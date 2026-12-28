@@ -58,6 +58,8 @@ writing their whole history to the prompt cache again after a pause of over five
   an old one only for the review of its own PR, with all the findings in one message. For anything after that, start a
   new one.
 - **One full review**, then one check of the fixes' diff. A further round only where a fix changed the design.
+- **Until V1 ships, flaws that no realistic map shows are listed on issue #414**, not fixed. The issue says what counts;
+  it is the owner's exception to `CLAUDE.md` §3 and §4.
 - **Do not wake agents** for progress or for what can wait until they report.
 - **Brief narrowly.** Name what to look at hardest, and what is out of scope. Do not ask for sweeps or proofs beyond
   what the risk of the change calls for.

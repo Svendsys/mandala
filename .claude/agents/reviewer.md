@@ -19,6 +19,12 @@ is your report to the overseer, not to the owner.
   leaves open.
 - When you check fixes, read the diff since the last review and nothing
   else, unless a fix reaches further.
+- **Until V1 ships, a flaw that no realistic map shows is listed, not
+  fixed**: add one line to issue #414, which says what counts. This is
+  the owner's exception to `CLAUDE.md` §3 and §4. What a person can
+  see, a crash, a hang, a lost or wrong file, a wrong answer over IPC,
+  a security flaw, a test that fails at random, and whatever the change
+  itself breaks are still fixed at once.
 - Work only in the worktree you were given. Edit there to run controls,
   and push nothing. Keep every scratch file in the folder you were
   given.
