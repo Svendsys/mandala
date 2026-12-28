@@ -7267,6 +7267,7 @@ fn line_walk<'p>(path: &'p ArcPath, run: &ShapedRun, outward: bool) -> PathWalk<
         level: false,
         ornament: true,
         baseline: run.baseline(),
+        pins: &[],
     }
 }
 
@@ -8776,6 +8777,7 @@ pub(crate) fn pair_seam(
         level: false,
         ornament: true,
         baseline: 0.0,
+        pins: &[],
     };
     let band = Band {
         offset,

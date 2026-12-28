@@ -161,6 +161,7 @@ pub(crate) fn box_step(path: &ArcPath, s: f32, w: f32, h: f32) -> (f32, Vec2) {
         level: false,
         ornament: false,
         baseline: 0.0,
+        pins: &[],
     };
     walk.step(s, w, h)
 }
@@ -507,6 +508,18 @@ fn corner_distance(apart: Vec2) -> f32 {
     }
 }
 
+/// The gap between two boxes, signed, from how far they are parted along
+/// each axis (`apart`, below 0 where they overlap in it): how far apart
+/// they are where they are apart, and less than 0 by the least they
+/// overlap by where they overlap. Continuous in `apart`.
+fn signed_gap(apart: Vec2) -> f32 {
+    if apart.x > 0.0 || apart.y > 0.0 {
+        corner_distance(apart.max(Vec2::ZERO))
+    } else {
+        apart.max_element()
+    }
+}
+
 /// How far, and which way, the center of an ellipse of semi-axes `half`
 /// lies from where it touches, from outside, a line whose outward normal
 /// is `normal` (a unit vector): the ellipse's support point along
@@ -523,6 +536,12 @@ fn support(normal: Vec2, half: Vec2) -> Vec2 {
     } else {
         Vec2::ZERO
     }
+}
+
+/// The most two boxes of `a` and `b` overlap by, as [`signed_gap`] reads
+/// it: the least side of either.
+fn least_extent(a: Vec2, b: Vec2) -> f32 {
+    a.min(b).min_element()
 }
 
 /// What a cluster takes up of the path: what its step, and where it is
@@ -613,6 +632,8 @@ struct Trail {
     /// size — and where along the path its center was set. `None` before
     /// the first.
     last: Option<(Vec2, Vec2, f32)>,
+    /// How many inks it set before the next.
+    set: usize,
     /// How far the next glyph's ink is owed from it, but for the next
     /// glyph's own left bearing: as far as a line would set them — its
     /// right bearing, every space's advance and every gap between steps
@@ -1072,6 +1093,11 @@ struct PathWalk<'p> {
     /// Where the run's baseline sits below a box's top
     /// ([`ShapedRun::baseline`]): where an ornament's ink is in its box.
     baseline: f32,
+    /// Where along the path to set the centers of some of an ornament's
+    /// inks, by their count from the walk's first: what [`close_ring`]
+    /// closes a ring by where one gap leaves an ink a range of places.
+    /// Empty for every other walk.
+    pins: &'p [(usize, f32)],
 }
 
 impl PathWalk<'_> {
@@ -1331,11 +1357,17 @@ impl PathWalk<'_> {
         }
         let owed = trail.owed + lead;
         let center = match trail.last {
-            Some((last, half, from)) if owed > INK_TOLERANCE => {
+            Some((last, half, from)) if owed > -least_extent(half * 2.0, size) => {
                 self.ink_gap_at((last, half), from, natural, owed, ink)
             }
             _ => natural,
         };
+        let center = self
+            .pins
+            .iter()
+            .find(|pin| pin.0 == trail.set)
+            .map_or(center, |pin| pin.1);
+        trail.set += 1;
         trail.last = Some((self.ink_at(center, ink), size * 0.5, center));
         trail.owed = advance - ink.max.x;
         Taken {
@@ -1418,20 +1450,31 @@ impl PathWalk<'_> {
         let reach = half + (ink.max - ink.min) * 0.5;
         let gap_at = |center: f32| {
             let between = (self.ink_at(center, ink) - last).abs();
-            (between.length(), (between - reach).max(Vec2::ZERO).length())
+            (between.length(), signed_gap(between - reach))
         };
-        let mut center = natural;
+        // Round a sharp corner the box rule can set an ink behind the last,
+        // as far from it as owed: this one lies further on.
+        let mut center = natural.max(from);
+        // How far off `owed` the last turn read the gap.
+        let mut before = f32::INFINITY;
         // Where the last turn was still: the point its ink stayed at, and
         // the distance it solved for.
         let mut still: Option<(Vec2, f32)> = None;
-        for _ in 0..INK_TURNS {
+        for turn in 1..=INK_TURNS {
             let (found, apart) = match still {
                 Some((at, apart)) => (self.ink_strides(last, apart, center, at, ink), apart),
                 None => {
                     let (distance, gap) = gap_at(center);
-                    if (gap - owed).abs() <= INK_TOLERANCE {
+                    let miss = (gap - owed).abs();
+                    if miss <= INK_TOLERANCE {
                         break;
                     }
+                    if owed <= INK_TOLERANCE || (miss > 0.5 * before && turn < INK_TURNS) {
+                        center =
+                            self.ink_gap_bracketed(&|c| gap_at(c).1 - owed, from, center, gap - owed, reach);
+                        break;
+                    }
+                    before = miss;
                     let apart = owed + distance - gap;
                     (self.ink_distance_at(last, apart, from, center, ink), apart)
                 }
@@ -1464,6 +1507,72 @@ impl PathWalk<'_> {
             solves.set(counted);
         });
         center
+    }
+
+    /// Where along the path past `from` the gap between two inks is what
+    /// is owed, found on the gap itself: `miss` of a center is the gap
+    /// there less what is owed, `at_center` it at `center`, and `reach`
+    /// how far apart the two centers are, along each axis, where the inks'
+    /// boxes touch. Bracketed between `from`, where the inks lie over each
+    /// other, and `center`, or, where that is too near, up to
+    /// [`INK_STRIDES`] strides on from it; then by the secant across the
+    /// bracket, and by its middle after a round that left more than half
+    /// of it, to a tenth of [`INK_TOLERANCE`]. Where no stride is far
+    /// enough, `center`.
+    ///
+    /// Cost: at most [`INK_STRIDES`] `+ 2 ·` [`INK_ROUNDS`] `+ 1` points,
+    /// no more than the two turns of [`ink_gap_at`](Self::ink_gap_at) it
+    /// stands for.
+    fn ink_gap_bracketed(
+        &self,
+        miss: &dyn Fn(f32) -> f32,
+        from: f32,
+        center: f32,
+        at_center: f32,
+        reach: Vec2,
+    ) -> f32 {
+        let far_enough =
+            |miss: f32| matches!(miss.partial_cmp(&0.0), Some(Ordering::Greater | Ordering::Equal));
+        let (mut low, mut high) = ((from, f32::NAN), (center, at_center));
+        if far_enough(at_center) {
+            low.1 = miss(from);
+        } else {
+            let stride = reach.max_element();
+            let mut strides = 0;
+            while !far_enough(high.1) {
+                if strides == INK_STRIDES {
+                    return center;
+                }
+                strides += 1;
+                low = high;
+                let next = center + stride * strides as f32;
+                high = (next, miss(next));
+            }
+        }
+        let mut halve = false;
+        for _ in 0..2 * INK_ROUNDS {
+            let width = high.0 - low.0;
+            let secant = low.0 - low.1 * width / (high.1 - low.1);
+            let next = if !halve && secant > low.0 && secant < high.0 {
+                secant
+            } else {
+                0.5 * (low.0 + high.0)
+            };
+            if next <= low.0 || next >= high.0 {
+                break;
+            }
+            let at = (next, miss(next));
+            if at.1.abs() <= 0.1 * INK_TOLERANCE {
+                return next;
+            }
+            if far_enough(at.1) {
+                high = at;
+            } else {
+                low = at;
+            }
+            halve = high.0 - low.0 > 0.5 * width;
+        }
+        high.0
     }
 
     /// Where along the path past `from` to set the center of a glyph
@@ -3282,6 +3391,7 @@ pub(crate) fn level_step_seam(path: &ArcPath, s: f32, w: f32, h: f32) -> (f32, f
         level: true,
         ornament: false,
         baseline: 0.0,
+        pins: &[],
     };
     let before = PATH_LOOKUPS.with(std::cell::Cell::get);
     let len = walk.step_len(s, w, h);
@@ -3550,6 +3660,7 @@ fn place(
         level: false,
         ornament: !run.glyphs.iter().any(|glyph| glyph.letter),
         baseline: run.baseline(),
+        pins: &[],
     };
     // A `Repeat` or `Spread` walk, and every readable lay, reads the run
     // as shaped and no font: they run with the font system's lock
@@ -3755,7 +3866,9 @@ fn once<'p>(
             Laid::Fits(next) => {
                 copies += 1;
                 if next <= s {
-                    // A copy that does not advance would repeat forever.
+                    // A copy that does not advance would repeat forever. (Round
+                    // a sharp corner an ink may lie further on where the step
+                    // it was set by ends no further.)
                     break;
                 }
                 s = next;
@@ -3825,11 +3938,17 @@ fn repeat(run: &ShapedRun, walk: &PathWalk<'_>, gap: f32, closed: bool) -> Walke
         if let Some(work) = walk.work {
             work.ends_by(s - gap);
         }
+        let last = glyphs
+            .trail
+            .last
+            .map_or(f32::NEG_INFINITY, |(_, _, center)| center);
         match walk.lay(&run.glyphs, &clusters, s, gap, &mut glyphs) {
             Laid::Fits(next) => {
                 copies += 1;
-                if next <= s {
-                    // A copy that does not advance would repeat forever.
+                if next <= s && glyphs.trail.last.is_none_or(|(_, _, center)| center <= last) {
+                    // A copy that does not advance would repeat forever. (Round
+                    // a sharp corner an ink may lie further on where the step
+                    // it was set by ends no further.)
                     break false;
                 }
                 s = next;
@@ -3962,7 +4081,7 @@ fn close_ring(
     // of the other gaps: zero when it is one like them, positive when it
     // is narrower. It narrows continuously as the copies spread, the
     // last glyph nearing the first.
-    let miss = |count: usize, extra: f32| {
+    let miss_on = |walk: &PathWalk<'_>, count: usize, extra: f32| {
         let g = gap + extra;
         let (end, trail) = walk.walk_bodies(bodies(count), 0.0, g, Trail::default());
         let Some(k) = first_ink else {
@@ -3984,11 +4103,16 @@ fn close_ring(
         // narrow as it gets, and narrower the further on.
         let ahead = first_c + length - last_c;
         if ahead <= 0.0 {
-            return owed - ahead;
+            return owed + least_extent(last_half * 2.0, first_half * 2.0) - ahead;
         }
-        let between = (first_at - last).abs() - last_half - first_half;
-        owed - between.max(Vec2::ZERO).length()
+        // Owed less than the two can lie over each other by, no gap says
+        // how far apart they are set: the path does.
+        if owed <= -least_extent(last_half * 2.0, first_half * 2.0) {
+            return end + g - length;
+        }
+        owed - signed_gap((first_at - last).abs() - last_half - first_half)
     };
+    let miss = |count: usize, extra: f32| miss_on(walk, count, extra);
     // The most copies whose seam is as wide as the other gaps: a copy
     // dropped at a time, as a ring a copy or two short of closing takes,
     // and past [`RING_DROPS`] of them by bisection, the seam narrowing as
@@ -4014,22 +4138,47 @@ fn close_ring(
     if walk.spent() {
         return unclosed();
     }
-    let extra = if at_zero >= 0.0 {
-        0.0
+    let (extra, past) = if at_zero >= 0.0 {
+        (0.0, None)
     } else {
         let guess = -at_zero / (copies * clusters.len()) as f32;
-        solve_gap_until(|extra| miss(copies, extra), length, guess, &|| walk.spent())
+        solve_gap_between(|extra| miss(copies, extra), length, guess, &|| walk.spent())
     };
     if walk.spent() {
         return unclosed();
     }
+    let (extra, pins) = match first_ink.and(past) {
+        Some(past) if miss(copies, extra) < -SOLVE_TOLERANCE => {
+            let centers = |walk: &PathWalk<'_>, extra: f32| {
+                let (mut s, mut trail, mut centers) = (0.0, Trail::default(), Vec::new());
+                for body in bodies(copies) {
+                    let before = trail.set;
+                    let end;
+                    (end, trail) = walk.walk_bodies(std::iter::once(body), s, gap + extra, trail);
+                    s = end + gap + extra;
+                    if let Some((_, _, center)) = trail.last.filter(|_| trail.set > before) {
+                        centers.push(center);
+                    }
+                }
+                centers
+            };
+            close_by_pins(walk, (extra, past), &centers, &|walk, extra| {
+                miss_on(walk, copies, extra)
+            })
+        }
+        _ => (extra, Vec::new()),
+    };
     let g = gap + extra;
+    if walk.spent() {
+        return unclosed();
+    }
     // The seam was measured; the path's end is not where the ring ends.
     // An ornament's last space, or its last glyph where the ring's inks
     // were set further on than its steps, may step past it, its ink then
     // where the path begins again, as far from the first as owed.
     let unbounded = PathWalk {
         limit: f32::INFINITY,
+        pins: &pins,
         ..*walk
     };
     let mut laying = Laying::default();
@@ -4042,6 +4191,105 @@ fn close_ring(
         }
     }
     Some((laying, g))
+}
+
+/// The most inks [`close_by_pins`] sets: the outline turns at most four
+/// sharp corners, and an ink past each, and the next one after it, may
+/// have a range of places.
+const RING_PINS: usize = 8;
+
+/// Where to set the inks a ring's one gap leaves a range of places
+/// ([`PathWalk::pins`]), so that its seam closes too.
+///
+/// Round a sharp corner the gap between two inks stands still while the
+/// further one slides past the other's side: a bar gone round the corner
+/// under another is as near it all along the other's length. So the ink's
+/// place jumps from one end of that range to the other as the gap grows by
+/// a hair, every ink after it moves along, and the seam jumps past what it
+/// is owed: between `short`, by which the ring is spread too little, and
+/// `past`, by which it is spread too far, lie two next to each other with
+/// no gap between that closes it. Every place in the range leaves the gap as it
+/// is, so the ink is set in between, by bisection, where the seam closes;
+/// and where a later ink's place jumps as that one moves, that one too.
+/// Returned with what the ring is spread by.
+///
+/// `centers` are where a walk sets the ring's inks, and `miss` how far its
+/// seam falls short, spread by so much more than its gap.
+///
+/// Cost: at most [`SOLVE_ROUNDS`] walks of the ring's copies, and
+/// [`RING_PINS`] times [`INK_ROUNDS`] `+ 3`.
+fn close_by_pins(
+    walk: &PathWalk<'_>,
+    (mut short, mut past): (f32, f32),
+    centers: &dyn Fn(&PathWalk<'_>, f32) -> Vec<f32>,
+    miss: &dyn Fn(&PathWalk<'_>, f32) -> f32,
+) -> (f32, Vec<(usize, f32)>) {
+    for _ in 0..SOLVE_ROUNDS {
+        let middle = 0.5 * (short + past);
+        if middle <= short || middle >= past {
+            break;
+        }
+        let middle_miss = miss(walk, middle);
+        if middle_miss.abs() <= SOLVE_TOLERANCE {
+            return (middle, Vec::new());
+        }
+        if middle_miss > 0.0 {
+            past = middle;
+        } else {
+            short = middle;
+        }
+    }
+    let mut pins: Vec<(usize, f32)> = Vec::new();
+    let with = |pins: &[(usize, f32)], ink: usize, center: f32| {
+        let mut pins = pins.to_vec();
+        pins.push((ink, center));
+        pins
+    };
+    let mut near = centers(walk, short);
+    let mut far = centers(walk, past);
+    for _ in 0..RING_PINS {
+        // The first ink the two set apart, by more than they have those
+        // before it.
+        let mut parted = 0.0;
+        let jumped = near.iter().zip(&far).position(|(near, far)| {
+            let before = std::mem::replace(&mut parted, far - near);
+            parted - before > SOLVE_TOLERANCE
+        });
+        let Some(ink) = jumped.filter(|_| !walk.spent()) else {
+            break;
+        };
+        let at = |center: f32| {
+            let pins = with(&pins, ink, center);
+            miss(&PathWalk { pins: &pins, ..*walk }, short)
+        };
+        let (mut low, mut high) = (near[ink], far[ink]);
+        // Its whole range too little, a later ink's is the seam's too.
+        if at(high) <= 0.0 {
+            pins.push((ink, high));
+            near = centers(&PathWalk { pins: &pins, ..*walk }, short);
+            continue;
+        }
+        let mut low_miss = f32::NEG_INFINITY;
+        for _ in 0..INK_ROUNDS {
+            let middle = 0.5 * (low + high);
+            let middle_miss = at(middle);
+            if middle_miss > 0.0 {
+                high = middle;
+            } else {
+                (low, low_miss) = (middle, middle_miss);
+            }
+        }
+        if low_miss < -SOLVE_TOLERANCE {
+            let past = with(&pins, ink, high);
+            far = centers(&PathWalk { pins: &past, ..*walk }, short);
+        }
+        pins.push((ink, low));
+        if low_miss >= -SOLVE_TOLERANCE {
+            break;
+        }
+        near = centers(&PathWalk { pins: &pins, ..*walk }, short);
+    }
+    (short, pins)
 }
 
 /// `Spread`: the text once, with the equal extra spacing between
@@ -4124,9 +4372,21 @@ pub(crate) fn solve_gap_seam(miss: impl Fn(f32) -> f32, length: f32, guess: f32)
 /// each look at `miss`, and once it answers `true` the solve ends at the
 /// fitting side of its bracket as it stands — `0.0`, before any look.
 fn solve_gap_until(miss: impl Fn(f32) -> f32, length: f32, guess: f32, stop: &dyn Fn() -> bool) -> f32 {
+    solve_gap_between(miss, length, guess, stop).0
+}
+
+/// [`solve_gap_until`], and the least gap it looked at that overshoots,
+/// when it found one: as its bracket ends, the next `f32` or so where the
+/// miss jumps past none ([`close_by_pins`]).
+fn solve_gap_between(
+    miss: impl Fn(f32) -> f32,
+    length: f32,
+    guess: f32,
+    stop: &dyn Fn() -> bool,
+) -> (f32, Option<f32>) {
     let tolerance = SOLVE_TOLERANCE.max(length * 1e-6);
     if stop() {
-        return 0.0;
+        return (0.0, None);
     }
     let (mut low, mut low_miss) = (0.0_f32, miss(0.0));
     // Find a gap that overshoots, doubling the guess.
@@ -4134,7 +4394,7 @@ fn solve_gap_until(miss: impl Fn(f32) -> f32, length: f32, guess: f32, stop: &dy
     let mut probe = guess.max(f32::EPSILON);
     for _ in 0..SOLVE_ROUNDS {
         if stop() {
-            return low;
+            return (low, None);
         }
         let probe_miss = miss(probe);
         // A miss that is not a number overshoots: the walk ran past every
@@ -4147,13 +4407,13 @@ fn solve_gap_until(miss: impl Fn(f32) -> f32, length: f32, guess: f32, stop: &dy
             break;
         }
         if probe >= length && probe_miss <= low_miss {
-            return low;
+            return (low, None);
         }
         (low, low_miss) = (probe, probe_miss);
         probe *= 2.0;
     }
     let Some((mut high, mut high_miss)) = high else {
-        return low;
+        return (low, None);
     };
     let mut side = 0i8;
     for _ in 0..SOLVE_ROUNDS {
@@ -4179,7 +4439,7 @@ fn solve_gap_until(miss: impl Fn(f32) -> f32, length: f32, guess: f32, stop: &dy
             side = 1;
         }
     }
-    low
+    (low, Some(high))
 }
 
 /// `Fit { min, max }`: the run rescaled so it fills the path exactly once

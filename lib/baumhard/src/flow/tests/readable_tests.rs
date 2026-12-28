@@ -9,6 +9,8 @@
 //! it projects the glyph's center onto a dense sampling of the path,
 //! which shares nothing with the walk but the path itself.
 
+use std::collections::BTreeMap;
+
 use glam::Vec2;
 
 use crate::document::values::{Direction, Edge, FitMode, Percent, Shape, StartPoint};
@@ -1041,4 +1043,68 @@ pub fn do_flow_readable_an_ornament_ring_is_evenly_inked() {
             }
         }
     }
+}
+
+#[test]
+fn test_flow_readable_a_ring_of_touching_marks_is_evenly_inked() {
+    do_flow_readable_a_ring_of_touching_marks_is_evenly_inked();
+}
+
+/// A ring's inks are one gap apart all the way round, box to box, where
+/// the font sets them touching or lapping over each other too (`─`, `═`),
+/// and where a mark is long beside the corner it goes round, the seam from
+/// the last back to the first included (rulings R31, B52.2): every gap of
+/// the same two marks of the pattern within twice what a spacing is solved
+/// to, two that lap parted by less than 0 by how much they do. Seven
+/// patterns round sharp, rounded and elliptical outlines wide, tall and
+/// even, each way round, on the outline and pushed off it.
+///
+/// Controls, each red: marks owed no gap left where their steps set them,
+/// as until B52.2 (7.6 between the least and the most of `─` round the
+/// sharp 71 × 333); and the parts of closing such a ring, each taken out —
+/// see `close_ring` and `PathWalk::ink_gap_at`.
+pub fn do_flow_readable_a_ring_of_touching_marks_is_evenly_inked() {
+    let gap = |a: (Vec2, Vec2), b: (Vec2, Vec2)| {
+        let apart = (b.0 - a.1).max(a.0 - b.1);
+        if apart.max_element() > 0.0 {
+            apart.max(Vec2::ZERO).length()
+        } else {
+            apart.max_element()
+        }
+    };
+    let top = start(Edge::Top, 0.0);
+    let mut uneven = Vec::new();
+    for pattern in ["─", "═", "│", "─═", "═ ", "◆·", "+=##=+"] {
+        for (w, h) in [(260.0, 140.0), (97.0, 61.0), (180.0, 180.0), (71.0, 333.0)] {
+            for shape in [rounded(w, h, 0), rounded(w, h, 25), ellipse(w, h)] {
+                for direction in [Direction::Clockwise, Direction::CounterClockwise] {
+                    for outward in [true, false] {
+                        let ring = around(pattern, &shape, top, direction, &FitMode::Repeat, outward);
+                        let inked: Vec<(u32, (Vec2, Vec2))> = (0..ring.placed.glyphs.len())
+                            .filter_map(|k| {
+                                ink_box(&ring.run, &ring.placed, k)
+                                    .map(|ink| (ring.placed.glyphs[k].glyph, ink))
+                            })
+                            .collect();
+                        let mut gaps: BTreeMap<u32, Vec<f32>> = BTreeMap::new();
+                        for (k, here) in inked.iter().enumerate() {
+                            let next = inked[(k + 1) % inked.len()];
+                            gaps.entry(here.0).or_default().push(gap(here.1, next.1));
+                        }
+                        for (glyph, gaps) in gaps {
+                            let (least, most) = spread_of(gaps);
+                            if most - least > 0.1 {
+                                uneven.push(format!(
+                                    "{pattern:?} round {shape:?} {direction:?}, outward {outward}: \
+                                     {} inks, mark {glyph} from {least} to {most} from the next",
+                                    inked.len()
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(uneven.is_empty(), "{} uneven: {uneven:#?}", uneven.len());
 }

@@ -211,6 +211,7 @@ impl Lines<'_> {
             level: true,
             ornament: false,
             baseline: self.run.baseline(),
+            pins: &[],
         }
     }
 

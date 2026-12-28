@@ -46,7 +46,7 @@ use crate::flow::path::ArcPath;
 use crate::flow::place::halves::{resolved, BOXES_A_STEP};
 use crate::flow::place::ring::{ring_glyphs, steps_of, RingLoss, RingWork, GLYPHS_A_STEP};
 use crate::flow::place::{
-    cluster_ink, clusters_of, corner_distance, too_long_to_lay, Cluster, PlacedGlyph, PlacedRun, Trace,
+    cluster_ink, clusters_of, signed_gap, too_long_to_lay, Cluster, PlacedGlyph, PlacedRun, Trace,
     MAX_PLACED_GLYPHS, MIN_TABLE_SPACING,
 };
 use crate::flow::shape::{Ink, ShapedRun};
@@ -196,16 +196,10 @@ impl Mark {
     }
 }
 
-/// The gap between two canvas boxes, signed: how far apart they are
-/// where they are apart, and less than 0 by the least they overlap by
-/// where they overlap. Continuous, and growing as they move apart.
-pub(super) fn signed_gap(a: &Rect, b: &Rect) -> f32 {
-    let d = (b.origin - a.max()).max(a.origin - b.max());
-    if d.x > 0.0 || d.y > 0.0 {
-        corner_distance(d.max(Vec2::ZERO))
-    } else {
-        d.max_element()
-    }
+/// The gap between two canvas boxes, signed ([`signed_gap`]):
+/// continuous, and growing as they move apart.
+pub(super) fn gap_between(a: &Rect, b: &Rect) -> f32 {
+    signed_gap((b.origin - a.max()).max(a.origin - b.max()))
 }
 
 /// The pattern's inked clusters, in order, each with the natural gap
@@ -308,10 +302,10 @@ pub(super) trait Track {
     /// The gap between two inks' boxes `a` and `b`, `b` the further on,
     /// as the lay measures and keeps it — between two of its inks, and
     /// to what lies at either end: signed, less than 0 by how much they
-    /// overlap, and growing as `b` moves on. Box to box ([`signed_gap`])
+    /// overlap, and growing as `b` moves on. Box to box ([`gap_between`])
     /// unless the track says otherwise.
     fn gap(&self, a: &Rect, b: &Rect) -> f32 {
-        signed_gap(a, b)
+        gap_between(a, b)
     }
     /// Whether the lay holds no gap looser than its natural one: of the
     /// two counts nearest, the one whose slack is not above 0, its inks
@@ -392,7 +386,7 @@ impl Track for Open {
 
     fn gap(&self, a: &Rect, b: &Rect) -> f32 {
         self.gaps.set(self.gaps.get().saturating_add(1));
-        signed_gap(a, b)
+        gap_between(a, b)
     }
 }
 
