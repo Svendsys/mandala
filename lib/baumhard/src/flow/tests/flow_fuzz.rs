@@ -2107,8 +2107,7 @@ pub(crate) fn pair_model_held(choices: &mut Choices<'_>) -> Result<[bool; 2], St
 /// from [`every_face`]: the flow_structured_every_face target's whole
 /// body (#297). The same generator as [`check_flow_structured`], over a
 /// list that also holds `later_faces`, so an input pins `Mandala
-/// Ornaments`, `Mandala Emoji`, `Inter Variable` or `Scrapbook Chinese`
-/// as a map may; a finding here
+/// Ornaments`, `Mandala Emoji` or `Inter Variable` as a map may; a finding here
 /// replays in the face it was found in, as a flow_structured one does in
 /// `faces()`.
 pub fn check_flow_structured_every_face(bytes: &[u8]) -> Result<(), String> {
@@ -2651,30 +2650,21 @@ pub(crate) fn faces() -> Vec<AppFont> {
 /// were committed, which it leaves out for that reason: the ornament
 /// fallback's (#297), in
 /// [`ORNAMENT_FALLBACK`](crate::font::fallback::ORNAMENT_FALLBACK)'s
-/// order, then the default face (#228), then Scrapbook Chinese, which
-/// was compiled in all along but loaded only once #355 gave it the
-/// PostScript name the font system requires: until then it had no ids,
-/// so [`faces`] never held it.
+/// order, then the default face (#228).
 pub(crate) fn later_faces() -> impl Iterator<Item = AppFont> {
     crate::font::fallback::ORNAMENT_FALLBACK
         .iter()
         .chain(std::iter::once(&crate::font::fallback::DEFAULT_FACE))
         .map(|(font, _)| *font)
-        .chain(std::iter::once(AppFont::ScrapbookChinese))
 }
 
 /// `faces()`, then `later_faces()`: every face a map can pin. `Mandala
 /// Emoji` is the first compiled face with no outline at all and no space,
 /// the kind of face unlike the others that gave the R24 findings; the
-/// default face, Inter, the first variable one; Scrapbook Chinese the
-/// first symbol font that maps the whole printable Latin-1 range, so it
-/// draws a text-shaped string, spaces included, entirely in its own
-/// glyphs, each read from U+F000 above its character (`Symbols1`, in
-/// `faces()`, is a symbol font too, but holds only capital letters); and all
-/// four are on the untrusted surface, since a map's `font` can name any
-/// of them. Adding a face here moves the flow_structured_every_face
-/// seeds' faces, so its `pins_*` seeds are drawn again with it (#228,
-/// #355).
+/// default face, Inter, the first variable one; and all three are on the
+/// untrusted surface, since a map's `font` can name any of them. Adding a
+/// face here moves the flow_structured_every_face seeds' faces, so its
+/// `pins_*` seeds are drawn again with it (#228).
 pub fn every_face() -> Vec<AppFont> {
     let mut faces = faces();
     faces.extend(later_faces());

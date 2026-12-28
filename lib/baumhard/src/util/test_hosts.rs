@@ -201,19 +201,38 @@ pub fn zero_width_space(data: &[u8]) -> Vec<u8> {
 /// each printable ASCII character the face maps at U+F000 above it, and
 /// nothing else.
 pub fn symbol_encoded(data: &[u8]) -> Vec<u8> {
+    listing_ascii(data, 0, 0xF020, &[])
+}
+
+/// `data`, a single TrueType face, lacking the characters of `lacks`: its
+/// character map is replaced by one Windows Unicode (3, 1) subtable that
+/// lists the printable ASCII characters the face maps, without those, and
+/// nothing else.
+pub fn lacking(data: &[u8], lacks: &[char]) -> Vec<u8> {
+    listing_ascii(data, 1, 0x20, lacks)
+}
+
+/// `data` with its character map replaced by one Windows subtable of
+/// `encoding` that lists the glyph of each printable ASCII character the
+/// face maps, `lacks` left out, the space's at `first` and the rest after
+/// it.
+fn listing_ascii(data: &[u8], encoding: u16, first: u16, lacks: &[char]) -> Vec<u8> {
     let font = FontRef::new(data).expect("precondition: the face parses");
     let charmap = font.charmap();
     let glyphs: Vec<u16> = (' '..='~')
-        .map(|c| charmap.map(c).map_or(0, |glyph| glyph.to_u32() as u16))
+        .map(|c| match charmap.map(c) {
+            Some(glyph) if !lacks.contains(&c) => glyph.to_u32() as u16,
+            _ => 0,
+        })
         .collect();
     let count = glyphs.len() as u16;
-    let (first, last) = (0xF020u16, 0xF020 + count - 1);
+    let last = first + count - 1;
     // A format 4 subtable of two segments: the characters, whose glyphs
     // stand in the array after the segments, and the closing U+FFFF.
     let mut subtable: Vec<u16> = vec![4, 32 + 2 * count, 0, 4, 4, 1, 0];
     subtable.extend([last, 0xFFFF, 0, first, 0xFFFF, 0, 1, 4, 0]);
     subtable.extend(glyphs);
-    let mut cmap: Vec<u8> = [0u16, 1, 3, 0, 0, 12]
+    let mut cmap: Vec<u8> = [0u16, 1, 3, encoding, 0, 12]
         .into_iter()
         .flat_map(u16::to_be_bytes)
         .collect();

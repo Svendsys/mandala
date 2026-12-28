@@ -556,7 +556,9 @@ pub fn do_no_text_glyph_is_drawn_by_an_ornament_face() {
         })
         .filter(|(_, missing)| !missing.is_empty())
         .collect();
-    for c in [' ', '+', '~', '·'] {
+    // No compiled text face lacks the space: that case is a fixture's,
+    // `test_a_face_without_a_space_gets_the_default_faces`.
+    for c in ['+', '~', '·'] {
         assert!(
             lacking.iter().any(|(_, missing)| missing.contains(&c)),
             "precondition: a compiled face lacks {c:?}, so a span pinned to it falls back for it"
@@ -723,6 +725,55 @@ pub fn do_a_hebrew_run_is_drawn_in_noto_sans_hebrew_not_public_pixel() {
     );
 }
 
+/// The space, and `+ ~ ·`, of a face that lacks them are drawn by the
+/// default face, as [`do_no_text_glyph_is_drawn_by_an_ornament_face`]
+/// holds for what the compiled faces lack. Every compiled text face has a
+/// space, so one is made of Novem without them (`test_hosts::lacking`) and
+/// planted in a font system of its own. Controls: the fixture lacking
+/// nothing, red on the space drawn in its own face; the default face left
+/// out of the fallback list, red on the face that draws instead.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_a_face_without_a_space_gets_the_default_faces() {
+    let lacks = [' ', '+', '~', '·'];
+    let data = crate::util::test_hosts::lacking(face_data(AppFont::Novem), &lacks);
+    let _any = crate::util::test_faces::any_face();
+    let mut fs = fonts::compiled_font_system();
+    let own = planted(&mut fs, "Lacking Novem", data);
+    let default_ids = &fonts::COMPILED_FONT_ID_MAP[&DEFAULT_FACE.0];
+    let attrs = cosmic_text::Attrs::new().family(cosmic_text::Family::Name("Lacking Novem"));
+    for c in lacks {
+        let glyphs = drawn_at(&mut fs, &format!("a{c}a"), &attrs);
+        assert!(
+            glyphs.iter().any(|(start, id, ..)| *start == 0 && *id == own),
+            "precondition: the letter beside {c:?} is the fixture's: {glyphs:?}"
+        );
+        let drawn: Vec<_> = glyphs.iter().filter(|(start, ..)| *start == 1).collect();
+        assert!(
+            !drawn.is_empty()
+                && drawn
+                    .iter()
+                    .all(|(_, id, _, glyph)| default_ids.contains(id) && *glyph != 0),
+            "{c:?} is the default face's: {drawn:?}"
+        );
+    }
+}
+
+/// `data`, a face made of Novem, added to `fs` as the only face of
+/// `family`.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+fn planted(fs: &mut cosmic_text::FontSystem, family: &str, data: Vec<u8>) -> cosmic_text::fontdb::ID {
+    let novem = fonts::COMPILED_FONT_ID_MAP[&AppFont::Novem][0];
+    let mut face = fs.db().face(novem).cloned().expect("the compiled Novem face");
+    face.source = cosmic_text::fontdb::Source::Binary(std::sync::Arc::new(data));
+    face.families = vec![(
+        family.to_string(),
+        cosmic_text::fontdb::Language::English_UnitedStates,
+    )];
+    face.id = cosmic_text::fontdb::ID::dummy();
+    fs.db_mut().push_face_info(face)
+}
+
 /// A symbol font (#355) holds the characters it lists at U+F000 above, as
 /// the shaper reads it: [`mapped`] lists them, and a span pinned to the
 /// face draws them in it. No compiled face is a symbol font, so one is
@@ -733,7 +784,6 @@ pub fn do_a_hebrew_run_is_drawn_in_noto_sans_hebrew_not_public_pixel() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn test_a_symbol_fonts_letters_are_read_as_the_shaper_draws_them() {
-    use std::sync::Arc;
     let data = crate::util::test_hosts::symbol_encoded(face_data(AppFont::Novem));
     let font = FontRef::new(&data).expect("the symbol face parses");
     assert!(
@@ -749,15 +799,7 @@ fn test_a_symbol_fonts_letters_are_read_as_the_shaper_draws_them() {
 
     let _any = crate::util::test_faces::any_face();
     let mut fs = fonts::compiled_font_system();
-    let novem = fonts::COMPILED_FONT_ID_MAP[&AppFont::Novem][0];
-    let mut planted = fs.db().face(novem).cloned().expect("the compiled Novem face");
-    planted.source = cosmic_text::fontdb::Source::Binary(Arc::new(data));
-    planted.families = vec![(
-        "Symbol Novem".to_string(),
-        cosmic_text::fontdb::Language::English_UnitedStates,
-    )];
-    planted.id = cosmic_text::fontdb::ID::dummy();
-    let id = fs.db_mut().push_face_info(planted);
+    let id = planted(&mut fs, "Symbol Novem", data);
     let attrs = cosmic_text::Attrs::new().family(cosmic_text::Family::Name("Symbol Novem"));
     let glyphs = drawn_with(&mut fs, "LG", &attrs);
     assert!(

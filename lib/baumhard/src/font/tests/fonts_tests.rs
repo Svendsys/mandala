@@ -489,18 +489,12 @@ pub fn do_a_compiled_family_maps_its_name_only_where_its_face_holds_every_letter
     assert_eq!(
         unable,
         [
-            "Critters1DC",
-            "Culinary Art",
-            "Flowers3",
             "Mandala Emoji",
             "Mandala Ornaments",
             "Noto Sans Devanagari",
             "Noto Sans Egyptian Hieroglyphs",
             "Noto Sans Hebrew",
             "Noto Serif Tibetan",
-            "Regal",
-            "Ships",
-            "Symbols1",
             "picto people",
         ],
         "the compiled families whose faces cannot draw their own names"
@@ -818,7 +812,7 @@ pub fn do_only_the_default_face_is_variable_and_its_pin_spans_its_axis() {
         }
         read += 1;
     }
-    assert!(read >= 50, "precondition: the compiled sources are read ({read})");
+    assert!(read >= 20, "precondition: the compiled sources are read ({read})");
     assert_eq!(variable, vec![DEFAULT_FACE.0], "the variable compiled faces");
     fonts::init();
     let (inter, novem) = {
@@ -916,7 +910,7 @@ pub fn do_no_host_face_bears_a_compiled_name_or_comes_before_a_compiled_face() {
         "control: a face of a family left out is found ({control:?})"
     );
     assert!(
-        compiled.len() >= 50,
+        compiled.len() >= 20,
         "precondition: the compiled faces are loaded"
     );
     assert_eq!(
@@ -1063,14 +1057,13 @@ fn test_every_compiled_source_loads_every_face_it_holds() {
 /// is a face compiled into the binary that nothing can draw with. The
 /// ids' count is not the measure: a static fallback face is registered
 /// once more at each weight it lacks (`fallback::register_every_weight`),
-/// under the same index. Until #355 the published Scrapbook Chinese was
-/// such a face: it has no PostScript name (name ID 6), which `fontdb`
-/// requires, so every launch logged "Failed to load a font face 0 from
-/// source cause font doesn't have a family name".
-/// `scripts/scrapbook_chinese_font.sh` adds the record.
+/// under the same index. A face with no PostScript name (name ID 6), which
+/// `fontdb` requires, is such a face: it warns "Failed to load a font face
+/// 0 from source cause font doesn't have a family name" at every launch
+/// (#355).
 ///
-/// Control: the face as published restored over the repaired one, red
-/// on `ScrapbookChinese: faces [] loaded, of 1`.
+/// Control: Novem's name ID 6 record taken out of its file, red on
+/// `Novem: faces [] loaded, of 1`.
 pub fn do_every_compiled_source_loads_every_face_it_holds() {
     fonts::init();
     let fs = fonts::acquire_font_system_read("fonts_tests::do_*");
@@ -1097,7 +1090,7 @@ pub fn do_every_compiled_source_loads_every_face_it_holds() {
         read += 1;
     }
     drop(fs);
-    assert!(read >= 50, "precondition: the compiled sources are read ({read})");
+    assert!(read >= 20, "precondition: the compiled sources are read ({read})");
     faults.sort();
     assert!(
         faults.is_empty(),
@@ -1118,12 +1111,11 @@ fn test_every_compiled_face_has_a_family_a_map_can_name() {
 /// compiled faces bear that name. So no face is compiled in that a span
 /// cannot be pinned to.
 ///
-/// Controls: the face as published restored over the repaired one, red
-/// on `ScrapbookChinese: no face loaded`, with no other line;
-/// `place::nameable_font` refusing `AppFont::ScrapbookChinese`, red on
-/// `a map cannot name its family "Scrapbook Chinese" (None)`; and the
-/// vendored cosmic-text's `Font` constructor refusing that face, red on
-/// `cosmic-text cannot open face`.
+/// Controls: Novem's name ID 6 record taken out of its file, red on
+/// `Novem: no face loaded`; `document::format::font` reading
+/// `AppFont::Novem` as an installed family, red on `a map cannot name its
+/// family "Novem"`; and the vendored cosmic-text's `Font` constructor
+/// refusing that face, red on `cosmic-text cannot open face`.
 pub fn do_every_compiled_face_has_a_family_a_map_can_name() {
     fonts::init();
     let mut faults = Vec::new();
@@ -1157,7 +1149,7 @@ pub fn do_every_compiled_face_has_a_family_a_map_can_name() {
         }
     }
     assert!(
-        faces.len() >= 50,
+        faces.len() >= 20,
         "precondition: the compiled faces are read ({})",
         faces.len()
     );
@@ -1217,13 +1209,13 @@ fn test_format_fonts_lists_exactly_the_compiled_families() {
 ///
 /// Controls: a family deleted from the list, red naming it unlisted; a
 /// family added that no face bears, red naming it listed and not
-/// nameable; and the face as published restored over the repaired
-/// Scrapbook Chinese, red on `Scrapbook Chinese` listed and not nameable.
+/// nameable; and Novem's name ID 6 record taken out of its file, red on
+/// `Novem` listed and not nameable.
 pub fn do_format_fonts_lists_exactly_the_compiled_families() {
     let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../format/fonts.md"))
         .expect("format/fonts.md is read");
     let mut listed = families_listed(&doc);
-    assert!(listed.len() >= 40, "precondition: the list is read ({listed:?})");
+    assert!(listed.len() >= 20, "precondition: the list is read ({listed:?})");
     listed.sort();
     let total = listed.len();
     listed.dedup();

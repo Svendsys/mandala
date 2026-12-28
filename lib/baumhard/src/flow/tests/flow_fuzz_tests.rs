@@ -325,25 +325,20 @@ fn test_generated_far_frames_lay_their_sides_as_their_twins_at_the_origin() {
 }
 
 /// The sweep above over [`every_face`]: `faces()`, the ornament
-/// fallback's two (#297), the default face (#228) and Scrapbook Chinese
-/// (#355), which a map's `font` can pin as it pins any other. `faces()`
+/// fallback's two (#297) and the default face (#228), which a map's `font` can pin as it pins any other. `faces()`
 /// stays as it is, since every committed structured seed and finding
 /// chose its faces from that list; this sweep and the
 /// flow_structured_every_face target are where a span pins `Mandala
 /// Ornaments`, `Mandala Emoji` — the first compiled face with no outline
-/// and no space — `Inter Variable`, the first variable one, or `Scrapbook
-/// Chinese`, the first symbol font that maps the whole printable Latin-1
-/// range and so draws a text-shaped string entirely in its own glyphs
-/// (`Symbols1`, a symbol font holding only capital letters, is in
-/// `faces()`).
+/// and no space — or `Inter Variable`, the first variable one.
 /// The seeds are other inputs than the sweep above's, the list being
 /// longer.
 ///
 /// Precondition: each of [`later_faces`] is pinned by some seed's spans
 /// or flow, so the sweep cannot pass without meeting them. Controls: with
 /// `every_face` returning `faces()` alone, red on it; with
-/// `ScrapbookChinese` left out of `every_face` but kept in `later_faces`,
-/// red on `ScrapbookChinese`.
+/// the default face left out of `every_face` but kept in `later_faces`,
+/// red on `InterVariable`.
 #[test]
 fn test_generated_flows_over_every_face_hold_every_flow_property() {
     let faces = every_face();
@@ -364,18 +359,17 @@ fn test_generated_flows_over_every_face_hold_every_flow_property() {
     }
 }
 
-/// `faces()` never changes, as its doc says: a choice picks the face at
+/// `faces()` does not change, as its doc says: a choice picks the face at
 /// its value modulo the list's length, so a face added anywhere, one
 /// taken out, or one renamed (the list sorts by name, and the build names
 /// each `AppFont` after its face's full name) moves committed
 /// flow_structured seeds and findings to other faces, and silently, since
 /// each still passes. So the list is held, face by face and in order, to
-/// what it was when they were drawn. #355 is how it nearly moved:
-/// Scrapbook Chinese, left out only because it had no ids until then,
-/// gained them and would have joined it. A face a map can newly pin goes
-/// in `later_faces` instead. Controls: `ScrapbookChinese` taken out of
-/// `later_faces`, red on the face added; and `Regal` in the literal
-/// spelled `Regal2`, red on the face that differs.
+/// what it was when they were last drawn or translated (#407, which
+/// removed faces and translated every choice to the list that was left).
+/// A face a map can newly pin goes in `later_faces` instead. Controls:
+/// the default face left out of `later_faces`, red on the face added; and
+/// `Novem` in the literal spelled `Novem2`, red on the face that differs.
 #[test]
 fn test_the_structured_flow_face_list_keeps_the_faces_its_seeds_chose_from() {
     let faces: Vec<String> = crate::flow::tests::flow_fuzz::faces()
@@ -385,34 +379,16 @@ fn test_the_structured_flow_face_list_keeps_the_faces_its_seeds_chose_from() {
     assert_eq!(faces, FACES_THE_SEEDS_CHOSE_FROM, "faces() changed");
 }
 
-/// `faces()` when the flow_structured seeds and findings were drawn from
-/// it, each face by its `AppFont` name.
-const FACES_THE_SEEDS_CHOSE_FROM: [&str; 51] = [
+/// `faces()` as the flow_structured seeds and findings read it, each face
+/// by its `AppFont` name.
+const FACES_THE_SEEDS_CHOSE_FROM: [&str; 21] = [
     "African",
-    "AliceInWonderland",
-    "AlphaMusicMan",
-    "AlphaSports",
-    "AppleTea",
-    "ArigatouGozaimasu",
-    "CarnivaleeFreakshow",
-    "CarnivaleeFreakshowDemo",
-    "Casanova",
-    "ChubbyDotty",
-    "Critters1DCSemiBold",
-    "CulinaryArt",
     "DenseLetters",
-    "DistorRegular",
     "EgyptienneZierinitialien",
-    "Evilz",
-    "FabulousSteampunk",
     "FasterOne",
-    "Flowers3",
     "GalatiaSIL",
     "GalatiaSILBold",
-    "Keyboard212",
-    "LittleCity2000",
     "MexicanOrnaments",
-    "NIGHTCROW",
     "Norse",
     "NorseBold",
     "NotoSansDevanagariRegular",
@@ -420,25 +396,13 @@ const FACES_THE_SEEDS_CHOSE_FROM: [&str; 51] = [
     "NotoSansHebrewRegular",
     "NotoSerifTibetanRegular",
     "Novem",
-    "PeasHeartsDelight2",
-    "PerpetratorItalic",
-    "PerpetratorRegular",
     "PictoPeopleRegular",
     "Pinewood",
     "PublicPixel",
     "RCRocketRegular",
-    "RazzleDazzle",
-    "Regal",
-    "Ships",
-    "SilhousTwo",
     "Skullphabet",
-    "SuperPlumberBrothers",
-    "Symbols1",
-    "ToyTrain",
-    "TreeRoot",
     "XTypewriter",
     "XTypewriterBold",
-    "ZOEGERMANYFingeralphabetGraffiti",
 ];
 
 #[test]
@@ -858,7 +822,7 @@ fn test_a_measurable_tab_keeps_its_stop_beside_one_that_cannot_be_measured() {
 /// The test drives the check through a hook, `TABS_NOT_FINITE_IN`, which
 /// makes it count every tab laid out in one face (Novem, whose tab stops
 /// are finite) as not finite, so the guard runs the same way on every
-/// machine. (Its first version relied on cosmic-text laying SilhousTwo's
+/// machine. (Its first version relied on cosmic-text laying a decorative face's
 /// tab out as `0 / 0` once the up-front check was told to pass it; that
 /// held on one machine and not on CI's runner, so the test went red there
 /// with the guard never reached.) `TABS_RELAID` shows that the guard, not
@@ -1021,8 +985,8 @@ fn test_a_tab_the_up_front_check_lets_through_is_laid_out_again_as_a_space() {
 /// compiled faces lack, is drawn in that family at the nearest weight it
 /// has — on every machine. Before R30 cosmic-text skipped the pin and
 /// drew it in any face of the exact weight: the CI runner's
-/// `DejaVuSans-ExtraLight` for SilhousTwo at 200. Since #228 the face
-/// that would take it is the default face, the first face of the
+/// `DejaVuSans-ExtraLight` for a single-weight face at 200.
+/// Since #228 the face that would take it is the default face, the first face of the
 /// fallback, whose `wght` axis covers 200 and which holds every letter
 /// of the text. This is the style the R24 finding was shaped in, and the
 /// control that the zero-width tests' precondition bites.
@@ -1075,13 +1039,14 @@ fn test_a_span_at_a_weight_its_family_lacks_is_drawn_in_its_family() {
 }
 
 /// R24.2 on a real `0 / 0`: the up-front check, told by
-/// `TRUST_EVERY_FACE` to pass every face, lets SilhousTwo's tab through
-/// — as it would one shaped in a fallback face it cannot see — and
-/// cosmic-text lays it out with a zero-width space as its stop. The
-/// last-resort check finds it and lays out again with the tab as a
-/// space: on that line alone in a box, and throughout a run. Since R30
-/// SilhousTwo is drawn in SilhousTwo on every machine, so this is the
-/// same `0 / 0` everywhere; `test_a_tab_the_up_front_check_lets_through_is_laid_out_again_as_a_space`
+/// `TRUST_EVERY_FACE` to pass every face, lets through the tab of a face
+/// whose space is zero-width ([`zero_width_fonts`]) — as it would one
+/// shaped in a fallback face it cannot see — and cosmic-text lays it out
+/// with that space as its stop. The last-resort check finds it and lays
+/// out again with the tab as a space: on that line alone in a box, and
+/// throughout a run. The face is planted and pinned, so this is the same
+/// `0 / 0` on every machine;
+/// `test_a_tab_the_up_front_check_lets_through_is_laid_out_again_as_a_space`
 /// drives the same guard through a face whose stops are finite.
 #[test]
 fn test_a_real_zero_width_tab_stop_the_up_front_check_lets_through_is_laid_out_again() {
