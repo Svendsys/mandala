@@ -21,7 +21,7 @@ use crate::engine::tree::Placement;
 use crate::engine::walker::walk_tree_from;
 use crate::font::fonts;
 use crate::font::fonts::AppFont::{
-    self, AliceInWonderland, AlphaMusicMan, AppleTea, Casanova, DenseLetters, Evilz, NorseBold,
+    self, DenseLetters, EgyptienneZierinitialien, FasterOne, NorseBold, Novem, Pinewood, PublicPixel,
 };
 use crate::gfx_structs::area::{
     DeltaGlyphArea, GlyphArea, GlyphAreaCommand, GlyphAreaCommandType, GlyphAreaField,
@@ -83,7 +83,7 @@ pub fn do_basics_solo_mutation() {
             GlyphAreaField::Operation(ApplyOperation::Add),
             GlyphAreaField::ColorFontRegions(ColorFontRegions::new_from(vec![ColorFontRegion::new(
                 Range::new(0, 1),
-                Some(AppleTea),
+                Some(Pinewood),
                 None,
             )])),
             GlyphAreaField::position(5.0, 5.0),
@@ -100,7 +100,7 @@ pub fn do_basics_solo_mutation() {
             GlyphAreaField::scale(1.0),
             GlyphAreaField::ColorFontRegions(ColorFontRegions::new_from(vec![ColorFontRegion::new(
                 Range::new(0, 1),
-                Some(AppleTea),
+                Some(Pinewood),
                 Some([0.0, 0.0, 0.0, 1.0]),
             )])),
             GlyphAreaField::position(15.0, 15.0),
@@ -117,7 +117,7 @@ pub fn do_basics_solo_mutation() {
             GlyphAreaField::scale(1.0),
             GlyphAreaField::ColorFontRegions(ColorFontRegions::new_from(vec![ColorFontRegion::new(
                 Range::new(0, 1),
-                Some(AppleTea),
+                Some(Pinewood),
                 Some([0.0, 0.0, 0.0, 1.0]),
             )])),
             GlyphAreaField::position(expect.x, expect.y),
@@ -234,11 +234,11 @@ lazy_static!(
                (GlyphModelCommand::PoliteInsert {
                            line_num: 0,
                            at_idx: 1,
-                           component: GlyphComponent::text("hi", AlphaMusicMan, Color::black())},
+                           component: GlyphComponent::text("hi", FasterOne, Color::black())},
                    vec![(GfxElementField::GlyphModel(
                    GlyphModelField::GlyphLine(0, GlyphLine::new_with_vec(vec![
                        GlyphComponent::space(1),
-                       GlyphComponent::text("hi", AlphaMusicMan, Color::black()),
+                       GlyphComponent::text("hi", FasterOne, Color::black()),
                        GlyphComponent::space(1)], false))),
                    ApplyOperation::Assign)]),
 
@@ -246,82 +246,82 @@ lazy_static!(
                (GlyphModelCommand::RudeInsert {
                            line_num: 0,
                            at_idx: 0,
-                           component: GlyphComponent::text("hello", AlphaMusicMan, Color::black())},
+                           component: GlyphComponent::text("hello", FasterOne, Color::black())},
                    // This is the expected result
                    vec![(GfxElementField::GlyphModel(GlyphModelField::GlyphLine(0,
-                               GlyphLine::new_with(GlyphComponent::text("hello", AlphaMusicMan, Color::black())))),
+                               GlyphLine::new_with(GlyphComponent::text("hello", FasterOne, Color::black())))),
                            ApplyOperation::Assign)]),
 
                // this is the operation to be tested
                (GlyphModelCommand::RudeInsert {
                            line_num: 0,
                            at_idx: 1,
-                           component: GlyphComponent::text("hello", AlphaMusicMan, Color::black())},
+                           component: GlyphComponent::text("hello", FasterOne, Color::black())},
                    // This is the expected result
                    vec![(GfxElementField::GlyphModel(
                    GlyphModelField::GlyphLine(0, GlyphLine::new_with_vec(vec![
                        GlyphComponent::space(1),
-                       GlyphComponent::text("hello", AlphaMusicMan, Color::black())], false))),
+                       GlyphComponent::text("hello", FasterOne, Color::black())], false))),
                    ApplyOperation::Assign)]),
 
                // this is the operation to be tested
                (GlyphModelCommand::RudeInsert {
                            line_num: 0,
                            at_idx: 2, // This does not go out of bounds
-                           component: GlyphComponent::text("hello", AlphaMusicMan, Color::black())},
+                           component: GlyphComponent::text("hello", FasterOne, Color::black())},
                    // This is the expected result
                    vec![(GfxElementField::GlyphModel(
                    GlyphModelField::GlyphLine(0, GlyphLine::new_with_vec(vec![
                        GlyphComponent::space(2),
-                       GlyphComponent::text("hello", AlphaMusicMan, Color::black())], false))),
+                       GlyphComponent::text("hello", FasterOne, Color::black())], false))),
                    ApplyOperation::Assign)]),
 
                // this is the operation to be tested
                (GlyphModelCommand::RudeInsert {
                            line_num: 0,
                            at_idx: 3, // This index goes out of bounds, so additional space(s) must be added
-                           component: GlyphComponent::text("hello", AlphaMusicMan, Color::black())},
+                           component: GlyphComponent::text("hello", FasterOne, Color::black())},
                    // This is the expected result
                    vec![(GfxElementField::GlyphModel(
                    // This requires the code to notice that the left-boundary is already a space component
                    // and thus expand it rather than add an extra space component
                    GlyphModelField::GlyphLine(0, GlyphLine::new_with_vec(vec![
                        GlyphComponent::space(3),
-                       GlyphComponent::text("hello", AlphaMusicMan, Color::black())], false))),
+                       GlyphComponent::text("hello", FasterOne, Color::black())], false))),
                    ApplyOperation::Assign)]),
 
                // this is the operation to be tested
                (GlyphModelCommand::RudeInsert {
                            line_num: 1, // This line doesn't already exist
                            at_idx: 0, // This obviously doesn't go out of bounds
-                           component: GlyphComponent::text("hello", AlphaMusicMan, Color::black())},
+                           component: GlyphComponent::text("hello", FasterOne, Color::black())},
                    // This is the expected result
                    vec![(GfxElementField::GlyphModel(
                    GlyphModelField::GlyphLine(1, GlyphLine::new_with_vec(vec![
-                       GlyphComponent::text("hello", AlphaMusicMan, Color::black())], false))),
+                       GlyphComponent::text("hello", FasterOne, Color::black())], false))),
                    ApplyOperation::Assign)]),
 
                // this is the operation to be tested
                (GlyphModelCommand::RudeInsert {
                            line_num: 2, // This line doesn't already exist
                            at_idx: 5, // The index goes out of bounds, so additional space(s) must be added
-                           component: GlyphComponent::text("hello", AlphaMusicMan, Color::black())},
+                           component: GlyphComponent::text("hello", FasterOne, Color::black())},
                    // This is the expected result
                    vec![(GfxElementField::GlyphModel(
                    GlyphModelField::GlyphLine(2, GlyphLine::new_with_vec(vec![
                        GlyphComponent::space(5),
-                       GlyphComponent::text("hello", AlphaMusicMan, Color::black())], false))),
+                       GlyphComponent::text("hello", FasterOne, Color::black())], false))),
                    ApplyOperation::Assign)]),
 
                            // this is the operation to be tested
                (GlyphModelCommand::PoliteInsert {
                            line_num: 0,
                            at_idx: 0, // Inserting here pushes the two initial spaces forward
-                           component: GlyphComponent::text("hello", AlphaMusicMan, Color::black())},
+                           component: GlyphComponent::text("hello", FasterOne, Color::black())},
                    // This is the expected result
                    vec![(GfxElementField::GlyphModel(
                    GlyphModelField::GlyphLine(0, GlyphLine::new_with_vec(vec![
-                       GlyphComponent::text("hello", AlphaMusicMan, Color::black()),
+                       GlyphComponent::text("hello", FasterOne, Color::black()),
                        GlyphComponent::space(2)], false))),
                    ApplyOperation::Assign)]),
 
@@ -329,12 +329,12 @@ lazy_static!(
                (GlyphModelCommand::PoliteInsert {
                            line_num: 0,
                            at_idx: 1, // The reference begins with 2 spaces, we're inserting between them
-                           component: GlyphComponent::text("hello", AlphaMusicMan, Color::black())},
+                           component: GlyphComponent::text("hello", FasterOne, Color::black())},
                    // This is the expected result
                    vec![(GfxElementField::GlyphModel(
                    GlyphModelField::GlyphLine(0, GlyphLine::new_with_vec(vec![
                        GlyphComponent::space(1),
-                       GlyphComponent::text("hello", AlphaMusicMan, Color::black()),
+                       GlyphComponent::text("hello", FasterOne, Color::black()),
                        GlyphComponent::space(1)], false))),
                    ApplyOperation::Assign)]),
 
@@ -342,35 +342,35 @@ lazy_static!(
                (GlyphModelCommand::PoliteInsert {
                            line_num: 0,
                            at_idx: 10, // This is out of bounds
-                           component: GlyphComponent::text("hello", AlphaMusicMan, Color::black())},
+                           component: GlyphComponent::text("hello", FasterOne, Color::black())},
                    // This is the expected result
                    vec![(GfxElementField::GlyphModel(
                    GlyphModelField::GlyphLine(0, GlyphLine::new_with_vec(vec![
                        GlyphComponent::space(10),
-                       GlyphComponent::text("hello", AlphaMusicMan, Color::black())], false))),
+                       GlyphComponent::text("hello", FasterOne, Color::black())], false))),
                    ApplyOperation::Assign)]),
 
                // this is the operation to be tested
                (GlyphModelCommand::PoliteInsert {
                            line_num: 2, // This line doesn't exist
                            at_idx: 0, // This is out of bounds
-                           component: GlyphComponent::text("hello", AlphaMusicMan, Color::black())},
+                           component: GlyphComponent::text("hello", FasterOne, Color::black())},
                    // This is the expected result
                    vec![(GfxElementField::GlyphModel(
                    GlyphModelField::GlyphLine(2, GlyphLine::new_with_vec(vec![
-                       GlyphComponent::text("hello", AlphaMusicMan, Color::black())], false))),
+                       GlyphComponent::text("hello", FasterOne, Color::black())], false))),
                    ApplyOperation::Assign)]),
 
                // this is the operation to be tested
                (GlyphModelCommand::PoliteInsert {
                            line_num: 10, // This line doesn't exist
                            at_idx: 10, // This is out of bounds
-                           component: GlyphComponent::text("hello", AlphaMusicMan, Color::black())},
+                           component: GlyphComponent::text("hello", FasterOne, Color::black())},
                    // This is the expected result
                    vec![(GfxElementField::GlyphModel(
                    GlyphModelField::GlyphLine(10, GlyphLine::new_with_vec(vec![
                        GlyphComponent::space(10),
-                       GlyphComponent::text("hello", AlphaMusicMan, Color::black())], false))),
+                       GlyphComponent::text("hello", FasterOne, Color::black())], false))),
                    ApplyOperation::Assign)]),
 ];
 );
@@ -1552,7 +1552,7 @@ pub fn do_complex_tree_mutation() {
                 vec![
                     GfxMutation::area_command(GlyphAreaCommand::SetRegionFont(
                         Range::new(0, 1),
-                        AppFont::CarnivaleeFreakshow,
+                        AppFont::MexicanOrnaments,
                     )),
                     GfxMutation::area_command(GlyphAreaCommand::GrowFont(20.0)),
                     GfxMutation::area_command(GlyphAreaCommand::NudgeDown(200.0)),
@@ -1587,7 +1587,7 @@ pub fn do_complex_tree_mutation() {
             .hard_get(Range::new(0, 1))
             .font
             .unwrap(),
-        AppFont::CarnivaleeFreakshow
+        AppFont::MexicanOrnaments
     );
     assert_eq!(caaaaaa.get().glyph_area().unwrap().scale, 21.0);
 
@@ -1602,7 +1602,7 @@ pub fn do_complex_tree_mutation() {
             .hard_get(Range::new(0, 1))
             .font
             .unwrap(),
-        AppFont::CarnivaleeFreakshow
+        AppFont::MexicanOrnaments
     );
     assert_eq!(caaaaa.get().glyph_area().unwrap().scale, 21.0);
 
@@ -1617,7 +1617,7 @@ pub fn do_complex_tree_mutation() {
             .hard_get(Range::new(0, 1))
             .font
             .unwrap(),
-        AppFont::CarnivaleeFreakshow
+        AppFont::MexicanOrnaments
     );
     assert_eq!(caaaa.get().glyph_area().unwrap().scale, 21.0);
 
@@ -1631,7 +1631,7 @@ pub fn do_complex_tree_mutation() {
             .hard_get(Range::new(0, 1))
             .font
             .unwrap(),
-        AppFont::CarnivaleeFreakshow
+        AppFont::MexicanOrnaments
     );
     assert_eq!(caaa.get().glyph_area().unwrap().scale, 21.0);
 
@@ -1645,7 +1645,7 @@ pub fn do_complex_tree_mutation() {
             .hard_get(Range::new(0, 1))
             .font
             .unwrap(),
-        AppFont::CarnivaleeFreakshow
+        AppFont::MexicanOrnaments
     );
     assert_eq!(caa.get().glyph_area().unwrap().scale, 21.0);
 
@@ -1659,7 +1659,7 @@ pub fn do_complex_tree_mutation() {
             .hard_get(Range::new(0, 1))
             .font
             .unwrap(),
-        AppFont::CarnivaleeFreakshow
+        AppFont::MexicanOrnaments
     );
     assert_eq!(ca.get().glyph_area().unwrap().scale, 21.0);
 
@@ -1673,7 +1673,7 @@ pub fn do_complex_tree_mutation() {
             .hard_get(Range::new(0, 1))
             .font
             .unwrap(),
-        AppFont::CarnivaleeFreakshow
+        AppFont::MexicanOrnaments
     );
     assert_eq!(c.get().glyph_area().unwrap().scale, 21.0);
 
@@ -2036,7 +2036,7 @@ pub fn do_simple_tree_mutation() {
             GlyphAreaField::Operation(ApplyOperation::Add),
             GlyphAreaField::ColorFontRegions(ColorFontRegions::new_from(vec![ColorFontRegion::new(
                 Range::new(0, 1),
-                Some(AppleTea),
+                Some(Pinewood),
                 None,
             )])),
         ])),
@@ -2049,7 +2049,11 @@ pub fn do_simple_tree_mutation() {
         .insert_child(
             mutator_root,
             GfxMutator::new(
-                GfxMutation::area_delta(make_mutator(Some(AliceInWonderland), None, Vec2::new(0.0, -4.0))),
+                GfxMutation::area_delta(make_mutator(
+                    Some(EgyptienneZierinitialien),
+                    None,
+                    Vec2::new(0.0, -4.0),
+                )),
                 0,
             ),
             Placement::Last,
@@ -2059,7 +2063,11 @@ pub fn do_simple_tree_mutation() {
         .insert_child(
             mutator_root,
             GfxMutator::new(
-                GfxMutation::area_delta(make_mutator(Some(AliceInWonderland), None, Vec2::new(-1.0, -5.0))),
+                GfxMutation::area_delta(make_mutator(
+                    Some(EgyptienneZierinitialien),
+                    None,
+                    Vec2::new(-1.0, -5.0),
+                )),
                 1,
             ),
             Placement::Last,
@@ -2080,7 +2088,7 @@ pub fn do_simple_tree_mutation() {
         .insert_child(
             mutator_b,
             GfxMutator::new(
-                GfxMutation::area_delta(make_mutator(Some(Evilz), None, Vec2::new(-25.0, 25.0))),
+                GfxMutation::area_delta(make_mutator(Some(PublicPixel), None, Vec2::new(-25.0, 25.0))),
                 1,
             ),
             Placement::Last,
@@ -2090,7 +2098,7 @@ pub fn do_simple_tree_mutation() {
         .insert_child(
             mutator_b,
             GfxMutator::new(
-                GfxMutation::area_delta(make_mutator(Some(Evilz), None, Vec2::new(25.0, 25.0))),
+                GfxMutation::area_delta(make_mutator(Some(PublicPixel), None, Vec2::new(25.0, 25.0))),
                 2,
             ),
             Placement::Last,
@@ -2101,7 +2109,7 @@ pub fn do_simple_tree_mutation() {
         .insert_child(
             mutator_c,
             GfxMutator::new(
-                GfxMutation::area_delta(make_mutator(Some(Casanova), None, Vec2::new(0.0, -4.0))),
+                GfxMutation::area_delta(make_mutator(Some(Novem), None, Vec2::new(0.0, -4.0))),
                 0,
             ),
             Placement::Last,
@@ -2121,7 +2129,7 @@ pub fn do_simple_tree_mutation() {
             .hard_get(Range::new(0, 1))
             .font
             .unwrap(),
-        AppleTea
+        Pinewood
     );
 
     let a = model.get(node_a_id).unwrap();
@@ -2134,7 +2142,7 @@ pub fn do_simple_tree_mutation() {
             .hard_get(Range::new(0, 1))
             .font
             .unwrap(),
-        AliceInWonderland
+        EgyptienneZierinitialien
     );
 
     let b = model.get(node_b_id).unwrap();
@@ -2157,7 +2165,7 @@ pub fn do_simple_tree_mutation() {
             GlyphAreaField::position(35.0, 105.0),
             GlyphAreaField::ColorFontRegions(ColorFontRegions::new_from(vec![ColorFontRegion::new(
                 Range::new(0, 1),
-                Some(Evilz),
+                Some(PublicPixel),
                 None,
             )])),
         ],
@@ -2170,7 +2178,7 @@ pub fn do_simple_tree_mutation() {
             GlyphAreaField::position(105.0, 105.0),
             GlyphAreaField::ColorFontRegions(ColorFontRegions::new_from(vec![ColorFontRegion::new(
                 Range::new(0, 1),
-                Some(Evilz),
+                Some(PublicPixel),
                 None,
             )])),
         ],
@@ -2183,7 +2191,7 @@ pub fn do_simple_tree_mutation() {
             GlyphAreaField::position(50.0, 76.0),
             GlyphAreaField::ColorFontRegions(ColorFontRegions::new_from(vec![ColorFontRegion::new(
                 Range::new(0, 1),
-                Some(Casanova),
+                Some(Novem),
                 None,
             )])),
         ],
@@ -2196,7 +2204,7 @@ pub fn do_simple_tree_mutation() {
             GlyphAreaField::position(50.0, 66.0),
             GlyphAreaField::ColorFontRegions(ColorFontRegions::new_from(vec![ColorFontRegion::new(
                 Range::new(0, 1),
-                Some(AliceInWonderland),
+                Some(EgyptienneZierinitialien),
                 None,
             )])),
         ],

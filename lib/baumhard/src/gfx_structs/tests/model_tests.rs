@@ -23,17 +23,17 @@ pub fn do_matrix_place_in_1() {
     let mut matrix = GlyphMatrix::new();
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
 
@@ -64,19 +64,19 @@ fn assert_matrix_place_in(my_string: &String, regions: &ColorFontRegions) {
     let unwrapped_first_region = first_region.unwrap();
     assert_eq!(unwrapped_first_region.range, Range::new(20, 30));
     assert_eq!(unwrapped_first_region.color.unwrap(), Color::black().to_float());
-    assert_eq!(unwrapped_first_region.font.unwrap(), AppFont::Evilz);
+    assert_eq!(unwrapped_first_region.font.unwrap(), AppFont::PublicPixel);
     let second_region = regions.get(Range::new(41, 51));
     assert!(second_region.is_some());
     let unwrapped_second_region = second_region.unwrap();
     assert_eq!(unwrapped_second_region.range, Range::new(41, 51));
     assert_eq!(unwrapped_second_region.color.unwrap(), Color::black().to_float());
-    assert_eq!(unwrapped_second_region.font.unwrap(), AppFont::Evilz);
+    assert_eq!(unwrapped_second_region.font.unwrap(), AppFont::PublicPixel);
     let third_region = regions.get(Range::new(62, 72));
     assert!(third_region.is_some());
     let unwrapped_third_region = third_region.unwrap();
     assert_eq!(unwrapped_third_region.range, Range::new(62, 72));
     assert_eq!(unwrapped_third_region.color.unwrap(), Color::black().to_float());
-    assert_eq!(unwrapped_third_region.font.unwrap(), AppFont::Evilz);
+    assert_eq!(unwrapped_third_region.font.unwrap(), AppFont::PublicPixel);
 }
 
 #[test]
@@ -88,34 +88,34 @@ pub fn do_matrix_place_in_2() {
     let mut matrix_a = GlyphMatrix::new();
     matrix_a.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     matrix_a.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     matrix_a.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
 
     let mut matrix_b = GlyphMatrix::new();
     matrix_b.push(GlyphLine::new_with(GlyphComponent::text(
         "@@@@@@@@@@",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::white(),
     )));
     matrix_b.push(GlyphLine::new_with(GlyphComponent::text(
         "@@@@@@@@@@",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::white(),
     )));
     matrix_b.push(GlyphLine::new_with(GlyphComponent::text(
         "@@@@@@@@@@",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::white(),
     )));
 
@@ -191,34 +191,34 @@ pub fn do_matrix_place_in_3() {
     let mut matrix_a = GlyphMatrix::new();
     matrix_a.push(GlyphLine::new_with(GlyphComponent::text(
         "🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻",
-        AppFont::AlphaMusicMan,
+        AppFont::FasterOne,
         Color::black(),
     )));
     matrix_a.push(GlyphLine::new_with(GlyphComponent::text(
         "🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     matrix_a.push(GlyphLine::new_with(GlyphComponent::text(
         "🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻",
-        AppFont::AliceInWonderland,
+        AppFont::EgyptienneZierinitialien,
         Color::black(),
     )));
 
     let mut matrix_b = GlyphMatrix::new();
     matrix_b.push(GlyphLine::new_with(GlyphComponent::text(
         "@@@@@@@@@@",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::white(),
     )));
     matrix_b.push(GlyphLine::new_with(GlyphComponent::text(
         "@@@@@@@@@@",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::white(),
     )));
     matrix_b.push(GlyphLine::new_with(GlyphComponent::text(
         "@@@@@@@@@@",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::white(),
     )));
 
@@ -317,17 +317,17 @@ pub fn do_matrix_place_in_multiline_component() {
     // Row 0 carries an author line break inside one component.
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "AA\nBB",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "CC",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "DD",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
 
@@ -369,12 +369,12 @@ pub fn do_matrix_place_in_multiline_component() {
     let mut deep = GlyphMatrix::new();
     deep.push(GlyphLine::new_with(GlyphComponent::text(
         "A\nB\nC",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     deep.push(GlyphLine::new_with(GlyphComponent::text(
         "D",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     let mut regions = ColorFontRegions::new_empty();
@@ -395,7 +395,7 @@ pub fn do_matrix_place_in_multiline_component() {
     for text in ["AA\r\nBB", "CC", "DD"] {
         crlf.push(GlyphLine::new_with(GlyphComponent::text(
             text,
-            AppFont::Evilz,
+            AppFont::PublicPixel,
             Color::black(),
         )));
     }
@@ -435,7 +435,7 @@ pub fn do_matrix_place_in_multiline_component() {
     for text in ["\r\n", "CC", "DD"] {
         bare.push(GlyphLine::new_with(GlyphComponent::text(
             text,
-            AppFont::Evilz,
+            AppFont::PublicPixel,
             Color::black(),
         )));
     }
@@ -449,7 +449,7 @@ pub fn do_matrix_place_in_multiline_component() {
     for text in ["A\r\nB\r\nC", "DD", "EE"] {
         deep_crlf.push(GlyphLine::new_with(GlyphComponent::text(
             text,
-            AppFont::Evilz,
+            AppFont::PublicPixel,
             Color::black(),
         )));
     }
@@ -464,7 +464,7 @@ pub fn do_matrix_place_in_multiline_component() {
     for text in ["AA\rBB", "CC", "DD"] {
         lone_cr.push(GlyphLine::new_with(GlyphComponent::text(
             text,
-            AppFont::Evilz,
+            AppFont::PublicPixel,
             Color::black(),
         )));
     }
@@ -483,7 +483,7 @@ pub fn do_matrix_place_in_multiline_component() {
     let mut over_crlf = GlyphMatrix::new();
     over_crlf.push(GlyphLine::new_with(GlyphComponent::text(
         "ABCDEFG",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     let mut regions = ColorFontRegions::new_empty();
@@ -492,7 +492,7 @@ pub fn do_matrix_place_in_multiline_component() {
     // seven-minus-four = three clusters the first line gained.
     regions.submit_region(ColorFontRegion::new(
         Range::new(5, 9),
-        Some(AppFont::Evilz),
+        Some(AppFont::PublicPixel),
         Some(Color::black().to_float()),
     ));
     let mut existing = String::from("XXXX\r\nYYYY");
@@ -517,13 +517,13 @@ pub fn do_matrix_place_in_multiline_component() {
     let mut x_offset = GlyphMatrix::new();
     x_offset.push(GlyphLine::new_with(GlyphComponent::text(
         "AB",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     let mut regions = ColorFontRegions::new_empty();
     regions.submit_region(ColorFontRegion::new(
         Range::new(5, 9),
-        Some(AppFont::Evilz),
+        Some(AppFont::PublicPixel),
         Some(Color::black().to_float()),
     ));
     let mut padded = String::from("XXXX\r\nYYYY");
@@ -562,7 +562,7 @@ pub fn do_matrix_place_in_multiline_component() {
     let mut regions = ColorFontRegions::new_empty();
     regions.submit_region(ColorFontRegion::new(
         Range::new(4, 6),
-        Some(AppFont::Evilz),
+        Some(AppFont::PublicPixel),
         Some(Color::black().to_float()),
     ));
     let mut at_pad = String::from("XXXX\r\nYYYY");
@@ -603,7 +603,7 @@ pub fn do_matrix_place_in_multiline_component() {
     let mut regions = ColorFontRegions::new_empty();
     regions.submit_region(ColorFontRegion::new(
         Range::new(2, 6),
-        Some(AppFont::Evilz),
+        Some(AppFont::PublicPixel),
         Some(Color::black().to_float()),
     ));
     let mut straddling = String::from("XXXX\r\nYYYY");
@@ -653,7 +653,7 @@ pub fn do_matrix_place_in_multiline_component() {
     for text in ["\r", "", ""] {
         cr_rows.push(GlyphLine::new_with(GlyphComponent::text(
             text,
-            AppFont::Evilz,
+            AppFont::PublicPixel,
             Color::black(),
         )));
     }
@@ -694,10 +694,14 @@ pub fn test_matrix_place_in_fusing_component() {
 pub fn do_matrix_place_in_fusing_component() {
     let mut matrix = GlyphMatrix::new();
     let mut line = GlyphLine::new();
-    line.push(GlyphComponent::text("ab", AppFont::Evilz, Color::black()));
+    line.push(GlyphComponent::text("ab", AppFont::PublicPixel, Color::black()));
     // U+0301 COMBINING ACUTE ACCENT: not a cell of its own, it
     // extends the cell before it.
-    line.push(GlyphComponent::text("\u{301}", AppFont::Evilz, Color::black()));
+    line.push(GlyphComponent::text(
+        "\u{301}",
+        AppFont::PublicPixel,
+        Color::black(),
+    ));
     matrix.push(line);
 
     let mut regions = ColorFontRegions::new_empty();
@@ -705,7 +709,7 @@ pub fn do_matrix_place_in_fusing_component() {
     // cluster to the fusion, so this must move *left* by one.
     regions.submit_region(ColorFontRegion::new(
         Range::new(4, 8),
-        Some(AppFont::Evilz),
+        Some(AppFont::PublicPixel),
         Some(Color::black().to_float()),
     ));
     let mut buffer = String::from("XXXXXXXX");
@@ -755,9 +759,13 @@ pub fn do_matrix_place_in_fusing_component() {
     // nothing ever consumed the head it left behind.
     let mut matrix = GlyphMatrix::new();
     let mut line = GlyphLine::new();
-    line.push(GlyphComponent::text("ab", AppFont::Evilz, Color::black()));
-    line.push(GlyphComponent::text("\u{301}", AppFont::Evilz, Color::black()));
-    line.push(GlyphComponent::text("Z", AppFont::Evilz, Color::black()));
+    line.push(GlyphComponent::text("ab", AppFont::PublicPixel, Color::black()));
+    line.push(GlyphComponent::text(
+        "\u{301}",
+        AppFont::PublicPixel,
+        Color::black(),
+    ));
+    line.push(GlyphComponent::text("Z", AppFont::PublicPixel, Color::black()));
     matrix.push(line);
 
     let mut regions = ColorFontRegions::new_empty();
@@ -788,9 +796,13 @@ pub fn do_matrix_place_in_fusing_component() {
     // `ColorFontRegions` is keyed on the range alone.
     let mut matrix = GlyphMatrix::new();
     let mut line = GlyphLine::new();
-    line.push(GlyphComponent::text("ab", AppFont::Evilz, Color::black()));
+    line.push(GlyphComponent::text("ab", AppFont::PublicPixel, Color::black()));
     line.push(GlyphComponent::text("\u{301}", AppFont::African, Color::white()));
-    line.push(GlyphComponent::text("\u{302}", AppFont::Evilz, Color::black()));
+    line.push(GlyphComponent::text(
+        "\u{302}",
+        AppFont::PublicPixel,
+        Color::black(),
+    ));
     matrix.push(line);
 
     let mut regions = ColorFontRegions::new_empty();
@@ -818,52 +830,52 @@ pub fn do_matrix_add_assign_2() {
 
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
 
@@ -875,7 +887,7 @@ pub fn do_matrix_add_assign_2() {
     modifier_matrix.push(GlyphLine::new_with_vec(
         vec![
             GlyphComponent::space(3),
-            GlyphComponent::text("HELP", AppFont::Evilz, Color::black()),
+            GlyphComponent::text("HELP", AppFont::PublicPixel, Color::black()),
         ],
         true,
     ));
@@ -883,7 +895,7 @@ pub fn do_matrix_add_assign_2() {
     modifier_matrix.push(GlyphLine::new_with_vec(
         vec![
             GlyphComponent::space(3),
-            GlyphComponent::text("HELP", AppFont::Evilz, Color::black()),
+            GlyphComponent::text("HELP", AppFont::PublicPixel, Color::black()),
         ],
         true,
     ));
@@ -891,7 +903,7 @@ pub fn do_matrix_add_assign_2() {
     modifier_matrix.push(GlyphLine::new_with_vec(
         vec![
             GlyphComponent::space(3),
-            GlyphComponent::text("HELP", AppFont::Evilz, Color::black()),
+            GlyphComponent::text("HELP", AppFont::PublicPixel, Color::black()),
         ],
         true,
     ));
@@ -899,7 +911,7 @@ pub fn do_matrix_add_assign_2() {
     modifier_matrix.push(GlyphLine::new_with_vec(
         vec![
             GlyphComponent::space(3),
-            GlyphComponent::text("HELP", AppFont::Evilz, Color::black()),
+            GlyphComponent::text("HELP", AppFont::PublicPixel, Color::black()),
         ],
         true,
     ));
@@ -942,22 +954,22 @@ pub fn do_matrix_add_assign_1() {
     let mut modifier_matrix = GlyphMatrix::new();
     modifier_matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "HELP",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     modifier_matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "HELP",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     modifier_matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "HELP",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     modifier_matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "HELP",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
 
@@ -990,22 +1002,22 @@ pub fn do_matrix_mul_assign_1() {
     let mut modifier_matrix = GlyphMatrix::new();
     modifier_matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "HELP",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     modifier_matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "HELP",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     modifier_matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "HELP",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
     modifier_matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "HELP",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     )));
 
@@ -1032,57 +1044,57 @@ fn create_default_matrix() -> GlyphMatrix {
 
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::white(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::white(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::white(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::white(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::white(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::white(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::white(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::white(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::white(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::white(),
     )));
     matrix.push(GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::white(),
     )));
 
@@ -1099,24 +1111,24 @@ pub fn do_line_add_assign_1() {
     let mut glyph_line = GlyphLine::new();
     glyph_line.push(GlyphComponent::text(
         "##########",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ));
     glyph_line.push(GlyphComponent::text(
         "@@@@@@@@@@",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ));
     glyph_line.push(GlyphComponent::text(
         "**********",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ));
 
     let mut modifier_line = GlyphLine::new();
     modifier_line.push(GlyphComponent::text(
         "!!!!!!!!!!!",
-        AppFont::AliceInWonderland,
+        AppFont::EgyptienneZierinitialien,
         Color::white(),
     ));
     glyph_line += modifier_line;
@@ -1135,17 +1147,17 @@ pub fn do_line_add_assign_2() {
     let mut glyph_line = GlyphLine::new();
     glyph_line.push(GlyphComponent::text(
         "##########",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ));
     glyph_line.push(GlyphComponent::text(
         "@@@@@@@@@@",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ));
     glyph_line.push(GlyphComponent::text(
         "**********",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ));
 
@@ -1154,7 +1166,7 @@ pub fn do_line_add_assign_2() {
     modifier_line.push(GlyphComponent::space(20));
     modifier_line.push(GlyphComponent::text(
         "!!!!!!!!!!",
-        AppFont::AliceInWonderland,
+        AppFont::EgyptienneZierinitialien,
         Color::white(),
     ));
     glyph_line += modifier_line;
@@ -1173,17 +1185,17 @@ pub fn do_line_add_assign_3() {
     let mut glyph_line = GlyphLine::new();
     glyph_line.push(GlyphComponent::text(
         "##########",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ));
     glyph_line.push(GlyphComponent::text(
         "🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ));
     glyph_line.push(GlyphComponent::text(
         "**********",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ));
 
@@ -1192,7 +1204,7 @@ pub fn do_line_add_assign_3() {
     modifier_line.push(GlyphComponent::space(20));
     modifier_line.push(GlyphComponent::text(
         "🍕🍕🍕🍕🍕🙏🏻🙏🏻🙏🏻🙏🏻🙏🏻",
-        AppFont::AliceInWonderland,
+        AppFont::EgyptienneZierinitialien,
         Color::white(),
     ));
     glyph_line += modifier_line;
@@ -1210,7 +1222,7 @@ pub fn do_line_add_assign_4() {
     let mut glyph_line = GlyphLine::new();
     glyph_line.push(GlyphComponent::text(
         "##############################",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ));
 
@@ -1219,7 +1231,7 @@ pub fn do_line_add_assign_4() {
     modifier_line.push(GlyphComponent::space(10));
     modifier_line.push(GlyphComponent::text(
         "!!!!!!!!!!",
-        AppFont::AliceInWonderland,
+        AppFont::EgyptienneZierinitialien,
         Color::white(),
     ));
     glyph_line += modifier_line;
@@ -1277,22 +1289,22 @@ pub fn test_expanding_insert_1() {
 pub fn do_expanding_insert_1() {
     let mut glyph_line = GlyphLine::new();
     glyph_line.push(GlyphComponent::space(10)); //0
-    glyph_line.push(GlyphComponent::text("12", AppFont::AppleTea, Color::black())); //1
+    glyph_line.push(GlyphComponent::text("12", AppFont::Pinewood, Color::black())); //1
     glyph_line.push(GlyphComponent::space(10)); //2
     assert_eq!(glyph_line.line.len(), 3);
     // This should now insert itself between the 1 and the 2
     glyph_line.expanding_insert(
         11,
-        &GlyphComponent::text("onetwo", AppFont::Evilz, Color::black()),
+        &GlyphComponent::text("onetwo", AppFont::PublicPixel, Color::black()),
     );
     // Two space comps + "1", and "2", and "onetwo" = 5
     assert_eq!(glyph_line.line.len(), 5);
     assert_eq!(glyph_line.get(1).unwrap().text, "1");
-    assert_eq!(glyph_line.get(1).unwrap().font, AppFont::AppleTea);
+    assert_eq!(glyph_line.get(1).unwrap().font, AppFont::Pinewood);
     assert_eq!(glyph_line.get(2).unwrap().text, "onetwo");
-    assert_eq!(glyph_line.get(2).unwrap().font, AppFont::Evilz);
+    assert_eq!(glyph_line.get(2).unwrap().font, AppFont::PublicPixel);
     assert_eq!(glyph_line.get(3).unwrap().text, "2");
-    assert_eq!(glyph_line.get(3).unwrap().font, AppFont::AppleTea);
+    assert_eq!(glyph_line.get(3).unwrap().font, AppFont::Pinewood);
 }
 
 #[test]
@@ -1303,20 +1315,20 @@ pub fn test_expanding_insert_2() {
 pub fn do_expanding_insert_2() {
     let mut glyph_line = GlyphLine::new();
     glyph_line.push(GlyphComponent::space(10)); //0
-    glyph_line.push(GlyphComponent::text("12", AppFont::AppleTea, Color::black())); //1
+    glyph_line.push(GlyphComponent::text("12", AppFont::Pinewood, Color::black())); //1
     glyph_line.push(GlyphComponent::space(10)); //2
     assert_eq!(glyph_line.line.len(), 3);
 
     glyph_line.expanding_insert(
         10,
-        &GlyphComponent::text("onetwo", AppFont::Evilz, Color::black()),
+        &GlyphComponent::text("onetwo", AppFont::PublicPixel, Color::black()),
     );
 
     assert_eq!(glyph_line.line.len(), 4);
     assert_eq!(glyph_line.get(1).unwrap().text, "onetwo");
-    assert_eq!(glyph_line.get(1).unwrap().font, AppFont::Evilz);
+    assert_eq!(glyph_line.get(1).unwrap().font, AppFont::PublicPixel);
     assert_eq!(glyph_line.get(2).unwrap().text, "12");
-    assert_eq!(glyph_line.get(2).unwrap().font, AppFont::AppleTea);
+    assert_eq!(glyph_line.get(2).unwrap().font, AppFont::Pinewood);
 }
 
 #[test]
@@ -1327,21 +1339,21 @@ pub fn test_expanding_insert_3() {
 pub fn do_expanding_insert_3() {
     let mut glyph_line = GlyphLine::new();
     glyph_line.push(GlyphComponent::space(10)); //0
-    glyph_line.push(GlyphComponent::text("12", AppFont::AppleTea, Color::black())); //1
+    glyph_line.push(GlyphComponent::text("12", AppFont::Pinewood, Color::black())); //1
     glyph_line.push(GlyphComponent::space(10)); //2
     assert_eq!(glyph_line.line.len(), 3);
 
     glyph_line.expanding_insert(
         12,
-        &GlyphComponent::text("onetwo", AppFont::Evilz, Color::black()),
+        &GlyphComponent::text("onetwo", AppFont::PublicPixel, Color::black()),
     );
 
     assert_eq!(glyph_line.line.len(), 4);
 
     assert_eq!(glyph_line.get(1).unwrap().text, "12");
-    assert_eq!(glyph_line.get(1).unwrap().font, AppFont::AppleTea);
+    assert_eq!(glyph_line.get(1).unwrap().font, AppFont::Pinewood);
     assert_eq!(glyph_line.get(2).unwrap().text, "onetwo");
-    assert_eq!(glyph_line.get(2).unwrap().font, AppFont::Evilz);
+    assert_eq!(glyph_line.get(2).unwrap().font, AppFont::PublicPixel);
 }
 
 #[test]
@@ -1568,12 +1580,12 @@ pub fn do_overriding_insert_8() {
 
     glyph_line.push(GlyphComponent::text(
         "0123456789",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ));
     glyph_line.push(GlyphComponent::text(
         "abcdefghij",
-        AppFont::AliceInWonderland,
+        AppFont::EgyptienneZierinitialien,
         Color::white(),
     ));
     assert_eq!(glyph_line.line.len(), 2);
@@ -1582,9 +1594,9 @@ pub fn do_overriding_insert_8() {
     assert_eq!(glyph_line.get(0).unwrap().as_str(), "0123456789");
     assert_eq!(glyph_line.get(1).unwrap().as_str(), "x🙏🏻🍕");
     assert_eq!(glyph_line.get(2).unwrap().as_str(), "defghij");
-    assert_eq!(glyph_line.get(0).unwrap().font, AppFont::AppleTea);
+    assert_eq!(glyph_line.get(0).unwrap().font, AppFont::Pinewood);
     assert_eq!(glyph_line.get(1).unwrap().font, AppFont::Any);
-    assert_eq!(glyph_line.get(2).unwrap().font, AppFont::AliceInWonderland);
+    assert_eq!(glyph_line.get(2).unwrap().font, AppFont::EgyptienneZierinitialien);
 }
 
 #[test]
@@ -1597,12 +1609,12 @@ pub fn do_overriding_insert_9() {
 
     glyph_line.push(GlyphComponent::text(
         "0123456789",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ));
     glyph_line.push(GlyphComponent::text(
         "abcdefghij",
-        AppFont::AliceInWonderland,
+        AppFont::EgyptienneZierinitialien,
         Color::white(),
     ));
     assert_eq!(glyph_line.line.len(), 2);
@@ -1611,9 +1623,9 @@ pub fn do_overriding_insert_9() {
     assert_eq!(glyph_line.get(0).unwrap().as_str(), "0123456");
     assert_eq!(glyph_line.get(1).unwrap().as_str(), "x🙏🏻🍕");
     assert_eq!(glyph_line.get(2).unwrap().as_str(), "abcdefghij");
-    assert_eq!(glyph_line.get(0).unwrap().font, AppFont::AppleTea);
+    assert_eq!(glyph_line.get(0).unwrap().font, AppFont::Pinewood);
     assert_eq!(glyph_line.get(1).unwrap().font, AppFont::Any);
-    assert_eq!(glyph_line.get(2).unwrap().font, AppFont::AliceInWonderland);
+    assert_eq!(glyph_line.get(2).unwrap().font, AppFont::EgyptienneZierinitialien);
     assert_eq!(glyph_line.get(0).unwrap().color, Color::black());
     assert_eq!(glyph_line.get(1).unwrap().color, Color::black());
     assert_eq!(glyph_line.get(2).unwrap().color, Color::white());
@@ -1629,17 +1641,17 @@ pub fn do_overriding_insert_10() {
 
     glyph_line.push(GlyphComponent::text(
         "0123456789",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ));
     glyph_line.push(GlyphComponent::text(
         "abcdefghij",
-        AppFont::AliceInWonderland,
+        AppFont::EgyptienneZierinitialien,
         Color::white(),
     ));
     glyph_line.push(GlyphComponent::text(
         "Ook? Ook! Ook? Ook.",
-        AppFont::Evilz,
+        AppFont::PublicPixel,
         Color::black(),
     ));
     assert_eq!(glyph_line.line.len(), 3);
@@ -1652,9 +1664,9 @@ pub fn do_overriding_insert_10() {
     assert_eq!(glyph_line.get(0).unwrap().as_str(), "0123456");
     assert_eq!(glyph_line.get(1).unwrap().as_str(), "Nanananananananana");
     assert_eq!(glyph_line.get(2).unwrap().as_str(), "Ook! Ook? Ook.");
-    assert_eq!(glyph_line.get(0).unwrap().font, AppFont::AppleTea);
+    assert_eq!(glyph_line.get(0).unwrap().font, AppFont::Pinewood);
     assert_eq!(glyph_line.get(1).unwrap().font, AppFont::Any);
-    assert_eq!(glyph_line.get(2).unwrap().font, AppFont::Evilz);
+    assert_eq!(glyph_line.get(2).unwrap().font, AppFont::PublicPixel);
     assert_eq!(glyph_line.get(0).unwrap().color, Color::black());
     assert_eq!(glyph_line.get(1).unwrap().color, Color::black());
     assert_eq!(glyph_line.get(2).unwrap().color, Color::black());
@@ -1670,7 +1682,7 @@ pub fn do_overriding_insert_11() {
 
     glyph_line.push(GlyphComponent::text(
         "0123456789",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ));
     assert_eq!(glyph_line.line.len(), 1);
@@ -1690,22 +1702,22 @@ pub fn do_overriding_insert_12() {
 
     glyph_line.push(GlyphComponent::text(
         "0123456789",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ));
     assert_eq!(glyph_line.line.len(), 1);
     glyph_line.overriding_insert(
         11,
-        &GlyphComponent::text("10", AppFont::AlphaMusicMan, Color::black()),
+        &GlyphComponent::text("10", AppFont::FasterOne, Color::black()),
     );
     assert_eq!(glyph_line.line.len(), 3);
     assert_eq!(glyph_line.get(0).unwrap().as_str(), "0123456789");
     assert_eq!(glyph_line.get(1).unwrap().as_str(), " ");
     assert_eq!(glyph_line.get(2).unwrap().as_str(), "10");
-    assert_eq!(glyph_line.get(0).unwrap().font, AppFont::AppleTea);
+    assert_eq!(glyph_line.get(0).unwrap().font, AppFont::Pinewood);
     assert_eq!(glyph_line.get(1).unwrap().font, AppFont::Any);
     assert_eq!(glyph_line.get(1).unwrap().color, Color::invisible());
-    assert_eq!(glyph_line.get(2).unwrap().font, AppFont::AlphaMusicMan);
+    assert_eq!(glyph_line.get(2).unwrap().font, AppFont::FasterOne);
     assert_eq!(glyph_line.get(2).unwrap().color, Color::black());
 }
 
@@ -1719,19 +1731,19 @@ pub fn do_overriding_insert_13() {
 
     glyph_line.push(GlyphComponent::text(
         "0123456789",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ));
     assert_eq!(glyph_line.line.len(), 1);
-    glyph_line.overriding_insert(15, &GlyphComponent::text("10", AppFont::AppleTea, Color::black()));
+    glyph_line.overriding_insert(15, &GlyphComponent::text("10", AppFont::Pinewood, Color::black()));
     assert_eq!(glyph_line.line.len(), 3);
     assert_eq!(glyph_line.get(0).unwrap().as_str(), "0123456789");
     assert_eq!(glyph_line.get(1).unwrap().as_str(), "     ");
     assert_eq!(glyph_line.get(2).unwrap().as_str(), "10");
-    assert_eq!(glyph_line.get(0).unwrap().font, AppFont::AppleTea);
+    assert_eq!(glyph_line.get(0).unwrap().font, AppFont::Pinewood);
     assert_eq!(glyph_line.get(1).unwrap().font, AppFont::Any);
     assert_eq!(glyph_line.get(1).unwrap().color, Color::invisible());
-    assert_eq!(glyph_line.get(2).unwrap().font, AppFont::AppleTea);
+    assert_eq!(glyph_line.get(2).unwrap().font, AppFont::Pinewood);
     assert_eq!(glyph_line.get(2).unwrap().color, Color::black());
 }
 // ── Mutation-surface completeness: model deltas (P1-10) ─────────────
@@ -1748,11 +1760,15 @@ pub fn do_delta_glyph_line_assign_applies_through_apply_to() {
     let mut model = GlyphModel::new();
     model.add_line(GlyphLine::new_with(GlyphComponent::text(
         "first",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     )));
 
-    let replacement = GlyphLine::new_with(GlyphComponent::text("replaced", AppFont::Evilz, Color::white()));
+    let replacement = GlyphLine::new_with(GlyphComponent::text(
+        "replaced",
+        AppFont::PublicPixel,
+        Color::white(),
+    ));
     let delta = DeltaGlyphModel::new(vec![
         GlyphModelField::Operation(ApplyOperation::Assign),
         GlyphModelField::GlyphLine(1, replacement),
@@ -1786,13 +1802,17 @@ pub fn do_delta_glyph_lines_assign_applies_through_apply_to() {
             0,
             GlyphLine::new_with(GlyphComponent::text(
                 "line zero",
-                AppFont::AppleTea,
+                AppFont::Pinewood,
                 Color::black(),
             )),
         ),
         (
             2,
-            GlyphLine::new_with(GlyphComponent::text("line two", AppFont::Evilz, Color::white())),
+            GlyphLine::new_with(GlyphComponent::text(
+                "line two",
+                AppFont::PublicPixel,
+                Color::white(),
+            )),
         ),
     ];
     let delta = DeltaGlyphModel::new(vec![
@@ -1825,7 +1845,7 @@ pub fn do_delta_glyph_line_delete_clears_line() {
     let mut model = GlyphModel::new();
     model.add_line(GlyphLine::new_with(GlyphComponent::text(
         "to clear",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     )));
 
@@ -1856,7 +1876,7 @@ pub fn do_delta_glyph_line_destructive_ops_do_not_grow_missing_line() {
         let mut model = GlyphModel::new();
         model.add_line(GlyphLine::new_with(GlyphComponent::text(
             "kept",
-            AppFont::AppleTea,
+            AppFont::Pinewood,
             Color::black(),
         )));
 
@@ -1894,7 +1914,7 @@ pub fn do_delta_glyph_lines_destructive_ops_do_not_grow_missing_lines() {
         let mut model = GlyphModel::new();
         model.add_line(GlyphLine::new_with(GlyphComponent::text(
             "kept",
-            AppFont::AppleTea,
+            AppFont::Pinewood,
             Color::black(),
         )));
 
@@ -1954,7 +1974,7 @@ pub fn do_delta_glyph_matrix_noop_and_delete_ignore_payload() {
         let mut matrix = GlyphMatrix::new();
         matrix.push(GlyphLine::new_with(GlyphComponent::text(
             "payload",
-            AppFont::AppleTea,
+            AppFont::Pinewood,
             Color::white(),
         )));
         matrix
@@ -1963,7 +1983,7 @@ pub fn do_delta_glyph_matrix_noop_and_delete_ignore_payload() {
     let mut noop_model = GlyphModel::new();
     noop_model.add_line(GlyphLine::new_with(GlyphComponent::text(
         "original",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     )));
     DeltaGlyphModel::new(vec![
@@ -1980,7 +2000,7 @@ pub fn do_delta_glyph_matrix_noop_and_delete_ignore_payload() {
     let mut delete_model = GlyphModel::new();
     delete_model.add_line(GlyphLine::new_with(GlyphComponent::text(
         "original",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     )));
     DeltaGlyphModel::new(vec![
@@ -2003,7 +2023,7 @@ pub fn do_delta_glyph_matrix_applies_repeatedly() {
     let mut payload = GlyphMatrix::new();
     payload.push(GlyphLine::new_with(GlyphComponent::text(
         "assigned",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::white(),
     )));
 
@@ -2041,7 +2061,7 @@ pub fn do_matrix_add_assign_absorbs_taller_rhs() {
     for text in ["one", "two", "three"] {
         rhs.push(GlyphLine::new_with(GlyphComponent::text(
             text,
-            AppFont::AppleTea,
+            AppFont::Pinewood,
             Color::black(),
         )));
     }
@@ -2066,7 +2086,7 @@ pub fn do_matrix_destructive_assigns_drop_surplus_rhs_rows() {
         let mut matrix = GlyphMatrix::new();
         matrix.push(GlyphLine::new_with(GlyphComponent::text(
             "keep",
-            AppFont::AppleTea,
+            AppFont::Pinewood,
             Color::black(),
         )));
 
@@ -2074,7 +2094,7 @@ pub fn do_matrix_destructive_assigns_drop_surplus_rhs_rows() {
         for text in ["a", "b", "c"] {
             rhs.push(GlyphLine::new_with(GlyphComponent::text(
                 text,
-                AppFont::AppleTea,
+                AppFont::Pinewood,
                 Color::black(),
             )));
         }
@@ -2098,19 +2118,19 @@ pub fn test_component_add_assign_appends_text() {
 }
 
 pub fn do_component_add_assign_appends_text() {
-    let mut left = GlyphComponent::text("héllo ", AppFont::AppleTea, Color::black());
-    let right = GlyphComponent::text("wörld🌍", AppFont::Evilz, Color::black());
+    let mut left = GlyphComponent::text("héllo ", AppFont::Pinewood, Color::black());
+    let right = GlyphComponent::text("wörld🌍", AppFont::PublicPixel, Color::black());
 
     left += right.clone();
     assert_eq!(left.text, "héllo wörld🌍");
 
     // An empty rhs must not touch the lhs text.
-    let mut untouched = GlyphComponent::text("stay", AppFont::AppleTea, Color::black());
-    untouched += GlyphComponent::text("", AppFont::AppleTea, Color::black());
+    let mut untouched = GlyphComponent::text("stay", AppFont::Pinewood, Color::black());
+    untouched += GlyphComponent::text("", AppFont::Pinewood, Color::black());
     assert_eq!(untouched.text, "stay");
 
     // `Add` reuses the same path without cloning the lhs first.
-    let summed = GlyphComponent::text("a", AppFont::AppleTea, Color::black()) + right;
+    let summed = GlyphComponent::text("a", AppFont::Pinewood, Color::black()) + right;
     assert_eq!(summed.text, "awörld🌍");
 }
 
@@ -2184,7 +2204,7 @@ fn indent_runs_rhs(indent: usize, contents: &[&str]) -> GlyphLine {
     for text in contents {
         line.push(GlyphComponent::text(
             text,
-            AppFont::AliceInWonderland,
+            AppFont::EgyptienneZierinitialien,
             Color::white(),
         ));
     }
@@ -2195,7 +2215,7 @@ fn indent_runs_rhs(indent: usize, contents: &[&str]) -> GlyphLine {
 fn hash_line() -> GlyphLine {
     GlyphLine::new_with(GlyphComponent::text(
         "##########",
-        AppFont::AppleTea,
+        AppFont::Pinewood,
         Color::black(),
     ))
 }
@@ -2205,7 +2225,7 @@ fn hash_line() -> GlyphLine {
 fn indented_rhs(text: &str) -> GlyphLine {
     let mut line = GlyphLine::new_with(GlyphComponent::text(
         text,
-        AppFont::AliceInWonderland,
+        AppFont::EgyptienneZierinitialien,
         Color::white(),
     ));
     line.ignore_initial_space = true;
@@ -2271,14 +2291,14 @@ pub fn test_line_ignore_initial_space_sub_assign_rhs_longer_than_lhs() {
 /// `SubAssign` color arm indexed `self.line[i]` unguarded and
 /// panicked; it now falls back to the rhs color.
 pub fn do_line_ignore_initial_space_sub_assign_rhs_longer_than_lhs() {
-    let mut glyph_line = GlyphLine::new_with(GlyphComponent::text("##", AppFont::AppleTea, Color::black()));
+    let mut glyph_line = GlyphLine::new_with(GlyphComponent::text("##", AppFont::Pinewood, Color::black()));
 
     let mut modifier_line = GlyphLine::new();
     modifier_line.ignore_initial_space = true;
     modifier_line.push(GlyphComponent::space(2));
     modifier_line.push(GlyphComponent::text(
         "!!",
-        AppFont::AliceInWonderland,
+        AppFont::EgyptienneZierinitialien,
         Color::white(),
     ));
     glyph_line -= modifier_line;
@@ -2295,14 +2315,14 @@ pub fn test_line_ignore_initial_space_mul_assign_rhs_longer_than_lhs() {
 /// Same shape as the `SubAssign` case for the `MulAssign` arm, which
 /// carried the identical unguarded index.
 pub fn do_line_ignore_initial_space_mul_assign_rhs_longer_than_lhs() {
-    let mut glyph_line = GlyphLine::new_with(GlyphComponent::text("##", AppFont::AppleTea, Color::black()));
+    let mut glyph_line = GlyphLine::new_with(GlyphComponent::text("##", AppFont::Pinewood, Color::black()));
 
     let mut modifier_line = GlyphLine::new();
     modifier_line.ignore_initial_space = true;
     modifier_line.push(GlyphComponent::space(2));
     modifier_line.push(GlyphComponent::text(
         "!!",
-        AppFont::AliceInWonderland,
+        AppFont::EgyptienneZierinitialien,
         Color::white(),
     ));
     glyph_line *= modifier_line;
@@ -2321,15 +2341,15 @@ pub fn test_line_ignore_initial_space_sub_assign_uses_lhs_color_when_present() {
 /// color from it rather than taking the fallback.
 pub fn do_line_ignore_initial_space_sub_assign_uses_lhs_color_when_present() {
     let mut glyph_line = GlyphLine::new();
-    glyph_line.push(GlyphComponent::text("ab", AppFont::AppleTea, Color::white()));
-    glyph_line.push(GlyphComponent::text("cd", AppFont::AppleTea, Color::white()));
+    glyph_line.push(GlyphComponent::text("ab", AppFont::Pinewood, Color::white()));
+    glyph_line.push(GlyphComponent::text("cd", AppFont::Pinewood, Color::white()));
 
     let mut modifier_line = GlyphLine::new();
     modifier_line.ignore_initial_space = true;
     modifier_line.push(GlyphComponent::space(2));
     modifier_line.push(GlyphComponent::text(
         "!!",
-        AppFont::AliceInWonderland,
+        AppFont::EgyptienneZierinitialien,
         Color::black(),
     ));
     glyph_line -= modifier_line;
@@ -2365,12 +2385,12 @@ pub fn do_line_ignore_initial_space_surplus_rhs_runs_append() {
     modifier_line.push(GlyphComponent::space(1));
     modifier_line.push(GlyphComponent::text(
         "A",
-        AppFont::AliceInWonderland,
+        AppFont::EgyptienneZierinitialien,
         Color::white(),
     ));
     modifier_line.push(GlyphComponent::text(
         "B",
-        AppFont::AliceInWonderland,
+        AppFont::EgyptienneZierinitialien,
         Color::white(),
     ));
     glyph_line += modifier_line;
@@ -2419,7 +2439,7 @@ pub fn do_line_runs_paint_by_column_with_the_flag_off() {
     for (lhs_runs, rhs_runs, expected) in cases {
         let mut glyph_line = GlyphLine::new();
         for run in &lhs_runs {
-            glyph_line.push(GlyphComponent::text(run, AppFont::AppleTea, Color::black()));
+            glyph_line.push(GlyphComponent::text(run, AppFont::Pinewood, Color::black()));
         }
         let mut modifier_line = GlyphLine::new();
         // Explicitly off — this is the whole point of the case.
@@ -2427,7 +2447,7 @@ pub fn do_line_runs_paint_by_column_with_the_flag_off() {
         for run in &rhs_runs {
             modifier_line.push(GlyphComponent::text(
                 run,
-                AppFont::AliceInWonderland,
+                AppFont::EgyptienneZierinitialien,
                 Color::white(),
             ));
         }
@@ -2463,7 +2483,7 @@ pub fn test_line_surplus_runs_paint_at_their_own_rhs_offsets() {
 /// 3, `C` at 4; the lhs contributes its single `#` at 0, and
 /// `overriding_insert` pads column 1.
 pub fn do_line_surplus_runs_paint_at_their_own_rhs_offsets() {
-    let mut glyph_line = GlyphLine::new_with(GlyphComponent::text("#", AppFont::AppleTea, Color::black()));
+    let mut glyph_line = GlyphLine::new_with(GlyphComponent::text("#", AppFont::Pinewood, Color::black()));
     glyph_line += indent_runs_rhs(2, &["A", "B", "C"]);
 
     assert_eq!(line_text(&glyph_line), "# ABC");
@@ -2520,11 +2540,11 @@ pub fn do_overriding_insert_is_partition_independent() {
         for (column, item, expected) in &cases {
             let mut line = GlyphLine::new();
             for run in partition {
-                line.push(GlyphComponent::text(run, AppFont::AppleTea, Color::black()));
+                line.push(GlyphComponent::text(run, AppFont::Pinewood, Color::black()));
             }
             line.overriding_insert(
                 *column,
-                &GlyphComponent::text(item, AppFont::AliceInWonderland, Color::white()),
+                &GlyphComponent::text(item, AppFont::EgyptienneZierinitialien, Color::white()),
             );
             assert_eq!(
                 line_text(&line),
@@ -2560,8 +2580,8 @@ pub fn test_line_surplus_runs_overwrite_a_longer_lhs_in_place() {
 /// `##AB#@@@@` — nine columns, the overwritten `#` resurrected.
 pub fn do_line_surplus_runs_overwrite_a_longer_lhs_in_place() {
     let mut glyph_line = GlyphLine::new();
-    glyph_line.push(GlyphComponent::text("####", AppFont::AppleTea, Color::black()));
-    glyph_line.push(GlyphComponent::text("@@@@", AppFont::AppleTea, Color::black()));
+    glyph_line.push(GlyphComponent::text("####", AppFont::Pinewood, Color::black()));
+    glyph_line.push(GlyphComponent::text("@@@@", AppFont::Pinewood, Color::black()));
 
     glyph_line += indent_runs_rhs(2, &["A", "B"]);
 

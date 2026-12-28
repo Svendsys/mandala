@@ -518,14 +518,15 @@ mod tests {
     /// face — on a compiled family whose face maps every character of
     /// the sample, and on no other row. Checked on every completion row
     /// and every `font list` line, against the families' character maps:
-    /// `Critters1DC` (which maps no `Aa`) has none, `212 Keyboard` (whose
-    /// `Aa` are keycaps, but mapped) and `Inter Variable` have theirs,
+    /// `Noto Sans Egyptian Hieroglyphs` (which
+    /// maps no `Aa`) has none, `skullphabet` (whose `Aa` are skulls, but
+    /// mapped) and `Inter Variable` have theirs,
     /// and an installed family has none, where this machine has one —
     /// none here skips that arm with a note, and fails where
     /// `MANDALA_REQUIRE_FONTCONFIG_HOSTS` is set, as CI sets it.
     ///
     /// Controls: `sample_face` sampling every family turns the
-    /// `Critters1DC` arm red; dropping the sample on every row turns the
+    /// `Noto Sans Egyptian Hieroglyphs` arm red; dropping the sample on every row turns the
     /// `Inter Variable` arm red; giving installed rows the sample of a
     /// compiled family (`sample` ignoring the source) turns the
     /// installed arm red on a machine with an installed family.
@@ -563,8 +564,12 @@ mod tests {
                 .sample_face
                 .clone()
         };
-        assert_eq!(row("Critters1DC"), None, "a face that maps no sample shows none");
-        assert_eq!(row("212 Keyboard").as_deref(), Some("212 Keyboard"));
+        assert_eq!(
+            row("Noto Sans Egyptian Hieroglyphs"),
+            None,
+            "a face that maps no sample shows none"
+        );
+        assert_eq!(row("skullphabet").as_deref(), Some("skullphabet"));
         assert_eq!(row("Inter Variable").as_deref(), Some("Inter Variable"));
         let installed = rows
             .iter()

@@ -888,7 +888,7 @@ fn test_every_listed_family_loads_as_its_source() {
     // name (#329). A host with no installed family has nothing for the
     // second arm, and says so. Controls: `format::font` answering every
     // name as installed, or every name as `AppFont::Any`, turns the
-    // compiled arm red at its first family (`212 Keyboard`); answering a
+    // compiled arm red at its first family (`African`); answering a
     // name no compiled face bears as `AppFont::Any` turns the installed
     // arm red (`Caladea`, where the host has it).
     use crate::document::values::FontRef;
