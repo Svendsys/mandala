@@ -181,22 +181,22 @@ fn test_projection_a_text_frame_turns_a_sharp_corner_clear_of_it() {
 /// the node, or a side arc that takes one more copy, changes what the
 /// frame wants by many times what the curve moved by. No ink of any lies in
 /// its node, and each keeps its side copies. Its nearest ink lies on the
-/// node, or no further off it than such a jump holds it: 0.01 nearer, an
-/// ink of each of those crosses, or, of the frame round 304 × 295, a line
-/// is pressed.
+/// node, or no further off it than at the nearest place found for the
+/// frame.
 ///
 /// Controls, each red: the frame kept where the rounds before left it
 /// (`Layout::nearest` not run: 15 of the frames, the one round 386 × 249
 /// 11.1 off it, the one round 353 × 101 with 4 inks of its 24); no offset
 /// further out tried for the copies that cross (its `across` goal: ten
 /// lose an arc's copies); no halving back from the offset the climb finds
-/// (14, by up to 11.1); the climb ended short of the offset the frame
-/// stood at (386 × 249, 11.1); a climb by all of what is wanted, not half
-/// (185 × 155, 0.37). And of the rounds before: 12 offsets tried in
-/// closing in, not `CLOSING_ROUNDS` (185 × 155, 0.55); no bracket round the
-/// answer (`Tried::next`: 185 × 155, 0.58); the least miss kept on either
-/// side of the outline (`nearer`: 179 × 33 loses a copy); the clearance
-/// grown afresh at each offset (`Layout::clear_at`: 259 × 254, 3.4).
+/// (15, by up to 11.1); the climb ended short of the offset the frame
+/// stood at (386 × 249, 11.1); the halving stopped with the climb, at
+/// `CLOSED_IN_STEPS` (259 × 254, 3.36); a climb by all of what is wanted,
+/// not half (185 × 155, 0.43). And of the rounds before: 12 offsets tried
+/// in closing in, not `CLOSING_ROUNDS` (185 × 155, 0.55); no bracket round
+/// the answer (`Tried::next`), or the least miss kept on either side of
+/// the outline (`nearer`): 304 × 295 loses five copies; the clearance
+/// grown afresh at each offset (`Layout::clear_at`: 259 × 254, 3.5).
 #[test]
 fn test_projection_a_text_frame_whose_offset_jumps_stands_as_near_as_its_inks_clear() {
     let hard = [
@@ -204,23 +204,23 @@ fn test_projection_a_text_frame_whose_offset_jumps_stands_as_near_as_its_inks_cl
         // its nearest ink may stand off the node, and its inks.
         (([216, 208], 0.51, "once", 0.0, "LEFT HAND", ""), 0.0, 8),
         (([189, 222], 0.51, "once", 0.0, TEXTS[0], ""), 0.0, 9),
-        (([179, 33], 0.46, "fit", 0.0, TEXTS[1], "✦"), 0.0, 29),
+        (([179, 33], 0.46, "fit", 0.0, TEXTS[1], "✦"), 0.2, 28),
         (([259, 254], 0.41, "once", 0.5, TEXTS[3], "✦"), 0.0, 18),
         (([353, 101], 0.19, "fit", 0.5, TEXTS[5], "✦"), 0.2, 24),
         (([407, 282], 0.31, "once", 0.0, TEXTS[5], "✦"), 0.0, 27),
         (([415, 118], 0.25, "fit", 0.0, TEXTS[5], "✦"), 0.0, 30),
         (([362, 229], 0.05, "fit", 0.0, TEXTS[5], "✦"), 0.0, 86),
-        (([414, 251], 0.23, "spread", 0.0, TEXTS[5], "✦"), 0.0, 39),
+        (([414, 251], 0.23, "spread", 0.0, TEXTS[5], "✦"), 0.0, 38),
         (([76, 61], 0.35, "once", 0.0, TEXTS[5], "✦"), 0.0, 21),
         (([310, 212], 0.07, "spread", 0.0, TEXTS[5], "✦"), 0.0, 117),
         (([55, 123], 0.42, "spread", 0.5, "jjj ggg", "✦"), 0.0, 17),
         (
             ([184, 284], 0.5, "fit", 0.5, "roses, thyme and lavender", "─═"),
-            0.0,
+            0.1,
             28,
         ),
         (([238, 254], 0.52, "once", 0.5, TEXTS[1], "|"), 0.0, 20),
-        (([185, 155], 0.3, "spread", 0.5, "LEFT HAND", "|"), 0.2, 35),
+        (([185, 155], 0.3, "spread", 0.5, "LEFT HAND", "|"), 0.4, 35),
         (([240, 147], 0.51, "spread", 0.0, TEXTS[5], "─═"), 0.9, 40),
         (([304, 295], 0.3, "spread", 0.5, TEXTS[0], "|"), 1.2, 27),
         (([393, 238], 0.27, "once", 0.5, TEXTS[5], "✦"), 3.7, 19),

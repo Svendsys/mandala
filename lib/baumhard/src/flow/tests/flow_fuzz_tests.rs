@@ -1862,11 +1862,13 @@ fn test_a_repeat_ring_whose_strides_move_its_ink_takes_every_stride() {
 /// by bisection, its slide and its centering likewise, and a round of
 /// the clearance draws back only the line with the slack to give, its
 /// step damped by what drawing back eases the break wanted — so the
-/// review's input is held at R27's size, 1,083 `track`s in all; and 2,113
+/// review's input is held at R27's size, 1,083 `track`s in all; and 8,794
 /// since #400, whose inks clear the outline by their boxes: the offset a
 /// letter at the rectangle's rounded corner wants moves with where it
-/// lies, and the clearance is grown at two offsets, then the offset
-/// settled against it.
+/// lies, the clearance is grown at two offsets and the offset settled
+/// against it (2,113 to here), and the frame, at each size its shrink
+/// tries, is searched for the nearest place it stands at
+/// (`Layout::nearest`), its few glyphs a line at a time.
 ///
 /// The shrink itself is held by a frame that reaches it on every
 /// machine: the README quatrain in the pinned face (`FACE`, so no host
@@ -1886,7 +1888,7 @@ fn test_a_repeat_ring_whose_strides_move_its_ink_takes_every_stride() {
 /// builds, at most 10.
 ///
 /// Control: with the tracking bisected, the review's input passes its
-/// bound (1,943 `track`s). With the shrink bisected to its full
+/// bound (11,367 `track`s). With the shrink bisected to its full
 /// precision (C64), the quatrain takes 14 builds. The line memo, the cheap look, the seeded
 /// clearance and the probe's single halving no longer move either count
 /// past its bound on their own: each is a refinement no claim here rests
@@ -1912,8 +1914,8 @@ fn test_a_shrunk_frame_lays_a_bounded_number_of_lines() {
         }
     });
     assert!(
-        tracks <= 2_600,
-        "the review's input: {tracks} lines tracked, at most 2,600"
+        tracks <= 10_000,
+        "the review's input: {tracks} lines tracked, at most 10,000"
     );
 
     let quatrain = "To see a World in a Grain of Sand, And a Heaven in a Wild Flower, \
@@ -2105,12 +2107,13 @@ fn test_a_frame_round_an_outline_whose_width_is_not_a_number_is_not_cut() {
 /// 2,893 `track`s and 69 s in the ASan `flow_raw` binary, too slow to be
 /// committed where `scripts/fuzz.sh` feeds it to that binary. With
 /// R43's cheaper steps and fewer of them it is committed: every
-/// property holds, in at most 2,500 `track`s and 4,000,000 path lookups
+/// property holds, in at most 3,400 `track`s and 4,000,000 path lookups
 /// (528 and 696,428 on one machine, 856 and 935,189 on another, while
-/// its frames laid all 420 glyphs; 1,575 `track`s and 49,106 lookups since
-/// #400, whose inks clear the outline by their boxes, the bound 1,500
-/// until then; the bounds are kept well clear of
-/// every host's count, ruling R44.5), and no glyph step of a line above
+/// its frames laid all 420 glyphs; 2,792 `track`s and 72,279 lookups since
+/// #400, whose inks clear the outline by their boxes and whose frames are
+/// searched for the nearest place they stand at, the bound 1,500 until
+/// then; the bounds are kept well clear of every host's count, ruling
+/// R44.5), and no glyph step of a line above
 /// 64 lookups. Since R44.2 the harness lays a frame from the first
 /// [`MAX_FRAME_GLYPHS`](crate::flow::tests::flow_fuzz::MAX_FRAME_GLYPHS)
 /// glyphs of its text, what one frame lays inside the fuzz timeout: 247
@@ -2155,8 +2158,8 @@ fn test_a_raw_frame_cut_apart_lays_a_bounded_number_of_lines() {
         "precondition: its three frames are laid along their halves ({counts})"
     );
     assert!(
-        tracks <= 2_500,
-        "the fuzzer's input: {counts}; at most 2,500 tracks"
+        tracks <= 3_400,
+        "the fuzzer's input: {counts}; at most 3,400 tracks"
     );
     assert!(
         lookups <= 4_000_000,
