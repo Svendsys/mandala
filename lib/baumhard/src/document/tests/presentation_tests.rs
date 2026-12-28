@@ -1813,6 +1813,28 @@ fn test_a_refused_start_leaves_the_absent_instance() {
     assert_eq!(owed(&doc), (true, false, false));
 }
 
+/// **The next end is the earliest** (#408): of two absent instances the
+/// document names the earlier end, and once that one has ended, the
+/// later.
+///
+/// Control, seen red: with the latest named, the first assertion.
+#[test]
+fn test_the_earliest_of_the_absent_ends_is_the_next() {
+    let mut doc = map();
+    let (two, four) = (n(&doc, 2), n(&doc, 4));
+    doc.start_presentation(&fading("long", "once", 0.5, 300, 300), &[four], 0.0)
+        .unwrap();
+    doc.start_presentation(&fading("short", "once", 0.5, 100, 100), &[two], 0.0)
+        .unwrap();
+    let steps = delete(&doc, &[two, four]).unwrap();
+    doc.apply(EditRequest::new(steps, "delete"), ChangeSource::Action)
+        .unwrap();
+    assert_eq!(doc.absent_presentation_ends_ms(), Some(200.0));
+    doc.tick_presentations(200.0);
+    assert_eq!(doc.presentations().count(), 1, "precondition: one ended");
+    assert_eq!(doc.absent_presentation_ends_ms(), Some(600.0));
+}
+
 /// Controls, each seen red: the layer taken back from the first new
 /// instance only leaves node 2 showing "0123456789" after the refusal;
 /// with the start's records left in the feed, they are there to be
