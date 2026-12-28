@@ -33,6 +33,10 @@
 //! ([`MindMapDocument::tick_presentations`]), which never change the
 //! map (design §10).
 
+use std::time::Duration;
+
+use web_time::Instant;
+
 use super::dispatch::families::edits::Drawn;
 use super::dispatch::families::verbs::Host;
 use crate::application::clock::{AppClock, ClockMode};
@@ -93,6 +97,52 @@ pub(super) fn wakes_in_ms(document: Option<&MindMapDocument>, clock: &AppClock) 
     }
     let ends_ms = document?.doc().absent_presentation_ends_ms()?;
     Some((ends_ms - clock.now_ms()).max(0.0))
+}
+
+/// What the browser does with the timer that wakes its idle page.
+#[cfg_attr(
+    not(any(target_arch = "wasm32", test)),
+    expect(
+        dead_code,
+        reason = "native sleeps to `wake_at`; the host's tests hold the browser's rule"
+    )
+)]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum WakeTimer {
+    /// Leave it as it is.
+    Keep,
+    /// Arm none, and clear one that is armed.
+    Clear,
+    /// Arm it, anew, this many milliseconds from now.
+    Set(u64),
+}
+
+/// The browser's [`WakeTimer`], from the wall instant `armed` fires at,
+/// if one is armed, and the wait wanted `now` ([`wakes_in_ms`]). The
+/// wait is rounded up, so that the timer fires at the end and not just
+/// before, and held to what `setTimeout` takes; the timer then wakes
+/// early and is armed again. An armed timer is kept only if it fires
+/// within a millisecond of that: app time and wall time part whenever
+/// the clock is stepped, so the same end can be due sooner than it was.
+#[cfg_attr(
+    not(any(target_arch = "wasm32", test)),
+    expect(
+        dead_code,
+        reason = "native sleeps to `wake_at`; the host's tests hold the browser's rule"
+    )
+)]
+pub(super) fn wake_timer(armed: Option<Instant>, wait_ms: Option<f64>, now: Instant) -> WakeTimer {
+    let Some(wait_ms) = wait_ms else {
+        return WakeTimer::Clear;
+    };
+    let delay_ms = wait_ms.ceil().min(f64::from(i32::MAX)) as u64;
+    let due = now + Duration::from_millis(delay_ms);
+    let kept = armed.is_some_and(|at| at.max(due).duration_since(at.min(due)) <= Duration::from_millis(1));
+    if kept {
+        WakeTimer::Keep
+    } else {
+        WakeTimer::Set(delay_ms)
+    }
 }
 
 /// [`wakes_in_ms`] as the instant native's loop sleeps until: on a real

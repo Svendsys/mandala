@@ -17,43 +17,45 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use crate::application::app::animation;
+use std::time::Duration;
+
+use web_time::Instant;
+
+use crate::application::app::animation::{self, WakeTimer};
 use crate::application::app::step::Beat;
 use crate::application::platform::timer::Timer;
 
 use super::ipc::IpcHost;
 use super::Borrowed;
 
-/// The armed timer, and the clock reading it was armed for: the end of
-/// an absent instance (`Document::absent_presentation_ends_ms`).
+/// The armed timer, and the wall instant it fires at.
 pub(super) struct Wake {
-    ends_ms: f64,
+    fires_at: Instant,
     _timer: Timer,
 }
 
 impl IpcHost {
-    /// Arm the timer at the next absent instance's end, unless it is
-    /// armed for that already; clear it when nothing is to be woken for.
-    /// O(the instances).
+    /// Arm the timer at the next absent instance's end, keep it or clear
+    /// it, as [`animation::wake_timer`] says. O(the instances).
     pub(super) fn arm_wake(&self) {
-        let due = self.input.borrow().as_ref().and_then(|input| {
-            let wait_ms = animation::wakes_in_ms(Some(&input.document), &input.clock)?;
-            Some((input.document.doc().absent_presentation_ends_ms()?, wait_ms))
-        });
+        let wait_ms = self
+            .input
+            .borrow()
+            .as_ref()
+            .and_then(|input| animation::wakes_in_ms(Some(&input.document), &input.clock));
+        let now = Instant::now();
         let mut armed = self.wake.borrow_mut();
-        let Some((ends_ms, wait_ms)) = due else {
-            *armed = None;
-            return;
-        };
-        if armed.as_ref().is_some_and(|wake| wake.ends_ms == ends_ms) {
-            return;
+        match animation::wake_timer(armed.as_ref().map(|wake| wake.fires_at), wait_ms, now) {
+            WakeTimer::Keep => {}
+            WakeTimer::Clear => *armed = None,
+            WakeTimer::Set(delay_ms) => {
+                let host = self.clone();
+                *armed = Timer::after(delay_ms, move || host.on_wake()).map(|timer| Wake {
+                    fires_at: now + Duration::from_millis(delay_ms),
+                    _timer: timer,
+                });
+            }
         }
-        let host = self.clone();
-        // Rounded up, so that it fires at the end and not just before.
-        *armed = Timer::after(wait_ms.ceil() as u64, move || host.on_wake()).map(|timer| Wake {
-            ends_ms,
-            _timer: timer,
-        });
     }
 
     /// The timer fired: bring the animations to the clock, so that the

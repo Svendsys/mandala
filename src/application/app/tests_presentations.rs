@@ -24,7 +24,7 @@ use crate::application::document::MindMapDocument;
 use crate::application::edits::EditRegistry;
 use crate::application::presentations::PresentationRegistry;
 
-use super::animation;
+use super::animation::{self, WakeTimer};
 use super::dispatch::families::edits::{run_edit, Undrawn};
 
 /// A top-level node of the map.
@@ -316,6 +316,42 @@ fn test_a_deleted_nodes_presentation_wakes_an_idle_loop_only_for_its_end() {
         doc.undo();
         assert!(animation::keeps_ticking(Some(&doc), &running), "it is back");
     }
+}
+
+/// **What the browser does with its wake timer** (#408): armed for a
+/// wait rounded up and held to `setTimeout`'s range, kept while it still
+/// fires when wanted, armed anew when the end moved or the clock was
+/// stepped under it, and cleared when nothing is to be woken for.
+///
+/// Controls, each seen red: with an armed timer always kept, the end that
+/// moved; with one never kept, the kept one; rounded down, the fraction;
+/// without the clamp, the long wait; with nothing to wake for answered by
+/// `Keep`, the last.
+#[test]
+fn test_the_browsers_wake_timer_follows_the_wait_wanted() {
+    let now = web_time::Instant::now();
+    let in_ms = |ms| now + std::time::Duration::from_millis(ms);
+    let ask = |armed, wait| animation::wake_timer(armed, wait, now);
+    assert_eq!(ask(None, Some(0.0)), WakeTimer::Set(0), "a past end");
+    assert_eq!(ask(None, Some(4999.2)), WakeTimer::Set(5000), "rounded up");
+    assert_eq!(ask(Some(in_ms(5000)), Some(4999.2)), WakeTimer::Keep);
+    // A second later the same end is still the one armed for.
+    let later = animation::wake_timer(Some(in_ms(5000)), Some(3999.6), in_ms(1000));
+    assert_eq!(later, WakeTimer::Keep);
+    assert_eq!(
+        ask(Some(in_ms(5000)), Some(8000.0)),
+        WakeTimer::Set(8000),
+        "it moved"
+    );
+    // Four seconds of app time stepped in no wall time: the same end,
+    // due in one.
+    assert_eq!(ask(Some(in_ms(5000)), Some(1000.0)), WakeTimer::Set(1000));
+    // Past `setTimeout`'s range: clamped, and armed again on waking.
+    let max = i32::MAX as u64;
+    assert_eq!(ask(None, Some(3e9)), WakeTimer::Set(max));
+    let woken = animation::wake_timer(None, Some(3e9 - max as f64), in_ms(max));
+    assert_eq!(woken, WakeTimer::Set(852_516_353));
+    assert_eq!(ask(Some(in_ms(5000)), None), WakeTimer::Clear, "none left");
 }
 
 /// An animated edit runs under a presentation: each frame shows the
