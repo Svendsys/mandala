@@ -2290,7 +2290,7 @@ impl Stretches {
     /// The stretch `along`, a place in `0..perimeter`, is in, or, for one
     /// in a wall, the one past the nearer of the wall's edges — the later,
     /// clockwise, on a tie — and the turn it is on there
-    /// ([`Stretches::from_start`]). O(log walls).
+    /// ([`Stretches::place_in`]). O(log walls).
     fn find(&self, along: f64) -> (usize, i64) {
         let m = self.walls.len();
         // The last wall that starts by `along`: on the turn before, for a
@@ -2321,7 +2321,7 @@ impl Stretches {
     /// How far on `along`, `turn` turns on, is from stretch `j`'s start:
     /// less than nothing before it, and more than its length past its end.
     /// O(1).
-    fn from_start(&self, j: usize, along: f64, turn: i64) -> f64 {
+    fn place_in(&self, j: usize, along: f64, turn: i64) -> f64 {
         along + turn as f64 * self.perimeter - self.walls[j].1
     }
 
@@ -2353,7 +2353,7 @@ struct Shared<'a> {
     /// The ends, `(along, width)`, each place in `0..perimeter`.
     ends: &'a [(f64, f64)],
     /// Each stretch's ends, in their order along it, each with the turn
-    /// the place it faces is on there ([`Stretches::from_start`]); and
+    /// the place it faces is on there ([`Stretches::place_in`]); and
     /// their widths summed. The turn and not the distance: two ends that
     /// face one place are then read as facing one however each came there.
     held: Vec<(VecDeque<(i64, usize)>, f64)>,
@@ -2572,7 +2572,7 @@ impl<'a> Shared<'a> {
                 }
                 let (l, added) = (free.len[to], self.adds(to, w));
                 if self.held[to].1 + w <= l + self.least && goes(added) {
-                    let place = free.from_start(to, along, turn);
+                    let place = free.place_in(to, along, turn);
                     let moved = if cw { 0.5 * w - place } else { place - l + 0.5 * w };
                     return (Some((moved, to, turn)), None);
                 }
@@ -2606,7 +2606,7 @@ impl<'a> Shared<'a> {
             let line: Vec<RoundEnd> = members
                 .iter()
                 .map(|&(turn, k)| RoundEnd {
-                    at: free.from_start(j, self.ends[k].0, turn),
+                    at: free.place_in(j, self.ends[k].0, turn),
                     width: self.ends[k].1,
                     bounds: None,
                 })
