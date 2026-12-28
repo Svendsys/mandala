@@ -1187,6 +1187,10 @@ thread_local! {
     /// Test counter: the ends [`held_clear`]'s stretches have shed on this
     /// thread.
     pub(crate) static ENDS_SHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test counter: by how much more the shed that did so by least spared
+    /// than it added, of all on this thread, in [`Shared::least`]s: what
+    /// [`held_clear`]'s bound on its sheds rests on is over 1.
+    pub(crate) static LEAST_GAIN: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::INFINITY) };
     /// Test counter: the ends, walls, stretches and gaps [`held_clear`]
     /// has read on this thread, each time it did, the walk over the
     /// stretches for each shed among them: in [`Shared`]'s methods and
@@ -1534,6 +1538,10 @@ const TOUCH: f64 = 1e-5;
 /// The same, as a part of the narrowest end's width ([`tolerance`]).
 const TOUCH_OF_END: f64 = 0.01;
 
+/// The least they may, whatever those say, in roundings of an `f32` as
+/// long as the length ([`tolerance`]).
+const ROUNDINGS: f64 = 2.0;
+
 /// How far lengths summed along an outline may miss each other and still
 /// be read as equal: two ends this much nearer than half their widths
 /// summed just touch ([`held_round`]), an end this much over a wall is
@@ -1544,37 +1552,40 @@ const TOUCH_OF_END: f64 = 0.01;
 /// It is [`TOUCH`] of the length, and no more than [`TOUCH_OF_END`] of the
 /// narrowest of `widths` that is wider than 0, so an end is never read as
 /// clear of a wall it is over by more than that part of itself — but never
-/// less than four roundings of an `f32` as long as the length, some
-/// `5e-7` of it.
+/// less than two roundings of an `f32` as long as the length
+/// ([`ROUNDINGS`]), some `2.4e-7` of it.
 ///
-/// **That floor stands for the `f32`s the lengths come in and go out as,
-/// not for the sums of them**: those are made in `f64`, and round off
-/// nothing that counts, however many ends there are. The widths, each
-/// rounded on the way in, sum to at most half such a rounding more than the
-/// outline they were to fill, or a stretch of it, whose length is off by as
-/// little: ends that just fill it are read as fitting it. And an end's place is
-/// rounded on the way out, and where the end begins and ends is read back
-/// from it, and the walls' edges a turn on, in `f32`s
-/// ([`Shared::over_a_wall`]): three and a half such roundings in all at
-/// most, so an end held just clear of a wall is read as clear of it.
+/// **That floor stands for the `f32`s the lengths come in as, and for
+/// nothing else**: all that is summed along the outline is an `f64`, and
+/// rounds off nothing that counts, however many ends there are. What
+/// comes in is off by at most half a rounding of itself. Ends that were to
+/// fill a stretch between two walls, and are read as wider than it, are so
+/// by no more than all that is off: the ends' widths, half each wall's
+/// width, and each wall's place. The widths and the first wall's place add
+/// up to the second's, so that is one rounding of the second's place at
+/// most. Where the stretch runs past the outline's start, they add up to
+/// the second's a turn on, the perimeter and its own rounding besides: two
+/// roundings of the perimeter, when both walls are just before that start.
+/// And ends that were to fill the outline itself are off by one at most.
 ///
-/// **On an outline more than some 20 000 times as long as its narrowest
-/// end is wide, that rounding is the larger**, and past some two million
-/// times it is wider than the end: an `f32` holds no place there to within
-/// the end's own width, and an end so narrow may be left on a wall.
+/// **On an outline more than some 40 000 times as long as its narrowest
+/// end is wide, those roundings are the larger**, and past some four
+/// million times they are wider than the end: walls and ends are not given
+/// there to within the end's own width, and an end so narrow may be left on
+/// a wall.
 /// O(ends).
 fn tolerance(widths: impl Iterator<Item = f64>, length: f64) -> f64 {
     let narrowest = widths.filter(|&w| w > 0.0).fold(f64::INFINITY, f64::min);
     (TOUCH * length)
         .min(TOUCH_OF_END * narrowest)
-        .max(4.0 * f64::from(f32::EPSILON) * length)
+        .max(ROUNDINGS * f64::from(f32::EPSILON) * length)
 }
 
 /// Where each of `ends` — `(along, width)`: its place along one closed
 /// outline `perimeter` long and how wide its marker and label are,
 /// sorted by place — is held apart from the others (#296; portal ends
 /// that face one way piled up on one point): [`held_round`], none of them
-/// bounded. O(ends): at most two cuts.
+/// bounded, its places rounded ([`on_outline`]). O(ends): at most two cuts.
 pub(crate) fn held_apart(ends: &[(f32, f32)], perimeter: f32) -> Vec<f32> {
     let ends: Vec<RoundEnd> = ends
         .iter()
@@ -1584,7 +1595,45 @@ pub(crate) fn held_apart(ends: &[(f32, f32)], perimeter: f32) -> Vec<f32> {
             bounds: None,
         })
         .collect();
+    let perimeter = f64::from(perimeter);
     held_round(&ends, perimeter)
+        .into_iter()
+        .map(|place| on_outline(place, perimeter))
+        .collect()
+}
+
+/// Whether an outline is `perimeter` long: whether that is a positive
+/// number, and a finite one. O(1).
+fn is_length(perimeter: f64) -> bool {
+    perimeter.is_finite() && perimeter > 0.0
+}
+
+/// `place`, which may be any number of turns on or back, in
+/// `0..perimeter`: what a hair before the outline's start rounds to is
+/// the start. O(1).
+fn on_turn(place: f64, perimeter: f64) -> f64 {
+    let at = place.rem_euclid(perimeter);
+    if at < perimeter {
+        at
+    } else {
+        0.0
+    }
+}
+
+/// `place` in `0..perimeter`, rounded to an `f32`: the one rounding of a
+/// held place, on the way out. One that rounds up to the perimeter is 0:
+/// the same point, and drawn the same, under the one number for it that is
+/// in that range. As it is where the perimeter is no length. O(1).
+pub(crate) fn on_outline(place: f64, perimeter: f64) -> f32 {
+    if !is_length(perimeter) {
+        return place as f32;
+    }
+    let at = on_turn(place, perimeter) as f32;
+    if f64::from(at) < perimeter {
+        at
+    } else {
+        0.0
+    }
 }
 
 /// One end held apart from the others round an outline ([`held_round`]):
@@ -1608,15 +1657,16 @@ pub(crate) struct RoundEnd {
 /// its bounds, whenever all of them can be at once; and every end as near
 /// its place as that allows — the least squares of the moves. An end no
 /// other reaches stays at its place, or at the nearer of its bounds.
-/// "Fit" and "nearer" are read to within the [`tolerance`].
+/// "Fit" and "nearer" are read to within the [`tolerance`]. A place may be
+/// a turn on or back.
 ///
-/// **The fit is in `f64` throughout, and each place is rounded to an `f32`
-/// once, on the way out.** In `f32` the widths of many ends, summed one by
-/// one, round by more than the tolerance, and ends that fit would be left
-/// as the first cut holds them; and so do their levels, summed for the one
-/// level nearest all of them ([`Block::level`]), whose error is then in
-/// every draw [`free_cut`] sums, which can find the wrong pair. Either way
-/// ends would overlap across the seam.
+/// **The fit is in `f64` throughout**, its places too, which are rounded
+/// once, by who asked for them ([`on_outline`]). In `f32` the widths of
+/// many ends, summed one by one, round by more than the tolerance, and ends
+/// that fit would be left as the first cut holds them; and so do their
+/// levels, summed for the one level nearest all of them ([`Block::level`]),
+/// whose error is then in every draw [`free_cut`] sums, which can find the
+/// wrong pair. Either way ends would overlap across the seam.
 ///
 /// It is an isotonic fit: a place less the width of the ends before it —
 /// its *level*, here — only grows from one end to the next, solved on a
@@ -1637,14 +1687,11 @@ pub(crate) struct RoundEnd {
 /// A `perimeter` that is not a positive number is read as an open line,
 /// with no seam. Cost: [`held_on_line`]'s, O(ends log² ends) at most, for
 /// each of at most three cuts.
-pub(crate) fn held_round(ends: &[RoundEnd], perimeter: f32) -> Vec<f32> {
+pub(crate) fn held_round(ends: &[RoundEnd], perimeter: f64) -> Vec<f64> {
     let n = ends.len();
-    let closed = perimeter.is_finite() && perimeter > 0.0;
-    if !closed {
-        let (places, _) = held_on_line(ends, &packed(ends));
-        return places.into_iter().map(|place| place as f32).collect();
+    if !is_length(perimeter) {
+        return held_on_line(ends, &packed(ends)).0;
     }
-    let perimeter = f64::from(perimeter);
     // The line read from end `cut` on, round the seam.
     let line = |cut: usize| -> Vec<RoundEnd> {
         (0..n)
@@ -1659,12 +1706,9 @@ pub(crate) fn held_round(ends: &[RoundEnd], perimeter: f32) -> Vec<f32> {
             })
             .collect()
     };
-    let round = |cut: usize, places: Vec<f64>| {
-        let mut held = vec![0.0_f32; n];
-        for (i, place) in places.into_iter().enumerate() {
-            held[(cut + i) % n] = on_outline(place, perimeter);
-        }
-        held
+    let round = |cut: usize, mut places: Vec<f64>| {
+        places.rotate_right(cut);
+        places
     };
     // First from just past the widest free stretch.
     let free = |k: usize| {
@@ -1698,19 +1742,6 @@ pub(crate) fn held_round(ends: &[RoundEnd], perimeter: f32) -> Vec<f32> {
         }
     }
     round(cut, places)
-}
-
-/// `place` in `0..perimeter`, rounded to an `f32`: the one rounding of a
-/// fit's places, on the way out. One that rounds up to the perimeter is the
-/// outline's start: the same point, but the end of the last side, where an
-/// end faces another way. O(1).
-fn on_outline(place: f64, perimeter: f64) -> f32 {
-    let at = place.rem_euclid(perimeter) as f32;
-    if f64::from(at) < perimeter {
-        at
-    } else {
-        0.0
-    }
 }
 
 /// Each end's least offset from the first, the ends packed tight: what
@@ -2134,13 +2165,19 @@ pub(crate) const WALL_STEP: f32 = 1.0;
 /// widths summed at first, and only an end joining a stretch adds to it:
 /// each once, and no more than its width. Every shed spares more than it
 /// adds by the [`tolerance`] of the longer of the perimeter and the widths
-/// summed ([`Shared::least`]), and comparing those, `f64`s both, rounds off
-/// less than half of the least that can be. So more than half of it goes
-/// with each shed, and at most four times the widths summed over it ends
-/// are shed in all: far more than is ever reached, but a bound whatever the
-/// widths. The rounds are at most as many, one more for each end and one.
-/// And no end is put at a free place itself twice, however that place is
-/// rounded.
+/// summed ([`Shared::least`]), to a stretch the end fits only to within
+/// that tolerance too: what it is too wide by there is added, so an end
+/// goes there only where its going spares that much and the tolerance
+/// besides. Comparing those, `f64`s all, rounds off less than half of the
+/// least that can be. So more than half of it goes with each shed, and at
+/// most four times the widths summed over it ends are shed in all: far more
+/// than is ever reached, but a bound whatever the widths. The rounds are at
+/// most as many, one more for each end and one. And an end put at a free
+/// place itself is clear of every wall there, and is not moved again.
+///
+/// All of it is in `f64`, from the `f32`s it is given: the walls' edges,
+/// the stretches, the fits and the free places. Each end's place is rounded
+/// to an `f32` once, on the way out ([`on_outline`]).
 ///
 /// With no walls, or none that leave the outline any room, or a
 /// `perimeter` that is not a positive number, it is [`held_apart`]
@@ -2155,26 +2192,35 @@ pub(crate) const WALL_STEP: f32 = 1.0;
 pub(crate) fn held_clear(ends: &[(f32, f32)], walls: &[(f32, f32)], perimeter: f32) -> Vec<f32> {
     let width = |w: f32| if w.is_finite() && w > 0.0 { w } else { 0.0 };
     let ends: Vec<(f32, f32)> = ends.iter().map(|&(along, w)| (along, width(w))).collect();
-    let ends = ends.as_slice();
-    let Some(free) = Stretches::between(walls, perimeter).filter(|_| !ends.is_empty()) else {
-        return held_apart(ends, perimeter);
+    let length = f64::from(perimeter);
+    let Some(free) = Stretches::between(walls, length).filter(|_| !ends.is_empty()) else {
+        return held_apart(&ends, perimeter);
     };
-    let mut held = Shared::facing(&free, ends);
+    let ends: Vec<(f64, f64)> = ends
+        .into_iter()
+        .map(|(along, width)| (free.on(f64::from(along)), f64::from(width)))
+        .collect();
+    let mut held = Shared::facing(&free, &ends);
     let mut taken = vec![false; ends.len()];
     loop {
         held.shed();
         let mut at = held.placed();
-        if let Some(stray) = held.stray(&at, &taken) {
+        if let Some(stray) = held.stray(&at, Some(&taken)) {
             taken[stray.end] = true;
             held.take(&stray);
             continue;
         }
-        let mut put = vec![false; ends.len()];
-        while let Some(stray) = held.stray(&at, &put) {
-            put[stray.end] = true;
+        // Each end once at most: it is clear of the walls there, and stays.
+        for _ in 0..ends.len() {
+            let Some(stray) = held.stray(&at, None) else {
+                break;
+            };
             at[stray.end] = stray.to;
         }
-        return at;
+        return at
+            .into_iter()
+            .map(|place| on_outline(place, free.perimeter))
+            .collect();
     }
 }
 
@@ -2182,35 +2228,33 @@ pub(crate) fn held_clear(ends: &[(f32, f32)], walls: &[(f32, f32)], perimeter: f
 /// walls merged where they meet: stretch `j` runs from wall `j`'s end to
 /// wall `j + 1`'s start, round the seam for the last.
 struct Stretches {
-    perimeter: f32,
+    perimeter: f64,
     /// The walls: each from its start, in `0..perimeter` and ascending,
     /// to its end, past the perimeter for one across the seam.
-    walls: Vec<(f32, f32)>,
-    /// How long each stretch is, from edge to edge: in `f64`, as all that
-    /// is summed along the outline is.
+    walls: Vec<(f64, f64)>,
+    /// How long each stretch is, from edge to edge.
     len: Vec<f64>,
-    /// From each stretch's start to the next's.
-    step: Vec<f64>,
 }
 
 impl Stretches {
     /// `None` with no walls, with none that leave the outline any room,
     /// and for a `perimeter` that is not a positive number.
     /// O(walls log walls).
-    fn between(walls: &[(f32, f32)], perimeter: f32) -> Option<Self> {
-        if !(perimeter.is_finite() && perimeter > 0.0) {
+    fn between(walls: &[(f32, f32)], perimeter: f64) -> Option<Self> {
+        if !is_length(perimeter) {
             return None;
         }
-        let mut arcs: Vec<(f32, f32)> = walls
+        let mut arcs: Vec<(f64, f64)> = walls
             .iter()
             .filter(|w| w.0.is_finite() && w.1.is_finite() && w.1 > 0.0)
             .map(|&(center, width)| {
-                let start = (center - 0.5 * width).rem_euclid(perimeter);
+                let (center, width) = (f64::from(center), f64::from(width));
+                let start = on_turn(center - 0.5 * width, perimeter);
                 (start, start + width)
             })
             .collect();
         arcs.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut merged: Vec<(f32, f32)> = Vec::with_capacity(arcs.len());
+        let mut merged: Vec<(f64, f64)> = Vec::with_capacity(arcs.len());
         for arc in arcs {
             match merged.last_mut() {
                 Some(last) if arc.0 <= last.1 => last.1 = last.1.max(arc.1),
@@ -2230,63 +2274,62 @@ impl Stretches {
         if first.1 - first.0 >= perimeter {
             return None;
         }
-        let m = merged.len();
-        let edge = |j: usize| (f64::from(merged[j].0), f64::from(merged[j].1));
-        let len: Vec<f64> = (0..m)
-            .map(|j| {
-                let next = if j + 1 == m {
-                    edge(0).0 + f64::from(perimeter)
-                } else {
-                    edge(j + 1).0
-                };
-                next - edge(j).1
-            })
-            .collect();
-        let step = (0..m)
-            .map(|j| {
-                let wall = edge((j + 1) % m);
-                len[j] + (wall.1 - wall.0)
-            })
+        let starts = merged[1..].iter().map(|w| w.0).chain([first.0 + perimeter]);
+        let len = merged
+            .iter()
+            .zip(starts)
+            .map(|(wall, next)| next - wall.1)
             .collect();
         Some(Stretches {
             perimeter,
             walls: merged,
             len,
-            step,
         })
     }
 
-    /// The stretch `along` is in, or, for a place in a wall, the one past
-    /// the nearer of the wall's edges — the later, clockwise, on a tie —
-    /// and its place from that stretch's start: before it, or past its
-    /// end, for a place in a wall. O(log walls).
-    fn find(&self, along: f32) -> (usize, f64) {
+    /// The stretch `along`, a place in `0..perimeter`, is in, or, for one
+    /// in a wall, the one past the nearer of the wall's edges — the later,
+    /// clockwise, on a tie — and the turn it is on there
+    /// ([`Stretches::from_start`]). O(log walls).
+    fn find(&self, along: f64) -> (usize, i64) {
         let m = self.walls.len();
-        let along = self.on(along);
+        // The last wall that starts by `along`: on the turn before, for a
+        // place before the first.
         let after = self.walls.partition_point(|w| w.0 <= along);
-        let (i, along) = if after == 0 {
-            (m - 1, f64::from(along) + f64::from(self.perimeter))
+        let (i, turn) = if after == 0 { (m - 1, 1) } else { (after - 1, 0) };
+        let wall = self.walls[i];
+        let there = along + turn as f64 * self.perimeter;
+        if there >= wall.1 || there - wall.0 >= wall.1 - there {
+            (i, turn)
         } else {
-            (after - 1, f64::from(along))
-        };
-        let wall = (f64::from(self.walls[i].0), f64::from(self.walls[i].1));
-        if along >= wall.1 {
-            return (i, along - wall.1);
+            self.next(i, turn, false)
         }
-        let (ccw, cw) = (along - wall.0, wall.1 - along);
-        if ccw < cw {
-            let j = (i + m - 1) % m;
-            (j, self.len[j] + ccw)
-        } else {
-            (i, -cw)
+    }
+
+    /// The stretch next to `j`, clockwise when `cw`, and the turn there of
+    /// a place on `turn` at `j`. O(1).
+    fn next(&self, j: usize, turn: i64, cw: bool) -> (usize, i64) {
+        let last = self.walls.len() - 1;
+        match cw {
+            true if j == last => (0, turn - 1),
+            true => (j + 1, turn),
+            false if j == 0 => (last, turn + 1),
+            false => (j - 1, turn),
         }
+    }
+
+    /// How far on `along`, `turn` turns on, is from stretch `j`'s start:
+    /// less than nothing before it, and more than its length past its end.
+    /// O(1).
+    fn from_start(&self, j: usize, along: f64, turn: i64) -> f64 {
+        along + turn as f64 * self.perimeter - self.walls[j].1
     }
 
     /// `along` in `0..perimeter`; the outline's start for a place that is
     /// no number. O(1).
-    fn on(&self, along: f32) -> f32 {
+    fn on(&self, along: f64) -> f64 {
         if along.is_finite() {
-            along.rem_euclid(self.perimeter)
+            on_turn(along, self.perimeter)
         } else {
             0.0
         }
@@ -2294,7 +2337,7 @@ impl Stretches {
 
     /// How far `to` is from `from`, the shorter way round: clockwise when
     /// positive, and for a place just opposite. O(1).
-    fn way(&self, from: f32, to: f32) -> f32 {
+    fn way(&self, from: f64, to: f64) -> f64 {
         let cw = (to - from).rem_euclid(self.perimeter);
         if cw <= 0.5 * self.perimeter {
             cw
@@ -2307,19 +2350,22 @@ impl Stretches {
 /// Which stretch holds each end of [`held_clear`].
 struct Shared<'a> {
     free: &'a Stretches,
-    /// The ends, `(along, width)`.
-    ends: &'a [(f32, f32)],
-    /// Each stretch's ends, in their order along it, each with the place
-    /// it faces from the stretch's start; and their widths summed.
-    held: Vec<(VecDeque<(f64, usize)>, f64)>,
-    /// How far an end may be over a wall and be clear of it: the
-    /// [`tolerance`] of the perimeter.
+    /// The ends, `(along, width)`, each place in `0..perimeter`.
+    ends: &'a [(f64, f64)],
+    /// Each stretch's ends, in their order along it, each with the turn
+    /// the place it faces is on there ([`Stretches::from_start`]); and
+    /// their widths summed. The turn and not the distance: two ends that
+    /// face one place are then read as facing one however each came there.
+    held: Vec<(VecDeque<(i64, usize)>, f64)>,
+    /// How far an end may be over a wall and be clear of it, and a free
+    /// place short of an end that fits it: the [`tolerance`] of the
+    /// perimeter.
     touch: f64,
-    /// The overflow read as none, and that no shed is made for less than:
-    /// the [`tolerance`] of the perimeter, or of all the ends' widths
-    /// summed where they are longer. The sums are `f64`s, and what they
-    /// round off is far less, however many times the perimeter they are, so
-    /// no two sheds undo each other for a rounding.
+    /// The overflow read as none, and by how much more a shed spares than
+    /// it adds: the [`tolerance`] of the perimeter, or of all the ends'
+    /// widths summed where they are longer. The sums are `f64`s, and what
+    /// they round off is far less, however many times the perimeter they
+    /// are, so no two sheds undo each other for a rounding.
     least: f64,
 }
 
@@ -2328,28 +2374,28 @@ struct Shared<'a> {
 #[derive(Clone, Copy)]
 struct Covered {
     /// The furthest that any wall or end so far reaches.
-    most: f32,
+    most: f64,
     /// The end that reaches there; `None` for a wall.
     by: Option<usize>,
     /// The furthest any other than that end reaches: how far the outline
     /// is covered with it left out.
-    next: f32,
+    next: f64,
 }
 
 impl Default for Covered {
     /// Nothing covered.
     fn default() -> Self {
         Covered {
-            most: f32::NEG_INFINITY,
+            most: f64::NEG_INFINITY,
             by: None,
-            next: f32::NEG_INFINITY,
+            next: f64::NEG_INFINITY,
         }
     }
 }
 
 impl Covered {
     /// Cover up to `end`, by end `by` or a wall. O(1).
-    fn to(&mut self, end: f32, by: Option<usize>) {
+    fn to(&mut self, end: f64, by: Option<usize>) {
         if end > self.most {
             if by != self.by {
                 self.next = self.most;
@@ -2366,8 +2412,8 @@ struct Stray {
     end: usize,
     /// The free place, and how far it is from the one the end faces:
     /// clockwise when positive.
-    to: f32,
-    way: f32,
+    to: f64,
+    way: f64,
 }
 
 impl Stray {
@@ -2381,28 +2427,37 @@ impl Stray {
 impl<'a> Shared<'a> {
     /// Each of `ends` in the stretch it faces ([`Stretches::find`]).
     /// O(ends log (ends + walls)).
-    fn facing(free: &'a Stretches, ends: &'a [(f32, f32)]) -> Self {
-        let mut held: Vec<(VecDeque<(f64, usize)>, f64)> = vec![Default::default(); free.len.len()];
+    fn facing(free: &'a Stretches, ends: &'a [(f64, f64)]) -> Self {
+        let mut held: Vec<(VecDeque<(i64, usize)>, f64)> = vec![Default::default(); free.len.len()];
         for (k, &(along, width)) in ends.iter().enumerate() {
-            let (j, place) = free.find(along);
-            held[j].0.push_back((place, k));
-            held[j].1 += f64::from(width);
-        }
-        for (members, _) in &mut held {
-            members
-                .make_contiguous()
-                .sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            let (j, turn) = free.find(along);
+            held[j].0.push_back((turn, k));
+            held[j].1 += width;
         }
         let widths: f64 = held.iter().map(|h| h.1).sum();
-        let perimeter = f64::from(free.perimeter);
-        let tolerance = |length: f64| tolerance(ends.iter().map(|e| f64::from(e.1)), length);
-        Shared {
+        let tolerance = |length: f64| tolerance(ends.iter().map(|e| e.1), length);
+        let mut shared = Shared {
             free,
             ends,
             held,
-            touch: tolerance(perimeter),
-            least: tolerance(widths.max(perimeter)),
+            touch: tolerance(free.perimeter),
+            least: tolerance(widths.max(free.perimeter)),
+        };
+        for j in 0..shared.held.len() {
+            let mut members = std::mem::take(&mut shared.held[j].0);
+            members.make_contiguous().sort_by(|a, b| shared.order(a, b));
+            shared.held[j].0 = members;
         }
+        shared
+    }
+
+    /// Which of two ends of a stretch faces the earlier place there, and
+    /// the first of them where they face one. O(1).
+    fn order(&self, a: &(i64, usize), b: &(i64, usize)) -> Ordering {
+        let along = |&(_, k): &(i64, usize)| self.ends[k].0;
+        a.0.cmp(&b.0)
+            .then(along(a).total_cmp(&along(b)))
+            .then(a.1.cmp(&b.1))
     }
 
     /// How far ends whose widths sum to `sum` overflow stretch `j`. O(1).
@@ -2449,7 +2504,7 @@ impl<'a> Shared<'a> {
             let mut shed = false;
             for j in 0..m {
                 while self.overflows(j) {
-                    let Some((cw, to, place)) = self.sheds(j, room) else {
+                    let Some((cw, to, turn)) = self.sheds(j, room) else {
                         break;
                     };
                     let held = &mut self.held[j].0;
@@ -2457,11 +2512,16 @@ impl<'a> Shared<'a> {
                         break;
                     };
                     if cw {
-                        self.held[to].0.push_front((place, k));
+                        self.held[to].0.push_front((turn, k));
                     } else {
-                        self.held[to].0.push_back((place, k));
+                        self.held[to].0.push_back((turn, k));
                     }
-                    let width = f64::from(self.ends[k].1);
+                    let width = self.ends[k].1;
+                    #[cfg(test)]
+                    {
+                        let gain = (self.spares(j, width) - self.adds(to, width)) / self.least;
+                        LEAST_GAIN.with(|n| n.set(n.get().min(gain)));
+                    }
                     self.held[j].1 -= width;
                     self.held[to].1 += width;
                     shed = true;
@@ -2477,50 +2537,47 @@ impl<'a> Shared<'a> {
     }
 
     /// The end stretch `j` sheds next: whether that is its last, clockwise,
-    /// the stretch it goes to, and the place it faces from that one's
-    /// start. `None` when no end's going takes more than [`Shared::least`]
-    /// off the overflow of all of them. `room` is what the stretch with the
-    /// most has ([`Shared::room`]): an end that would overflow even that by
-    /// no less than its going spares goes nowhere, and no stretch is
-    /// walked for it. O(stretches), and O(1) where neither end can go.
-    fn sheds(&self, j: usize, room: f64) -> Option<(bool, usize, f64)> {
-        let (free, m) = (self.free, self.held.len());
+    /// the stretch it goes to, and the turn the place it faces is on there.
+    /// `None` when no end's going takes more than [`Shared::least`] off the
+    /// overflow of all of them. A stretch has room for an end that fits it
+    /// to within that, so long as its going still takes as much off.
+    /// `room` is what the stretch with the most has ([`Shared::room`]): an
+    /// end that would overflow even that by too much for its going to take
+    /// as much off goes nowhere, and no stretch is walked for it.
+    /// O(stretches), and O(1) where neither end can go.
+    fn sheds(&self, j: usize, room: f64) -> Option<(bool, usize, i64)> {
+        let free = self.free;
         let (&front, &back) = (self.held[j].0.front()?, self.held[j].0.back()?);
         // One way round: the first stretch on with room for its outermost
         // end whole — how far the end moves to reach its near edge, the
-        // stretch, and the end's place from that stretch's start — and
-        // the stretch it overflows least, the first of those: by how
-        // much, the stretch, the place.
-        type Way = Option<(f64, usize, f64)>;
+        // stretch, and the end's turn there — and the stretch it overflows
+        // least, the first of those: by how much, the stretch, the turn.
+        type Way = Option<(f64, usize, i64)>;
         let walk = |cw: bool| -> (Way, Way) {
-            let (mut place, k) = if cw { back } else { front };
-            let w = f64::from(self.ends[k].1);
+            let (turn, k) = if cw { back } else { front };
+            let (along, w) = self.ends[k];
             let spares = self.spares(j, w);
-            if spares <= self.least || w - room >= spares {
+            let goes = |added: f64| added + self.least < spares;
+            // What it adds to the stretch it overflows least.
+            if !goes((w - room).max(0.0)) {
                 return (None, None);
             }
-            let (mut to, mut least) = (j, None::<(f64, usize, f64)>);
+            let (mut to, mut turn, mut least) = (j, turn, None::<(f64, usize, i64)>);
             loop {
                 #[cfg(test)]
                 ENTRIES_READ.with(|n| n.set(n.get() + 1));
-                if cw {
-                    place -= free.step[to];
-                    to = (to + 1) % m;
-                } else {
-                    to = (to + m - 1) % m;
-                    place += free.step[to];
-                }
+                (to, turn) = free.next(to, turn, cw);
                 if to == j {
-                    return (None, least.filter(|l| l.0 + self.least < spares));
+                    return (None, least);
                 }
-                let l = free.len[to];
-                if self.held[to].1 + w <= l {
+                let (l, added) = (free.len[to], self.adds(to, w));
+                if self.held[to].1 + w <= l + self.least && goes(added) {
+                    let place = free.from_start(to, along, turn);
                     let moved = if cw { 0.5 * w - place } else { place - l + 0.5 * w };
-                    return (Some((moved, to, place)), None);
+                    return (Some((moved, to, turn)), None);
                 }
-                let added = self.adds(to, w);
                 if least.is_none_or(|(a, ..)| added < a) {
-                    least = Some((added, to, place));
+                    least = Some((added, to, turn));
                 }
             }
         };
@@ -2539,18 +2596,18 @@ impl<'a> Shared<'a> {
     /// stretch and moved in from its walls, then, where some stretch
     /// overflows, all of them held apart round the outline
     /// ([`held_round`]).
-    fn placed(&self) -> Vec<f32> {
+    fn placed(&self) -> Vec<f64> {
         #[cfg(test)]
         ENTRIES_READ.with(|n| n.set(n.get() + self.ends.len() + self.held.len()));
         let free = self.free;
-        let mut at = vec![0.0_f32; self.ends.len()];
+        let mut at = vec![0.0_f64; self.ends.len()];
         let mut round: Vec<(usize, RoundEnd)> = Vec::with_capacity(self.ends.len());
         for (j, (members, _)) in self.held.iter().enumerate() {
             let line: Vec<RoundEnd> = members
                 .iter()
-                .map(|&(at, k)| RoundEnd {
-                    at,
-                    width: f64::from(self.ends[k].1),
+                .map(|&(turn, k)| RoundEnd {
+                    at: free.from_start(j, self.ends[k].0, turn),
+                    width: self.ends[k].1,
                     bounds: None,
                 })
                 .collect();
@@ -2558,7 +2615,7 @@ impl<'a> Shared<'a> {
                 continue;
             };
             let offset = packed(&line);
-            let (lo, len) = (f64::from(free.walls[j].1), free.len[j]);
+            let (lo, len) = (free.walls[j].1, free.len[j]);
             let (low, high) = (
                 0.5 * first.width,
                 len - 0.5 * last.width - offset[offset.len() - 1],
@@ -2572,7 +2629,7 @@ impl<'a> Shared<'a> {
                     0.5 * (low + high)
                 };
                 let place = lo + from + offset[i];
-                at[k] = on_outline(place, f64::from(free.perimeter));
+                at[k] = place;
                 let half = 0.5 * line[i].width;
                 let (low, high) = (lo + half, lo + len - half);
                 let end = RoundEnd {
@@ -2605,18 +2662,18 @@ impl<'a> Shared<'a> {
     /// others an end fits are looked up either side of the place it faces,
     /// the widest end first, so that each gap is put among those wide
     /// enough once. Cost: O(ends + walls), and their logs.
-    fn stray(&self, at: &[f32], passed: &[bool]) -> Option<Stray> {
+    fn stray(&self, at: &[f64], passed: Option<&[bool]>) -> Option<Stray> {
         let free = self.free;
         let perimeter = free.perimeter;
         let over: Vec<bool> = (0..self.ends.len())
-            .map(|k| !passed[k] && self.over_a_wall(at[k], self.ends[k].1))
+            .map(|k| !passed.is_some_and(|p| p[k]) && self.over_a_wall(at[k], self.ends[k].1))
             .collect();
         if !over.contains(&true) {
             return None;
         }
         // Each wall and each end, from its start, in `0..perimeter`, to its
         // end, in order; and which end it is.
-        let mut blocked: Vec<(f32, f32, Option<usize>)> = free
+        let mut blocked: Vec<(f64, f64, Option<usize>)> = free
             .walls
             .iter()
             .map(|w| (w.0, w.1, None))
@@ -2625,7 +2682,7 @@ impl<'a> Shared<'a> {
                     .zip(self.ends)
                     .enumerate()
                     .map(|(k, (at, &(_, width)))| {
-                        let start = (at - 0.5 * width).rem_euclid(perimeter);
+                        let start = on_turn(at - 0.5 * width, perimeter);
                         (start, start + width, Some(k))
                     }),
             )
@@ -2634,16 +2691,19 @@ impl<'a> Shared<'a> {
         #[cfg(test)]
         ENTRIES_READ.with(|n| n.set(n.get() + blocked.len()));
         let mut best: Option<Stray> = None;
-        // Offer end `k` the place nearest the one it faces in the gap from
-        // `low` to `high`, which is as wide as the end.
-        let mut offer = |k: usize, low: f32, high: f32| {
+        // Whether end `k` fits the gap from `low` to `high`, and the place
+        // nearest the one it faces there offered to it: the gap's middle,
+        // when it is as wide as the end only to within `touch`.
+        let fits = |k: usize, low: f64, high: f64| high - low + self.touch >= self.ends[k].1;
+        let mut offer = |k: usize, low: f64, high: f64| {
             #[cfg(test)]
             ENTRIES_READ.with(|n| n.set(n.get() + 1));
-            let (faced, half) = (free.on(self.ends[k].0), 0.5 * self.ends[k].1);
+            let (faced, width) = self.ends[k];
+            let half = 0.5 * width.min(high - low);
             let (low, high) = (low + half, high - half);
-            let stray = |to: f32, way: f32| Stray {
+            let stray = |to: f64, way: f64| Stray {
                 end: k,
-                to: to.rem_euclid(perimeter),
+                to: on_turn(to, perimeter),
                 way,
             };
             let there = if (faced - low).rem_euclid(perimeter) <= high - low {
@@ -2672,40 +2732,35 @@ impl<'a> Shared<'a> {
         }
         covered.most -= perimeter;
         covered.next -= perimeter;
-        // Each gap, and the ends it is between. For either of those it is
-        // part of the wider one just offered, and no place in it is nearer,
-        // but one can round to nearer: it is not offered to them again.
-        let mut gaps: Vec<(f32, f32, [Option<usize>; 2])> = Vec::with_capacity(blocked.len());
+        let mut gaps: Vec<(f64, f64)> = Vec::with_capacity(blocked.len());
         for &(start, end, by) in &blocked {
-            gaps.push((covered.most, start, [covered.by, by]));
+            gaps.push((covered.most, start));
             if let Some(k) = covered.by.filter(|&k| over[k] && by != Some(k)) {
-                if start - covered.next >= self.ends[k].1 {
+                if fits(k, covered.next, start) {
                     offer(k, covered.next, start);
                 }
             }
             covered.to(end, by);
         }
         // The gaps wide enough for the end at hand, by where they start.
-        let size = |gap: &(f32, f32, [Option<usize>; 2])| gap.1 - gap.0;
+        let size = |gap: &(f64, f64)| gap.1 - gap.0;
         gaps.sort_by(|a, b| size(b).total_cmp(&size(a)));
         let mut gaps = gaps.into_iter().peekable();
-        let mut wide: BTreeMap<OrderedFloat<f32>, (f32, [Option<usize>; 2])> = BTreeMap::new();
+        let mut wide: BTreeMap<OrderedFloat<f64>, f64> = BTreeMap::new();
         let mut ends: Vec<usize> = (0..over.len()).filter(|&k| over[k]).collect();
         ends.sort_by(|&a, &b| self.ends[b].1.total_cmp(&self.ends[a].1));
         for k in ends {
-            let (faced, width) = (OrderedFloat(free.on(self.ends[k].0)), self.ends[k].1);
-            while let Some((low, high, between)) = gaps.next_if(|gap| size(gap) >= width) {
-                wide.insert(OrderedFloat(low), (high, between));
+            let faced = OrderedFloat(self.ends[k].0);
+            while let Some((low, high)) = gaps.next_if(|gap| fits(k, gap.0, gap.1)) {
+                wide.insert(OrderedFloat(low), high);
             }
             let before = wide.range(..=faced).next_back().or(wide.last_key_value());
             let after = wide
                 .range((Bound::Excluded(faced), Bound::Unbounded))
                 .next()
                 .or(wide.first_key_value());
-            for (low, &(high, between)) in before.into_iter().chain(after) {
-                if !between.contains(&Some(k)) {
-                    offer(k, low.0, high);
-                }
+            for (low, &high) in before.into_iter().chain(after) {
+                offer(k, low.0, high);
             }
         }
         best
@@ -2714,9 +2769,9 @@ impl<'a> Shared<'a> {
     /// Whether an end `width` wide at `at` is over a wall by more than
     /// [`Shared::touch`]. O(log walls), and a read of the walls the end
     /// meets, up to the first it is so far over.
-    fn over_a_wall(&self, at: f32, width: f32) -> bool {
+    fn over_a_wall(&self, at: f64, width: f64) -> bool {
         let free = self.free;
-        let start = (at - 0.5 * width).rem_euclid(free.perimeter);
+        let start = on_turn(at - 0.5 * width, free.perimeter);
         let end = start + width;
         let from = free.walls.partition_point(|w| w.1 <= start);
         // The last wall's turn before, should it run past the seam; the
@@ -2732,7 +2787,7 @@ impl<'a> Shared<'a> {
             .any(|(low, high)| {
                 #[cfg(test)]
                 ENTRIES_READ.with(|n| n.set(n.get() + 1));
-                f64::from(end.min(high) - start.max(low)) > self.touch
+                end.min(high) - start.max(low) > self.touch
             })
     }
 
@@ -2742,18 +2797,25 @@ impl<'a> Shared<'a> {
     fn take(&mut self, stray: &Stray) {
         #[cfg(test)]
         ENTRIES_READ.with(|n| n.set(n.get() + self.ends.len() + self.held.len()));
-        let width = f64::from(self.ends[stray.end].1);
+        let (along, width) = self.ends[stray.end];
         for (members, sum) in &mut self.held {
             if let Some(i) = members.iter().position(|&(_, k)| k == stray.end) {
                 members.remove(i);
                 *sum -= width;
             }
         }
-        let (to, place) = self.free.find(stray.to);
-        let faces = place - f64::from(stray.way);
+        // The turn of the place it faces is the one that place is as far
+        // from the free one on as it was found to be.
+        let (to, turn) = self.free.find(stray.to);
+        let on = (stray.to - stray.way - along) / self.free.perimeter;
+        let faces = (turn + on.round() as i64, stray.end);
+        let members = &self.held[to].0;
+        let i = members
+            .iter()
+            .position(|m| self.order(m, &faces).is_gt())
+            .unwrap_or(members.len());
         let (members, sum) = &mut self.held[to];
-        let i = members.iter().position(|m| m.0 > faces).unwrap_or(members.len());
-        members.insert(i, (faces, stray.end));
+        members.insert(i, faces);
         *sum += width;
     }
 }
