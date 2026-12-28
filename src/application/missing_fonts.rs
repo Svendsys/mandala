@@ -442,6 +442,75 @@ mod tests {
         assert_eq!(doc.font_notice(), None, "dismissed with the status line");
     }
 
+    /// Every glyph `doc` draws, as its face, glyph id and position on its
+    /// line. `Evilz` is compiled in no longer (#407).
+    fn drawn(doc: &MindMapDocument) -> Vec<String> {
+        use baumhard::gfx_structs::element::GfxElement;
+        use baumhard::gfx_structs::run::RunShape;
+        use baumhard::projection::{GlyphLayers, Layer, Projector};
+
+        let mut layers = GlyphLayers::new();
+        let mut fonts = baumhard::font::fonts::FontSystemLease::new("missing_fonts test");
+        Projector::project_full(doc.doc(), &mut layers, &mut fonts);
+        let mut glyphs = Vec::new();
+        for layer in Layer::ALL {
+            let tree = layers.tree(layer);
+            for node in tree.root().descendants(tree.arena()) {
+                let GfxElement::GlyphRun { run, .. } = tree.arena()[node].get() else {
+                    continue;
+                };
+                let RunShape::Box(shaped) = run.shaped() else {
+                    continue;
+                };
+                for line in shaped.buffer.layout_runs() {
+                    glyphs.extend(
+                        line.glyphs
+                            .iter()
+                            .map(|g| format!("{:?} {} {}", g.font_id, g.glyph_id, g.x)),
+                    );
+                }
+            }
+        }
+        glyphs
+    }
+
+    /// **A map naming a family the app no longer bundles** (#407) opens,
+    /// draws it in the stand-in, reports it and offers a replacement, as
+    /// any family the machine lacks. Controls: the map naming a compiled
+    /// family draws other glyphs than the unpinned one; `Evilz` read as
+    /// that family (`format::font` answering `Public Pixel` for it) turns
+    /// the stand-in and report arms red.
+    #[test]
+    fn test_a_map_naming_a_removed_family_opens_draws_in_the_stand_in_and_offers_a_replacement() {
+        let map = |font: &str| {
+            let json = format!(
+                r#"{{"format":1,"name":"f","nodes":[{{"id":1,"position":[0.0,0.0],{font}"sections":[{{"spans":[{{"text":"Removed"}}]}}]}}]}}"#
+            );
+            MindMapDocument::from_json_str(&json, None, 50).expect("the map loads")
+        };
+        let mut removed = map(r#""font":"Evilz","#);
+        let unpinned = drawn(&map(""));
+        assert!(!unpinned.is_empty(), "the text is drawn");
+        assert_ne!(
+            drawn(&map(r#""font":"Public Pixel","#)),
+            unpinned,
+            "control: another family draws other glyphs"
+        );
+        assert_eq!(drawn(&removed), unpinned, "drawn in the stand-in");
+
+        let missing = on_open(&mut removed, false);
+        assert_eq!(
+            removed.font_notice(),
+            Some("1 font missing, drawn in Inter Variable: \"Evilz\"")
+        );
+        assert_eq!(replace_line(&missing).as_deref(), Some("font replace \"Evilz\" "));
+        let (answer, _) = line(&mut removed, "font replace \"Evilz\" Norse");
+        assert_eq!(
+            answer,
+            Ok("font replace: \"Evilz\" is now Norse; no font is missing".to_string())
+        );
+    }
+
     /// **The prompt's report says which, where, in what, and how out**:
     /// a heading, a line per family with its count, and the two ways
     /// out; the pre-filled line names the first family. Control: the
