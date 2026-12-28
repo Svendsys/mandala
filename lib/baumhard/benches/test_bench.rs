@@ -2346,6 +2346,13 @@ fn criterion_benchmark(c: &mut Criterion) {
         "flow_directional_lays_gaps_that_sum_past_the_largest_f32_by_their_mean",
         |b| b.iter(do_flow_directional_lays_gaps_that_sum_past_the_largest_f32_by_their_mean),
     );
+    c.bench_function("flow_directional_says_where_a_run_is_not_laid_evenly", |b| {
+        b.iter(do_flow_directional_says_where_a_run_is_not_laid_evenly)
+    });
+    c.bench_function(
+        "flow_directional_centers_a_lone_ink_on_its_side_whatever_its_gap",
+        |b| b.iter(do_flow_directional_centers_a_lone_ink_on_its_side_whatever_its_gap),
+    );
     c.bench_function("flow_pitched_holds_the_nearer_whole_count_evenly", |b| {
         b.iter(do_flow_pitched_holds_the_nearer_whole_count_evenly)
     });
@@ -2383,6 +2390,33 @@ fn criterion_benchmark(c: &mut Criterion) {
     );
     c.bench_function("flow_pitched_leaves_no_end_gap_below_none", |b| {
         b.iter(do_flow_pitched_leaves_no_end_gap_below_none)
+    });
+    c.bench_function("flow_pitched_says_where_an_end_gap_is_not_kept", |b| {
+        b.iter(do_flow_pitched_says_where_an_end_gap_is_not_kept)
+    });
+    c.bench_function(
+        "flow_pitched_lays_the_more_even_of_what_its_slack_closed_on",
+        |b| b.iter(do_flow_pitched_lays_the_more_even_of_what_its_slack_closed_on),
+    );
+    c.bench_function("flow_pitched_says_where_an_end_with_no_box_is_not_kept", |b| {
+        b.iter(do_flow_pitched_says_where_an_end_with_no_box_is_not_kept)
+    });
+    c.bench_function(
+        "flow_pitched_says_of_every_lay_whether_its_gaps_are_the_same",
+        |b| b.iter(do_flow_pitched_says_of_every_lay_whether_its_gaps_are_the_same),
+    );
+    c.bench_function("flow_pitched_calls_no_long_line_uneven_for_its_rounding", |b| {
+        b.iter(do_flow_pitched_calls_no_long_line_uneven_for_its_rounding)
+    });
+    c.bench_function("flow_pitched_lays_a_solved_count_before_an_uneven_one", |b| {
+        b.iter(do_flow_pitched_lays_a_solved_count_before_an_uneven_one)
+    });
+    c.bench_function(
+        "flow_pitched_keeps_an_uneven_count_where_the_other_is_less_even",
+        |b| b.iter(do_flow_pitched_keeps_an_uneven_count_where_the_other_is_less_even),
+    );
+    c.bench_function("flow_pitched_sets_a_lone_ink_midway_whatever_its_gap", |b| {
+        b.iter(do_flow_pitched_sets_a_lone_ink_midway_whatever_its_gap)
     });
     c.bench_function(
         "flow_halves_lays_a_frame_as_long_as_placement_lays_as_it_lays_a_smaller",
