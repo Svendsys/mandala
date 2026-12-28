@@ -713,8 +713,8 @@ pub fn rescan_installed_at_launch<'a>(names: impl IntoIterator<Item = &'a str>) 
 /// and that lock for one read per face that could not be read, where there
 /// is one.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn adopt_scan(scan: HostScan) -> Vec<String> {
-    let taken = HELD_FACES.lock().has_taken(&scan);
+pub fn adopt_scan(mut scan: HostScan) -> Vec<String> {
+    let taken = HELD_FACES.lock().has_taken(&mut scan);
     if taken && !acquire_font_system_read("rescan_host").has_unread_faces() {
         return Vec::new();
     }
@@ -722,7 +722,7 @@ pub fn adopt_scan(scan: HostScan) -> Vec<String> {
     // Asked again under the lock: another rescan may have come between.
     let mut held = HELD_FACES.lock();
     let mut families = std::collections::BTreeSet::new();
-    if !held.has_taken(&scan) {
+    if !held.has_taken(&mut scan) {
         let taken = held.take(scan, font_system.db_mut());
         font_system.set_face_ranks(taken.ranks);
         families.extend(taken.families);

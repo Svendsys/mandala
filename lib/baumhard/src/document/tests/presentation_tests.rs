@@ -12,7 +12,7 @@ use crate::document::element::{DocElement, DocKind};
 use crate::document::format::presentations::GlyphOpDto;
 use crate::document::format::{load, Limits, LoadErrorKind};
 use crate::document::ids::{Document, NodeIdent};
-use crate::document::mutation::compose::{delete, insert_text};
+use crate::document::mutation::compose::{add_section, delete, insert_text, remove};
 use crate::document::mutation::ops::{DocMutation, NodeOp};
 use crate::document::presentation::layer::work;
 use crate::document::presentation::{
@@ -1195,6 +1195,244 @@ fn test_an_instance_follows_its_node_out_of_the_tree_and_back() {
     assert_eq!(doc.presentation_epoch(), before + 1);
 }
 
+/// What of the one instance playing on `doc` its absence decides:
+/// `(absent, moving, a frame is owed)`.
+fn owed(doc: &Document) -> (bool, bool, bool) {
+    let mut playing = doc.presentations();
+    let instance = playing.next().expect("an instance is playing");
+    assert!(playing.next().is_none(), "one instance is playing");
+    (instance.absent, instance.moving, doc.presentations_moving())
+}
+
+/// The map with `def` started on node 4 at 0 and the node deleted, and
+/// the instance.
+fn deleted_under(def: &PresentationDef) -> (Document, InstanceId) {
+    let mut doc = map();
+    let four = n(&doc, 4);
+    let started = doc.start_presentation(def, &[four], 0.0).unwrap();
+    let steps = delete(&doc, &[four]).unwrap();
+    doc.apply(EditRequest::new(steps, "delete"), ChangeSource::Action)
+        .unwrap();
+    (doc, started[0])
+}
+
+/// The map with `def` started on node 4 at 0, the section it plays on
+/// removed and another added: the node, and the instance, which is
+/// absent.
+fn section_gone_under(def: &PresentationDef) -> (Document, NodeId, InstanceId) {
+    let mut doc = map();
+    let four = n(&doc, 4);
+    let started = doc.start_presentation(def, &[four], 0.0).unwrap();
+    let (section, span) = {
+        let section = kid(&doc, four, DocKind::Section, 0).0;
+        let span = kid(&doc, section, DocKind::Span, 0).1;
+        let DocElement::Span(span) = span else {
+            unreachable!("a span");
+        };
+        (section, span.clone())
+    };
+    let added = add_section(&doc, four, Some(section), &[span]).unwrap();
+    doc.apply(EditRequest::new(added, "add"), ChangeSource::Action)
+        .unwrap();
+    let gone = remove(&doc, DocKind::Section, &[section]).unwrap();
+    doc.apply(EditRequest::new(gone, "remove"), ChangeSource::Action)
+        .unwrap();
+    assert_eq!(owed(&doc), (true, false, false), "precondition");
+    (doc, four, started[0])
+}
+
+/// Dims a node's section runs on the glyph layer, in and out over 100 ms
+/// each, as `play`.
+fn dimming(play: &str) -> PresentationDef {
+    presentation(&format!(
+        r#"{{"id":"dimming","name":"D","play":"{play}","layer":"glyph","target":"sections","glyph":[{{"run_opacity":0.5}}],
+"animate":{{"ms":100}},"return":{{"ms":100}}}}"#
+    ))
+}
+
+/// **A loop whose node is out of the map owes nothing, and comes back
+/// where its time stands** (#408), on either layer: no frame is owed and
+/// no reading of the clock advances the epoch, though its time runs on;
+/// an undo, once the absent instances were brought to the clock, shows it
+/// at the clock's reading and owes frames again, with the epoch moved;
+/// a redo takes it away again.
+///
+/// Controls, each seen red: with an absent instance counted as owing a
+/// frame, the first `owed`; with its progress counted as a move, the
+/// epoch after the readings; with the catch-up doing nothing, the
+/// progress after the undo; with a return that does not advance the
+/// epoch, the epoch after it.
+#[test]
+fn test_a_loop_whose_node_is_deleted_owes_no_frame_and_comes_back_on_time() {
+    for def in [fading("loop", "loop", 0.5, 100, 100), dimming("loop")] {
+        let (mut doc, _) = deleted_under(&def);
+        assert_eq!(owed(&doc), (true, false, false));
+        assert_eq!(doc.absent_presentation_ends_ms(), None, "a loop never ends");
+        let epoch = doc.presentation_epoch();
+        doc.take_changes();
+        for frame in 1..=40 {
+            assert!(!doc.tick_presentations(f64::from(frame) * 16.0), "frame {frame}");
+        }
+        assert_eq!(doc.presentation_epoch(), epoch);
+        assert_eq!(doc.take_changes(), []);
+
+        // Four cycles of 200 ms, and half of the way in.
+        doc.advance_absent_presentations(850.0);
+        assert_eq!(doc.presentation_epoch(), epoch, "the catch-up is no move");
+        doc.undo().unwrap();
+        assert_eq!(owed(&doc), (false, true, true));
+        assert_eq!(only(&doc), (0.5, Direction::In));
+        assert!(doc.presentation_epoch() > epoch, "it came back elsewhere");
+        if def.layer == PresentationLayer::Document {
+            assert_eq!(opacity(&doc, 4), 0.75, "drawn half way to 0.5");
+        }
+        assert!(doc.tick_presentations(875.0), "it moves again");
+        assert_eq!(only(&doc), (0.75, Direction::In));
+
+        doc.redo().unwrap();
+        assert_eq!(owed(&doc), (true, false, false));
+    }
+}
+
+/// **An instance that ends while its node is away is found ended at its
+/// end, and draws nothing** (#408): the document names the reading it
+/// ends at, a tick just before it changes nothing, and the one at it
+/// takes the instance off, notes its end once, moves the epoch once and
+/// owes no draw — for each play that ends by itself, and for each one
+/// stopped while its node is away, on its way in or held.
+///
+/// Control, seen red: with a `once`'s end read as the end of its way in,
+/// the tick there leaves it listed.
+#[test]
+fn test_an_instance_ends_while_its_node_is_away() {
+    let cases: [(&str, Option<f64>, f64); 6] = [
+        ("once", None, 150.0),
+        ("once", Some(25.0), 75.0),
+        ("loop", Some(170.0), 300.0),
+        ("while", Some(25.0), 75.0),
+        ("while", Some(400.0), 450.0),
+        ("hold", Some(400.0), 450.0),
+    ];
+    for (play, stopped, end) in cases {
+        let name = format!("{play}, stopped at {stopped:?}");
+        let (mut doc, playing) = deleted_under(&fading("f", play, 0.5, 100, 50));
+        if let Some(at) = stopped {
+            assert_eq!(
+                doc.absent_presentation_ends_ms(),
+                (play == "once").then_some(150.0)
+            );
+            assert_eq!(doc.stop_instances(&[playing], at), 1, "{name}");
+        }
+        assert_eq!(doc.absent_presentation_ends_ms(), Some(end), "{name}");
+        assert_eq!(instance_notes(&mut doc), [(false, 0)], "{name}");
+        let epoch = doc.presentation_epoch();
+        assert!(!doc.tick_presentations(end - 0.001), "{name}");
+        assert_eq!(
+            (doc.presentations().count(), doc.presentation_epoch()),
+            (1, epoch),
+            "{name}"
+        );
+        assert!(!doc.tick_presentations(end), "{name}: nothing is drawn");
+        assert_eq!(doc.presentations().count(), 0, "{name}");
+        assert_eq!(doc.presentation_epoch(), epoch + 1, "{name}");
+        assert_eq!(instance_notes(&mut doc), [(true, 0)], "{name}");
+        assert_eq!(doc.absent_presentation_ends_ms(), None, "{name}");
+    }
+    // Brought past its end before a tick — an edit came first — it stays
+    // listed, over, for the next tick to take off and note.
+    let (mut doc, _) = deleted_under(&fading("f", "once", 0.5, 100, 50));
+    doc.advance_absent_presentations(150.0);
+    assert_eq!(
+        (doc.presentations().count(), owed(&doc)),
+        (1, (true, false, false))
+    );
+    assert_eq!(doc.absent_presentation_ends_ms(), Some(f64::NEG_INFINITY));
+    assert!(!doc.tick_presentations(150.0));
+    assert_eq!(instance_notes(&mut doc), [(false, 0), (true, 0)]);
+}
+
+/// An instance with one of its elements out of the map and one in it is
+/// not absent: it owes frames for the one there, and its end is a
+/// frame's to draw. With the last one gone it is.
+///
+/// Control, seen red: an instance read as absent when any element is out
+/// of the map.
+#[test]
+fn test_an_instance_with_an_element_on_the_map_still_owes_frames() {
+    let spans = presentation(
+        r##"{"id":"tint","name":"T","play":"loop","target":"spans",
+"mutations":[{"span":{"text":{"set_color":"#ffe9a8"}}}],"animate":{"ms":100},"return":{"ms":100}}"##,
+    );
+    let mut doc = map();
+    let one = n(&doc, 1);
+    doc.start_presentation(&spans, &[one], 0.0).unwrap();
+    let sections: Vec<NodeId> = kids(&doc, one, DocKind::Section)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let remove_section = |doc: &mut Document, at: usize| {
+        let steps = remove(doc, DocKind::Section, &[sections[at]]).unwrap();
+        doc.apply(EditRequest::new(steps, "remove"), ChangeSource::Action)
+            .unwrap();
+    };
+    remove_section(&mut doc, 0);
+    assert_eq!(owed(&doc), (false, true, true));
+    assert!(doc.tick_presentations(50.0));
+    remove_section(&mut doc, 1);
+    assert_eq!(owed(&doc), (true, false, false));
+    assert!(doc.get(one).is_some(), "the node itself is still there");
+
+    // The history lets go of both: nothing can bring one back, and the
+    // instance ends though its node is on the map.
+    instance_notes(&mut doc);
+    doc.set_history_limit(1);
+    assert_eq!(doc.presentations().count(), 1, "the second section can come back");
+    doc.set_history_limit(0);
+    assert_eq!(doc.presentations().count(), 0);
+    assert_eq!(instance_notes(&mut doc), [(true, 0)]);
+}
+
+/// The history letting go of the node an absent instance waits for ends
+/// the instance there, with no tick to find it: when the limit drops,
+/// when an edit pushes the removal out, under a glyph-layer instance
+/// alone, and while the layer is set aside.
+///
+/// Control, seen red: with the map followed only where the layer is
+/// lifted and restored, the glyph-layer instance and the one set aside
+/// are still listed.
+#[test]
+fn test_the_history_letting_go_ends_an_absent_instance_at_once() {
+    for def in [fading("f", "loop", 0.5, 100, 100), dimming("loop")] {
+        for aside in [false, true] {
+            for by_the_limit in [false, true] {
+                let (mut doc, _) = deleted_under(&def);
+                if !by_the_limit {
+                    doc.set_history_limit(1);
+                }
+                instance_notes(&mut doc);
+                let epoch = doc.presentation_epoch();
+                if aside {
+                    doc.suspend_presentations();
+                }
+                if by_the_limit {
+                    doc.set_history_limit(0);
+                } else {
+                    let two = n(&doc, 2);
+                    doc.apply(fade(vec![two], 0.8), ChangeSource::Action).unwrap();
+                }
+                let case = (def.id.as_str(), aside, by_the_limit);
+                assert_eq!(doc.presentations().count(), 0, "{case:?}");
+                assert_eq!(instance_notes(&mut doc), [(true, 0)], "{case:?}");
+                assert_eq!(doc.presentation_epoch(), epoch + 1, "{case:?}");
+                if aside {
+                    doc.resume_presentations();
+                }
+                assert_eq!(doc.presentations().count(), 0, "{case:?}");
+            }
+        }
+    }
+}
+
 /// On a target that holds maps to a budget (wasm32's bounds), a start
 /// that would pass it is refused in the writer's words, and starts
 /// nothing.
@@ -1484,6 +1722,119 @@ fn test_a_start_is_judged_on_the_instances_it_stands_on() {
 /// "two"; a start on nodes 2 and 4 restarts node 2's (in, `snap: start`:
 /// "0123456789") and is refused on node 4 (+6 on top of +7, within +7).
 ///
+/// **A start where the instance is absent resolves the target afresh**
+/// (#408), on either layer: the old instance ends, noted before the new
+/// one's start, and a new one plays from 0 on what the target names now;
+/// an undo back to the old elements still shows one instance.
+///
+/// Controls, each seen red: with an absent instance restarted like any
+/// other, the ids; with the replaced one left listed, the count.
+#[test]
+fn test_a_start_where_the_instance_is_absent_replaces_it() {
+    for def in [
+        presentation(
+            r#"{"id":"p","name":"P","play":"hold","target":"spans","mutations":[{"span":{"set_text":"new"}}],
+"animate":{"ms":100,"snap":"start"},"return":{"ms":100}}"#,
+        ),
+        presentation(
+            r#"{"id":"p","name":"P","play":"hold","layer":"glyph","target":"sections",
+"glyph":[{"run_opacity":0.5}],"animate":{"ms":100},"return":{"ms":100}}"#,
+        ),
+    ] {
+        let (mut doc, four, old) = section_gone_under(&def);
+        let before = doc.take_instance_log().len();
+        let started = doc.start_presentation(&def, &[four], 1000.0).unwrap();
+        assert_ne!(started, [old], "a new instance");
+        let notes: Vec<_> = doc
+            .take_instance_log()
+            .iter()
+            .map(|n| (n.instance, n.ended))
+            .collect();
+        assert_eq!(notes, [(old, true), (started[0], false)], "after {before} notes");
+        assert_eq!(owed(&doc), (false, true, true));
+        assert_eq!(only(&doc), (0.0, Direction::In));
+        doc.tick_presentations(1100.0);
+        assert_eq!(only(&doc).0, 1.0);
+        // The removal of the first section and the added one, undone.
+        doc.undo().unwrap();
+        doc.undo().unwrap();
+        let ids: Vec<_> = doc.presentations().map(|i| i.id).collect();
+        assert_eq!(ids, started, "one instance");
+    }
+}
+
+/// **A start whose target names nothing leaves the absent instance to
+/// wait** (#408): no instance is made, none ends.
+///
+/// Control, seen red: with the replaced one dropped before the target is
+/// resolved, the list.
+#[test]
+fn test_a_start_that_reaches_nothing_leaves_the_absent_instance() {
+    let def = dimming("hold");
+    let mut doc = map();
+    let four = n(&doc, 4);
+    let old = doc.start_presentation(&def, &[four], 0.0).unwrap();
+    let section = kid(&doc, four, DocKind::Section, 0).0;
+    let steps = remove(&doc, DocKind::Section, &[section]).unwrap();
+    doc.apply(EditRequest::new(steps, "remove"), ChangeSource::Action)
+        .unwrap();
+    doc.take_instance_log();
+    assert_eq!(doc.start_presentation(&def, &[four], 1000.0).unwrap(), []);
+    assert_eq!(doc.take_instance_log(), []);
+    assert_eq!(owed(&doc), (true, false, false));
+    doc.undo().unwrap();
+    assert_eq!(doc.presentations().map(|i| i.id).collect::<Vec<_>>(), old);
+}
+
+/// **A refused start puts the replaced instance back** (#408), listed as
+/// it was and with nothing noted.
+///
+/// Control, seen red: with a refused start not putting back what it
+/// dropped, the list.
+#[test]
+fn test_a_refused_start_leaves_the_absent_instance() {
+    let def = presentation(
+        r#"{"id":"p","name":"P","play":"hold","target":"spans","mutations":[{"span":{"set_text":"0123456789"}}],
+"animate":{"ms":100,"snap":"start"},"return":{"ms":100}}"#,
+    );
+    let (mut doc, four, old) = section_gone_under(&def);
+    doc.set_limits(Limits {
+        bytes: Some(doc.derived().budget.text + 1),
+        elements: None,
+    });
+    doc.take_instance_log();
+    let refused = doc.start_presentation(&def, &[four], 1000.0);
+    assert!(
+        matches!(refused, Err(PresentError::Refused { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(doc.take_instance_log(), []);
+    assert_eq!(doc.presentations().map(|i| i.id).collect::<Vec<_>>(), [old]);
+    assert_eq!(owed(&doc), (true, false, false));
+}
+
+/// **The next end is the earliest** (#408): of two absent instances the
+/// document names the earlier end, and once that one has ended, the
+/// later.
+///
+/// Control, seen red: with the latest named, the first assertion.
+#[test]
+fn test_the_earliest_of_the_absent_ends_is_the_next() {
+    let mut doc = map();
+    let (two, four) = (n(&doc, 2), n(&doc, 4));
+    doc.start_presentation(&fading("long", "once", 0.5, 300, 300), &[four], 0.0)
+        .unwrap();
+    doc.start_presentation(&fading("short", "once", 0.5, 100, 100), &[two], 0.0)
+        .unwrap();
+    let steps = delete(&doc, &[two, four]).unwrap();
+    doc.apply(EditRequest::new(steps, "delete"), ChangeSource::Action)
+        .unwrap();
+    assert_eq!(doc.absent_presentation_ends_ms(), Some(200.0));
+    doc.tick_presentations(200.0);
+    assert_eq!(doc.presentations().count(), 1, "precondition: one ended");
+    assert_eq!(doc.absent_presentation_ends_ms(), Some(600.0));
+}
+
 /// Controls, each seen red: the layer taken back from the first new
 /// instance only leaves node 2 showing "0123456789" after the refusal;
 /// with the start's records left in the feed, they are there to be

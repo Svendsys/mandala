@@ -17,9 +17,11 @@
 //! something else, and a new `Action` or verb with no case here fails
 //! the test by name.
 
+use std::time::{Duration, Instant};
+
 use baumhard::arena::NodeId;
 use baumhard::document::edit::parse_edits;
-use baumhard::document::element::DocKind;
+use baumhard::document::element::{DocElement, DocKind};
 use baumhard::document::ids::NodeIdent;
 use baumhard::document::presentation::{parse_presentations, PresentationDef};
 use baumhard::util::test_temp::TempDir;
@@ -28,8 +30,10 @@ use strum::IntoEnumIterator;
 
 use super::gpu_harness::headless_app;
 use super::ipc_target::IpcCommandTarget;
+use super::pump::{self, Next, Running};
 use super::run_native_init::InitState;
 use super::step::Beat;
+use crate::application::clock::ClockMode;
 use crate::application::console::commands::COMMANDS;
 use crate::application::document::selection::every_node;
 use crate::application::document::MindMapDocument;
@@ -1265,6 +1269,160 @@ fn test_an_instance_that_is_over_never_keeps_a_stepped_app_unsettled() {
     let gone = result(init, json!({"id": 1, "cmd": "query.animations"}));
     assert_eq!((&gone["count"], &gone["moving"]), (&json!(0), &json!(false)));
     assert!(at_rest(init) && init.settling().holds(Until::Settled));
+}
+
+/// The presentation `id` as `play`: a node's opacity to a half and back,
+/// over `ms` each way.
+fn fading(play: &str, ms: u32) -> PresentationDef {
+    parse_presentations(&format!(
+        r#"{{"presentations":[{{"id":"f","name":"F","play":"{play}","target":"node",
+        "mutations":[{{"node":{{"set_opacity":0.5}}}}],"animate":{{"ms":{ms}}},"return":{{"ms":{ms}}}}}]}}"#
+    ))
+    .expect("reads")
+    .remove(0)
+}
+
+/// Start `def` on node 2 by the app's clock, and delete the node.
+/// Returns the reading it started at.
+fn play_and_delete(init: &mut InitState, def: &PresentationDef) -> f64 {
+    let now = init.clock.now_ms();
+    let doc = document_mut(init);
+    let two = doc.doc().node_by_ident(NodeIdent(2)).expect("node 2");
+    doc.start_presentation(def, &[two], now).expect("starts");
+    doc.selection.select_only(two);
+    let deleted = ipc(
+        init,
+        json!({"id": 1, "cmd": "act.action", "action": "DeleteSelection"}),
+    );
+    assert_eq!(deleted["ok"], true, "{deleted}");
+    now
+}
+
+/// One iteration of the native loop, with no IPC and no one-shot, and
+/// how many frames it asked for.
+fn iterate(init: &mut InitState) -> (Next, u64) {
+    let asked = init.redraws.asked();
+    let next = pump::iterate(&mut Running {
+        init: &mut *init,
+        ipc: &mut None,
+        one_shot: &mut None,
+    });
+    (next, init.redraws.asked() - asked)
+}
+
+/// **A presentation on a deleted node asks for no frame** (#408), counted
+/// on the native loop's own body on a running clock. A loop on a node of
+/// the map asks for one an iteration; with the node deleted, once the
+/// deletion is drawn, the loop parks and asks for none, however often it
+/// runs; an undo asks for one and keeps it running again. A `once` with
+/// its node away has the loop sleep until its end, which takes it off and
+/// asks for no frame either.
+///
+/// Controls, each seen red: with an absent instance owing frames, the
+/// loop never parks; with the loop not told of the end, it parks for good
+/// and the `once` stays listed; with the end counted as a pass of the
+/// view, the wake asks for a frame.
+#[test]
+fn test_a_presentation_on_a_deleted_node_asks_for_no_frame() {
+    let Some(mut app) = headless_app(&fixture()) else {
+        return;
+    };
+    let init = &mut app.init;
+    init.clock.set_mode(ClockMode::Real);
+    iterate(init);
+    assert_eq!(iterate(init), (Next::Idle, 0), "precondition: at rest");
+
+    let two = document(init).doc().node_by_ident(NodeIdent(2)).expect("node 2");
+    let now = init.clock.now_ms();
+    document_mut(init)
+        .start_presentation(&fading("loop", 100), &[two], now)
+        .expect("starts");
+    for _ in 0..5 {
+        assert_eq!(iterate(init), (Next::Now, 1), "a frame an iteration on the map");
+    }
+    play_and_delete(init, &fading("loop", 100));
+    iterate(init);
+    for iteration in 0..20 {
+        assert_eq!(iterate(init), (Next::Idle, 0), "iteration {iteration}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(at_rest(init) && !init.settling().looping, "{:?}", init.settling());
+
+    let undone = ipc(init, json!({"id": 1, "cmd": "act.action", "action": "Undo"}));
+    assert_eq!(undone["ok"], true, "{undone}");
+    assert_eq!(iterate(init), (Next::Now, 1), "back, and drawn");
+    assert_eq!(iterate(init), (Next::Now, 1), "and moving");
+
+    // The loop stops and runs out, and then a `once`.
+    let now = init.clock.now_ms();
+    document_mut(init).stop_presentation("f", &[two], now - 1_000.0);
+    init.input_context().drain_frame(Beat::Loop);
+    while document(init).doc().presentations().count() > 0 {
+        std::thread::sleep(Duration::from_millis(5));
+        iterate(init);
+    }
+    play_and_delete(init, &fading("once", 150));
+    iterate(init);
+    let (next, asked) = iterate(init);
+    let Next::Until(at) = next else { panic!("{next:?}: the loop sleeps until the instance ends") };
+    assert_eq!(asked, 0);
+    assert_eq!(document(init).doc().presentations().count(), 1);
+    std::thread::sleep(at.saturating_duration_since(Instant::now()) + Duration::from_millis(1));
+    assert_eq!(iterate(init), (Next::Idle, 0), "over, with no frame asked for");
+    assert_eq!(document(init).doc().presentations().count(), 0);
+}
+
+/// **On a stepped clock too, and an undo draws a loop where its time
+/// stands** (#408). With its node deleted `query.animations` says nothing
+/// moves and `animations_complete` holds; an undo between two steps, at
+/// an instant no frame has read, shows the instance at that instant, and
+/// `moving` again.
+///
+/// Controls, each seen red: with an absent instance reported as moving,
+/// the reply after the deletion; with the Action funnel not bringing the
+/// absent ones to the clock, the progress after the undo.
+#[test]
+fn test_an_undo_shows_a_deleted_nodes_loop_where_its_time_stands() {
+    let Some(mut app) = headless_app(&fixture()) else {
+        return;
+    };
+    let init = &mut app.init;
+    init.input_context().drain_frame(Beat::Loop);
+    let started = play_and_delete(init, &fading("loop", 100));
+    let away = result(init, json!({"id": 1, "cmd": "query.animations"}));
+    assert_eq!(away["moving"], false, "{away}");
+    let instance = &away["presentations"][0];
+    assert_eq!(
+        (&instance["node"], &instance["moving"]),
+        (&Value::Null, &json!(false)),
+        "{away}"
+    );
+    assert!(at_rest(init) && !init.settling().looping);
+
+    // Ten cycles of 200 ms, and half of the way in, with no frame.
+    init.clock.advance_to(started + 2_050.0);
+    let undone = ipc(init, json!({"id": 1, "cmd": "act.action", "action": "Undo"}));
+    assert_eq!(undone["ok"], true, "{undone}");
+    let back = result(init, json!({"id": 1, "cmd": "query.animations"}));
+    assert_eq!(back["moving"], true, "{back}");
+    let instance = &back["presentations"][0];
+    assert_eq!(
+        (
+            &instance["node"],
+            &instance["t"],
+            &instance["direction"],
+            &instance["moving"]
+        ),
+        (&json!(2), &json!(0.5), &json!("in"), &json!(true)),
+        "{back}"
+    );
+    let doc = document(init).doc();
+    let two = doc.node_by_ident(NodeIdent(2)).expect("back");
+    let Some(DocElement::Node(node)) = doc.get(two) else {
+        panic!("a node");
+    };
+    assert_eq!(node.opacity, 0.75, "drawn half way to 0.5");
+    assert!(!at_rest(init) && init.settling().looping);
 }
 
 /// The Action funnel's guard (`dispatch::the_map::OnTheMap`) puts the

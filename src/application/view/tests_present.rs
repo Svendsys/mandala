@@ -609,7 +609,11 @@ fn test_an_overlay_and_an_instance_share_a_run_and_the_end_leaves_the_overlays_r
     assert_eq!(run_data(&view, runs[0]).overrides().color()[1], tint);
     doc.tick_presentations(100.0);
     doc.stop_presentation("swell", &[a], 100.0);
+    // Half way out it stands where it was last drawn, half way in: there
+    // is nothing to write, and so no pass.
     doc.tick_presentations(150.0);
+    assert!(view.sync_for_test(&mut doc).is_none());
+    doc.tick_presentations(175.0);
     view.sync_for_test(&mut doc).expect("on its way out");
     doc.tick_presentations(200.0);
     view.sync_for_test(&mut doc).expect("ended");
@@ -631,6 +635,44 @@ fn test_an_overlay_and_an_instance_share_a_run_and_the_end_leaves_the_overlays_r
     view.sync_for_test(&mut doc).expect("ended");
     let after: Vec<Bits> = runs.iter().map(|&run| bits(&view, run)).collect();
     assert_eq!(after, bare, "the projector's run, to the bit");
+}
+
+/// **An instance whose node is out of the map asks the view for nothing**
+/// (#408): with the deletion drawn, no reading of the clock makes a pass,
+/// and neither does the end of one that ends there; an undo draws one
+/// that is left where its time stands, and nothing of one that ended.
+///
+/// Control, seen red: with every move of the epoch a pass, the end is
+/// one.
+#[test]
+fn test_an_instance_that_ends_with_its_node_deleted_is_no_pass() {
+    for (play, scale) in [("once", 1.0), ("loop", 1.5)] {
+        let mut doc = testament();
+        let mut view = MapView::for_test(&doc);
+        let (a, _, _) = three_drawn_roots(&doc, &view);
+        let swell = presentation(&SWELL.replace(r#""play":"while""#, &format!(r#""play":"{play}""#)));
+        doc.start_presentation(&swell, &[a], 0.0).unwrap();
+        let steps = compose::delete(doc.doc(), &[a]).expect("composes");
+        doc.apply_for_test(EditRequest {
+            steps,
+            label: "delete".into(),
+        })
+        .expect("applies");
+        view.sync_for_test(&mut doc).expect("the deletion is synced");
+        let epoch = doc.doc().presentation_epoch();
+        for ms in [50.0, 150.0, 250.0, 450.0] {
+            doc.tick_presentations(ms);
+            assert!(view.sync_for_test(&mut doc).is_none(), "{play} at {ms} ms");
+        }
+        let ended = play == "once";
+        assert_eq!(doc.doc().presentations().count(), usize::from(!ended));
+        assert_eq!(doc.doc().presentation_epoch() > epoch, ended, "{play}");
+        doc.undo();
+        view.sync_for_test(&mut doc).expect("the undo is synced");
+        let run = section_runs(&view, &doc, a)[0];
+        let shown = run_data(&view, run).overrides().scale().first().copied();
+        assert_eq!(shown.unwrap_or(1.0), scale, "{play}");
+    }
 }
 
 /// When the projector rewrites a run an instance plays on, the instance

@@ -819,11 +819,15 @@ impl MapView {
             (sources, source_targets.as_slice()),
             (highlight, &targets),
         ];
+        // The runs whose glyph-layer presentations started, ended or
+        // moved. An instance that ended with nothing of it drawn leaves
+        // none, so its end is no pass and asks for no frame.
+        let moved = stage.follow(doc.doc(), projector);
         if changes.is_none()
             && overlays.iter().all(|(overlay, want)| overlay.targets() == *want)
             && dim.is_current(active, &excluded)
             && range.is_current(want_range.as_ref())
-            && stage.is_current(doc.doc())
+            && moved.is_empty()
         {
             return None;
         }
@@ -853,7 +857,7 @@ impl MapView {
         }
         let (range_plan, range_glyphs) = range.plan(want_range, changes.as_ref());
         let lifted = stage.lift(
-            doc.doc(),
+            moved,
             projector,
             changes.as_ref(),
             plans

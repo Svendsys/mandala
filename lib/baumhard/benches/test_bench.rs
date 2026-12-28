@@ -1189,6 +1189,13 @@ fn criterion_benchmark(c: &mut Criterion) {
         "a_face_ranked_without_its_file_is_ranked_again_once_it_can_be_read",
         |b| b.iter(do_a_face_ranked_without_its_file_is_ranked_again_once_it_can_be_read),
     );
+    c.bench_function("a_face_keeps_its_place_while_its_file_cannot_be_read", |b| {
+        b.iter(do_a_face_keeps_its_place_while_its_file_cannot_be_read)
+    });
+    #[cfg(unix)]
+    c.bench_function("a_directory_that_cannot_be_asked_may_have_changed", |b| {
+        b.iter(do_a_directory_that_cannot_be_asked_may_have_changed)
+    });
     // The ornament fallback (#297): two character-map reads, one file
     // read and parse, and a pinned-family lookup under the font guard.
     c.bench_function("each_ornament_face_holds_exactly_its_listed_code_points", |b| {
@@ -2069,6 +2076,9 @@ fn criterion_benchmark(c: &mut Criterion) {
     );
     c.bench_function("presentation_starts_and_stops_on_every_node", |b| {
         b.iter(do_presentation_starts_and_stops_on_every_node)
+    });
+    c.bench_function("presentation_absent_instances_are_owed_nothing", |b| {
+        b.iter(do_presentation_absent_instances_are_owed_nothing)
     });
     c.bench_function("writer_one_transaction_at_a_time", |b| {
         b.iter(do_writer_one_transaction_at_a_time)

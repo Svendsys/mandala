@@ -316,7 +316,8 @@ pub(super) const FAMILY: Family = Family {
                     ParamType::Boolean,
                     "Whether a frame is still owed: an edit is animating, an instance is on its way in or out, \
                      a map verb waits on the clock to go on with its steps, or an instance is over and the \
-                     next frame has yet to take it off (then no instance listed is moving). False is what \
+                     next frame has yet to take it off (then no instance listed is moving). An instance that is \
+                     out of the map, everything it plays on removed, owes none. False is what \
                      clock.wait until=animations_complete waits for.",
                 ),
                 ResultSpec::new(
@@ -324,7 +325,8 @@ pub(super) const FAMILY: Family = Family {
                     ParamType::Integer,
                     "The presentation epoch: advanced by every start, stop and move of an instance, and by an \
                      instance's end, never by an edit's own writes (an edit that frees the node an instance waits \
-                     on ends it, and that advances the epoch); the document's revision never moves for a \
+                     on ends it, and an undo that puts it back in the map resumes it, and each advances the \
+                     epoch); the document's revision never moves for a \
                      presentation.",
                 ),
                 ResultSpec::new(
@@ -337,7 +339,8 @@ pub(super) const FAMILY: Family = Family {
                     "presentations",
                     ParamType::Array,
                     "The instances, in start order: {id, presentation, node, layer, play, t, direction, \
-                     moving, elements, refusal}.",
+                     moving, elements, refusal}; moving is false, whatever its direction, while everything it \
+                     plays on is out of the map.",
                 ),
                 ResultSpec::new(
                     "verbs",

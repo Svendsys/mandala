@@ -251,6 +251,26 @@ impl Lifecycle {
         matches!(self.phase, Phase::In(_) | Phase::Out(_))
     }
 
+    /// The clock reading it ends at if nobody stops or restarts it:
+    /// `None` for one that waits to be stopped — a loop, and a `while` or
+    /// a `hold` that is not on its way out — and `f64::NEG_INFINITY`,
+    /// which every reading has reached, for one that has ended.
+    /// [`Self::advance`] to exactly this reading ends it. O(1).
+    pub(crate) fn ends_ms(&self) -> Option<f64> {
+        if self.unending() {
+            return None;
+        }
+        match self.phase {
+            Phase::In(segment) => match self.play {
+                Play::While | Play::Hold => None,
+                Play::Once | Play::Loop => Some(segment.end_ms() + span_ms(&self.out)),
+            },
+            Phase::Hold => None,
+            Phase::Out(segment) => Some(segment.end_ms()),
+            Phase::Ended => Some(f64::NEG_INFINITY),
+        }
+    }
+
     /// Whether it plays on with nobody stopping it: a loop that was not
     /// stopped. O(1).
     pub(crate) fn unending(&self) -> bool {
