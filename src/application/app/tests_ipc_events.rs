@@ -12,6 +12,7 @@ use baumhard::document::ids::NodeIdent;
 use baumhard::document::mutation::compose;
 use baumhard::document::mutation::ops::{DocMutation, NodeOp, SectionOp, SpanOp, ThemeOp};
 use baumhard::document::mutation::step::DocStep;
+use baumhard::document::presentation::parse_presentations;
 use baumhard::document::writer::transaction::TransactionKind;
 use baumhard::document::writer::{ChangeSource, EditRequest};
 use baumhard::gfx_structs::camera::Camera2D;
@@ -928,6 +929,44 @@ fn test_an_instance_of_a_node_that_is_gone_for_good_is_stopped() {
     stage.apply(create);
     seen = stage.observe(&mut tracker);
     assert_eq!(instances(&seen, Class::PresentationStopped), [0]);
+}
+
+/// **An instance that ends while its node is out of the map is reported
+/// stopped at its end** (#408), though nothing owes a frame: the first
+/// tick at or past the end reports it, once, and none before it.
+///
+/// Control, seen red: with an absent instance passed over by the tick,
+/// nothing is reported.
+#[test]
+fn test_an_instance_that_ends_with_its_node_deleted_is_stopped() {
+    let mut stage = Stage::new(map());
+    let mut tracker = stage.tracker();
+    let (mut clock, start) = clock();
+    let edits = EditRegistry::new(Vec::new(), Vec::new());
+    let once = parse_presentations(
+        r#"{"presentations":[{"id":"o","name":"O","play":"once","target":"node",
+        "mutations":[{"node":{"set_opacity":0.5}}],"animate":{"ms":40},"return":{"ms":40}}]}"#,
+    )
+    .expect("reads")
+    .remove(0);
+    let one = stage.node(1);
+    let id = stage
+        .doc
+        .start_presentation(&once, &[one], start)
+        .expect("starts")[0]
+        .0;
+    let steps = compose::delete(stage.doc.doc(), &[one]).expect("composes");
+    stage.apply(steps);
+    let mut stopped = Vec::new();
+    for ms in [16.0, 32.0, 48.0, 64.0, 80.0, 96.0] {
+        clock.advance_to(start + ms);
+        assert!(!stage.doc.animations_moving(), "no frame is owed at {ms} ms");
+        animation::tick(Some(&mut stage.doc), &mut Undrawn, &edits, &clock);
+        for instance in instances(&stage.observe(&mut tracker), Class::PresentationStopped) {
+            stopped.push((ms, instance));
+        }
+    }
+    assert_eq!(stopped, [(80.0, id)]);
 }
 
 /// A held run released after its last step was not canceled.

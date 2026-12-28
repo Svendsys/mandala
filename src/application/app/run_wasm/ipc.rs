@@ -9,7 +9,8 @@
 //! timer — and build the event-handler context ([`super::Borrowed`])
 //! every command executes through, the way a winit event does. A
 //! command that changed pixels asks for a frame exactly as a mutating
-//! event handler does.
+//! event handler does. The wake for an end no frame is owed for
+//! (`run_wasm::wake`) shares the cells and is armed as a pump ends.
 //!
 //! **Re-borrow contract.** A pump borrows the input, the renderer and
 //! the transport for its whole run. The socket's callbacks and the
@@ -29,9 +30,11 @@ use crate::application::keybinds::ResolvedKeybinds;
 use crate::application::renderer::Renderer;
 
 use super::ipc_target::IpcCommandTarget;
+use super::wake::Wake;
 use super::{Borrowed, WasmInputState};
 
-/// The cells a pump needs, shared with the loop's handler.
+/// The cells a pump and the wake timer need, shared with the loop's
+/// handler.
 #[derive(Clone)]
 pub(super) struct IpcHost {
     pub(super) input: Rc<RefCell<Option<WasmInputState>>>,
@@ -40,6 +43,9 @@ pub(super) struct IpcHost {
     /// `None` when the page was opened without `?ipc=`: IPC is off,
     /// and every pump returns at once.
     pub(super) ipc: Rc<RefCell<Option<BrowserIpc>>>,
+    /// The timer that wakes the page for an end no frame is owed for
+    /// (`run_wasm::wake`), when one is armed.
+    pub(super) wake: Rc<RefCell<Option<Wake>>>,
 }
 
 impl IpcHost {
@@ -68,6 +74,10 @@ impl IpcHost {
         if let Some(view) = input_borrow.as_mut().and_then(|input| input.view.as_mut()) {
             view.clear_feed();
         }
+        drop(renderer_borrow);
+        drop(input_borrow);
+        drop(ipc_borrow);
+        self.arm_wake();
     }
 
     /// One pump of `ipc` over the cells: the commands it holds run, a

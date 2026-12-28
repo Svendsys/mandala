@@ -1626,7 +1626,11 @@ presentation changes what is drawn and is stopped.
 - **On the clock.** The frame's tick (`app::animation::tick`) brings
   every instance to the app clock's reading, then writes the animated
   edit; `keeps_ticking` owes the loop a frame while an instance is on
-  its way and none while it holds. `query.animations` lists them, and
+  its way and none while it holds, nor while everything it plays on is
+  out of the map. It is then *absent*: its time runs on with nobody
+  reading it, and an idle loop is told instead when it ends
+  (`wakes_in_ms`), so native sleeps until then and the browser arms a
+  timer (`run_wasm::wake`). `query.animations` lists them, and
   `clock.wait until=animations_complete` waits for them to come to
   rest.
 

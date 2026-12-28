@@ -50,6 +50,7 @@ use crate::application::ipc::envelope::{
 use crate::application::ipc::events::{Driver, Queued, Session};
 use crate::application::ipc::wait::{PendingWait, Settling};
 use crate::application::ipc::{execute, CommandTarget, Executed};
+use crate::application::platform::timer::Timer;
 
 /// Bytes the socket may hold unsent before events wait for it to
 /// drain (`WebSocket.bufferedAmount`). Replies are not held back.
@@ -75,38 +76,6 @@ impl Inbound {
                 None => Arrival::Text,
             },
             Inbound::Opened | Inbound::Reconnect => Arrival::Other,
-        }
-    }
-}
-
-/// A `setTimeout` kept alive until it fires or is dropped, which
-/// clears it.
-struct Timer {
-    handle: i32,
-    _closure: Closure<dyn FnMut()>,
-}
-
-impl Timer {
-    /// `f` in `delay_ms`, on the window's timer.
-    fn after(delay_ms: u64, f: impl FnMut() + 'static) -> Option<Timer> {
-        let closure = Closure::<dyn FnMut()>::new(f);
-        let handle = web_sys::window()?
-            .set_timeout_with_callback_and_timeout_and_arguments_0(
-                closure.as_ref().unchecked_ref(),
-                i32::try_from(delay_ms).unwrap_or(i32::MAX),
-            )
-            .ok()?;
-        Some(Timer {
-            handle,
-            _closure: closure,
-        })
-    }
-}
-
-impl Drop for Timer {
-    fn drop(&mut self) {
-        if let Some(window) = web_sys::window() {
-            window.clear_timeout_with_handle(self.handle);
         }
     }
 }

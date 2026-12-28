@@ -36,7 +36,9 @@
 //! frame's instant (`app::animation`): the presentation instances, and
 //! an animated edit. In real time that is every loop iteration;
 //! under a virtual clock, the step's heartbeats and boundary ticks, so a
-//! stepped animation lands on exact instants.
+//! stepped animation lands on exact instants. A presentation instance
+//! nothing of which is in the map asks for no frame; the iteration that
+//! notes its end is one the loop sleeps until (`animation::wake_at`).
 //!
 //! Native-only: the input-driven half is made of native's drag state.
 //! The step's schedule is not — [`run_step`] and the [`Steps`] trait it
