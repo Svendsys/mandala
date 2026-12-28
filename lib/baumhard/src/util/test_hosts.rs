@@ -20,6 +20,8 @@
 
 use std::path::{Path, PathBuf};
 
+use cosmic_text::skrifa::{FontRef, MetadataProvider};
+
 use crate::util::test_skip;
 use crate::util::test_temp::TempDir;
 
@@ -172,6 +174,74 @@ pub const UNASSIGNED: &str = "\u{05EB}";
 /// The letter shin, which the compiled Hebrew face and every copy of it
 /// draw.
 pub const SHIN: &str = "\u{05E9}";
+
+/// `data`, a single TrueType face, with its space's advance set to 0: a
+/// face that can measure no tab stop.
+pub fn zero_width_space(data: &[u8]) -> Vec<u8> {
+    let u16_at = |at: usize| usize::from(u16::from_be_bytes([data[at], data[at + 1]]));
+    let space = FontRef::new(data)
+        .expect("precondition: the face parses")
+        .charmap()
+        .map(' ')
+        .expect("precondition: the face maps the space")
+        .to_u32() as usize;
+    let long = u16_at(table(data, b"hhea").0 + 34);
+    assert!(
+        space < long,
+        "precondition: the space has an advance of its own in hmtx"
+    );
+    let at = table(data, b"hmtx").0 + 4 * space;
+    let mut out = data.to_vec();
+    out[at..at + 2].copy_from_slice(&0u16.to_be_bytes());
+    out
+}
+
+/// `data`, a single TrueType face, as a symbol font: its character map is
+/// replaced by one Windows Symbol (3, 0) subtable that lists the glyph of
+/// each printable ASCII character the face maps at U+F000 above it, and
+/// nothing else.
+pub fn symbol_encoded(data: &[u8]) -> Vec<u8> {
+    let font = FontRef::new(data).expect("precondition: the face parses");
+    let charmap = font.charmap();
+    let glyphs: Vec<u16> = (' '..='~')
+        .map(|c| charmap.map(c).map_or(0, |glyph| glyph.to_u32() as u16))
+        .collect();
+    let count = glyphs.len() as u16;
+    let (first, last) = (0xF020u16, 0xF020 + count - 1);
+    // A format 4 subtable of two segments: the characters, whose glyphs
+    // stand in the array after the segments, and the closing U+FFFF.
+    let mut subtable: Vec<u16> = vec![4, 32 + 2 * count, 0, 4, 4, 1, 0];
+    subtable.extend([last, 0xFFFF, 0, first, 0xFFFF, 0, 1, 4, 0]);
+    subtable.extend(glyphs);
+    let mut cmap: Vec<u8> = [0u16, 1, 3, 0, 0, 12]
+        .into_iter()
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    cmap.extend(subtable.into_iter().flat_map(u16::to_be_bytes));
+    let record = table(data, b"cmap").1;
+    let mut out = data.to_vec();
+    out.resize(out.len().next_multiple_of(4), 0);
+    let at = u32::try_from(out.len()).expect("a font's length");
+    out[record + 8..record + 12].copy_from_slice(&at.to_be_bytes());
+    out[record + 12..record + 16].copy_from_slice(&(cmap.len() as u32).to_be_bytes());
+    out.extend(cmap);
+    out
+}
+
+/// Where `data`'s table `tag` starts, and where its directory record does.
+fn table(data: &[u8], tag: &[u8; 4]) -> (usize, usize) {
+    let record = (0..usize::from(u16::from_be_bytes([data[4], data[5]])))
+        .map(|i| 12 + 16 * i)
+        .find(|&record| &data[record..record + 4] == tag)
+        .expect("precondition: the face has the table");
+    let at = u32::from_be_bytes([
+        data[record + 8],
+        data[record + 9],
+        data[record + 10],
+        data[record + 11],
+    ]);
+    (at as usize, record)
+}
 
 /// `data` declaring another revision (`head.fontRevision`), `whole` as its
 /// whole part.

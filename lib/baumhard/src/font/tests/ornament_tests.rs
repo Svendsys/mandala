@@ -60,12 +60,8 @@ fn face_data(font: AppFont) -> &'static [u8] {
 /// Every code point `data`'s character map maps to a glyph, sorted: those
 /// it lists, and, for a symbol font, each of U+0000..=U+00FF it reaches
 /// at U+F000 above, since the shaper reads a symbol font's map so, and
-/// so does `Charmap::map`, though not `Charmap::mappings`. Two compiled
-/// faces are symbol fonts: Scrapbook Chinese, which lists every printable
-/// character of U+0020..U+00FF at U+F020..U+F0FF (#355), and Symbols1,
-/// which lists its capital letters at U+F041..U+F05A. Until #355 both
-/// were read as lacking those characters, Symbols1's `L` and `G` (in
-/// [`TEXT`]) among them, though the shaper draws them in the face.
+/// so does `Charmap::map`, though not `Charmap::mappings`
+/// (`test_a_symbol_fonts_letters_are_read_as_the_shaper_draws_them`).
 fn mapped(data: &[u8]) -> Vec<char> {
     let font = FontRef::new(data).expect("a compiled face parses");
     let charmap = font.charmap();
@@ -538,12 +534,8 @@ fn test_no_text_glyph_is_drawn_by_an_ornament_face() {
 /// the fallback list, red on the pinned faces' `+ ~ · ♪`, drawn in
 /// `MandalaOrnaments-Regular`; with the default face left out of the
 /// fallback list, red on the pinned faces' punctuation, drawn in
-/// `African` and Noto Sans Devanagari; with that and the generic
-/// families left as cosmic-text's names, red on every unpinned glyph; and
-/// with `mapped`'s symbol-font read taken out, red on `Symbols1`'s `L`
-/// and `G` drawn in its own face — a face that lacks `a`, so only the
-/// read of `c`'s own glyphs sees it — and on Scrapbook Chinese's every
-/// missing character.
+/// `African` and Noto Sans Devanagari; and with that and the generic
+/// families left as cosmic-text's names, red on every unpinned glyph.
 pub fn do_no_text_glyph_is_drawn_by_an_ornament_face() {
     use cosmic_text::fontdb::{Style, Weight};
     fonts::init();
@@ -728,5 +720,48 @@ pub fn do_a_hebrew_run_is_drawn_in_noto_sans_hebrew_not_public_pixel() {
         faults.is_empty(),
         "Hebrew not drawn in Noto Sans Hebrew:\n{}",
         faults.join("\n")
+    );
+}
+
+/// A symbol font (#355) holds the characters it lists at U+F000 above, as
+/// the shaper reads it: [`mapped`] lists them, and a span pinned to the
+/// face draws them in it. No compiled face is a symbol font, so one is
+/// made of Novem (`test_hosts::symbol_encoded`) and planted in a font
+/// system of its own. Controls: [`mapped`]'s symbol-font read taken out,
+/// red on the letters not listed; the fixture's map left as Novem's, red
+/// on the precondition that no letter is listed.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_a_symbol_fonts_letters_are_read_as_the_shaper_draws_them() {
+    use std::sync::Arc;
+    let data = crate::util::test_hosts::symbol_encoded(face_data(AppFont::Novem));
+    let font = FontRef::new(&data).expect("the symbol face parses");
+    assert!(
+        font.charmap()
+            .mappings()
+            .all(|(code_point, _)| !(0x20..0x7F).contains(&code_point)),
+        "precondition: it lists no letter where it stands"
+    );
+    let held = mapped(&data);
+    for c in ['L', 'G', 'a'] {
+        assert!(held.contains(&c), "{c:?} is held: {held:?}");
+    }
+
+    let _any = crate::util::test_faces::any_face();
+    let mut fs = fonts::compiled_font_system();
+    let novem = fonts::COMPILED_FONT_ID_MAP[&AppFont::Novem][0];
+    let mut planted = fs.db().face(novem).cloned().expect("the compiled Novem face");
+    planted.source = cosmic_text::fontdb::Source::Binary(Arc::new(data));
+    planted.families = vec![(
+        "Symbol Novem".to_string(),
+        cosmic_text::fontdb::Language::English_UnitedStates,
+    )];
+    planted.id = cosmic_text::fontdb::ID::dummy();
+    let id = fs.db_mut().push_face_info(planted);
+    let attrs = cosmic_text::Attrs::new().family(cosmic_text::Family::Name("Symbol Novem"));
+    let glyphs = drawn_with(&mut fs, "LG", &attrs);
+    assert!(
+        glyphs.len() == 2 && glyphs.iter().all(|(face, _, glyph)| *face == id && *glyph != 0),
+        "both letters are drawn in the symbol face {id:?}: {glyphs:?}"
     );
 }

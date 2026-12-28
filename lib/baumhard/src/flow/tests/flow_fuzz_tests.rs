@@ -5,11 +5,15 @@
 //! property on hostile strings, and each property shown to go red on a
 //! planted violation.
 
+use std::sync::Arc;
+
+use cosmic_text::fontdb::{Language, Source};
 use glam::Vec2;
 
 use crate::document::resolve::ResolvedText;
 use crate::document::values::Align;
-use crate::document::values::{FontSize, Rgba, Weight};
+use crate::document::values::{FamilyName, FontRef, FontSize, Rgba, Weight};
+use crate::flow::shape::{shape_box_in, shape_run_in};
 use crate::flow::tests::flow_fuzz::{
     check_box, check_flow_bytes, check_flow_bytes_in_every_fit, check_flow_generated,
     check_flow_generated_in, check_flow_structured_as_found, check_placement, check_run, every_face,
@@ -19,8 +23,10 @@ use crate::flow::tests::support::{real_run, style, with_fonts};
 use crate::flow::{
     shape_box, shape_run, FlowSpan, Outline, PlacedGlyph, PlacedRun, Rect, RingLayout, FILLER_SPAN,
 };
-use crate::font::fonts::AppFont;
-use crate::util::test_faces::drawn_by_no_face;
+use crate::font::fonts::{self, AppFont, PinnedFamily};
+use crate::font::FontSystem;
+use crate::util::test_faces::{any_face, drawn_by_no_face};
+use crate::util::test_hosts::zero_width_space;
 use crate::util::tests::choices::Choices;
 
 /// The seeds a sweep of the structured generator's seeds 0 to 5,000 found
@@ -551,37 +557,54 @@ fn test_the_placement_property_finds_a_position_that_is_not_finite() {
         .contains("placed glyph 2 of 2"));
 }
 
-/// The style of the flow finding: a face whose space has no width, at
-/// the weight and slant SilhousTwo has (R30). The finding was shaped at
-/// 200 italic; SilhousTwo has only a 400 upright face, and before R30 a
-/// weight it lacks was drawn in whatever host face had that weight — the
-/// CI runner's `DejaVuSans-ExtraLight`, whose space measures — so these
-/// tests never met a zero-width space there.
-fn zero_width_space_style() -> ResolvedText {
-    ResolvedText {
-        font: AppFont::SilhousTwo.into(),
-        size: FontSize::Pt(16.0),
-        color: Rgba::new(255, 255, 255, 255),
-        weight: Weight::NORMAL,
-        italic: false,
-    }
+/// The family [`zero_width_fonts`] plants.
+const ZERO_SPACE: &str = "Zero Width Space";
+
+/// What the tab tests of the flow finding shape in: a font system of its
+/// own holding the compiled faces and one more, Novem with its space's
+/// advance set to 0 (`test_hosts::zero_width_space`), planted as the
+/// installed family [`ZERO_SPACE`]; the style that pins it; and that pin.
+/// The guard `test_faces` holds a test to compiled faces, so the caller
+/// holds `any_face`. O(1) faces planted.
+fn zero_width_fonts() -> (FontSystem, ResolvedText, PinnedFamily) {
+    fonts::init();
+    let mut fs = fonts::compiled_font_system();
+    let novem = fonts::COMPILED_FONT_ID_MAP[&AppFont::Novem][0];
+    let mut planted = fs.db().face(novem).cloned().expect("the compiled Novem face");
+    let Some(Source::Binary(data)) = fonts::FONT_SOURCES.get(&AppFont::Novem) else {
+        panic!("precondition: Novem is a compiled face held in memory");
+    };
+    planted.source = Source::Binary(Arc::new(zero_width_space((**data).as_ref())));
+    planted.families = vec![(ZERO_SPACE.to_string(), Language::English_UnitedStates)];
+    planted.id = cosmic_text::fontdb::ID::dummy();
+    let id = fs.db_mut().push_face_info(planted);
+    let pin = fonts::installed_pinned_family(&mut fs, ZERO_SPACE).expect("the planted family pins");
+    assert_eq!(
+        pin.faces,
+        vec![id],
+        "precondition: it pins the planted face alone"
+    );
+    let face = ResolvedText {
+        font: FontRef::Installed(FamilyName::checked(ZERO_SPACE)),
+        ..style(16.0)
+    };
+    (fs, face, pin)
 }
 
-/// `Err` naming the first laid-out glyph of `buffer` not drawn in a
-/// compiled face of `font`'s family (ruling R30): the precondition that a
-/// test of a face shapes in that face, on every machine.
-fn drawn_in(buffer: &crate::font::Buffer, font: AppFont) -> Result<(), String> {
-    drawn_in_lines(buffer, font, |_| true)
+/// `Err` naming the first laid-out glyph of `buffer` not drawn in a face
+/// of `pin`, a family of `fs`: the precondition that a test of a face
+/// shapes in that face, on every machine (ruling R30).
+fn drawn_in(fs: &FontSystem, buffer: &crate::font::Buffer, pin: &PinnedFamily) -> Result<(), String> {
+    drawn_in_lines(fs, buffer, pin, |_| true)
 }
 
 /// [`drawn_in`] for the lines `which` keeps.
 fn drawn_in_lines(
+    fs: &FontSystem,
     buffer: &crate::font::Buffer,
-    font: AppFont,
+    pin: &PinnedFamily,
     which: impl Fn(usize) -> bool,
 ) -> Result<(), String> {
-    let fs = crate::font::fonts::acquire_font_system_write("drawn_in");
-    let pin = crate::font::fonts::pinned_family(&fs, font).ok_or("the face has no family")?;
     for run in buffer.layout_runs().filter(|run| which(run.line_i)) {
         for glyph in run.glyphs {
             if !pin.faces.contains(&glyph.font_id) {
@@ -602,10 +625,13 @@ fn drawn_in_lines(
 }
 
 /// `Err` naming the first glyph of span `span` of `run` not drawn in a
-/// compiled face of `font`'s family.
-fn span_drawn_in(run: &crate::flow::ShapedRun, span: usize, font: AppFont) -> Result<(), String> {
-    let fs = crate::font::fonts::acquire_font_system_write("span_drawn_in");
-    let pin = crate::font::fonts::pinned_family(&fs, font).ok_or("the face has no family")?;
+/// face of `pin`, a family of `fs`.
+fn span_drawn_in(
+    fs: &FontSystem,
+    run: &crate::flow::ShapedRun,
+    span: usize,
+    pin: &PinnedFamily,
+) -> Result<(), String> {
     for (glyph, metrics) in run.layout_glyphs().zip(&run.glyphs) {
         if metrics.span == span && !pin.faces.contains(&glyph.font_id) {
             let face = fs
@@ -621,11 +647,24 @@ fn span_drawn_in(run: &crate::flow::ShapedRun, span: usize, font: AppFont) -> Re
     Ok(())
 }
 
-/// The precondition of the zero-width tests: SilhousTwo's space has no
-/// width as drawn here, in SilhousTwo.
-fn assert_zero_width_space(face: &ResolvedText) {
-    let space = with_fonts(|fs| real_run(" ", face, fs));
-    if let Err(why) = drawn_in(&space.buffer, AppFont::SilhousTwo) {
+/// `text` shaped as one run in one span of `style`, in `fs`, at scale 1.
+fn run_in(fs: &mut FontSystem, text: &str, style: &ResolvedText) -> crate::flow::ShapedRun {
+    shape_run_in(
+        &[FlowSpan {
+            text,
+            style,
+            link: None,
+        }],
+        1.0,
+        fs,
+    )
+}
+
+/// The precondition of the zero-width tests: the planted face's space has
+/// no width as drawn here, in that face.
+fn assert_zero_width_space(fs: &mut FontSystem, face: &ResolvedText, pin: &PinnedFamily) {
+    let space = run_in(fs, " ", face);
+    if let Err(why) = drawn_in(fs, &space.buffer, pin) {
         panic!("precondition: {why}");
     }
     assert_eq!(
@@ -642,27 +681,24 @@ fn assert_zero_width_space(face: &ResolvedText) {
 /// can measure a stop keeps it.
 #[test]
 fn test_a_tab_in_a_face_whose_space_has_no_width_shapes_finite() {
-    let face = zero_width_space_style();
-    assert_zero_width_space(&face);
+    let _any = any_face();
+    let (mut fs, face, pin) = zero_width_fonts();
+    assert_zero_width_space(&mut fs, &face, &pin);
     for text in ["\t", "\tab\tc"] {
         let spans = [FlowSpan {
             text,
             style: &face,
             link: None,
         }];
-        let (run, shaped) = with_fonts(|fs| {
-            (
-                shape_run(&spans, 1.0, fs),
-                shape_box(&spans, None, Align::Left, fs),
-            )
-        });
+        let run = shape_run_in(&spans, 1.0, &mut fs);
+        let shaped = shape_box_in(&spans, None, Align::Left, &mut fs);
         assert_eq!(
             run.glyphs.len(),
             text.chars().count(),
             "{text:?}: one glyph per character"
         );
         for buffer in [&run.buffer, &shaped.buffer] {
-            if let Err(why) = drawn_in(buffer, AppFont::SilhousTwo) {
+            if let Err(why) = drawn_in(&fs, buffer, &pin) {
                 panic!("precondition, {text:?}: {why}");
             }
         }
@@ -707,7 +743,8 @@ fn test_a_tab_in_a_face_whose_space_has_no_width_shapes_finite() {
 #[test]
 fn test_a_measurable_tab_keeps_its_stop_beside_one_that_cannot_be_measured() {
     let plain = style(16.0);
-    let face = zero_width_space_style();
+    let _any = any_face();
+    let (mut fs, face, pin) = zero_width_fonts();
     // The tab's advance in the plain face, the first glyph after `a`.
     let tab_in = |run: &crate::flow::ShapedRun| run.glyphs[1].advance;
     // The width of the box's first laid-out glyph on `line`.
@@ -718,8 +755,9 @@ fn test_a_measurable_tab_keeps_its_stop_beside_one_that_cannot_be_measured() {
             .find(|run| run.line_i == line)
             .and_then(|run| run.glyphs.first().map(|glyph| glyph.w))
     };
-    let (alone, mixed, box_alone, box_mixed) = with_fonts(|fs| {
-        let alone = shape_run(
+    let (alone, mixed, box_alone, box_mixed) = {
+        let fs = &mut fs;
+        let alone = shape_run_in(
             &[FlowSpan {
                 text: "a\tb",
                 style: &plain,
@@ -728,7 +766,7 @@ fn test_a_measurable_tab_keeps_its_stop_beside_one_that_cannot_be_measured() {
             1.0,
             fs,
         );
-        let mixed = shape_run(
+        let mixed = shape_run_in(
             &[
                 FlowSpan {
                     text: "a\tb",
@@ -744,7 +782,7 @@ fn test_a_measurable_tab_keeps_its_stop_beside_one_that_cannot_be_measured() {
             1.0,
             fs,
         );
-        let box_alone = shape_box(
+        let box_alone = shape_box_in(
             &[FlowSpan {
                 text: "\tx",
                 style: &plain,
@@ -754,7 +792,7 @@ fn test_a_measurable_tab_keeps_its_stop_beside_one_that_cannot_be_measured() {
             Align::Left,
             fs,
         );
-        let box_mixed = shape_box(
+        let box_mixed = shape_box_in(
             &[
                 FlowSpan {
                     text: "\tx\n",
@@ -772,14 +810,14 @@ fn test_a_measurable_tab_keeps_its_stop_beside_one_that_cannot_be_measured() {
             fs,
         );
         (alone, mixed, box_alone, box_mixed)
-    });
-    // Preconditions (R30): the face that cannot measure is SilhousTwo's
+    };
+    // Preconditions (R30): the face that cannot measure is the planted face's
     // zero-width space, on the run and on line 1 of the box.
-    assert_zero_width_space(&face);
-    if let Err(why) = span_drawn_in(&mixed, 1, AppFont::SilhousTwo) {
+    assert_zero_width_space(&mut fs, &face, &pin);
+    if let Err(why) = span_drawn_in(&fs, &mixed, 1, &pin) {
         panic!("precondition: {why}");
     }
-    if let Err(why) = drawn_in_lines(&box_mixed.buffer, AppFont::SilhousTwo, |line| line == 1) {
+    if let Err(why) = drawn_in_lines(&fs, &box_mixed.buffer, &pin, |line| line == 1) {
         panic!("precondition: {why}");
     }
     let space = with_fonts(|fs| real_run(" ", &plain, fs)).glyphs[0].advance;
@@ -995,13 +1033,14 @@ fn test_a_span_at_a_weight_its_family_lacks_is_drawn_in_its_family() {
     let face = ResolvedText {
         weight: Weight::new(200).unwrap(),
         italic: true,
-        ..zero_width_space_style()
+        font: AppFont::Novem.into(),
+        ..style(16.0)
     };
     let (default, pin) = with_fonts(|fs| {
         let fs: &crate::font::FontSystem = fs.fonts();
         (
             pinned_family(fs, DEFAULT_FACE.0),
-            pinned_family(fs, AppFont::SilhousTwo),
+            pinned_family(fs, AppFont::Novem),
         )
     });
     assert!(
@@ -1011,12 +1050,8 @@ fn test_a_span_at_a_weight_its_family_lacks_is_drawn_in_its_family() {
             .any(|(lightest, heaviest)| (*lightest..=*heaviest).contains(&200))),
         "precondition: a face at 200 the matcher falls back to"
     );
-    let pin = pin.expect("precondition: SilhousTwo has a family");
-    assert_eq!(
-        pin.weights,
-        vec![400],
-        "precondition: SilhousTwo has only a 400 face"
-    );
+    let pin = pin.expect("precondition: Novem has a family");
+    assert_eq!(pin.weights, vec![400], "precondition: Novem has only a 400 face");
     assert_eq!(pin.weight_for(200), 400);
     for text in ["a b\tc", "\t"] {
         let spans = [FlowSpan {
@@ -1031,7 +1066,8 @@ fn test_a_span_at_a_weight_its_family_lacks_is_drawn_in_its_family() {
             )
         });
         for (what, buffer) in [("run", &run.buffer), ("box", &shaped.buffer)] {
-            if let Err(why) = drawn_in(buffer, AppFont::SilhousTwo) {
+            let fs = crate::font::fonts::acquire_font_system_write("flow_fuzz_tests::weight");
+            if let Err(why) = drawn_in(&fs, buffer, &pin) {
                 panic!("{text:?}, the {what}: {why}");
             }
         }
@@ -1051,8 +1087,9 @@ fn test_a_span_at_a_weight_its_family_lacks_is_drawn_in_its_family() {
 fn test_a_real_zero_width_tab_stop_the_up_front_check_lets_through_is_laid_out_again() {
     use crate::flow::shape::{failing_lines, TABS_RELAID, TRUST_EVERY_FACE};
     let plain = style(16.0);
-    let face = zero_width_space_style();
-    assert_zero_width_space(&face);
+    let _any = any_face();
+    let (mut fs, face, pin) = zero_width_fonts();
+    assert_zero_width_space(&mut fs, &face, &pin);
     let first_on = |shaped: &crate::flow::ShapedBox, line: usize| {
         shaped
             .buffer
@@ -1084,22 +1121,23 @@ fn test_a_real_zero_width_tab_stop_the_up_front_check_lets_through_is_laid_out_a
             link: None,
         },
     ];
-    let (box_alone, hooked_box, hooked_run, relaid) = with_fonts(|fs| {
-        let box_alone = shape_box(&box_spans[..1], None, Align::Left, fs);
+    let (box_alone, hooked_box, hooked_run, relaid) = {
+        let fs = &mut fs;
+        let box_alone = shape_box_in(&box_spans[..1], None, Align::Left, fs);
         TRUST_EVERY_FACE.with(|trust| trust.set(true));
         let before = TABS_RELAID.with(std::cell::Cell::get);
-        let hooked_box = shape_box(&box_spans, None, Align::Left, fs);
-        let hooked_run = shape_run(&run_spans, 1.0, fs);
+        let hooked_box = shape_box_in(&box_spans, None, Align::Left, fs);
+        let hooked_run = shape_run_in(&run_spans, 1.0, fs);
         TRUST_EVERY_FACE.with(|trust| trust.set(false));
         let relaid = TABS_RELAID.with(std::cell::Cell::get) - before;
         (box_alone, hooked_box, hooked_run, relaid)
-    });
-    // Preconditions: the tab that came through is SilhousTwo's, and the
+    };
+    // Preconditions: the tab that came through is the planted face's, and the
     // guard, not the up-front check, laid both flows out again.
-    if let Err(why) = drawn_in_lines(&hooked_box.buffer, AppFont::SilhousTwo, |line| line == 1) {
+    if let Err(why) = drawn_in_lines(&fs, &hooked_box.buffer, &pin, |line| line == 1) {
         panic!("precondition: {why}");
     }
-    if let Err(why) = span_drawn_in(&hooked_run, 1, AppFont::SilhousTwo) {
+    if let Err(why) = span_drawn_in(&fs, &hooked_run, 1, &pin) {
         panic!("precondition: {why}");
     }
     assert_eq!(relaid, 2, "precondition: the guard laid both flows out again");
@@ -1119,7 +1157,7 @@ fn test_a_real_zero_width_tab_stop_the_up_front_check_lets_through_is_laid_out_a
     assert_eq!(
         first_on(&hooked_box, 1),
         Some(0.0),
-        "the failing line's tab is SilhousTwo's space"
+        "the failing line's tab is the planted face's space"
     );
     assert_eq!(check_box(&box_spans, &hooked_box, None), Ok(()), "the box");
     assert_eq!(check_run(&run_spans, &hooked_run, "the run"), Ok(()), "the run");

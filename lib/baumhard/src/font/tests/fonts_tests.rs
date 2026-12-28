@@ -762,9 +762,9 @@ pub fn do_a_pinned_family_lists_its_compiled_weights_and_faces() {
         }
     }
     assert_eq!(regular.weight_for(600), 700);
-    let silhous = fonts::pinned_family(&fs, AppFont::SilhousTwo).unwrap();
-    assert_eq!(silhous.weights, vec![400]);
-    assert_eq!(silhous.weight_for(200), 400);
+    let novem = fonts::pinned_family(&fs, AppFont::Novem).unwrap();
+    assert_eq!(novem.weights, vec![400]);
+    assert_eq!(novem.weight_for(200), 400);
 }
 
 /// Whether the font file `data` (a single face or a collection's first)
@@ -821,11 +821,11 @@ pub fn do_only_the_default_face_is_variable_and_its_pin_spans_its_axis() {
     assert!(read >= 50, "precondition: the compiled sources are read ({read})");
     assert_eq!(variable, vec![DEFAULT_FACE.0], "the variable compiled faces");
     fonts::init();
-    let (inter, silhous) = {
+    let (inter, novem) = {
         let fs = acquire_font_system_write("fonts_tests::do_*");
         (
             fonts::pinned_family(&fs, DEFAULT_FACE.0).unwrap(),
-            fonts::pinned_family(&fs, AppFont::SilhousTwo).unwrap(),
+            fonts::pinned_family(&fs, AppFont::Novem).unwrap(),
         )
     };
     assert_eq!(inter.weights, vec![400], "precondition: Inter's static weight");
@@ -834,8 +834,8 @@ pub fn do_only_the_default_face_is_variable_and_its_pin_spans_its_axis() {
         assert_eq!(inter.weight_for(weight), weight, "Inter at {weight}");
     }
     assert_eq!(inter.weight_for(950), 900, "beyond its axis, its heaviest");
-    assert_eq!(silhous.axes, Vec::new(), "a static family has no axis");
-    assert_eq!(silhous.weight_for(250), 400);
+    assert_eq!(novem.axes, Vec::new(), "a static family has no axis");
+    assert_eq!(novem.weight_for(250), 400);
 }
 
 #[test]
@@ -962,14 +962,49 @@ fn slant_weights_agree(faces: &[(String, u16, bool)]) -> Result<(), String> {
 #[test]
 fn test_no_compiled_family_has_a_slant_at_a_weight_its_other_slant_lacks() {
     do_no_compiled_family_has_a_slant_at_a_weight_its_other_slant_lacks();
+    // The precondition of the check: the reading sees a slant. No compiled
+    // family has two, so one is planted: an italic of Galatia SIL's 400
+    // face, in a font system of its own, beside its upright 400 and 700.
+    // Control: the reading taking every face for upright turns it red.
+    let mut fs = crate::font::fonts::compiled_font_system();
+    let mut ids: Vec<cosmic_text::fontdb::ID> = [AppFont::GalatiaSIL, AppFont::GalatiaSILBold]
+        .iter()
+        .flat_map(|font| fonts::COMPILED_FONT_ID_MAP[font].iter().copied())
+        .collect();
+    let mut italic = fs.db().face(ids[0]).cloned().expect("the compiled Galatia face");
+    italic.style = cosmic_text::fontdb::Style::Italic;
+    italic.weight = cosmic_text::fontdb::Weight::NORMAL;
+    italic.id = cosmic_text::fontdb::ID::dummy();
+    ids.push(fs.db_mut().push_face_info(italic));
+    let read = slants_of(&fs, &ids);
+    assert!(
+        read.iter().any(|(_, _, italic)| *italic),
+        "the italic is read as one"
+    );
+    assert!(
+        slant_weights_agree(&read).is_err(),
+        "a family with a bold and no italic bold is found: {read:?}"
+    );
+}
+
+/// The family name, weight and slantedness of each of the faces `ids`.
+fn slants_of(fs: &cosmic_text::FontSystem, ids: &[cosmic_text::fontdb::ID]) -> Vec<(String, u16, bool)> {
+    ids.iter()
+        .filter_map(|id| fs.db().face(*id))
+        .flat_map(|face| {
+            let italic = face.style != cosmic_text::fontdb::Style::Normal;
+            face.families
+                .iter()
+                .map(move |(name, _)| (name.clone(), face.weight.0, italic))
+        })
+        .collect()
 }
 
 /// [`fonts::PinnedFamily::weights`] mixes a family's upright and italic
 /// faces, where CSS Fonts 4 §5.2 narrows the faces by slant before it
 /// matches the weight. The two agree while no family that has both
-/// slants has one at a weight the other lacks (Perpetrator's Regular
-/// and Italic are both 400); a face that breaks it must widen the rule
-/// first. A family with one slant is narrowed to it either way. The
+/// slants has one at a weight the other lacks; a face that breaks it
+/// must widen the rule first. A family with one slant is narrowed to it either way. The
 /// check is held to a planted family before it is trusted.
 pub fn do_no_compiled_family_has_a_slant_at_a_weight_its_other_slant_lacks() {
     let planted = vec![
@@ -987,22 +1022,14 @@ pub fn do_no_compiled_family_has_a_slant_at_a_weight_its_other_slant_lacks() {
     );
     fonts::init();
     let fs = acquire_font_system_write("fonts_tests::do_*");
-    let faces: Vec<(String, u16, bool)> = fonts::COMPILED_FONT_ID_MAP
+    let ids: Vec<cosmic_text::fontdb::ID> = fonts::COMPILED_FONT_ID_MAP
         .values()
-        .flat_map(|ids| ids.iter())
-        .filter_map(|id| fs.db().face(*id))
-        .flat_map(|face| {
-            let italic = face.style != cosmic_text::fontdb::Style::Normal;
-            face.families
-                .iter()
-                .map(move |(name, _)| (name.clone(), face.weight.0, italic))
-        })
+        .flat_map(|ids| ids.iter().copied())
         .collect();
+    let faces = slants_of(&fs, &ids);
     assert!(
-        faces
-            .iter()
-            .any(|(name, _, italic)| name == "Perpetrator" && *italic),
-        "precondition: a family with both slants is read"
+        faces.len() >= ids.len() && !ids.is_empty(),
+        "precondition: every compiled face is read"
     );
     if let Err(why) = slant_weights_agree(&faces) {
         panic!("{why}");
