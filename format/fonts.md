@@ -198,11 +198,12 @@ that machine has the family.
   nothing, so a font the app has stays as it was, neither updated nor
   removed, until a rescan can read the file. A file that was only touched
   counts as another version, since telling the two apart would need the
-  content of every font at every launch. `font rescan` says which families it found, updated and removed.
-  The text laid again is the text that names one of them, and the text with
-  a character that neither the face it names nor the [fallback](#fallback)
-  list holds, which may be drawn in another installed face now; the rest
-  stays as it is, and the map itself is not changed.
+  content of every font at every launch. `font rescan` says which families
+  it found, updated and removed. The text laid again is the text that names
+  one of them, and the text with a character that neither the face it names
+  nor the [fallback](#fallback) list holds, which may be drawn in another
+  installed face now; the rest stays as it is, and the map itself is not
+  changed.
   *Pick a replacement*: `font replace "<family>" <font>` (the
   `ReplaceFontFamily` Action, which IPC's `act.action` reaches on both
   targets) rewrites every reference the map's tree makes to the family —
@@ -382,13 +383,14 @@ told apart by what the faces themselves say, in this order (V1-B54, #402):
 A face whose file cannot be read comes after the others of its names, until
 a rescan can read it; one that was ranked before keeps its place among them
 as long as none of them is new. Two that tie in all of that are one face
-installed twice, and draw alike. So no tie is left to where a font file is, what it is called, or when it was
-found: a machine with the same fonts installed draws every character in
-the same face, at every launch and after every `font rescan`. The same
-order decides between two installed faces of one family that a span names
-and that match it equally well, as two versions of a font installed side
-by side do. Until #402 the face loaded first was taken, which is the
-order the font directories list their files in.
+installed twice, and draw alike. So no tie is left to where a font file is,
+what it is called, or when it was found: a machine with the same fonts
+installed draws every character in the same face, at every launch and after
+every `font rescan`. The same order decides between two installed faces of
+one family that a span names and that match it equally well, as two
+versions of a font installed side by side do. Until #402 the face loaded
+first was taken, which is the order the font directories list their files
+in.
 
 It is the last thing compared, so it moves no compiled face and nothing in
 the fallback list. The browser reads no installed font, so there is nothing
