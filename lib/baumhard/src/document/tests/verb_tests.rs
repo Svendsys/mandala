@@ -11,6 +11,7 @@ use crate::document::bounds::{BoundError, MAX_ANIMATE_MS, MAX_DEFINITION_PARTS};
 use crate::document::element::DocKind;
 use crate::document::format::{load, LoadErrorKind};
 use crate::document::ids::{Document, NodeIdent};
+use crate::document::keyed;
 use crate::document::mutation::compose;
 use crate::document::presentation::Direction;
 use crate::document::tests::verb_fuzz::{map_with_verbs, node, OnTheDocument};
@@ -269,10 +270,22 @@ fn names_compared<R>(f: impl FnOnce() -> R) -> (usize, R) {
 /// **A step's name is one probe, however long the lists it names
 /// into** (#380 review, item 1; D29; rulings D3.3 item 3 and D3.4 item
 /// 4): a map of 2,048 presentations, 2,048 edits and 2,048 verbs, each
-/// verb naming the far end of each list, loads having compared at least
-/// one name per name its steps spell — 4 × 2,048 − 1 — and at most twice
-/// that, the room a hash probe's rare false match and the indexes' own
-/// building take; where a scan compares on the order of 2,048 for each.
+/// verb naming the far end of each list, loads having compared one name
+/// per name its steps spell — 4 × 2,048 − 1 — where a scan compares on the
+/// order of 2,048 for each. Two things are counted beside those. Building
+/// the three indexes reads each definition's id once (`as_str`, which
+/// counts as a compare does): 3 × 2,048, whatever the key. And a table's
+/// probe or insert now and then compares a name whose hash shares the
+/// seven bits it keeps of each: some 430 here, for which an eighth of the
+/// names is room, and too little for a second probe of any one kind of
+/// step.
+///
+/// The keys are fixed (`keyed::fixed`), so the count is one number. Over
+/// 400 random ones the mean was 14,766, but the last verb is looked up
+/// 2,047 times, and a key that puts a false match in its way, about one in
+/// a hundred, adds 2,047 at once: four of the 400 passed the 16,382 this
+/// test allowed until #402, as CI met.
+///
 /// What is counted is every compare of a name a lookup could scan: the
 /// indexes' keys (through `Borrow`, the one body a probe compares
 /// through in every build) and, in a test build, the ids and names the
@@ -285,7 +298,8 @@ fn names_compared<R>(f: impl FnOnce() -> R) -> (usize, R) {
 /// beside the load's own probe — a step's names resolve through
 /// `verb::load`'s index, not `resolve::verb_of`, so that is where the scan
 /// goes (`presentations.iter().position(|def| def.id.as_str() == id)`
-/// before each `present` step) — compares 2,112,872 (round 5 on #380).
+/// before each `present` step) — compares 2,112,872 (round 5 on #380); and
+/// `NameIndex::get` probing twice (#402).
 ///
 /// **What it does not see**: a scan over the DTO lists at load is not
 /// counted: they are plain `String`s — what the file wrote, read once
@@ -327,13 +341,13 @@ fn test_a_step_resolves_each_name_in_one_probe() {
         presentations.join(","),
         verbs.join(",")
     );
-    let (compared, doc) = names_compared(|| load(&map));
+    let (compared, doc) = keyed::fixed::keys(|| names_compared(|| load(&map)));
     let doc = doc.unwrap_or_else(|error| panic!("the wide map loads: {error}"));
     assert_eq!(doc.definitions().verbs.len(), N);
-    let names = 4 * N - 1;
+    let (names, building) = (4 * N - 1, 3 * N);
     assert!(
-        (names..=2 * names).contains(&compared),
-        "{compared} keys compared for {names} names"
+        (names..=names + names / 8).contains(&(compared - building)),
+        "{compared} keys compared for {names} names, {building} of them to build the indexes"
     );
 }
 
@@ -341,9 +355,12 @@ fn test_a_step_resolves_each_name_in_one_probe() {
 /// item 2): with 4,096 verbs, theme variables and palettes, a verb that
 /// starts a presentation of 64 `set_link`s to the last verb and 64 colors
 /// of the last variable, and runs an edit of 64 `set_palette`s to the last
-/// palette and 64 `set_click`s to the last verb, compares at least one
-/// key per name each resolution reads and at most twice that — where a
-/// scan of any of the three lists compares on the order of 4,096 a name.
+/// palette and 64 `set_click`s to the last verb, compares one key per name
+/// each resolution reads, and a few besides — where a scan of any of the
+/// three lists compares on the order of 4,096 a name, and a second probe of
+/// one kind of name 64. The keys are fixed (`keyed::fixed`): each name is
+/// looked up 64 times or more, so one false match a random key puts in its
+/// way adds as many (ten of 400 keys did).
 ///
 /// The ids and names the lists hold count as the index's keys do (in a
 /// test build, `keyed::Name`; ruling D3.4 item 4), so a scan of a list
@@ -356,7 +373,7 @@ fn test_a_step_resolves_each_name_in_one_probe() {
 /// id)`) and through `as_str` (`verb.id.as_str() == id`: 524,674); `verb_of`,
 /// `var_of` and `palette_of` each back to its scan of the list;
 /// `NameIndex::get` scanning its keys — each compares hundreds of
-/// thousands of names for the 256.
+/// thousands of names for the 256; and `NameIndex::get` probing twice.
 #[test]
 fn test_a_trigger_resolves_each_name_in_one_probe() {
     const N: usize = 4_096;
@@ -397,7 +414,8 @@ fn test_a_trigger_resolves_each_name_in_one_probe() {
         node_mutations.join(","),
         verbs.join(",")
     );
-    let mut doc = load(&map).unwrap_or_else(|error| panic!("the wide map loads: {error}"));
+    let mut doc =
+        keyed::fixed::keys(|| load(&map)).unwrap_or_else(|error| panic!("the wide map loads: {error}"));
     let one = node(&doc, 1);
     let mut runs = Runs::default();
     let (compared, ran) = names_compared(|| {
@@ -411,7 +429,7 @@ fn test_a_trigger_resolves_each_name_in_one_probe() {
     assert!(doc.presentations().next().is_some(), "the presentation plays");
     let names = 4 * M;
     assert!(
-        (names..=2 * names).contains(&compared),
+        (names..names + M).contains(&compared),
         "{compared} keys compared for {names} names"
     );
 }
