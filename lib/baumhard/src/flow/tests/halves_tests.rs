@@ -1884,12 +1884,12 @@ fn test_flow_halves_no_frame_of_the_sweep_takes_more_than_46000_glyph_steps() {
 /// and is counted so: 400,000 over 41,814, ×9.6; and since #400 over
 /// 41,242, ×9.7.
 ///
-/// Controls: with the budget a tenth of what it is, red; with a size-only
-/// reshape counted as a shaping again, the sweep's worst frame takes
-/// 55,840, ×7.2, red; with a junction's step never aimed by what its last round gave, the worst
-/// frame took 42,219, and with a line's lay never warm-started from its
-/// last 41,734 (at R44, in tracking steps alone). (No `do_*` twin: it
-/// reads test counters.)
+/// Controls: with the budget a tenth of what it is, red; with a
+/// size-only reshape counted as a shaping again, the sweep's worst
+/// frame takes 55,840, ×7.2, red; with a junction's step never aimed by
+/// what its last round gave, the worst frame took 42,219, and with a
+/// line's lay never warm-started from its last 41,734 (at R44, in
+/// tracking steps alone). (No `do_*` twin: it reads test counters.)
 #[test]
 fn test_flow_halves_the_budget_is_nine_times_the_sweeps_worst_frame() {
     use crate::flow::place::halves::TRACK_BUDGET;
@@ -4410,11 +4410,12 @@ fn test_flow_halves_a_frames_shaping_inking_and_tracking_are_all_counted() {
 /// a glyph, rounded up, while a step counted tracking alone — and, as
 /// #304 restates it, at least eight times the sweep's most a glyph:
 /// 3,000 over 335, ×9.0, and over 351 since #400, ×8.5. R47.1, once a
-/// step counted all of a frame's work (R46), held it to five: 3,000 over 599, ×5.0 (597 at d7242d38;
-/// on the frame's band curve 604 with the slide's stop at a step in its
-/// line's end removed, ruling B15.3 — the Ecclesiastes line inward round
-/// the 50:1 ellipse, `Fit`, both times), most of the loss in shaping
-/// every reshape again, which a reshape at a size no longer does.
+/// step counted all of a frame's work (R46), held it to five: 3,000
+/// over 599, ×5.0 (597 at d7242d38; on the frame's band curve 604 with
+/// the slide's stop at a step in its line's end removed, ruling B15.3 —
+/// the Ecclesiastes line inward round the 50:1 ellipse, `Fit`, both
+/// times), most of the loss in shaping every reshape again, which a
+/// reshape at a size no longer does.
 /// Control: with the sweep's most a glyph past 375, red — as it is with a
 /// size-only reshape counted as a shaping again, 561 a glyph. (No `do_*`
 /// twin: it reads test counters.)
@@ -5865,11 +5866,11 @@ fn extreme_touch_case(choices: &mut crate::util::tests::choices::Choices<'_>) ->
 /// their copies several times, where at the origin the band curve's forms
 /// answer for most of them (#362). Since the search moves to the count the
 /// solved gaps point to, a few solves where it once moved a count at a
-/// time, neither an ellipse 2,000 × 1,200 nor the sharp square 2,000 across this was
-/// first laid round (`Once` at span ½ with an `=`, kept short at budgets
-/// from 5,000 to 8,000) is kept short at the origin at any budget from
-/// 1,000 to 40,000: a budget that affords an arc's floor row there
-/// affords the rest of its search.
+/// time, neither an ellipse 2,000 × 1,200 nor the sharp square 2,000
+/// across this was first laid round (`Once` at span ½ with an `=`, kept
+/// short at budgets from 5,000 to 8,000) is kept short at the origin at
+/// any budget from 1,000 to 40,000: a budget that affords an arc's floor
+/// row there affords the rest of its search.
 ///
 /// Control: with a stopped search's kept copies not reported, red. (No
 /// `do_*` twin: it sets a test seam.)
@@ -6130,14 +6131,15 @@ pub fn do_flow_halves_lays_a_frame_as_long_as_placement_lays_as_it_lays_a_smalle
 /// two lines are off each other and neither is pressed, no junction falls
 /// short of a break, and no glyph is lost.
 ///
-/// Controls, each red in `Layout::nearest` and what it starts from: not run
-/// for a frame an ink of which touches (`closed_in` never set: the disks
-/// round 420 × 201 are 8.1 further out, the macrons 86.9); the climb begun at 0 (the macrons, 36.5); its step not
-/// halved back (the macrons, 9.5); an offset taken that the inks want more
-/// than (an ink 30.7 into the outline 420 × 201), one that presses a line
-/// (80 × 190), one that leaves a junction short (299 × 195), or one where
-/// the lines touch (236 × 194). And of the rounds before: no bracket round
-/// the answer (`Tried::next`), or the least miss kept on either side of the
+/// Controls, each red in `Layout::nearest` and what it starts from: not
+/// run for a frame an ink of which touches (`closed_in` never set: the
+/// disks round 420 × 201 are 8.1 further out, the macrons 86.9); the
+/// climb begun at 0 (the macrons, 36.5); its step not halved back (the
+/// macrons, 9.5); an offset taken that the inks want more than (an ink
+/// 30.7 into the outline 420 × 201), one that presses a line (80 × 190),
+/// one that leaves a junction short (299 × 195), or one where the lines
+/// touch (236 × 194). And of the rounds before: no bracket round the
+/// answer (`Tried::next`), or the least miss kept on either side of the
 /// outline (`nearer`): 105 × 76, 2.1; the clearance grown afresh at each
 /// offset (`Layout::clear_at`): 122 × 169, 6.2, and two glyphs lost round
 /// 236 × 194. (No `do_*` twin: it reads a test seam.)
