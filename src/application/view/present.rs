@@ -369,12 +369,20 @@ impl Stage {
         }
     }
 
-    /// Whether a pass has nothing to do for the stage on its own: no
-    /// instance started, ended or moved since the last one. A pass that
-    /// the projector or an overlay gives work still calls
-    /// [`Self::lift`]. O(1).
-    pub(crate) fn is_current(&self, doc: &Document) -> bool {
-        self.epoch == Some(doc.presentation_epoch())
+    /// Bring the stage up to the document's instances, after the
+    /// projector's update: the runs of every instance that started, ended
+    /// or moved since the last pass, for [`Self::lift`]. With none, a pass
+    /// has nothing to do for the stage on its own — the epoch may have
+    /// moved for an instance of the document's own layer, or for one that
+    /// ended with nothing of it drawn. O(1) while the epoch stands, and
+    /// otherwise the glyph-layer instances and the runs of those that
+    /// changed.
+    pub(crate) fn follow(&mut self, doc: &Document, projector: &Projector) -> FxHashSet<Run> {
+        let mut dirty = FxHashSet::default();
+        if self.epoch != Some(doc.presentation_epoch()) {
+            self.follow_instances(doc, projector, &mut dirty);
+        }
+        dirty
     }
 
     /// The first half of a pass, after the projector's update and before
@@ -383,29 +391,22 @@ impl Stage {
     /// instance's writes back to its base, unless the projector has just
     /// written it whole.
     ///
-    /// `planned` is every run an overlay is about to stamp or clear.
+    /// `dirty` is what [`Self::follow`] found in this pass, and `planned`
+    /// every run an overlay is about to stamp or clear.
     ///
-    /// Cost: O(the runs `changes` names, the runs `planned` names, and —
-    /// when an instance started, ended or moved — the glyph-layer
-    /// instances and the runs of those that did); one walk per run put
-    /// back.
+    /// Cost: O(the runs `changes` names, the runs `planned` names, and
+    /// `dirty`); one walk per run put back.
     pub(crate) fn lift(
         &mut self,
-        doc: &Document,
+        mut dirty: FxHashSet<Run>,
         projector: &Projector,
         changes: Option<&LayerChanges>,
         planned: impl IntoIterator<Item = Run>,
         layers: &mut GlyphLayers,
     ) -> Lifted {
-        let mut dirty: FxHashSet<Run> = FxHashSet::default();
         // The runs the projector has just written whole: what stood on
         // them is gone, and there is nothing to put back.
         let mut fresh: FxHashSet<Run> = FxHashSet::default();
-
-        let moved = !self.is_current(doc);
-        if moved {
-            self.follow_instances(doc, projector, &mut dirty);
-        }
 
         if let Some(changes) = changes {
             for layer in Layer::ALL {

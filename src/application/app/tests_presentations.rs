@@ -13,8 +13,9 @@
 
 use baumhard::arena::NodeId;
 use baumhard::document::element::{DocElement, DocKind};
+use baumhard::document::mutation::compose::delete;
 use baumhard::document::presentation::{parse_presentations, PresentationDef};
-use baumhard::document::writer::ChangeSource;
+use baumhard::document::writer::{ChangeSource, EditRequest};
 use glam::Vec2;
 
 use crate::application::clock::{AppClock, ClockMode};
@@ -23,7 +24,7 @@ use crate::application::document::MindMapDocument;
 use crate::application::edits::EditRegistry;
 use crate::application::presentations::PresentationRegistry;
 
-use super::animation;
+use super::animation::{self, WakeTimer};
 use super::dispatch::families::edits::{run_edit, Undrawn};
 
 /// A top-level node of the map.
@@ -41,6 +42,16 @@ fn shown(doc: &MindMapDocument, node: NodeId) -> (Vec2, f32) {
         Some(DocElement::Node(data)) => (data.position, data.opacity),
         other => panic!("{other:?}"),
     }
+}
+
+/// A `once` named `id` that dims a node, `ms` in and `ms` out.
+fn once_dimming(id: &str, ms: u32) -> PresentationDef {
+    let defs = parse_presentations(&format!(
+        r#"{{"presentations":[{{"id":"{id}","name":"F","play":"once","target":"node",
+        "mutations":[{{"node":{{"set_opacity":0.5}}}}],"animate":{{"ms":{ms}}},"return":{{"ms":{ms}}}}}]}}"#
+    ))
+    .expect("reads");
+    defs.into_iter().next().expect("one")
 }
 
 /// The bundled presentation `id`.
@@ -263,6 +274,117 @@ fn test_a_loop_owes_frames_until_it_is_stopped_and_a_hold_owes_none() {
     assert_eq!(shown(&doc, node).1, 0.0);
     assert!(!doc.animations_moving() && !doc.presentation_loops());
     assert!(!animation::keeps_ticking(Some(&doc), &running_clock()));
+}
+
+/// **With its node deleted a presentation keeps no loop awake; an idle
+/// one is woken when it ends** (#408): the loop is told how long it may
+/// sleep on a clock that runs, and nothing on one only a step moves; a
+/// loop, which never ends, never wakes it, and is not what a wait that
+/// ran out names.
+///
+/// Controls, each seen red: with an absent instance owing frames,
+/// `keeps_ticking` after the deletion; with an absent loop named as what
+/// loops, `presentation_loops` there; with the wake read under any clock,
+/// the stopped clock's.
+#[test]
+fn test_a_deleted_nodes_presentation_wakes_an_idle_loop_only_for_its_end() {
+    let defs = parse_presentations(
+        r#"{"presentations":[
+        {"id":"breathe","name":"Breathe","play":"loop","target":"node",
+        "mutations":[{"node":{"set_opacity":0.5}}],"animate":{"ms":100},"return":{"ms":100}},
+        {"id":"once","name":"Once","play":"once","target":"node",
+        "mutations":[{"node":{"set_opacity":0.5}}],"animate":{"ms":60000},"return":{"ms":60000}}]}"#,
+    )
+    .expect("reads");
+    let running = running_clock();
+    let (stopped, _) = stopped_clock();
+    for def in &defs {
+        let ends = def.id == "once";
+        let mut doc = testament();
+        let node = a_node(&doc);
+        let started = running.now_ms();
+        doc.start_presentation(def, &[node], started).expect("starts");
+        assert!(animation::keeps_ticking(Some(&doc), &running));
+        assert_eq!(
+            animation::wakes_in_ms(Some(&doc), &running),
+            None,
+            "the frames it owes find its end"
+        );
+        let steps = delete(doc.doc(), &[node]).expect("composes");
+        doc.apply_for_test(EditRequest::new(steps, "delete"))
+            .expect("applies");
+        assert!(!animation::keeps_ticking(Some(&doc), &running), "{}", def.id);
+        assert!(!doc.presentation_loops(), "{}", def.id);
+        let wakes = animation::wakes_in_ms(Some(&doc), &running);
+        assert_eq!(wakes.is_some(), ends, "{}: {wakes:?}", def.id);
+        assert_eq!(animation::wake_at(Some(&doc), &running).is_some(), ends);
+        if let Some(wait) = wakes {
+            let left = started + 120_000.0 - running.now_ms();
+            assert!((left..=120_000.0).contains(&wait), "{wait}, with {left} left");
+        }
+        assert_eq!(animation::wakes_in_ms(Some(&doc), &stopped), None);
+        doc.undo();
+        assert!(animation::keeps_ticking(Some(&doc), &running), "it is back");
+    }
+}
+
+/// **A wait that is already over is no wait** (#408): an absent `once`
+/// brought past its end before the tick that takes it off answers zero,
+/// and native's instant has come.
+///
+/// Control, seen red: without the floor at zero, `wakes_in_ms` answers a
+/// negative wait.
+#[test]
+fn test_an_absent_instance_past_its_end_is_waited_for_no_longer() {
+    let mut doc = testament();
+    let node = a_node(&doc);
+    let clock = running_clock();
+    let started = clock.now_ms();
+    let once = once_dimming("once", 60_000);
+    doc.start_presentation(&once, &[node], started).expect("starts");
+    let steps = delete(doc.doc(), &[node]).expect("composes");
+    doc.apply_for_test(EditRequest::new(steps, "delete"))
+        .expect("applies");
+    doc.advance_absent_presentations(started + 200_000.0);
+    assert_eq!(animation::wakes_in_ms(Some(&doc), &clock), Some(0.0));
+    let wake = animation::wake_at(Some(&doc), &clock).expect("wakes");
+    assert!(wake <= std::time::Instant::now());
+}
+
+/// **What the browser does with its wake timer** (#408): armed for a
+/// wait rounded up and held to `setTimeout`'s range, kept while it still
+/// fires when wanted, armed anew when the end moved or the clock was
+/// stepped under it, and cleared when nothing is to be woken for.
+///
+/// Controls, each seen red: with an armed timer always kept, the end that
+/// moved; with one never kept, the kept one; rounded down, the fraction;
+/// without the clamp, the long wait; with nothing to wake for answered by
+/// `Keep`, the last.
+#[test]
+fn test_the_browsers_wake_timer_follows_the_wait_wanted() {
+    let now = web_time::Instant::now();
+    let in_ms = |ms| now + std::time::Duration::from_millis(ms);
+    let ask = |armed, wait| animation::wake_timer(armed, wait, now);
+    assert_eq!(ask(None, Some(0.0)), WakeTimer::Set(0), "a past end");
+    assert_eq!(ask(None, Some(4999.2)), WakeTimer::Set(5000), "rounded up");
+    assert_eq!(ask(Some(in_ms(5000)), Some(4999.2)), WakeTimer::Keep);
+    // A second later the same end is still the one armed for.
+    let later = animation::wake_timer(Some(in_ms(5000)), Some(3999.6), in_ms(1000));
+    assert_eq!(later, WakeTimer::Keep);
+    assert_eq!(
+        ask(Some(in_ms(5000)), Some(8000.0)),
+        WakeTimer::Set(8000),
+        "it moved"
+    );
+    // Four seconds of app time stepped in no wall time: the same end,
+    // due in one.
+    assert_eq!(ask(Some(in_ms(5000)), Some(1000.0)), WakeTimer::Set(1000));
+    // Past `setTimeout`'s range: clamped, and armed again on waking.
+    let max = i32::MAX as u64;
+    assert_eq!(ask(None, Some(3e9)), WakeTimer::Set(max));
+    let woken = animation::wake_timer(None, Some(3e9 - max as f64), in_ms(max));
+    assert_eq!(woken, WakeTimer::Set(852_516_353));
+    assert_eq!(ask(Some(in_ms(5000)), None), WakeTimer::Clear, "none left");
 }
 
 /// An animated edit runs under a presentation: each frame shows the

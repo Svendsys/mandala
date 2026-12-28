@@ -33,13 +33,20 @@
 //! edit, and a macro that dispatches Actions, each set it aside once
 //! more and put it back once more.
 //!
+//! **The Action funnel also brings the absent instances to the clock**
+//! (`Document::advance_absent_presentations`). An instance none of whose
+//! elements is in the map owes no frame, so its progress is as old as
+//! the last one; an undo, a redo or an editor's cancel may put an
+//! element back, and all of them are Actions. Brought to the clock
+//! first, the instance comes back where its time stands.
+//!
 //! The view may be brought up to date inside a guard (an edit's handler
 //! reads where things are drawn): it then projects the map itself,
 //! which is what such a read wants.
 
 use std::ops::{Deref, DerefMut};
 
-use crate::application::document::{MindMapDocument, Suspension};
+use crate::application::document::Suspension;
 
 use super::super::input_context_core::InputContextCore;
 
@@ -54,16 +61,15 @@ pub(in crate::application::app) struct OnTheMap<'c, 'a> {
 
 impl<'c, 'a> OnTheMap<'c, 'a> {
     /// `core`, with its map's presentation layer set aside when
-    /// `reads_the_map` — and left applied, the guard doing nothing,
-    /// when what is about to run reads only what is drawn.
+    /// `reads_the_map`, its absent instances brought to the clock — and
+    /// left applied, the guard doing nothing, when what is about to run
+    /// reads only what is drawn.
     pub(in crate::application::app) fn when(core: &'c mut InputContextCore<'a>, reads_the_map: bool) -> Self {
-        let suspended = reads_the_map
-            .then(|| {
-                core.document
-                    .as_deref_mut()
-                    .map(MindMapDocument::suspend_presentations)
-            })
-            .flatten();
+        let now_ms = core.clock.now_ms();
+        let suspended = core.document.as_deref_mut().filter(|_| reads_the_map).map(|doc| {
+            doc.advance_absent_presentations(now_ms);
+            doc.suspend_presentations()
+        });
         OnTheMap { core, suspended }
     }
 }

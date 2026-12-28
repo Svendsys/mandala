@@ -883,6 +883,13 @@ impl MindMapDocument {
         self.doc.tick_presentations(now_ms)
     }
 
+    /// Bring the presentation instances that are absent from the map to
+    /// `now_ms` (`Document::advance_absent_presentations`): before a
+    /// change that may put back what one plays on. O(the instances).
+    pub(in crate::application) fn advance_absent_presentations(&mut self, now_ms: f64) {
+        self.doc.advance_absent_presentations(now_ms);
+    }
+
     /// Whether a presentation instance owes another frame
     /// (`Document::presentations_moving`): what keeps the frame loop
     /// ticking beside an animated edit. O(the instances).
@@ -923,7 +930,8 @@ impl MindMapDocument {
     /// Whether something that animates owes a frame: an animated edit is
     /// running, a presentation instance is on its way or is over and still
     /// to be taken off, or a verb run waits
-    /// on the clock to go on with its steps. What `clock.wait
+    /// on the clock to go on with its steps. An instance none of whose
+    /// elements is in the map owes none. What `clock.wait
     /// until=animations_complete` waits out. O(the instances and the
     /// runs).
     pub fn animations_moving(&self) -> bool {
@@ -932,9 +940,12 @@ impl MindMapDocument {
 
     /// Whether a presentation plays on with nobody stopping it: a `loop`
     /// that was not stopped, which keeps the animations from ever coming
-    /// to rest. O(the instances).
+    /// to rest. Not one whose elements are all out of the map, which owes
+    /// no frame. O(the instances).
     pub fn presentation_loops(&self) -> bool {
-        self.doc.presentations().any(|instance| instance.unending)
+        self.doc
+            .presentations()
+            .any(|instance| instance.unending && !instance.absent)
     }
 
     /// Drop the selected elements the document no longer holds: what a

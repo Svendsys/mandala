@@ -36,6 +36,7 @@ mod event_touch;
 mod ipc;
 mod ipc_target;
 mod step;
+mod wake;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -400,7 +401,8 @@ struct WasmApp {
     keybinds: Rc<ResolvedKeybinds>,
     /// The IPC transport's host: the same cells, pumped from the
     /// socket's callbacks and from the end of every frame
-    /// (`run_wasm::ipc`). Off unless the page was opened with `?ipc=`.
+    /// (`run_wasm::ipc`). Its transport is off unless the page was opened
+    /// with `?ipc=`; the wake it also holds (`run_wasm::wake`) never is.
     ipc: ipc::IpcHost,
 }
 
@@ -511,6 +513,10 @@ impl WasmApp {
         if redraw_after {
             self.ask_redraw();
         }
+        // What the event did may have taken what an instance plays on
+        // out of the map, or stopped one that is out of it, with no
+        // frame to follow.
+        self.ipc.arm_wake();
     }
 
     /// Run `f` over the event-handler context, or nothing before init
@@ -847,6 +853,7 @@ pub(super) fn run(mut app: Application) {
         renderer: Rc::clone(&renderer_rc),
         keybinds: Rc::clone(&keybinds),
         ipc: Rc::new(RefCell::new(None)),
+        wake: Rc::new(RefCell::new(None)),
     };
     if let Some(url) = ipc_url {
         ipc.connect(url);

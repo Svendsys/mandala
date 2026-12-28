@@ -310,7 +310,7 @@ pub const VERBS: &[Verb] = &[
     Verb {
         name: "query.animations",
         summary:
-            "What is animating: each presentation instance playing (node, t, direction), a running animated edit and the map verbs running; moving is whether any of them still owes a frame, an instance that is over included.",
+            "What is animating: each presentation instance playing (node, t, direction), a running animated edit and the map verbs running; moving is whether any of them still owes a frame, an instance that is over included and one whose node is out of the map not.",
         params: &[],
         positional: &[],
         effect: Effect::Reads,

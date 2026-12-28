@@ -93,7 +93,12 @@ fully written.
   jumps. A stopped `loop` instead plays its cycle to the end.
 - **Starting a presentation where it is already playing restarts that
   instance**: it turns to its way in from the current `t`. It never
-  stacks a second instance on the same node.
+  stacks a second instance on the same node. An instance none of whose
+  elements is in the map shows nothing, so a start there resolves the
+  target afresh: where it names something, that instance ends
+  (`presentation_stopped`, then the new one's `presentation_started`)
+  and a new one starts from 0; where it names nothing, no instance is
+  made and the old one goes on waiting for an undo.
 - **A `while` and a `hold` differ in who stops them.** Both hold at 1
   until stopped; a held trigger (a hover, [`verbs.md`](./verbs.md#held-runs))
   stops the `while` presentations it started when it ends, and a `hold`
@@ -148,6 +153,16 @@ its connections with it.
   element an edit later removes is skipped while it is gone; an
   element added later is not joined. A node where the target and the
   filter name nothing gets no instance.
+- **An instance out of the map asks for nothing.** While everything it
+  plays on is removed and an undo or a redo could bring it back, the
+  instance is shown nowhere and owes no frame, a `loop` included: the
+  app rests, `query.animations` does not call it moving, and
+  `animations_complete` does not wait for it. Its time runs on by the
+  clock. An undo shows it where its time then stands, and moving again;
+  one that ends meanwhile ends on time, with nothing drawn, and
+  `presentation_stopped` says so. With some of what it plays on left in
+  the map, it owes frames for that. Once the history lets go of the
+  change that removed it all, it is over.
 
 **It is never part of the map.** The instances form a layer on top of
 the document:
