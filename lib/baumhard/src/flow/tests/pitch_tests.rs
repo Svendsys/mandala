@@ -291,32 +291,74 @@ pub fn do_flow_pitched_lays_no_text_and_no_empty_path() {
     );
 }
 
-/// On a path whose floats resolve the pattern's gaps, a round of the slack
-/// that the lay does not answer does not stop the solve (#333): a curve
-/// steps each ink's place by the float steps of the canvas, so a move of
-/// the slack too small to cross one leaves the lay where it was, and a
-/// later move, landing across one, does move it. Along a cubic arch some
-/// 1 128 across and 314 high, the solve for 210 inks meets such a round
-/// and goes on past it, to a slack at which the last ink lies within the
-/// solve's tolerance, 1e-3, of where its end gap puts it. (The arch was
-/// 1 120.6 across and 313.77 high, 208 inks, until its points were found
-/// from its start in `f64` and rounded once (#313, ruling B18.1 §6),
-/// which moved where the canvas's float steps fall: that arch's solve
-/// meets no such round now.) A searched constant, not a derived one: the
-/// arches 1 120.6 + 0.37·i across and 313.77 + 0.113·j high, i and j
-/// below 40 and 100, were laid and this one taken of the 382 whose solve
-/// met such a round. Nothing holds it there but the arithmetic as it
-/// stands, so a later change of where the floats fall fails this test at
-/// its precondition, that the solve met a round the lay did not answer,
-/// not at its answer; search again then. Not every arch's solve that
-/// meets such a round reaches its tolerance: a few of a grid of them fall
-/// short of it by little more than it, which #358 takes up.
+/// A path whose far half is its near half mirrored: laid along it, the
+/// pattern's last ink lies where its first does, mirrored, when both ends'
+/// gaps are the same.
+#[cfg(test)]
+struct Mirrored {
+    path: Curve,
+    /// Where its first ink's center lies mirrored to its far half.
+    mirror: Box<dyn Fn(Vec2) -> Vec2>,
+}
+
+/// An arch `across` wide, its control points `high` up: its far half its
+/// near one mirrored left to right.
+#[cfg(test)]
+fn arch(across: f32, high: f32) -> Mirrored {
+    Mirrored {
+        path: Curve::Cubic(
+            Vec2::ZERO,
+            Vec2::new(0.0, high),
+            Vec2::new(across, high),
+            Vec2::new(across, 0.0),
+        ),
+        mirror: Box::new(move |p| Vec2::new(across - p.x, p.y)),
+    }
+}
+
+/// An S `across` wide and `high` tall, level at both ends: its far half
+/// its near one turned half round.
+#[cfg(test)]
+fn ess(across: f32, high: f32) -> Mirrored {
+    Mirrored {
+        path: Curve::Cubic(
+            Vec2::ZERO,
+            Vec2::new(0.6 * across, 0.0),
+            Vec2::new(0.4 * across, high),
+            Vec2::new(across, high),
+        ),
+        mirror: Box::new(move |p| Vec2::new(across, high) - p),
+    }
+}
+
+/// Every path of two spreads of 160 is laid from end gap to end gap
+/// (#358), whatever its solve meets on the way: the slack solve goes on
+/// past a round the lay does not answer — one that moves the slack and
+/// moves the lay by less than a thousandth of what the move asks of its
+/// gaps, since the inks' places step with the canvas's floats and a small
+/// move may leave them where they were — and where the bracket of slacks
+/// closes on a jump of the last ink, both sides of it further from the
+/// end gap than the tolerance, the inks are laid between the two. The
+/// arches are #358's, 1,120.6 + 0.37·i across and 313.77 + 0.5·j high, i
+/// below 40 and j below 4; the esses the same steps from 1,500 by 200.
 ///
-/// Control: the stop for a round the lay does not answer taken on every
-/// path, not only where the path's float steps are wider than the
-/// pattern's gaps, red: the solve stops at that round, its last ink
-/// 1.8e-3 short ("210 inks laid at a slack of -0.010735823, the last
-/// -0.0018310547 short of its end gap").
+/// Of each lay: the solve says its last ink is within the tolerance,
+/// 1e-3, of where its end gap puts it, and does not call it uneven; the
+/// last ink lies there by the canvas, mirrored where the first does; and
+/// every gap between two inks is the pattern's and the slack to a
+/// hundredth of a point, which is what the gaps' own refinement leaves
+/// round a bend. Which paths meet such a round falls where the canvas's
+/// float steps fall, so the spreads are held to how many do: 11 of the
+/// arches and 22 of the esses as this is written, 8 and 15 at the least;
+/// and that some of each are laid between two lays.
+///
+/// Controls: the lay between left out, the nearer of the bracket's two
+/// laid instead (as at 282bccca), red ("the arch
+/// 1130.59 across and 313.76797 high", its last ink 1.5e-3 short). The stop for a
+/// round the lay does not answer taken on every path, not only where the
+/// path's float steps are wider than the pattern's gaps, red ("the arch
+/// 1125.0399 across and 314.76797 high", stopped at its first such round,
+/// 1.2e-3 short).
 ///
 /// Not a `do_*` body: it reads what the solve reached through a
 /// test-only record (`pitch::SOLVED`), which a bench build does not
@@ -324,43 +366,699 @@ pub fn do_flow_pitched_lays_no_text_and_no_empty_path() {
 #[test]
 fn test_flow_pitched_solves_past_a_round_the_lay_does_not_answer() {
     use crate::flow::place::pitch::SOLVED;
-    // The arch: how far across, and how high its control points stand.
-    // Exact: the round the lay does not answer falls where the canvas's
-    // float steps fall.
-    let (across, high) = (1128.37_f32, 313.994_f32);
     let run = dot();
-    let path = Curve::Cubic(
+    type Shape = fn(f32, f32) -> Mirrored;
+    let spreads = [
+        ("arch", arch as Shape, Vec2::new(1120.6, 313.767_97), 8),
+        ("ess", ess as Shape, Vec2::new(1500.0, 200.0), 15),
+    ];
+    for (name, shape, from, at_least) in spreads {
+        let (mut unanswered, mut between) = (0, 0);
+        for i in 0..160_u16 {
+            let size = from + Vec2::new(0.37 * f32::from(i % 40), 0.5 * f32::from(i / 40));
+            let Mirrored { path, mirror } = shape(size.x, size.y);
+            // A Bézier is no longer than its control polygon.
+            let longest = size.x + 2.0 * size.y;
+            assert!(
+                2.0 * longest * f32::EPSILON < GAP,
+                "precondition: the path's float steps, {} at the most, are narrower than the pattern's gap {GAP}",
+                longest * f32::EPSILON
+            );
+            SOLVED.with(|solved| solved.set(None));
+            let placed = place_pitched(&run, &path, 0.0, [NO_END; 2]);
+            let solved = SOLVED.with(std::cell::Cell::get).expect("the pattern is laid");
+            let what = format!("the {name} {} across and {} high ({solved:?})", size.x, size.y);
+            unanswered += usize::from(solved.unanswered > 0);
+            between += usize::from(solved.between);
+            assert_eq!(
+                placed.glyphs.len(),
+                solved.count,
+                "precondition: {what}: one glyph an ink"
+            );
+            assert!(
+                solved.missed.abs() <= 1e-3 && !solved.uneven,
+                "{what}: its last ink is not at its end gap"
+            );
+            let laid = inks(&run, &placed);
+            let (first, last) = (laid[0].center(), laid[laid.len() - 1].center());
+            // The tolerance, and the float steps of the places compared.
+            let off = (mirror(first) - last).length();
+            assert!(
+                off <= 1e-3 + 4.0 * longest * f32::EPSILON,
+                "{what}: its last ink is {off} from where its first lies mirrored"
+            );
+            for (k, pair) in laid.windows(2).enumerate() {
+                let gap = far_gap(&pair[0], &pair[1]);
+                assert!(
+                    (gap - f64::from(GAP + solved.slack)).abs() <= 1e-2,
+                    "{what}: gap {k} is {gap}"
+                );
+            }
+        }
+        assert!(
+            unanswered >= at_least && between > 0,
+            "precondition: of the spread of the {name}, {unanswered} met a round the lay did not answer, \
+             {at_least} at the least, and {between} are laid between two lays"
+        );
+    }
+}
+
+/// A path that folds back on itself at a sharp corner has places no gap
+/// reaches: past the fold the inks come back beside the ones before it,
+/// and the slack that would lay the last ink at its end gap may be none
+/// at all. Such a lay is laid as evenly as was found, and says that it is
+/// uneven (#358, `RingLoss::Uneven`): the V below, 616 long to its fold
+/// and 332 back, whose worst gap is over a point off the one its slack
+/// makes it, where the same path laid out straight keeps every gap and
+/// says nothing.
+///
+/// Controls: with `place_pitched_capped` telling its trace nothing of it,
+/// red ("a fold"); with every lay between two taken for even, red
+/// likewise.
+///
+/// Not a `do_*` body: it reads the placement's trace.
+#[test]
+fn test_flow_pitched_says_where_no_slack_lays_it_evenly() {
+    use crate::flow::place::pitch::{place_pitched_capped, SOLVED};
+    use crate::flow::place::ring::RingLoss;
+    let run = dot();
+    let size = 600.0 * (1.0 + 0.0137 * 2.0);
+    let [fold, end] = [Vec2::new(0.6, 0.3), Vec2::new(0.05, 0.35)].map(|p| p * size);
+    let straight = fold + fold.normalize() * (end - fold).length();
+    for (what, to, uneven) in [("a fold", end, true), ("no fold", straight, false)] {
+        let path = [Curve::Line(Vec2::ZERO, fold), Curve::Line(fold, to)];
+        let mut trace = crate::flow::place::Trace::default();
+        let placed = place_pitched_capped(
+            &run,
+            &path,
+            0.0,
+            [NO_END; 2],
+            crate::flow::MAX_PLACED_GLYPHS,
+            Some(&mut trace),
+        );
+        let solved = SOLVED.with(std::cell::Cell::get).expect("the pattern is laid");
+        let laid = inks(&run, &placed);
+        let worst = laid
+            .windows(2)
+            .map(|pair| (far_gap(&pair[0], &pair[1]) - f64::from(GAP + solved.slack)).abs())
+            .fold(f64::from(solved.missed.abs()), f64::max);
+        assert_eq!(
+            worst > 1.0,
+            uneven,
+            "precondition: {what}: the lay is {worst} off at its worst"
+        );
+        assert_eq!(
+            trace.ring,
+            uneven.then_some(RingLoss::Uneven),
+            "{what}: whether the placement says it is uneven, {worst} off at its worst"
+        );
+    }
+}
+
+/// Round a turn as tight as its inks, where the last ink moves by far less
+/// or by twice what an equal share of each gap asks of it, the slack is
+/// solved all the same (#358), in the rounds it has: every lay's last ink
+/// within the tolerance, 1e-3, of its end gap, its inks as even as a lay at
+/// its slack is — but one of the 48, a loop where the canvas's floats are
+/// 2.4e-4 apart, which says that it is uneven. (A loop's lays say so too
+/// where their inks' own places stop short of their gaps, which no slack
+/// mends: #410.) A cusp-like
+/// loop some 20 across, at the canvas's origin and 3,000 off it, along
+/// which the shares close a tenth of the miss a round and never pass the
+/// end; and an S and a bow between two pairs of boxes, along which they
+/// step to and fro between two slacks, and one that lays the last ink where
+/// its end gap puts it is found for every one all the same, none of them
+/// laid between two.
+///
+/// Controls: the late rounds stepping by the shares alone, red
+/// ("a loop: 0 of 12 unsolved at the most", up to 0.02 short); their step
+/// not doubled while no slack has passed the end, red ("a loop far off: 1
+/// of 12 unsolved", two laid short); a step back across the bracket taken,
+/// red ("an S between boxes: 0 of 12 laid between two slacks", three laid
+/// so).
+///
+/// Not a `do_*` body: it reads what the solve reached through a
+/// test-only record (`pitch::SOLVED`), which a bench build does not
+/// compile.
+#[test]
+fn test_flow_pitched_solves_round_a_turn_as_tight_as_its_inks() {
+    use crate::flow::place::pitch::SOLVED;
+    let run = dot();
+    let boxes_at = |from: Vec2, to: Vec2| {
+        [
+            [
+                Rect::new(from - Vec2::new(9.0, 6.0), Vec2::new(5.0, 9.0)),
+                Rect::new(from - Vec2::new(5.0, 9.0), Vec2::new(9.0, 4.0)),
+            ],
+            [
+                Rect::new(to + Vec2::new(-3.0, 2.0), Vec2::new(5.0, 9.0)),
+                Rect::new(to + Vec2::new(3.0, -4.0), Vec2::new(5.0, 9.0)),
+            ],
+        ]
+    };
+    let cubic = |[b, c, d]: [Vec2; 3], size: f32, at: Vec2| {
+        Curve::Cubic(at, at + b * size, at + c * size, at + d * size)
+    };
+    let (looped, bent) = (
+        [Vec2::new(1.4, 0.9), Vec2::new(-0.6, 0.9), Vec2::new(0.8, 0.0)],
+        [Vec2::new(0.6, 0.0), Vec2::new(0.4, 0.5), Vec2::new(1.0, 0.5)],
+    );
+    // The bow, a quadratic, as the cubic it is.
+    let bow = [
+        Vec2::new(0.6, 0.066_666_67),
+        Vec2::new(0.833_333_3, 0.333_333_34),
+        Vec2::new(0.7, 0.8),
+    ];
+    for (what, shape, size, at, boxed, [unsolved, between]) in [
+        ("a loop", looped, 20.0, 0.0, false, [0, 3]),
+        ("a loop far off", looped, 20.0, 3000.0, false, [1, 5]),
+        ("an S between boxes", bent, 100.0, 0.0, true, [0, 0]),
+        ("a bow between boxes", bow, 20.0, 0.0, true, [0, 0]),
+    ] {
+        let (mut missed, mut halfway) = (Vec::new(), Vec::new());
+        for i in 0..12_u8 {
+            let size = size * (1.0 + 0.0137 * f32::from(i));
+            let at = Vec2::splat(at);
+            let path = cubic(shape, size, at);
+            let boxes = boxes_at(at, at + shape[2] * size);
+            let ends = [0, 1].map(|end| {
+                if boxed {
+                    PathEnd {
+                        inks: &boxes[end],
+                        back: 6.0,
+                        hold: 0.0,
+                    }
+                } else {
+                    NO_END
+                }
+            });
+            SOLVED.with(|solved| solved.set(None));
+            place_pitched(&run, &path, 0.0, ends);
+            let solved = SOLVED.with(std::cell::Cell::get).expect("the pattern is laid");
+            assert!(
+                solved.missed.abs() <= 1e-3 || solved.uneven,
+                "{what} {size} across is off its end gap and does not say so: {solved:?}"
+            );
+            if !solved.solved {
+                missed.push((size, solved));
+            }
+            if solved.between {
+                halfway.push((size, solved));
+            }
+        }
+        assert!(
+            missed.len() <= unsolved,
+            "{what}: {unsolved} of 12 unsolved at the most: {missed:?}"
+        );
+        assert!(
+            halfway.len() <= between,
+            "{what}: {between} of 12 laid between two slacks at the most: {halfway:?}"
+        );
+    }
+}
+
+#[test]
+fn test_flow_pitched_says_where_an_end_gap_is_not_kept() {
+    do_flow_pitched_says_where_an_end_gap_is_not_kept();
+}
+
+/// A lay with one end gap off says that it is uneven, though every gap
+/// between two of its inks is the same (#358, review 6518108571). Along a
+/// line between two boxes, a third beside it near one end: as the end gap
+/// asked for grows, that end's ink is set past the third box at once, by
+/// some points, so that no slack lays the inks to both ends. With the third
+/// at the start the start's gap is off, and with it at the end the end's:
+/// by more than a point, a lone ink, its other gap kept. So is it, by half
+/// a point, at the end of three inks, the gaps between them kept too.
+///
+/// Measured between the placed ink boxes and the boxes at the ends.
+///
+/// Controls: with no end gap measured, red ("along 18, a box [9, 3] from
+/// its start: it says that it is uneven"); the end's measured and the
+/// start's not, red (the same line); a held end that lies short of its gap
+/// taken for one that keeps it, red ("its end gaps are [3.82, 0.74]").
+pub fn do_flow_pitched_says_where_an_end_gap_is_not_kept() {
+    use crate::flow::place::pitch::place_pitched_capped;
+    use crate::flow::place::ring::RingLoss;
+    use crate::flow::place::Trace;
+    let run = dot();
+    for (length, beside, at_start, count, off) in [
+        (18.0_f32, Vec2::new(9.0, 3.0), true, 1, 1.0..2.0),
+        (14.0, Vec2::new(9.0, 3.0), false, 1, 1.0..2.0),
+        (17.0, Vec2::new(6.0, 5.0), false, 3, 0.4..0.5),
+    ] {
+        let what = format!(
+            "along {length}, a box {beside} from its {}",
+            if at_start { "start" } else { "end" }
+        );
+        let mirrored = |b: Rect| Rect::new(Vec2::new(length - b.max().x, b.origin.y), b.max() - b.origin);
+        let before = Rect::new(Vec2::new(-8.0, -3.0), Vec2::new(5.0, 6.0));
+        let third = Rect::new(beside, Vec2::new(6.0, 4.0));
+        let (two, one) = if at_start {
+            ([before, third], [mirrored(before)])
+        } else {
+            ([mirrored(before), mirrored(third)], [before])
+        };
+        let boxes: [&[Rect]; 2] = if at_start { [&two, &one] } else { [&one, &two] };
+        let ends = boxes.map(|inks| PathEnd {
+            inks,
+            back: 0.0,
+            hold: 0.0,
+        });
+        let mut trace = Trace::default();
+        let placed = place_pitched_capped(
+            &run,
+            &Curve::Line(Vec2::ZERO, Vec2::new(length, 0.0)),
+            0.0,
+            ends,
+            crate::flow::MAX_PLACED_GLYPHS,
+            Some(&mut trace),
+        );
+        let laid = inks(&run, &placed);
+        assert_eq!(laid.len(), count, "precondition: {what}: its inks");
+        let end_gap = |ink: &Rect, boxes: &[Rect]| {
+            let gaps = boxes.iter().map(|b| far_gap(b, ink));
+            gaps.fold(f64::INFINITY, f64::min)
+        };
+        let gaps = [end_gap(&laid[0], boxes[0]), end_gap(&laid[count - 1], boxes[1])];
+        let (kept, other) = if at_start {
+            (gaps[1], gaps[0])
+        } else {
+            (gaps[0], gaps[1])
+        };
+        for pair in laid.windows(2) {
+            let gap = far_gap(&pair[0], &pair[1]);
+            assert!(
+                (gap - kept).abs() <= 1e-3,
+                "precondition: {what}: every other gap is the same: {gap} and {kept}"
+            );
+        }
+        assert!(
+            off.contains(&(other - kept).abs()),
+            "{what}: its end gaps are {gaps:?}, {off:?} apart"
+        );
+        assert_eq!(
+            trace.ring,
+            Some(RingLoss::Uneven),
+            "{what}: it says that it is uneven, its end gaps {gaps:?}"
+        );
+    }
+}
+
+#[test]
+fn test_flow_pitched_lays_the_more_even_of_what_its_slack_closed_on() {
+    do_flow_pitched_lays_the_more_even_of_what_its_slack_closed_on();
+}
+
+/// Where no slack lays the inks, they are laid as evenly as was found
+/// (#358): between the two lays the slack closed on, or, where that is
+/// further off, as the nearer of the two. Along a path that turns back
+/// twice, the inks past a turn lie on one of its legs in the one lay and
+/// on the next in the other, and between them neither's gaps are kept: one
+/// is 4.6 points off there, and 1.1 at the worst in the nearer lay, which
+/// is laid, and says that it is uneven.
+///
+/// Control: the lay between the two kept whatever it is off by, red ("46
+/// inks, a gap 3.76 off").
+pub fn do_flow_pitched_lays_the_more_even_of_what_its_slack_closed_on() {
+    use crate::flow::place::pitch::place_pitched_capped;
+    use crate::flow::place::ring::RingLoss;
+    use crate::flow::place::Trace;
+    let run = dot();
+    let turns = [
         Vec2::ZERO,
-        Vec2::new(0.0, high),
-        Vec2::new(across, high),
-        Vec2::new(across, 0.0),
+        Vec2::new(120.0, 50.4),
+        Vec2::new(1.2, 92.4),
+        Vec2::new(55.2, 92.4),
+    ];
+    let path: Vec<Curve> = turns.windows(2).map(|w| Curve::Line(w[0], w[1])).collect();
+    let mut trace = Trace::default();
+    let placed = place_pitched_capped(
+        &run,
+        &path,
+        0.0,
+        [NO_END; 2],
+        crate::flow::MAX_PLACED_GLYPHS,
+        Some(&mut trace),
     );
-    // A Bézier is no longer than its control polygon.
-    let longest = across + 2.0 * high;
+    let laid = inks(&run, &placed);
+    let mut gaps: Vec<f64> = laid.windows(2).map(|pair| far_gap(&pair[0], &pair[1])).collect();
+    gaps.sort_by(f64::total_cmp);
+    let own = gaps[gaps.len() / 2];
+    let off = (own - gaps[0]).max(gaps[gaps.len() - 1] - own);
     assert!(
-        2.0 * longest * f32::EPSILON < GAP,
-        "precondition: the path's float steps, {} at the most, are narrower than the pattern's gap {GAP}",
-        longest * f32::EPSILON
+        (0.5..1.5).contains(&off),
+        "{} inks, a gap {off} off the {own} between most: 1.1, as in the nearer lay",
+        laid.len()
     );
-    SOLVED.with(|solved| solved.set(None));
-    let placed = place_pitched(&run, &path, 0.0, [NO_END; 2]);
-    let solved = SOLVED.with(std::cell::Cell::get).expect("the pattern is laid");
+    assert_eq!(trace.ring, Some(RingLoss::Uneven), "it says that it is uneven");
+}
+
+/// A path that folds back on itself, 0.6 across and 0.3 down, then most of
+/// the way back, `size` times: its two legs each a straight cubic, or
+/// nearly.
+fn fold(size: f32) -> Vec<Curve> {
+    let v = |x: f32, y: f32| Vec2::new(x, y) * size;
+    vec![
+        Curve::Cubic(Vec2::ZERO, v(0.2, 0.1), v(0.4, 0.2), v(0.6, 0.3)),
+        Curve::Cubic(v(0.6, 0.3), v(0.4, 0.31), v(0.2, 0.33), v(0.05, 0.35)),
+    ]
+}
+
+#[test]
+fn test_flow_pitched_says_where_an_end_with_no_box_is_not_kept() {
+    do_flow_pitched_says_where_an_end_with_no_box_is_not_kept();
+}
+
+/// With nothing beside its ends, a lay's end gaps are measured too, from
+/// the path's ends (#358, review 6518108571): along a fold 88.75 across,
+/// 16 inks lie with every gap between them the same, and the last a fifth
+/// of a point further from the path's end than the first from its start.
+/// It says that it is uneven.
+///
+/// Control: an end with no box taken to be at its gap, red.
+pub fn do_flow_pitched_says_where_an_end_with_no_box_is_not_kept() {
+    use crate::flow::place::pitch::place_pitched_capped;
+    use crate::flow::place::ring::RingLoss;
+    use crate::flow::place::Trace;
+    let run = dot();
+    let path = fold(88.75);
+    let mut trace = Trace::default();
+    let placed = place_pitched_capped(
+        &run,
+        &path,
+        0.0,
+        [NO_END; 2],
+        crate::flow::MAX_PLACED_GLYPHS,
+        Some(&mut trace),
+    );
+    let laid = inks(&run, &placed);
+    let gaps: Vec<f64> = laid.windows(2).map(|pair| far_gap(&pair[0], &pair[1])).collect();
+    assert!(
+        gaps.iter().all(|gap| (gap - gaps[0]).abs() <= 1e-3),
+        "precondition: every gap between two inks is the same: {gaps:?}"
+    );
+    let [from_start, from_end] = from_ends(&path, &laid);
+    assert!(
+        (from_end - from_start).abs() > 0.1,
+        "precondition: the ends' inks lie {from_start} and {from_end} from them"
+    );
     assert_eq!(
-        placed.glyphs.len(),
-        solved.count,
-        "precondition: one glyph an ink"
+        trace.ring,
+        Some(RingLoss::Uneven),
+        "it says that it is uneven, its ends' inks {from_start} and {from_end} from them"
     );
+}
+
+/// How far the first of `laid` lies from the start of `path`, and the last
+/// from its end, center to point.
+fn from_ends(path: &[Curve], laid: &[Rect]) -> [f32; 2] {
+    let (start, end) = (path[0].point(0.0), path[path.len() - 1].point(1.0));
+    [
+        laid[0].center().distance(start),
+        laid[laid.len() - 1].center().distance(end),
+    ]
+}
+
+#[test]
+fn test_flow_pitched_says_of_every_lay_whether_its_gaps_are_the_same() {
+    do_flow_pitched_says_of_every_lay_whether_its_gaps_are_the_same();
+}
+
+/// Whatever stopped its solve, a lay says that it is uneven where two of
+/// its gaps are further apart than twice the hundredth of a point each is
+/// held to (#358, review 6518108571), and does not where they are the same
+/// and its two end inks lie as far from the path's ends. Read
+/// between the placed ink boxes, over 240 paths: arches, esses, loops,
+/// elbows and folds, 40 to 400 across. Some of either kind, so that neither
+/// answer stands for all.
+///
+/// Control: a lay whose slack was solved taken for even with no gap of it
+/// looked at, red ("the elbow 47.5 across says that it is uneven, its gaps
+/// 0.027 apart").
+pub fn do_flow_pitched_says_of_every_lay_whether_its_gaps_are_the_same() {
+    use crate::flow::place::pitch::place_pitched_capped;
+    use crate::flow::place::ring::RingLoss;
+    use crate::flow::place::Trace;
+    let run = dot();
+    let cubic = |size: f32, [bx, by, cx, cy, dx, dy]: [f32; 6]| {
+        let at = |x: f32, y: f32| Vec2::new(x, y) * size;
+        vec![Curve::Cubic(Vec2::ZERO, at(bx, by), at(cx, cy), at(dx, dy))]
+    };
+    type Shape<'a> = &'a dyn Fn(f32) -> Vec<Curve>;
+    let shapes: [(&str, Shape); 5] = [
+        ("arch", &|size| cubic(size, [0.0, 0.3, 1.0, 0.3, 1.0, 0.0])),
+        ("ess", &|size| cubic(size, [0.6, 0.0, 0.4, 0.5, 1.0, 0.5])),
+        ("loop", &|size| cubic(size, [1.4, 0.9, -0.6, 0.9, 0.8, 0.0])),
+        ("elbow", &|size| {
+            let (corner, end) = (Vec2::new(0.6, 0.0) * size, Vec2::new(0.6, 0.4) * size);
+            vec![Curve::Line(Vec2::ZERO, corner), Curve::Line(corner, end)]
+        }),
+        ("fold", &fold),
+    ];
+    let mut said = [0; 2];
+    for (name, shape) in shapes {
+        for i in 0..48_u8 {
+            let size = 40.0 + 7.5 * f32::from(i);
+            let path = shape(size);
+            let mut trace = Trace::default();
+            let placed = place_pitched_capped(
+                &run,
+                &path,
+                0.0,
+                [NO_END; 2],
+                crate::flow::MAX_PLACED_GLYPHS,
+                Some(&mut trace),
+            );
+            let (mut least, mut most) = (f64::INFINITY, f64::NEG_INFINITY);
+            let laid = inks(&run, &placed);
+            for pair in laid.windows(2) {
+                let gap = far_gap(&pair[0], &pair[1]);
+                (least, most) = (least.min(gap), most.max(gap));
+            }
+            let apart = most - least;
+            let [from_start, from_end] = from_ends(&path, &laid);
+            // The hundredth, and the canvas's float steps.
+            if apart > 0.021 {
+                assert_eq!(
+                    trace.ring,
+                    Some(RingLoss::Uneven),
+                    "the {name} {size} across says that it is uneven, its gaps {apart} apart"
+                );
+            } else if apart < 1e-3 && (from_start - from_end).abs() < 1e-3 {
+                assert_eq!(
+                    trace.ring, None,
+                    "the {name} {size} across says nothing, its gaps {apart} apart"
+                );
+            }
+            said[usize::from(trace.ring.is_some())] += 1;
+        }
+    }
     assert!(
-        solved.unanswered > 0,
-        "precondition: the solve met a round the lay did not answer ({solved:?})"
+        said.iter().all(|&lays| lays >= 40),
+        "precondition: lays that say nothing, and lays that say they are uneven: {said:?}"
     );
+}
+
+#[test]
+fn test_flow_pitched_calls_no_long_line_uneven_for_its_rounding() {
+    do_flow_pitched_calls_no_long_line_uneven_for_its_rounding();
+}
+
+/// A long line's lay is not called uneven for the rounding of its places
+/// (#358): along 400 lines of 16,500 to 22,600, level and slanting, where a
+/// float step is 2e-3 of a point, the last ink is set to two of them of
+/// where its end gap puts it, or its hold, and that place is itself read to
+/// two. Every gap between the placed ink boxes is the same to a hundredth,
+/// and the placement says nothing. Half end at a box 20 off, whose gap the
+/// slack makes; half at one 900 off, further than that gap, where the
+/// path's hold sets the last ink.
+///
+/// Control: an end gap held to the two tolerances summed and then to two
+/// float steps, in place of each to its two, red ("level, 16669.07 long, a
+/// box 900 off").
+pub fn do_flow_pitched_calls_no_long_line_uneven_for_its_rounding() {
+    use crate::flow::place::pitch::place_pitched_capped;
+    use crate::flow::place::Trace;
+    let run = dot();
+    for i in 0..400_u16 {
+        let k = f32::from(i);
+        let length = 16_500.0 + 15.37 * k;
+        for (way, dir) in [("level", Vec2::X), ("slanting", Vec2::new(0.8, 0.6))] {
+            for box_at in [20.0, 900.0] {
+                let what = format!("{way}, {length} long, a box {box_at} off");
+                let end = dir * length;
+                let beyond = [Rect::new(end + Vec2::splat(box_at), Vec2::splat(4.0))];
+                let held = PathEnd {
+                    inks: &beyond,
+                    back: 8.0,
+                    hold: 6.0 + 0.0137 * (k % 100.0),
+                };
+                let mut trace = Trace::default();
+                let placed = place_pitched_capped(
+                    &run,
+                    &Curve::Line(Vec2::ZERO, end),
+                    450.0,
+                    [NO_END, held],
+                    crate::flow::MAX_PLACED_GLYPHS,
+                    Some(&mut trace),
+                );
+                let laid = inks(&run, &placed);
+                let gaps = laid.windows(2).map(|pair| far_gap(&pair[0], &pair[1]));
+                let (least, most) = gaps.fold((f64::INFINITY, f64::NEG_INFINITY), |(least, most), gap| {
+                    (least.min(gap), most.max(gap))
+                });
+                assert!(
+                    laid.len() > 30 && most - least <= 1e-2,
+                    "precondition: {what}: the gaps of {} inks are {least} to {most}",
+                    laid.len()
+                );
+                assert_eq!(trace.ring, None, "{what}: it says nothing");
+            }
+        }
+    }
+}
+
+#[test]
+fn test_flow_pitched_lays_a_solved_count_before_an_uneven_one() {
+    do_flow_pitched_lays_a_solved_count_before_an_uneven_one();
+}
+
+/// Of the two counts nearest, one no slack lays evenly gives way to the
+/// other where that is laid evenly (#358, review 6518108571; every gap
+/// the same comes first, D34): along a line 310.8 long and back, 102 inks
+/// lie nearest their natural gaps, but one of them has no place at the
+/// fold, and a gap was 4.5 points off. 101 lie there with every gap the
+/// same, and it says nothing.
+///
+/// Control: the count nearest its natural gap laid whether or not its slack
+/// is solved, red (102 inks).
+pub fn do_flow_pitched_lays_a_solved_count_before_an_uneven_one() {
+    use crate::flow::place::pitch::place_pitched_capped;
+    use crate::flow::place::Trace;
+    let run = dot();
+    let to = Vec2::new(310.8, 0.0);
+    let path = [Curve::Line(Vec2::ZERO, to), Curve::Line(to, Vec2::ZERO)];
+    let mut trace = Trace::default();
+    let placed = place_pitched_capped(
+        &run,
+        &path[..],
+        0.0,
+        [NO_END; 2],
+        crate::flow::MAX_PLACED_GLYPHS,
+        Some(&mut trace),
+    );
+    let laid = inks(&run, &placed);
+    let gaps: Vec<f64> = laid.windows(2).map(|pair| far_gap(&pair[0], &pair[1])).collect();
+    let least = gaps.iter().copied().fold(f64::INFINITY, f64::min);
+    let most = gaps.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    assert_eq!(laid.len(), 101, "one ink fewer than lies nearest its natural gap");
+    assert!(most - least <= 1e-3, "every gap the same: {least} to {most}");
+    assert_eq!(trace.ring, None, "it says nothing");
+}
+
+#[test]
+fn test_flow_pitched_keeps_an_uneven_count_where_the_other_is_less_even() {
+    do_flow_pitched_keeps_an_uneven_count_where_the_other_is_less_even();
+}
+
+/// A count no slack lays evenly gives way to the other only where that
+/// lies more evenly (#358, review 6518108571): along the `fold` at 92.5, the
+/// 16 inks nearest their natural gaps lie with no gap further than 0.03 of
+/// a point off, their last end's, and say so; the other count's last ink
+/// lies where its end gap puts it, and one of its gaps is 2.65 off.
+///
+/// Control: the other count laid wherever its slack is solved, red ("the
+/// gaps of 17 inks").
+pub fn do_flow_pitched_keeps_an_uneven_count_where_the_other_is_less_even() {
+    use crate::flow::place::pitch::place_pitched_capped;
+    use crate::flow::place::ring::RingLoss;
+    use crate::flow::place::Trace;
+    let run = dot();
+    let path = fold(92.5);
+    let mut trace = Trace::default();
+    let placed = place_pitched_capped(
+        &run,
+        &path,
+        0.0,
+        [NO_END; 2],
+        crate::flow::MAX_PLACED_GLYPHS,
+        Some(&mut trace),
+    );
+    let laid = inks(&run, &placed);
+    let gaps: Vec<f64> = laid.windows(2).map(|pair| far_gap(&pair[0], &pair[1])).collect();
+    let least = gaps.iter().copied().fold(f64::INFINITY, f64::min);
+    let most = gaps.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     assert!(
-        solved.missed.abs() <= 1e-3,
-        "{} inks laid at a slack of {}, the last {} short of its end gap",
-        solved.count,
-        solved.slack,
-        solved.missed
+        most - least <= 0.05,
+        "the gaps of {} inks are {least} to {most}",
+        laid.len()
     );
+    assert_eq!(laid.len(), 16, "the count nearest its natural gap");
+    assert_eq!(trace.ring, Some(RingLoss::Uneven), "it says that it is uneven");
+}
+
+#[test]
+fn test_flow_pitched_sets_a_lone_ink_midway_whatever_its_gap() {
+    do_flow_pitched_sets_a_lone_ink_midway_whatever_its_gap();
+}
+
+/// An ink whose pattern's gap dwarfs its path lies midway along it (#358):
+/// both its end gaps are the same, cut back from the pattern's by the same
+/// slack. Along a slant 360 long, at spacings from 10³ to 3 × 10³⁸ — past
+/// half the largest `f32`, where two slacks' sum is none — the one dot is
+/// set at the middle, to a hundredth of a point; and between two boxes, off
+/// either end, as far from the one as from the other.
+///
+/// Counted from the natural gap, the slack is about as large as the gap,
+/// and at 10¹⁰ its floats are a thousand points apart: no two of them lay
+/// the ink a path's length apart. And 16 halvings of so wide a bracket left
+/// the ink off its path by a 2¹⁵th of the gap, 306,000 round a box 300 by
+/// 200 (at 282bccca). A gap wider than its path is counted from the
+/// tightest one instead, so its slack is what is left of it.
+///
+/// Controls: every slack counted from the natural gap, red ("spaced 1e10:
+/// the ink's gap to either box is the same: 209.2 and 213.9"). The bracket
+/// halved where an equal share would leave a gap below none, in place of
+/// the share its two misses say, red ("spaced 1e20": 208.6 and 214.6).
+pub fn do_flow_pitched_sets_a_lone_ink_midway_whatever_its_gap() {
+    let run = dot();
+    let to = Vec2::new(0.6, 0.8) * 360.0;
+    for spacing in [1e3_f32, 1e6, 1e10, 1e20, 3e38] {
+        let placed = place_pitched(&run, &Curve::Line(Vec2::ZERO, to), spacing, [NO_END; 2]);
+        let laid = inks(&run, &placed);
+        assert_eq!(
+            laid.len(),
+            1,
+            "spaced {spacing:e}: one ink on a path shorter than a gap"
+        );
+        let off = (laid[0].center() - to * 0.5).length();
+        assert!(
+            off <= 1e-2,
+            "spaced {spacing:e}: the ink is {off} from the path's middle"
+        );
+        // A box off either end, neither in line with the path: the gaps to
+        // them grow with the place by other than the path's length.
+        let boxes = [
+            Rect::new(Vec2::new(-60.0, -25.0), Vec2::splat(END_BOX)),
+            Rect::new(to + Vec2::new(5.0, 40.0), Vec2::splat(END_BOX)),
+        ];
+        let (gaps, laid, _) = laid_between(
+            &run,
+            &[Curve::Line(Vec2::ZERO, to)],
+            spacing,
+            boxes,
+            0.0,
+            crate::flow::MAX_PLACED_GLYPHS,
+        );
+        assert_eq!(laid.len(), 1, "spaced {spacing:e}: one ink between the boxes");
+        assert!(
+            (gaps[0] - gaps[1]).abs() <= 1e-2,
+            "spaced {spacing:e}: the ink's gap to either box is the same: {} and {}",
+            gaps[0],
+            gaps[1]
+        );
+    }
 }
 
 /// On a path whose floats cannot resolve the pattern's gaps, the solve of

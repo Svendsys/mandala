@@ -75,7 +75,9 @@
 //! ([`LAYS_HELD`]) and the glyphs of the inks it would then hold, which
 //! are counted once the run is laid (#313, ruling B18.1 §4); once it is
 //! spent no further run is laid. A ring its
-//! budget stops, or its cap holds, is short ([`RingLoss::Short`]).
+//! budget stops, or its cap holds, is short ([`RingLoss::Short`]); one with
+//! a run whose gaps, measured as they are laid, are not what its spacing
+//! makes them, uneven ([`RingLoss::Uneven`]; `pitch`'s module docs, #358).
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -166,7 +168,10 @@ thread_local! {
 /// The lays of a run held back for whenever its count or its spacing
 /// asks whether it may go on: the two counts its spacing is solved for
 /// each begin with a lay the budget is not asked about, a round of the
-/// spacing is one more, and the lay at the spacing found one more.
+/// spacing is one more, and what is laid at the end one more: a lay at a
+/// spacing none was tried at, or the measures of what was — of a lay
+/// between two, of those two, and of the other count's — four reads an ink
+/// at the most, which is less than a lay ([`INK_READS`]).
 const LAYS_HELD: usize = 4;
 
 /// The glyph steps a lay of a run of `inks` inks takes at most.
@@ -580,6 +585,16 @@ struct Corner {
     ink: Rect,
 }
 
+/// What [`place_directional`] laid one run of a ring as: its glyphs,
+/// whether its cap cut it, and whether its spacing was not solved
+/// ([`Pitched::uneven`](super::pitch::Pitched::uneven)).
+#[derive(Default)]
+struct LaidRun {
+    glyphs: Vec<PlacedGlyph>,
+    cut: bool,
+    uneven: bool,
+}
+
 /// The corner `unit` set at turn `turn` (`0` the top left, clockwise) of
 /// `outline`, a turn of a box ([`turns_as_a_box`], see the module docs).
 /// It is set as its neighbors are where their sides run straight, read at
@@ -805,9 +820,8 @@ pub(super) fn place_directional(
         ((left as f64 * needs[k] as f64 / rest as f64).ceil() as usize).min(left)
     };
     let count = runs.len();
-    // Lay run `k` at most `inks` inks: its glyphs, and whether its cap
-    // cut it. `None` where it lays none.
-    let lay_run = |k: usize, inks: usize| -> Option<(Vec<PlacedGlyph>, bool)> {
+    // Lay run `k` at most `inks` inks. `None` where it lays none.
+    let lay_run = |k: usize, inks: usize| -> Option<LaidRun> {
         let r = &runs[k];
         let (marks, clusters) = of(r.kind);
         // A side of a box: the outline's side from its box's corner to the
@@ -888,9 +902,13 @@ pub(super) fn place_directional(
             let edge = work.spent(&arc) as i64 - allowed as i64;
             RUN_EDGE.with(|most| most.set(Some(most.get().map_or(edge, |was| was.max(edge)))));
         }
-        Some((laid, pitched.truncated))
+        Some(LaidRun {
+            glyphs: laid,
+            cut: pitched.truncated,
+            uneven: pitched.uneven,
+        })
     };
-    let mut by_run: Vec<(Vec<PlacedGlyph>, bool)> = vec![(Vec::new(), false); count];
+    let mut by_run: Vec<LaidRun> = (0..count).map(|_| LaidRun::default()).collect();
     let mut laid_by_runs = 0usize;
     for k in 0..count {
         let (marks, clusters) = of(runs[k].kind);
@@ -904,7 +922,7 @@ pub(super) fn place_directional(
             continue;
         }
         if let Some(laid) = lay_run(k, inks) {
-            laid_by_runs += laid.0.len();
+            laid_by_runs += laid.glyphs.len();
             by_run[k] = laid;
         }
     }
@@ -913,26 +931,28 @@ pub(super) fn place_directional(
     // holds where the cap would hold the whole ring.
     for k in 0..count {
         let spare = room.saturating_sub(laid_by_runs);
-        let (laid, cut) = &by_run[k];
-        if !cut || spare == 0 || stopped.get() {
+        if !by_run[k].cut || spare == 0 || stopped.get() {
             continue;
         }
-        let had = laid.len();
+        let had = by_run[k].glyphs.len();
         let inks = (had + spare) / widest(of(runs[k].kind).1);
         // Kept only where it lays more: a budget spent in it lays the
         // count found so far, which may be fewer.
-        if let Some(again) = lay_run(k, inks).filter(|again| again.0.len() > had) {
-            laid_by_runs = laid_by_runs - had + again.0.len();
+        if let Some(again) = lay_run(k, inks).filter(|again| again.glyphs.len() > had) {
+            laid_by_runs = laid_by_runs - had + again.glyphs.len();
             by_run[k] = again;
         }
     }
-    let truncated = by_run.iter().any(|(_, cut)| *cut);
+    let truncated = by_run.iter().any(|run| run.cut);
+    if by_run.iter().any(|run| run.uneven) {
+        work.lose(RingLoss::Uneven);
+    }
     let mut placed: Vec<PlacedGlyph> = Vec::new();
-    for (corner, (laid, _)) in corners.iter().zip(by_run) {
+    for (corner, run) in corners.iter().zip(by_run) {
         if let Some(c) = corner {
             placed.extend_from_slice(&c.glyphs);
         }
-        placed.extend(laid);
+        placed.extend(run.glyphs);
     }
     if stopped.get() || capped || truncated {
         work.lose(RingLoss::Short);

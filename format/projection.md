@@ -110,8 +110,11 @@ node to the node it leads to.
   one. The gaps at its two ends are among them, each measured from
   its end glyph's ink to the nearest ink of the node's rings, or to its
   rectangle: the end glyph moves back past the side's midpoint, through
-  the rings and never into the rectangle, or on, to keep it. Any other
-  path is walked by its fit mode from its start.
+  the rings and never into the rectangle, or on, to keep it. Round a
+  tight bend, at a sharp corner or where a path folds back on itself, a
+  gap between two inks may differ from the rest; the glyphs then lie as
+  evenly as was found. Any other path is walked by its fit mode from
+  its start.
 - **Behind a node.** A node's contents take priority over every path
   that does not end at it. A glyph of a path's body or caps is not drawn
   where its box — its ink where its ink was read, and otherwise its

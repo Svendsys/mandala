@@ -93,6 +93,11 @@ pub(crate) use place::halves::SHAPE_NOTDEF_STEPS;
 /// included: what the projection harness holds each body to (#387).
 #[cfg(any(test, fuzzing))]
 pub(crate) use place::open_work_steps;
+/// The last pitched lay's work and how it was left, a test counter: what
+/// tells the projection's tests which connectors say they are uneven
+/// (#358).
+#[cfg(test)]
+pub(crate) use place::pitch::LAST_PITCHED;
 /// The last `Repeat` ring laid round a closed path on this thread, a test
 /// counter (#310): what the projection harness's bound is held to
 /// (ruling B47.1).
