@@ -704,70 +704,52 @@ fn test_sampled_row_regions_split_and_clamp_to_the_shown_width() {
     assert_eq!(spans_of(9, 2, 0, Some(c)), vec![]);
 }
 
-/// A shipped face that tiles the console's border at a different
-/// pitch from cosmic-text's default, with that pitch. The pitch is the
-/// wider of the two rules the border draws — `─` and `│`, as
-/// `console_overlay_areas` measures it — computed here from the
-/// per-glyph advances rather than through `measure_max_glyph_advance`,
-/// so the expectation does not quote the subject. Without such a face,
-/// "measured in the configured face" and "measured in the default
-/// face" are the same number and nothing below can tell them apart.
-fn face_with_distinct_rule_advance(fs: &mut baumhard::font::FontSystem, size: f32) -> (AppFont, f32) {
-    use baumhard::font::metric_cache::glyph_advance_with;
-    let mut pitch = |face: Option<AppFont>| {
-        let [level, vertical] = ["\u{2500}", "\u{2502}"].map(|rule| {
-            let advance = glyph_advance_with(fs, face, size, rule);
-            baumhard::util::test_faces::hold_text(rule, face, fs);
-            advance
-        });
-        level.max(vertical)
-    };
-    let default_w = pitch(None);
-    baumhard::font::fonts::compiled_families()
-        .iter()
-        .map(|(name, _)| name.as_str())
-        .filter_map(baumhard::font::fonts::app_font_by_family)
-        .find_map(|face| {
-            let w = pitch(Some(face));
-            (w > 0.0 && w != default_w).then_some((face, w))
-        })
-        .expect("some shipped face tiles the border rules at a different pitch than the default")
-}
-
-/// `measure_max_glyph_advance` measures in the face it is given. A
-/// face whose box-drawing rules have a different advance from the
-/// default must measure differently, or a configured `console_font`
-/// tiles its border at the wrong pitch.
+/// `measure_max_glyph_advance` measures in the face it is given: the wider
+/// of `M` and `|` in Norse, whose letters are narrower than the default
+/// face's. The expectation is the wider of the two's own advances, read
+/// one at a time.
 #[test]
 fn test_measure_max_glyph_advance_measures_in_the_given_face() {
+    use baumhard::font::metric_cache::glyph_advance_with;
     baumhard::font::fonts::init();
-    let size = 18.0;
+    let (size, face) = (18.0, Some(AppFont::Norse));
     let mut fs = baumhard::font::fonts::acquire_font_system_write("renderer::tests (face advance)");
-    let (face, face_w) = face_with_distinct_rule_advance(&mut fs, size);
-    assert_eq!(
-        measure_max_glyph_advance(&mut fs, Some(face), &["\u{2500}", "\u{2502}"], size),
-        face_w
-    );
+    let [wide, narrow] = ["M", "|"].map(|letter| {
+        let advance = glyph_advance_with(&mut fs, face, size, letter);
+        baumhard::util::test_faces::hold_text(letter, face, &mut fs);
+        advance
+    });
+    assert!(wide > narrow && narrow > 0.0, "precondition: {wide}, {narrow}");
+    assert_eq!(measure_max_glyph_advance(&mut fs, face, &["|", "M"], size), wide);
     // Control: the same call without the face answers the default's
     // width, so the line above is the face pin's doing.
-    assert_ne!(
-        measure_max_glyph_advance(&mut fs, None, &["\u{2500}", "\u{2502}"], size),
-        face_w
-    );
+    assert_ne!(measure_max_glyph_advance(&mut fs, None, &["|", "M"], size), wide);
 }
 
 /// The console frame tiles its right border at the column pitch of the
 /// face the border draws in — `console_font` when configured. Measured
 /// in the default face instead, the right column lands where the
 /// default face's columns would end, off the configured face's grid.
+///
+/// The face is African, the only bundled one but the ornament face that
+/// has the border's rules: it gives them no advance, so its pitch is
+/// `monospace_advance`'s. In any other the ornament face draws them, as
+/// in the default, and the two pitches are one number.
 #[test]
 fn test_console_frame_pitch_is_measured_in_console_font() {
     baumhard::font::fonts::init();
     let size = 16.0;
-    let (face, face_w) = {
+    let face = AppFont::African;
+    let face_w = baumhard::font::metrics::monospace_advance(size);
+    {
+        use baumhard::font::metric_cache::glyph_advance_with;
         let mut fs = baumhard::font::fonts::acquire_font_system_write("renderer::tests (pitch face)");
-        face_with_distinct_rule_advance(&mut fs, size)
-    };
+        for rule in ["\u{2500}", "\u{2502}"] {
+            let advance = glyph_advance_with(&mut fs, Some(face), size, rule);
+            baumhard::util::test_faces::hold_text(rule, Some(face), &mut fs);
+            assert_eq!(advance, 0.0, "precondition: {rule:?} has no advance in {face:?}");
+        }
+    }
     let right_col_x = |default_font: Option<AppFont>| {
         let g = ConsoleOverlayGeometry {
             default_font,

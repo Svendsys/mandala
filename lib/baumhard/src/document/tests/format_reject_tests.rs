@@ -923,9 +923,10 @@ fn test_every_listed_family_loads_as_its_source() {
             }
         }
     }
-    assert!(
-        compiled >= 50,
-        "precondition: the compiled families are listed ({compiled})"
+    assert_eq!(
+        compiled,
+        crate::font::fonts::compiled_families().len(),
+        "precondition: every compiled family is listed"
     );
     if installed == 0 {
         crate::util::test_skip::note_skipped(

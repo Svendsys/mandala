@@ -45,7 +45,7 @@ const EXEMPT: &[(&str, &str, &str)] = &[
     ),
     (
         "lib/baumhard/src/flow/shape.rs",
-        "shape_box",
+        "shape_box_in",
         "lays out at the box's width the lines `filled_buffer` shaped and held",
     ),
     (

@@ -452,6 +452,7 @@ mod tests {
         let mut layers = GlyphLayers::new();
         let mut fonts = baumhard::font::fonts::FontSystemLease::new("missing_fonts test");
         Projector::project_full(doc.doc(), &mut layers, &mut fonts);
+        baumhard::util::test_faces::hold_layers(&layers, &mut fonts);
         let mut glyphs = Vec::new();
         for layer in Layer::ALL {
             let tree = layers.tree(layer);
@@ -476,10 +477,10 @@ mod tests {
 
     /// **A map naming a family the app no longer bundles** (#407), here
     /// `Evilz`, opens, draws it in the stand-in, reports it and offers a
-    /// replacement, as any family the machine lacks. Controls: the map naming a compiled
-    /// family draws other glyphs than the unpinned one; `Evilz` read as
-    /// that family (`format::font` answering `Public Pixel` for it) turns
-    /// the stand-in and report arms red.
+    /// replacement, as any family the machine lacks. Controls: the map
+    /// naming a compiled family draws other glyphs than the unpinned one;
+    /// `Evilz` read as that family (`format::font` answering
+    /// `Public Pixel` for it) turns the stand-in and report arms red.
     #[test]
     fn test_a_map_naming_a_removed_family_opens_draws_in_the_stand_in_and_offers_a_replacement() {
         let map = |font: &str| {
