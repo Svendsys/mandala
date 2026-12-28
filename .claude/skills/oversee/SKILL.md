@@ -24,6 +24,8 @@ of an issue, or cut corners to reduce amount of work.
 ### 2. Create the delegation plan
 What issues can run in parallel? What issues block other issues? Create a concrete plan that you can follow
 to ensure that workers are not stepping on each other's toes and the work ahead can go as smoothly as possible.
+Run at most two agents at a time, reviewers included, and finish what is nearly done before starting anything new: the
+budget is tight, and /delegate §7 says where it goes.
 
 ### 3. Begin delegating
 Use /delegate for each issue, and common sense to orchestrate things properly.
