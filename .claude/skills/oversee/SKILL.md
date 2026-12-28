@@ -33,3 +33,17 @@ Use /delegate for each issue, and common sense to orchestrate things properly.
 ### 4. Follow up
 The /delegate skill already contains instructions for following up on each issue. But as overseer you will have many
 balls in the air. So use the best of your abilities to ensure that each issue is brought to completion, with strong QA.
+
+
+### 5. Pass the torch
+Everything said in a long conversation is paid for again on every call, so a large set of issues is overseen by several
+sessions in turn, not by one. Hand over between batches: when the open PRs are merged, no agent is running, no worktree
+holds unpushed work, and nothing waits on an answer from the human. Do not hand over in the middle of a PR, since the
+agents and worktrees belong to the session that started them.
+- **Keep the state on GitHub, not in the conversation.** The parent issue has one comment titled "State of the epic",
+  edited in place: what is merged, the queue in order and why, open decisions, and links to every ruling. Update it at
+  each merge, so that a session that dies loses nothing.
+- **To hand over**, bring that comment up to date and give the human one line to start the next session with:
+  `/oversee <the parent issue>`.
+- **To take over**, read that comment first, then only the issues that are next. Ask the human before changing anything
+  it calls decided.
