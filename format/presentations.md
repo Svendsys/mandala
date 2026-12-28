@@ -93,7 +93,12 @@ fully written.
   jumps. A stopped `loop` instead plays its cycle to the end.
 - **Starting a presentation where it is already playing restarts that
   instance**: it turns to its way in from the current `t`. It never
-  stacks a second instance on the same node.
+  stacks a second instance on the same node. An instance none of whose
+  elements is in the map shows nothing, so a start there resolves the
+  target afresh: where it names something, that instance ends
+  (`presentation_stopped`, then the new one's `presentation_started`)
+  and a new one starts from 0; where it names nothing, no instance is
+  made and the old one goes on waiting for an undo.
 - **A `while` and a `hold` differ in who stops them.** Both hold at 1
   until stopped; a held trigger (a hover, [`verbs.md`](./verbs.md#held-runs))
   stops the `while` presentations it started when it ends, and a `hold`

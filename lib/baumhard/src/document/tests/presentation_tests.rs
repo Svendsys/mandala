@@ -12,7 +12,7 @@ use crate::document::element::{DocElement, DocKind};
 use crate::document::format::presentations::GlyphOpDto;
 use crate::document::format::{load, Limits, LoadErrorKind};
 use crate::document::ids::{Document, NodeIdent};
-use crate::document::mutation::compose::{delete, insert_text, remove};
+use crate::document::mutation::compose::{add_section, delete, insert_text, remove};
 use crate::document::mutation::ops::{DocMutation, NodeOp};
 use crate::document::presentation::layer::work;
 use crate::document::presentation::{
@@ -1216,6 +1216,31 @@ fn deleted_under(def: &PresentationDef) -> (Document, InstanceId) {
     (doc, started[0])
 }
 
+/// The map with `def` started on node 4 at 0, the section it plays on
+/// removed and another added: the node, and the instance, which is
+/// absent.
+fn section_gone_under(def: &PresentationDef) -> (Document, NodeId, InstanceId) {
+    let mut doc = map();
+    let four = n(&doc, 4);
+    let started = doc.start_presentation(def, &[four], 0.0).unwrap();
+    let (section, span) = {
+        let section = kid(&doc, four, DocKind::Section, 0).0;
+        let span = kid(&doc, section, DocKind::Span, 0).1;
+        let DocElement::Span(span) = span else {
+            unreachable!("a span");
+        };
+        (section, span.clone())
+    };
+    let added = add_section(&doc, four, Some(section), &[span]).unwrap();
+    doc.apply(EditRequest::new(added, "add"), ChangeSource::Action)
+        .unwrap();
+    let gone = remove(&doc, DocKind::Section, &[section]).unwrap();
+    doc.apply(EditRequest::new(gone, "remove"), ChangeSource::Action)
+        .unwrap();
+    assert_eq!(owed(&doc), (true, false, false), "precondition");
+    (doc, four, started[0])
+}
+
 /// Dims a node's section runs on the glyph layer, in and out over 100 ms
 /// each, as `play`.
 fn dimming(play: &str) -> PresentationDef {
@@ -1697,6 +1722,97 @@ fn test_a_start_is_judged_on_the_instances_it_stands_on() {
 /// "two"; a start on nodes 2 and 4 restarts node 2's (in, `snap: start`:
 /// "0123456789") and is refused on node 4 (+6 on top of +7, within +7).
 ///
+/// **A start where the instance is absent resolves the target afresh**
+/// (#408), on either layer: the old instance ends, noted before the new
+/// one's start, and a new one plays from 0 on what the target names now;
+/// an undo back to the old elements still shows one instance.
+///
+/// Controls, each seen red: with an absent instance restarted like any
+/// other, the ids; with the replaced one left listed, the count.
+#[test]
+fn test_a_start_where_the_instance_is_absent_replaces_it() {
+    for def in [
+        presentation(
+            r#"{"id":"p","name":"P","play":"hold","target":"spans","mutations":[{"span":{"set_text":"new"}}],
+"animate":{"ms":100,"snap":"start"},"return":{"ms":100}}"#,
+        ),
+        presentation(
+            r#"{"id":"p","name":"P","play":"hold","layer":"glyph","target":"sections",
+"glyph":[{"run_opacity":0.5}],"animate":{"ms":100},"return":{"ms":100}}"#,
+        ),
+    ] {
+        let (mut doc, four, old) = section_gone_under(&def);
+        let before = doc.take_instance_log().len();
+        let started = doc.start_presentation(&def, &[four], 1000.0).unwrap();
+        assert_ne!(started, [old], "a new instance");
+        let notes: Vec<_> = doc
+            .take_instance_log()
+            .iter()
+            .map(|n| (n.instance, n.ended))
+            .collect();
+        assert_eq!(notes, [(old, true), (started[0], false)], "after {before} notes");
+        assert_eq!(owed(&doc), (false, true, true));
+        assert_eq!(only(&doc), (0.0, Direction::In));
+        doc.tick_presentations(1100.0);
+        assert_eq!(only(&doc).0, 1.0);
+        // The removal of the first section and the added one, undone.
+        doc.undo().unwrap();
+        doc.undo().unwrap();
+        let ids: Vec<_> = doc.presentations().map(|i| i.id).collect();
+        assert_eq!(ids, started, "one instance");
+    }
+}
+
+/// **A start whose target names nothing leaves the absent instance to
+/// wait** (#408): no instance is made, none ends.
+///
+/// Control, seen red: with the replaced one dropped before the target is
+/// resolved, the list.
+#[test]
+fn test_a_start_that_reaches_nothing_leaves_the_absent_instance() {
+    let def = dimming("hold");
+    let mut doc = map();
+    let four = n(&doc, 4);
+    let old = doc.start_presentation(&def, &[four], 0.0).unwrap();
+    let section = kid(&doc, four, DocKind::Section, 0).0;
+    let steps = remove(&doc, DocKind::Section, &[section]).unwrap();
+    doc.apply(EditRequest::new(steps, "remove"), ChangeSource::Action)
+        .unwrap();
+    doc.take_instance_log();
+    assert_eq!(doc.start_presentation(&def, &[four], 1000.0).unwrap(), []);
+    assert_eq!(doc.take_instance_log(), []);
+    assert_eq!(owed(&doc), (true, false, false));
+    doc.undo().unwrap();
+    assert_eq!(doc.presentations().map(|i| i.id).collect::<Vec<_>>(), old);
+}
+
+/// **A refused start puts the replaced instance back** (#408), listed as
+/// it was and with nothing noted.
+///
+/// Control, seen red: with a refused start not putting back what it
+/// dropped, the list.
+#[test]
+fn test_a_refused_start_leaves_the_absent_instance() {
+    let def = presentation(
+        r#"{"id":"p","name":"P","play":"hold","target":"spans","mutations":[{"span":{"set_text":"0123456789"}}],
+"animate":{"ms":100,"snap":"start"},"return":{"ms":100}}"#,
+    );
+    let (mut doc, four, old) = section_gone_under(&def);
+    doc.set_limits(Limits {
+        bytes: Some(doc.derived().budget.text + 1),
+        elements: None,
+    });
+    doc.take_instance_log();
+    let refused = doc.start_presentation(&def, &[four], 1000.0);
+    assert!(
+        matches!(refused, Err(PresentError::Refused { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(doc.take_instance_log(), []);
+    assert_eq!(doc.presentations().map(|i| i.id).collect::<Vec<_>>(), [old]);
+    assert_eq!(owed(&doc), (true, false, false));
+}
+
 /// Controls, each seen red: the layer taken back from the first new
 /// instance only leaves node 2 showing "0123456789" after the refusal;
 /// with the start's records left in the feed, they are there to be

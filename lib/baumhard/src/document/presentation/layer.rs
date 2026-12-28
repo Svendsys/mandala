@@ -506,6 +506,8 @@ impl Document {
             Fresh(NodeId, NodeIdent, Vec<NodeId>),
         }
         let mut plan: Vec<Planned> = Vec::new();
+        // The absent instances a fresh one takes the place of.
+        let mut replaced: FxHashSet<InstanceId> = FxHashSet::default();
         for &given in nodes {
             let Some(node) = self.owning_node(given) else {
                 warn!(
@@ -522,10 +524,16 @@ impl Document {
                 .instances
                 .iter()
                 .position(|instance| instance.node == node && *instance.started.id == *def.id.as_str());
-            if let Some(index) = playing {
-                plan.push(Planned::Restart(index));
-                continue;
-            }
+            // An absent instance shows nothing, so there is nothing to go
+            // on from: it is replaced where the target names something now,
+            // and left to wait where it names nothing.
+            let absent = match playing.map(|index| (index, &self.presentations.instances[index])) {
+                Some((index, instance)) if !instance.absent => {
+                    plan.push(Planned::Restart(index));
+                    continue;
+                }
+                found => found.map(|(_, instance)| instance.id),
+            };
             let reached = elements(self, &[node], Reach::SelfNode, def.target, filter.as_ref());
             if reached.is_empty() {
                 continue;
@@ -543,6 +551,7 @@ impl Document {
                 continue;
             };
             plan.push(Planned::Fresh(node, data.ident, reached));
+            replaced.extend(absent);
         }
         let layer = &mut self.presentations;
         let mut ids = Vec::with_capacity(plan.len());
@@ -581,9 +590,10 @@ impl Document {
         // nothing, and is not kept; its start and end are noted from
         // `added`. One that was already listed can be over too — a stop
         // or a restart settled it and no tick has run since — and leaves
-        // here, to be noted once the start stands.
+        // here, to be noted once the start stands, as does one replaced.
         let mut dropped = Vec::new();
-        for instance in layer.instances.extract_if(.., |instance| instance.life.ended()) {
+        let gone = |instance: &mut Instance| instance.life.ended() || replaced.contains(&instance.id);
+        for instance in layer.instances.extract_if(.., gone) {
             if instance.id < first_new {
                 dropped.push(instance);
             }
@@ -1424,7 +1434,8 @@ struct StartPlan {
     /// The note of each instance it added, and whether that one was over
     /// as it started.
     added: Vec<(InstanceNote, bool)>,
-    /// The instances that were over and still listed, in start order.
+    /// The instances that were over and still listed, and the absent
+    /// ones replaced, in start order.
     dropped: Vec<Instance>,
 }
 
