@@ -44,6 +44,16 @@ fn shown(doc: &MindMapDocument, node: NodeId) -> (Vec2, f32) {
     }
 }
 
+/// A `once` named `id` that dims a node, `ms` in and `ms` out.
+fn once_dimming(id: &str, ms: u32) -> PresentationDef {
+    let defs = parse_presentations(&format!(
+        r#"{{"presentations":[{{"id":"{id}","name":"F","play":"once","target":"node",
+        "mutations":[{{"node":{{"set_opacity":0.5}}}}],"animate":{{"ms":{ms}}},"return":{{"ms":{ms}}}}}]}}"#
+    ))
+    .expect("reads");
+    defs.into_iter().next().expect("one")
+}
+
 /// The bundled presentation `id`.
 fn bundled(id: &str) -> PresentationDef {
     let registry = PresentationRegistry::bundled();
@@ -316,6 +326,29 @@ fn test_a_deleted_nodes_presentation_wakes_an_idle_loop_only_for_its_end() {
         doc.undo();
         assert!(animation::keeps_ticking(Some(&doc), &running), "it is back");
     }
+}
+
+/// **A wait that is already over is no wait** (#408): an absent `once`
+/// brought past its end before the tick that takes it off answers zero,
+/// and native's instant has come.
+///
+/// Control, seen red: without the floor at zero, `wakes_in_ms` answers a
+/// negative wait.
+#[test]
+fn test_an_absent_instance_past_its_end_is_waited_for_no_longer() {
+    let mut doc = testament();
+    let node = a_node(&doc);
+    let clock = running_clock();
+    let started = clock.now_ms();
+    let once = once_dimming("once", 60_000);
+    doc.start_presentation(&once, &[node], started).expect("starts");
+    let steps = delete(doc.doc(), &[node]).expect("composes");
+    doc.apply_for_test(EditRequest::new(steps, "delete"))
+        .expect("applies");
+    doc.advance_absent_presentations(started + 200_000.0);
+    assert_eq!(animation::wakes_in_ms(Some(&doc), &clock), Some(0.0));
+    let wake = animation::wake_at(Some(&doc), &clock).expect("wakes");
+    assert!(wake <= std::time::Instant::now());
 }
 
 /// **What the browser does with its wake timer** (#408): armed for a
