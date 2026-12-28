@@ -142,6 +142,15 @@ fn test_each_keyed_map_hashes_an_id_with_a_key_of_its_own() {
     assert_ne!(hashes(&a), ids.map(|id| unkeyed.hash_one(id)));
     // Control: one state hashes one id the same way every time.
     assert_eq!(hashes(&a), hashes(&a));
+    // Where a test fixes the keys, each state still has its own, the same
+    // in every run of it, and after it they are drawn again. Control:
+    // `KeyedState::new` not asking `fixed::next` turns "the same" red.
+    use crate::document::keyed::fixed;
+    let pair = || fixed::keys(|| [KeyedState::new(), KeyedState::new()].map(|state| hashes(&state)));
+    let [first, second] = pair();
+    assert_ne!(first, second);
+    assert_eq!(pair(), [first, second], "the same");
+    assert_ne!(hashes(&KeyedState::new()), first, "drawn again");
 }
 
 /// Set in a child of the test below: print the first state's hash of 7.

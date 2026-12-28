@@ -40,10 +40,20 @@
 //! changes while the host is read** is the exception: what was read of it and
 //! what is then said of it may be of two files. So a file changed no earlier
 //! than the read began is read again, and known by its content as well
-//! (`Found::content`), until a later scan finds it unchanged since.
+//! (`Content`), until a later scan finds it unchanged since.
+//!
+//! **A file that cannot be read says nothing**, neither that it changed nor
+//! that it did not: its directory was moved away since the scan found it, or
+//! its volume is not mounted. So a face held is held on, with whatever doubt
+//! it was held in and in its place among those of its names, until a scan can
+//! read its file and finds it another. A face no scan held before is taken as
+//! the host listed it, and again once its file can be read. That is of a file
+//! the scan lists. One it does not list, because it is gone or because fontdb
+//! could not read it, is not held after it: a launch now would not have it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::Hasher;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -69,11 +79,10 @@ struct Version {
 }
 
 impl Version {
-    /// The version of the file now at `path`, or `None` where it cannot be
-    /// read. Cost: one `stat`.
-    fn of(path: &Path) -> Option<Version> {
-        let data = std::fs::metadata(path).ok()?;
-        Some(Version {
+    /// The version of the file now at `path`. Cost: one `stat`.
+    fn of(path: &Path) -> std::io::Result<Version> {
+        let data = std::fs::metadata(path)?;
+        Ok(Version {
             len: data.len(),
             modified: data.modified().ok(),
             #[cfg(unix)]
@@ -102,6 +111,12 @@ impl Version {
     fn changed(&self) -> Option<SystemTime> {
         self.modified.max(self.created)
     }
+
+    /// Whether the file may have changed at `since` or later
+    /// ([`changed_since`]): so it may where its file system gives no time.
+    fn changed_since(&self, since: SystemTime) -> bool {
+        self.changed().is_none_or(|changed| changed_since(changed, since))
+    }
 }
 
 /// Whether a file last changed at `changed` may have changed at `since` or
@@ -128,7 +143,7 @@ fn changed_since(changed: SystemTime, since: SystemTime) -> bool {
 
 /// The most links one path is followed through: as many as Linux follows, so
 /// links that name each other are not walked for as long as a path may be.
-const LINKS: u32 = 40;
+pub(crate) const LINKS: u32 = 40;
 
 /// Whether a directory `path` is in changed at `since` or later
 /// ([`changed_since`]): one renamed into place brings files that say of
@@ -136,17 +151,27 @@ const LINKS: u32 = 40;
 /// a link, the directories of what it names are asked too, and so on through
 /// a chain, up to `links` of them: a link turned to another directory
 /// changes the directory the link is in, and no other. `seen` keeps each
-/// directory's answer. Cost: one `stat` and one read of a link per directory
+/// directory's answer; one that is there and cannot be asked may have
+/// changed. Cost: one `stat` and one read of a link per directory
 /// not yet in it.
-fn moved_since(path: &Path, since: SystemTime, links: u32, seen: &mut FxHashMap<PathBuf, bool>) -> bool {
+pub(crate) fn moved_since(
+    path: &Path,
+    since: SystemTime,
+    links: u32,
+    seen: &mut FxHashMap<PathBuf, bool>,
+) -> bool {
     let Some(dir) = path.parent() else {
         return false;
     };
     if let Some(&moved) = seen.get(dir) {
         return moved;
     }
-    let own = Version::of(dir).and_then(|version| version.changed());
-    let moved = own.is_some_and(|changed| changed_since(changed, since))
+    let own = match Version::of(dir) {
+        Ok(version) => version.changed_since(since),
+        // Gone since: the directory it was in has changed, and says so.
+        Err(why) => why.kind() != ErrorKind::NotFound,
+    };
+    let moved = own
         || moved_since(dir, since, links, seen)
         || links > 0
             && std::fs::read_link(dir).is_ok_and(|named| {
@@ -159,11 +184,31 @@ fn moved_since(path: &Path, since: SystemTime, links: u32, seen: &mut FxHashMap<
     moved
 }
 
-/// What tells `data` from other content of a file.
-fn content(data: &[u8]) -> u64 {
-    let mut hasher = std::hash::DefaultHasher::new();
-    hasher.write(data);
-    hasher.finish()
+/// What is known of what a file holds, beside its [`Version`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Content {
+    /// The version tells it: the file changed so long before the scan that
+    /// the same version is the same content.
+    Versioned,
+    /// The content is this one ([`Content::of`]), and the same version may
+    /// come to stand for another: the file changed so near the scan that the
+    /// scan may have fallen between two writes of one tick of the clock.
+    Read(u64),
+    /// As [`Content::Read`], but the file could not be read.
+    Unread,
+}
+
+impl Content {
+    /// What tells `data` from other content of a file; `None` is a file that
+    /// cannot be read.
+    fn of(data: Option<&[u8]>) -> Content {
+        let Some(data) = data else {
+            return Content::Unread;
+        };
+        let mut hasher = std::hash::DefaultHasher::new();
+        hasher.write(data);
+        Content::Read(hasher.finish())
+    }
 }
 
 /// The faces of the file at `path` that holds `data`, as fontdb reads them.
@@ -179,26 +224,46 @@ fn faces_of(path: &Path, data: Vec<u8>) -> Vec<FaceInfo> {
         .collect()
 }
 
-/// Which face of the host a face is: its file, the version of it, and its
-/// place in a collection. Two scans that find a face of the same key found
-/// the same face, but for one whose [`Found::content`] differs.
+/// Where a face of the host is: its file, and its place in a collection. A
+/// host has one face at each.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct FaceKey {
+struct Place {
     path: PathBuf,
-    version: Option<Version>,
     index: u32,
-    /// Whether its file could not be read when its rank needed it. Read by a
-    /// later scan, it is another face: its rank may be another.
-    unread: bool,
+}
+
+/// What a scan could tell of the face at a [`Place`].
+struct Seen {
+    /// The version of its file, or `None` where the file system does not
+    /// say; its content is never [`Content::Versioned`] then.
+    version: Option<Version>,
+    content: Content,
+    /// Whether its file could not be read when its rank needed it.
+    unranked: bool,
+}
+
+impl Seen {
+    /// Whether the face held as `self` is the one a later scan saw as
+    /// `now`. What that scan could not read tells nothing, so it is; what
+    /// only `self` could not read is new, so it is not: the face may be
+    /// another, or of another rank. O(1).
+    fn is_still(&self, now: &Seen) -> bool {
+        let version = match (&self.version, &now.version) {
+            (Some(held), Some(now)) => held == now,
+            _ => true,
+        };
+        let content = match (self.content, now.content) {
+            (Content::Versioned, _) | (_, Content::Unread) => true,
+            (held, now) => held == now,
+        };
+        version && content && (now.unranked || !self.unranked)
+    }
 }
 
 /// One face a scan found.
 struct Found {
-    key: FaceKey,
-    /// What its file holds ([`content`]), where the file changed so near the
-    /// scan that the same version may come to stand for another file: a scan
-    /// may have fallen between two writes of one tick of the clock.
-    content: Option<u64>,
+    place: Place,
+    seen: Seen,
     face: FaceInfo,
     rank: u32,
 }
@@ -218,6 +283,10 @@ impl HostScan {
     /// those that shadow a compiled family ([`shadows_a_compiled_family`]).
     /// `since` is a time before the first of them was read.
     ///
+    /// A file that is gone by now is as one the host does not list. One that
+    /// is there and cannot be read has the faces `host` read of it, which may
+    /// be of the file before it, so their content is [`Content::Unread`].
+    ///
     /// Cost: one walk over the faces, a `stat` per file and per directory
     /// above one, [`ranks`], and one read of each file that changed since,
     /// or is in a directory that did. `read` reads a file, or answers `None`
@@ -231,36 +300,51 @@ impl HostScan {
         /// What a scan makes of one file.
         struct FileFound {
             version: Option<Version>,
-            content: Option<u64>,
+            content: Content,
             /// Its faces, where they were read again, until they are taken.
             again: Option<Vec<FaceInfo>>,
         }
         let mut dirs: FxHashMap<PathBuf, bool> = FxHashMap::default();
-        let mut files: FxHashMap<&Path, FileFound> = FxHashMap::default();
-        let mut seen: FxHashSet<FaceKey> = FxHashSet::default();
+        // `None` for a file that is gone.
+        let mut files: FxHashMap<&Path, Option<FileFound>> = FxHashMap::default();
+        let mut places: FxHashSet<Place> = FxHashSet::default();
         let mut found = Vec::new();
         for face in host.faces() {
             let (Source::File(path) | Source::SharedFile(path, _)) = &face.source else {
                 continue;
             };
             let file = files.entry(path.as_path()).or_insert_with(|| {
-                let version = Version::of(path);
-                let changed = version.as_ref().and_then(Version::changed);
-                let own = changed.is_some_and(|changed| changed_since(changed, since));
+                let version = match Version::of(path) {
+                    Ok(version) => Some(version),
+                    Err(why) if matches!(why.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                        return None;
+                    }
+                    Err(_) => None,
+                };
+                let own = version
+                    .as_ref()
+                    .is_none_or(|version| version.changed_since(since));
                 if !own && !moved_since(path, since, LINKS, &mut dirs) {
-                    return FileFound {
+                    return Some(FileFound {
                         version,
-                        content: None,
+                        content: Content::Versioned,
                         again: None,
-                    };
+                    });
                 }
-                let data = read(path).unwrap_or_default();
-                FileFound {
+                let data = read(path);
+                let content = match &data {
+                    Some(_) if !own => Content::Versioned,
+                    data => Content::of(data.as_deref()),
+                };
+                Some(FileFound {
                     version,
-                    content: own.then(|| content(&data)),
-                    again: Some(faces_of(path, data)),
-                }
+                    content,
+                    again: data.map(|data| faces_of(path, data)),
+                })
             });
+            let Some(file) = file else {
+                continue;
+            };
             let faces = match &mut file.again {
                 // All of the file's, with the first `host` has of it.
                 Some(faces) => std::mem::take(faces),
@@ -274,23 +358,21 @@ impl HostScan {
                     );
                     continue;
                 }
-                let key = FaceKey {
+                let place = Place {
                     path: path.clone(),
-                    version: file.version.clone(),
                     index: face.index,
-                    unread: false,
                 };
                 // A directory listed twice lists its files twice.
-                if seen.insert(key.clone()) {
-                    found.push((key, file.content, face));
+                if places.insert(place.clone()) {
+                    found.push((place, file.version.clone(), file.content, face));
                 }
             }
         }
         let files: Vec<(&FaceInfo, &Path, u64)> = found
             .iter()
-            .map(|(key, _, face)| {
-                let len = key.version.as_ref().map_or(0, |version| version.len);
-                (face, key.path.as_path(), len)
+            .map(|(place, version, _, face)| {
+                let len = version.as_ref().map_or(0, |version| version.len);
+                (face, place.path.as_path(), len)
             })
             .collect();
         let ranks = ranks(&files, read);
@@ -299,14 +381,15 @@ impl HostScan {
             faces: found
                 .into_iter()
                 .zip(ranks)
-                .map(|((mut key, content, face), (rank, unread))| {
-                    key.unread = unread;
-                    Found {
-                        key,
+                .map(|((place, version, content, face), (rank, unranked))| Found {
+                    place,
+                    seen: Seen {
+                        version,
                         content,
-                        face,
-                        rank,
-                    }
+                        unranked,
+                    },
+                    face,
+                    rank,
                 })
                 .collect(),
         }
@@ -319,7 +402,7 @@ impl HostScan {
     pub(crate) fn forge_content(&mut self, content: u64) {
         self.faces
             .iter_mut()
-            .for_each(|found| found.content = Some(content));
+            .for_each(|found| found.seen.content = Content::Read(content));
     }
 }
 
@@ -340,6 +423,16 @@ fn revision(data: &[u8], index: u32) -> Option<i32> {
     use cosmic_text::skrifa::raw::TableProvider;
     let font = cosmic_text::skrifa::FontRef::from_index(data, index).ok()?;
     Some(font.head().ok()?.font_revision().to_bits())
+}
+
+/// The names a face is ranked by before all else: its family's, then its
+/// PostScript name. A face's rank depends on those of its names alone.
+type Names<'a> = (Option<&'a str>, &'a str);
+
+/// The [`Names`] of `face`.
+fn names(face: &FaceInfo) -> Names<'_> {
+    let family = face.families.first().map(|(name, _)| name.as_str());
+    (family, face.post_script_name.as_str())
 }
 
 /// What the heads of two faces of the same names are ordered by: whether the
@@ -364,11 +457,7 @@ pub(crate) fn ranks(
     faces: &[(&FaceInfo, &Path, u64)],
     mut read: impl FnMut(&Path) -> Option<Vec<u8>>,
 ) -> Vec<(u32, bool)> {
-    let names = |face: usize| {
-        let info = faces[face].0;
-        let family = info.families.first().map(|(name, _)| name.as_str());
-        (family, info.post_script_name.as_str())
-    };
+    let names = |face: usize| names(faces[face].0);
     // Each file that must be read, by its length, with the faces it is for.
     let mut files: BTreeMap<u64, BTreeMap<&Path, Vec<usize>>> = BTreeMap::new();
     let namesakes = parted((0..faces.len()).collect(), names).filter(|alike| alike.len() > 1);
@@ -406,18 +495,20 @@ pub(crate) fn ranks(
     ranks
 }
 
-/// One host face the font system holds: its id there, and its file's content
-/// where its version alone does not tell it ([`Found::content`]).
+/// One host face the font system holds.
 struct Held {
     id: ID,
-    content: Option<u64>,
+    /// What is known of it, by the scans taken in.
+    seen: Seen,
+    /// Its rank among the faces held.
+    rank: u32,
 }
 
 /// The host faces the font system holds, and the scan they are of.
 pub(crate) struct HeldFaces {
     /// The number of the last scan taken in; 0 before the first.
     scan: u64,
-    faces: FxHashMap<FaceKey, Held>,
+    faces: FxHashMap<Place, Held>,
 }
 
 /// What taking a scan in changed.
@@ -437,46 +528,53 @@ impl HeldFaces {
         }
     }
 
-    /// Where `scan` finds the version of a file that its content was kept
-    /// for, and no longer has a doubt about it, compare what the file holds
-    /// now, once: the same, the version alone tells it from now on. Cost:
-    /// one read of each such file.
-    fn settle(&mut self, scan: &HostScan) {
-        let mut read: FxHashMap<&Path, Option<u64>> = FxHashMap::default();
-        for found in scan.faces.iter().filter(|found| found.content.is_none()) {
-            let Some(held) = self.faces.get_mut(&found.key) else {
+    /// Settle the doubt a face is held in where `scan` is certain of its
+    /// file: compare what the file holds now with what it held, once. The
+    /// same, the version alone tells it from now on. Another, or a file that
+    /// cannot be read, and the scan is as certain of it no more: what it saw
+    /// is what is read now, which [`Seen::is_still`] compares. Cost: one read
+    /// of each such file.
+    fn settle(&mut self, scan: &mut HostScan) {
+        let mut read: FxHashMap<&Path, Content> = FxHashMap::default();
+        for Found { place, seen, .. } in &mut scan.faces {
+            let Some(held) = self.faces.get_mut(place) else {
                 continue;
             };
-            if held.content.is_some() {
-                let path = found.key.path.as_path();
-                let now = *read
-                    .entry(path)
-                    .or_insert_with(|| std::fs::read(path).ok().map(|data| content(&data)));
-                if now == held.content {
-                    held.content = None;
-                }
+            let held = &mut held.seen;
+            let versions = held.version.is_none() || held.version == seen.version;
+            if seen.content != Content::Versioned || held.content == Content::Versioned || !versions {
+                continue;
+            }
+            let path = place.path.as_path();
+            let now = *read
+                .entry(path)
+                .or_insert_with(|| Content::of(std::fs::read(path).ok().as_deref()));
+            if now == held.content && now != Content::Unread {
+                held.version.clone_from(&seen.version);
+                held.content = Content::Versioned;
+            } else {
+                seen.content = now;
             }
         }
     }
 
-    /// The face held that `found` is, if one is: of the same key and, where
-    /// its content was kept, the same content. O(1).
-    fn held(&self, found: &Found) -> Option<&Held> {
+    /// Whether the face held where `found` is is still the one there
+    /// ([`Seen::is_still`]). O(1).
+    fn holds(&self, found: &Found) -> bool {
         self.faces
-            .get(&found.key)
-            .filter(|held| held.content.is_none() || held.content == found.content)
+            .get(&found.place)
+            .is_some_and(|held| held.seen.is_still(&found.seen))
     }
 
     /// Whether `scan` has nothing to say: it finds the faces held, or the
     /// host was looked at again since and that look was taken in. O(the
     /// scan's faces), and [`Self::settle`].
-    pub(crate) fn has_taken(&mut self, scan: &HostScan) -> bool {
+    pub(crate) fn has_taken(&mut self, scan: &mut HostScan) -> bool {
         if scan.number <= self.scan {
             return true;
         }
         self.settle(scan);
-        let same =
-            scan.faces.len() == self.faces.len() && scan.faces.iter().all(|found| self.held(found).is_some());
+        let same = scan.faces.len() == self.faces.len() && scan.faces.iter().all(|found| self.holds(found));
         if same {
             self.scan = scan.number;
         }
@@ -485,19 +583,49 @@ impl HeldFaces {
 
     /// Bring `db` to the faces `scan` found: remove each one held that it
     /// did not find, and add each one it found that is not held. A face in
-    /// both keeps its id. O(the faces held and found).
-    pub(crate) fn take(&mut self, scan: HostScan, db: &mut Database) -> Taken {
+    /// both keeps its id.
+    ///
+    /// Among faces of the same names none of which is new, the order is the
+    /// one they have, whether or not the scan could read them all: it is a
+    /// function of the faces alone. Beside a new one, a face the scan could
+    /// not read is ranked as it ranked it, until a scan can.
+    ///
+    /// Cost: [`Self::settle`], and one sort of the faces found.
+    pub(crate) fn take(&mut self, mut scan: HostScan, db: &mut Database) -> Taken {
+        self.settle(&mut scan);
         let mut families: BTreeSet<String> = BTreeSet::new();
         let mut name = |face: &FaceInfo| {
             families.extend(face.families.iter().map(|(name, _)| name.clone()));
         };
         let mut kept = Vec::with_capacity(scan.faces.len());
         for found in scan.faces {
-            let held = match self.held(&found) {
-                Some(_) => self.faces.remove(&found.key),
-                None => None,
+            let held = match self.holds(&found) {
+                true => self.faces.remove(&found.place),
+                false => None,
             };
             kept.push((found, held));
+        }
+        let new: FxHashSet<Names> = kept
+            .iter()
+            .filter(|(_, held)| held.is_none())
+            .map(|(found, _)| names(&found.face))
+            .collect();
+        // Whether the scan's order of a face's names stands, or theirs.
+        let again: Vec<bool> = kept
+            .iter()
+            .map(|(found, _)| new.contains(&names(&found.face)))
+            .collect();
+        let order = |at: usize| {
+            let (found, held) = &kept[at];
+            let rank = match held {
+                Some(held) if !again[at] => held.rank,
+                _ => found.rank,
+            };
+            (names(&found.face), rank)
+        };
+        let mut places = vec![0; kept.len()];
+        for (rank, alike) in (1..).zip(parted((0..kept.len()).collect(), order)) {
+            alike.into_iter().for_each(|at| places[at] = rank);
         }
         // What is left was not found: removed before anything is added, so
         // no face is held beside the one that replaced its file.
@@ -509,16 +637,26 @@ impl HeldFaces {
             db.remove_face(held.id);
         }
         let mut ranks = Vec::with_capacity(kept.len());
-        for (found, held) in kept {
-            let held = held.unwrap_or_else(|| {
-                name(&found.face);
-                Held {
-                    id: db.push_face_info(found.face),
-                    content: found.content,
+        for ((found, held), (again, rank)) in kept.into_iter().zip(again.into_iter().zip(places)) {
+            let held = match held {
+                Some(mut held) => {
+                    held.rank = rank;
+                    if again {
+                        held.seen.unranked = found.seen.unranked;
+                    }
+                    held
                 }
-            });
-            ranks.push((held.id, found.rank));
-            self.faces.insert(found.key, held);
+                None => {
+                    name(&found.face);
+                    Held {
+                        id: db.push_face_info(found.face),
+                        seen: found.seen,
+                        rank,
+                    }
+                }
+            };
+            ranks.push((held.id, rank));
+            self.faces.insert(found.place, held);
         }
         self.scan = scan.number;
         Taken {
