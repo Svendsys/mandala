@@ -94,6 +94,8 @@ mod stages;
 mod state;
 /// The structural step: what is visible, and what is a unit.
 mod structure;
+/// What a line drawn as portals draws at each end (#421).
+mod voice;
 /// Writing the layers.
 mod write;
 
@@ -547,12 +549,16 @@ impl Projector {
             }
             (true, ..) => return None,
         };
+        let node = if k == 0 { from } else { to };
+        let run = &state.marker.flow.as_ref()?.shaped;
         let reach = |normal: Vec2| {
             let marker_reach = geometry::reach(normal, marker);
-            match label {
-                None => marker_reach,
-                Some((offset, size)) => 2.0 * marker_reach + offset + geometry::reach(normal, size),
-            }
+            let stand_off = self.stand_off(node, run, normal);
+            stand_off
+                + match label {
+                    None => marker_reach,
+                    Some((offset, size)) => 2.0 * marker_reach + offset + geometry::reach(normal, size),
+                }
         };
         Some(geometry::portal_at(&outline, point, reach))
     }

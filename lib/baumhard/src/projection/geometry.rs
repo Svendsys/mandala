@@ -2084,6 +2084,28 @@ fn near_points(curve: Curve, near: Rect, step: f32, depth: u32, out: &mut Vec<Ve
     }
 }
 
+/// The boxes the inks of the paths `leaving` a node may lie in, no
+/// further than `reach` from its box `own`: one a step along each, as wide
+/// as its ink reaches (#421). At most [`WALL_SAMPLE_CAP`] a path.
+pub(crate) fn boxes_along(leaving: &[Leaving], own: Rect, reach: f32) -> Vec<Rect> {
+    let near = Rect::new(own.origin - reach, own.size + 2.0 * reach);
+    let mut boxes = Vec::new();
+    let mut points = Vec::new();
+    for path in leaving {
+        points.clear();
+        let half = 0.5 * path.radius.max(WALL_STEP);
+        for curve in &path.curves {
+            near_points(*curve, near, half, NEAR_DEPTH, &mut points);
+        }
+        boxes.extend(
+            points
+                .iter()
+                .map(|&p| Rect::new(p - half, Vec2::splat(2.0 * half))),
+        );
+    }
+    boxes
+}
+
 /// The walls the paths `leaving` a node stand on its `outline` for the
 /// portal ends there, whose markers and labels reach from `band.0` (zero,
 /// or less where an end is drawn inward) to `band.1` past the outline

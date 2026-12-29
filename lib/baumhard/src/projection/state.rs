@@ -358,6 +358,10 @@ pub(crate) struct Attach {
 /// One end of a portal link.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EndState {
+    /// Of a line drawn as portals (#421): the few beats of it drawn here.
+    pub(crate) trail: PathFlow,
+    /// The trail's run with its inks.
+    pub(crate) inked: Option<Arc<ShapedRun>>,
     /// Its marker.
     pub(crate) marker: PathFlow,
     /// Its label.
@@ -383,6 +387,9 @@ pub(crate) struct PortalState {
     /// Where along its outline each end with no `border_t` sits, held
     /// apart from the others there as its junction was last fanned.
     pub(crate) held: [f32; 2],
+    /// Of a line drawn as portals (#421), how far each end's trail turns
+    /// from the way to the other node, to keep clear of what is there.
+    pub(crate) lean: [f32; 2],
 }
 
 /// Where a portal end is along its node's outline — where its `border_t`
@@ -443,7 +450,7 @@ impl UnitBody {
                     || line
                         .far
                         .as_ref()
-                        .is_some_and(|far| far.end.iter().any(|end| run(&end.marker)))
+                        .is_some_and(|far| far.end.iter().any(|end| run(&end.marker) || run(&end.trail)))
             }
             UnitBody::Portal(portal) => portal
                 .end
@@ -496,6 +503,7 @@ impl UnitBody {
                 }
                 line.label.flow = None;
                 for end in line.far.iter_mut().flat_map(|far| &mut far.end) {
+                    end.trail.flow = None;
                     end.marker.flow = None;
                     end.label.flow = None;
                 }
@@ -521,6 +529,10 @@ pub(crate) const LINE_SLOTS: [Layer; 4] = [
 
 /// The layers of a portal's slots: end 0's marker and label, end 1's.
 pub(crate) const PORTAL_SLOTS: [Layer; 4] = [Layer::Portals; 4];
+
+/// The layers of the two trails of a line drawn as portals (#421), after
+/// those.
+pub(crate) const TRAIL_SLOTS: [Layer; 2] = [Layer::Connections; 2];
 
 /// A unit: a document element the projector projects into glyph
 /// elements of its own — a section, a ring, a connector or a link.
@@ -629,8 +641,12 @@ impl ProjectedUnit {
     /// Take the slots of a line's portal ends: empty, after its own.
     /// O(1).
     pub(crate) fn add_portal_slots(&mut self) {
-        self.slots
-            .extend(PORTAL_SLOTS.iter().map(|&layer| RunSlot::new(layer)));
+        self.slots.extend(
+            PORTAL_SLOTS
+                .iter()
+                .chain(&TRAIL_SLOTS)
+                .map(|&layer| RunSlot::new(layer)),
+        );
     }
 
     /// Give those slots up again, those that hold an element retired for

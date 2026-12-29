@@ -495,6 +495,12 @@ pub(super) trait Track {
     fn center(&self, s: f32, size: Vec2) -> Vec2;
     /// The way it runs at its start, and at its end.
     fn ends(&self) -> (Vec2, Vec2);
+    /// Of half a beat, the share by which touching marks stand off what
+    /// lies at an end the track runs along `dir` at (#421): none, unless
+    /// it says otherwise.
+    fn stand_off(&self, _dir: Vec2) -> f32 {
+        0.0
+    }
     /// How large its positions are, what a tolerance on them is resolved
     /// against ([`resolved`]).
     fn magnitude(&self) -> f32;
@@ -556,6 +562,12 @@ struct Open {
 impl Track for Open {
     fn length(&self) -> f32 {
         self.length
+    }
+
+    /// The steeper it runs, up to half steep: a stroke across the way it
+    /// runs would lie on the border as part of it.
+    fn stand_off(&self, dir: Vec2) -> f32 {
+        (2.0 * dir.y.abs()).min(1.0)
     }
 
     fn at(&self, s: f32) -> (Vec2, Vec2) {
@@ -978,6 +990,112 @@ thread_local! {
     pub(crate) static PITCH_EDGE: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
 }
 
+/// How a trail is laid ([`place_trail`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TrailLay<'a> {
+    /// What its first ink keeps clear of, as a line's first does.
+    pub(crate) start: PathEnd<'a>,
+    /// The gap its first ink keeps from that.
+    pub(crate) first: f32,
+    /// What is added to its first gap between two inks for its letter
+    /// spacing; each later one adds less, as its inks are smaller.
+    pub(crate) spacing: f32,
+    /// How much wider than its natural gap its last is set, each one
+    /// before it by its share of that.
+    pub(crate) slack: f32,
+}
+
+/// Where a trail ends: its last ink's box, and the way it runs there.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TrailEnd {
+    pub(crate) ink: Rect,
+    pub(crate) dir: Vec2,
+}
+
+/// Lay each inked cluster of `run` once along `path` from its start, each
+/// its natural gap from the one before it, whatever is left of the path
+/// past them and however far they run on past its end, straight: the
+/// trail a far line draws at each end. `None` for a run with no ink, or a
+/// path of no length.
+///
+/// Cost: O(the run's inks), each at most [`BRACKET_ROUNDS`] gap measures;
+/// O(`start`'s boxes) for each measure of the first.
+pub(crate) fn place_trail(
+    run: &ShapedRun,
+    path: &[Curve],
+    lay: TrailLay<'_>,
+) -> Option<(PlacedRun, TrailEnd)> {
+    let clusters = clusters_of(&run.glyphs, 0..run.glyphs.len());
+    let marks = marks_of(run, &clusters, 0.0);
+    let arc = ArcPath::open(path, (0.25 * run.line_height).max(MIN_TABLE_SPACING));
+    let length = arc.length();
+    if marks.is_empty() || arc.too_long() || length.is_nan() || length <= 0.0 {
+        return None;
+    }
+    let direction = |curve: Option<&Curve>, t: f32| {
+        curve
+            .map_or(Vec2::X, |c| c.derivative(t))
+            .try_normalize()
+            .unwrap_or(Vec2::X)
+    };
+    let track = Open {
+        arc,
+        length,
+        start_dir: direction(path.first(), 0.0),
+        end_dir: direction(path.last(), 1.0),
+        gaps: Cell::new(0),
+    };
+    let ink_box = |k: usize, s: f32| {
+        let size = marks[k].size();
+        Rect::new(track.center(s, size) - size * 0.5, size)
+    };
+    let reach = track.reach(marks[0].size(), track.start_dir);
+    let limit = (reach - lay.start.back.max(0.0)).max(lay.start.hold);
+    let from_start = |s: f32| {
+        let ink = ink_box(0, s);
+        let near = |i: &Rect| gap_between(i, &ink);
+        lay.start.inks.iter().map(near).fold(f32::INFINITY, f32::min)
+    };
+    let mut s = if lay.start.inks.is_empty() {
+        (reach + lay.first).max(limit)
+    } else {
+        bisect(&from_start, lay.first, reach + lay.first, length).max(limit)
+    };
+    let mut centers = vec![(0, track.center(s, marks[0].size()))];
+    let largest = marks[0].size().max_element().max(f32::MIN_POSITIVE);
+    for k in 1..marks.len() {
+        let (was, across) = (ink_box(k - 1, s), (marks[k - 1].size() + marks[k].size()).x * 0.5);
+        let smaller = (marks[k].size().max_element() / largest).min(1.0);
+        let loose = lay.slack * k as f32 / (marks.len() - 1) as f32;
+        let want = marks[k - 1].gap + lay.spacing * smaller + loose;
+        let gap = |t: f32| {
+            let here = ink_box(k, t);
+            let between = (here.origin + here.size * 0.5 - was.origin - was.size * 0.5).abs();
+            kept_gap(
+                gap_between(&was, &here),
+                between,
+                (across, 0.0),
+                want,
+                marks[k - 1].row,
+            )
+        };
+        s = bisect(&gap, want, s + across + want, length).max(s);
+        centers.push((k, track.center(s, marks[k].size())));
+    }
+    let last = marks.len() - 1;
+    Some((
+        PlacedRun {
+            glyphs: glyphs_at(run, &clusters, &marks, &centers),
+            truncated: false,
+            pushed: 0.0,
+        },
+        TrailEnd {
+            ink: ink_box(last, s),
+            dir: track.at(s).1,
+        },
+    ))
+}
+
 /// The glyphs of `marks[k]`'s cluster for each `(k, center)` of
 /// `centers`, the cluster's ink centered there: its glyphs at their pens
 /// in its box, as shaped.
@@ -1066,6 +1184,15 @@ pub(super) fn pitch(
             want
         }
     };
+    // What a stroke that meets no box end on keeps from it besides (#421).
+    let beat = marks.iter().map(|m| m.size().x).sum::<f32>() / count as f32;
+    let airs = [start_dir, end_dir].map(|dir| {
+        if unbroken {
+            0.5 * beat * track.stand_off(dir)
+        } else {
+            0.0
+        }
+    });
     // The slack at which every gap is its natural one.
     let natural = 0.0 - base;
     let size_of = |k: usize| mark_of(k).size();
@@ -1155,6 +1282,7 @@ pub(super) fn pitch(
     // `want` to what lies beside it.
     let from_end = |at: usize, k: usize, want: f32| -> f32 {
         let limit = limit(at, k);
+        let want = want + airs[at];
         let start = edge(k, if at == 0 { start_dir } else { end_dir }) + want;
         if ends[at].inks.is_empty() {
             return start.max(limit);
@@ -1299,7 +1427,7 @@ pub(super) fn pitch(
             (n - 1, length - lay.centers[n - 1], &before),
         ];
         let end = [0, 1]
-            .map(|at| end_off(at, ends[at].0, ends[at].1, ends[at].2, want, allowed))
+            .map(|at| end_off(at, ends[at].0, ends[at].1, ends[at].2, want + airs[at], allowed))
             .into_iter()
             .fold(0.0, f32::max);
         (Off { between, end }, at)
