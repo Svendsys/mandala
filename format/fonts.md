@@ -179,15 +179,14 @@ that machine has the family.
 - **The edits and presentations a map defines** are rewritten by a
   replacement, in the same undoable edit, wherever they name the family:
   in what they write (`set_font`) and in what they look for (a filter's
-  `font`, a mutator's `repeat_while`), so an edit still finds the elements
-  it found. The
-  report lists the ones that name a missing family. A verb names no font
-  of its own; the edits and presentations it runs are the rewritten
-  ones. This is the one change made to a map's definitions while it is
-  open (design §5.7). A presentation that is playing plays on as it was
-  started, in the stand-in, until it ends; started again after that, it
-  is the rewritten one. An animated edit still running is finished
-  first, and then rewritten with the rest.
+  `font`, a mutator's `repeat_while`), so an edit still finds the
+  elements it found. The report lists the ones that name a missing
+  family. A verb names no font of its own; the edits and presentations
+  it runs are the rewritten ones. This is the one change made to a map's
+  definitions while it is open (design §5.7). A presentation that is
+  playing plays on as it was started, in the stand-in, until it ends;
+  started again after that, it is the rewritten one. An animated edit
+  still running is finished first, and then rewritten with the rest.
 - **Saving never drops or rewrites a family the user has not replaced**:
   an installed family is written back by the name it was read with,
   missing or not.

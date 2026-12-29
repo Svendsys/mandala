@@ -1565,9 +1565,9 @@ The two ways out are Actions, through [`act.action`](#actaction):
 `{"ReplaceFontFamily": {"family": "<installed family>", "with": "<font>"}}`
 rewrites every reference the map makes to the family — each element
 that names it in its own style, the defaults, and the edits and
-presentations the map defines — to `with`, as one undo entry, on both targets; `RescanFonts` reads the host's
-installed fonts again, once one has been installed or removed, and
-redraws what that changes (native only: the browser answers it
+presentations the map defines — to `with`, as one undo entry, on both
+targets; `RescanFonts` reads the host's installed fonts again, once one
+has been installed or removed, and redraws what that changes (native only: the browser answers it
 `unsupported`). Opening a map with a missing family on native also opens
 the console with the missing-font prompt, so `query.mode`'s `key_owner`
 reads `console` until it is closed (`ConsoleClose`, twice: the first
