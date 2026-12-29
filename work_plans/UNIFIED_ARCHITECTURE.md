@@ -1910,10 +1910,11 @@ Typical chains:
 - A node moved, reshaped, re-ringed, re-texted (its text edited, its
   font changed), hidden or shown, or its opacity or zoom window changed
   → the paths whose glyphs or labels its old region (the box round its
-  text, and the box round its rings' inks by its outline) met, which read
-  it, and the paths whose glyphs or labels its new region meets, found
-  through an index of where each path's glyphs and label are, hide again
-  what is behind it (#332); none is laid again. A path laid again hides
+  text, and the box round its rings' inks by its outline) or its new one
+  meets, found through an index of where each path's glyphs and label
+  are, hide again what is behind it (#332); a path keeps no record of the
+  nodes it met, which in a pile of nodes would be every pair (#420). None
+  is laid again. A path laid again hides
   again, trying each of its glyphs, and its label's text, against the
   regions of their cells, and each of its glyphs, its caps' included,
   against its own label's text where that label is drawn (#340).

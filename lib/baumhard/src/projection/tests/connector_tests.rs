@@ -15,7 +15,7 @@ use crate::document::element::DocKind;
 use crate::document::values::Anchor;
 use crate::flow::{place_pitched, Curve, PathEnd, Rect, LAST_PITCHED};
 use crate::projection::geometry::{
-    fixed_samples, held_apart, near_pairs, path_through, sample, side_point, side_toward, untangle, Lane,
+    fixed_samples, held_apart, near_lanes, path_through, sample, side_point, side_toward, untangle, Lane,
     CLEARANCE, SPLAY_CAP, UNTANGLE_CLOSE, UNTANGLE_GRIDDED, UNTANGLE_GRIDS, UNTANGLE_LISTED,
     UNTANGLE_MEASURED, UNTANGLE_ROUNDS, UNTANGLE_SCRATCH,
 };
@@ -1101,7 +1101,8 @@ fn test_projection_portal_ends_that_face_one_way_are_held_apart() {
 
 /// The pairs of `samples`, each `(lower, higher)`, nearer than
 /// [`CLEARANCE`] times the wider of their `widths`, each pair measured
-/// point by point: what [`near_pairs`] answers from one grid.
+/// point by point: what [`near_lanes`] answers from one grid, for each
+/// lane one of them.
 fn near_pairwise(samples: &[Vec<Vec2>], widths: &[f32]) -> rustc_hash::FxHashSet<(usize, usize)> {
     let mut pairs = rustc_hash::FxHashSet::default();
     for k in 0..samples.len() {
@@ -1118,6 +1119,34 @@ fn near_pairwise(samples: &[Vec<Vec2>], widths: &[f32]) -> rustc_hash::FxHashSet
     pairs
 }
 
+/// Of each of `lanes` lanes, one it is near in `pairs`: the first after
+/// it, round again to the first.
+fn one_near(pairs: &rustc_hash::FxHashSet<(usize, usize)>, lanes: usize) -> Vec<Option<usize>> {
+    (0..lanes)
+        .map(|k| {
+            (1..lanes)
+                .map(|by| (k + by) % lanes)
+                .find(|&j| pairs.contains(&(k.min(j), k.max(j))))
+        })
+        .collect()
+}
+
+/// `got`, a lane near each lane or none, against `pairs`, every near
+/// pair: a lane is given one exactly where it is in a pair, and one it is
+/// near.
+fn assert_near(got: &[Option<usize>], pairs: &rustc_hash::FxHashSet<(usize, usize)>, what: &str) {
+    for (k, near) in got.iter().enumerate() {
+        let right = match *near {
+            Some(j) => pairs.contains(&(k.min(j), k.max(j))),
+            None => pairs.iter().all(|&(a, b)| a != k && b != k),
+        };
+        assert!(
+            right,
+            "lane {k} is given {near:?}, the near pairs are {pairs:?}: {what}"
+        );
+    }
+}
+
 /// A small deterministic source of numbers in `0..100`.
 fn scatter(mut seed: u32) -> impl FnMut() -> f32 {
     move || {
@@ -1129,16 +1158,19 @@ fn scatter(mut seed: u32) -> impl FnMut() -> f32 {
 }
 
 #[test]
-fn test_projection_near_pairs_finds_the_pairs_measured_point_by_point() {
+fn test_projection_near_lanes_finds_a_lane_near_each_as_measured_point_by_point() {
     // Lanes of scattered points and of differing widths, some crowded and
-    // some apart, some of them fresh: one grid of the fresh lanes' points,
-    // and the pairs of two lanes not fresh carried from before, find the
-    // near pairs exactly as measuring each pair point by point does. The
-    // failing inputs are a grid as wide as one lane's own distance, which
-    // misses a pair held apart by the wider of the two, and a pair of a
-    // fresh lane carried rather than measured.
+    // some apart, some of them fresh: one grid of their points, and what
+    // was found of two lanes not fresh carried from before, give a lane
+    // near each exactly where measuring each pair point by point finds
+    // one. The failing inputs are a grid as wide as one lane's own
+    // distance, which misses a pair held apart by the wider of the two, a
+    // pair of a fresh lane carried rather than measured, a lane whose one
+    // near lane moved off left without its next, and a lane clear before
+    // that a fresh one came to left clear.
     let mut next = scatter(0x9e37_79b9);
     let (mut some_near, mut some_clear, mut some_carried) = (0, 0, 0);
+    let (mut some_lost, mut some_met) = (0, 0);
     for _ in 0..300 {
         let lanes = 2 + (next() as usize) % 7;
         let samples: Vec<Vec<Vec2>> = (0..lanes)
@@ -1151,10 +1183,10 @@ fn test_projection_near_pairs_finds_the_pairs_measured_point_by_point() {
         let widths: Vec<f32> = (0..lanes).map(|_| 0.5 + next() * 0.08).collect();
         let want = near_pairwise(&samples, &widths);
         let all = vec![true; lanes];
-        assert_eq!(
-            near_pairs(&samples, &widths, &all, &Default::default()),
-            want,
-            "every lane fresh: lanes {samples:?}, widths {widths:?}"
+        assert_near(
+            &near_lanes(&samples, &widths, &all, &vec![None; lanes]),
+            &want,
+            &format!("every lane fresh: lanes {samples:?}, widths {widths:?}"),
         );
         // Some lanes moved since `before` was measured, at their old
         // places: what is carried is only what they could not change.
@@ -1173,19 +1205,27 @@ fn test_projection_near_pairs_finds_the_pairs_measured_point_by_point() {
                 }
             })
             .collect();
-        let before = near_pairwise(&moved, &widths);
-        some_carried += before.iter().filter(|&&(k, j)| !fresh[k] && !fresh[j]).count();
-        assert_eq!(
-            near_pairs(&samples, &widths, &fresh, &before),
-            want,
-            "fresh {fresh:?}: lanes {samples:?}, widths {widths:?}"
+        let before = one_near(&near_pairwise(&moved, &widths), lanes);
+        let now = one_near(&want, lanes);
+        for k in (0..lanes).filter(|&k| !fresh[k]) {
+            some_carried += usize::from(before[k].is_some_and(|j| !fresh[j]));
+            some_lost += usize::from(before[k].is_some_and(|j| fresh[j]) && now[k].is_some());
+            some_met += usize::from(before[k].is_none() && now[k].is_some());
+        }
+        assert_near(
+            &near_lanes(&samples, &widths, &fresh, &before),
+            &want,
+            &format!("fresh {fresh:?}: lanes {samples:?}, widths {widths:?}"),
         );
-        some_near += want.len();
-        some_clear += lanes * (lanes - 1) / 2 - want.len();
+        some_near += now.iter().flatten().count();
+        some_clear += lanes - now.iter().flatten().count();
     }
     assert!(
-        some_near > 0 && some_clear > 0 && some_carried > 0,
-        "precondition: pairs near ({some_near}), clear ({some_clear}) and carried ({some_carried})"
+        [some_near, some_clear, some_carried, some_lost, some_met]
+            .iter()
+            .all(|&n| n > 0),
+        "precondition: lanes near ({some_near}), clear ({some_clear}), carried ({some_carried}), \
+         without the lane they were near ({some_lost}) and newly met ({some_met})"
     );
 }
 
@@ -2380,7 +2420,7 @@ fn test_projection_untangle_answers_as_its_rounds_beside_a_skipped_curve() {
 }
 
 #[test]
-fn test_projection_near_pairs_finds_the_pairs_past_the_last_cell() {
+fn test_projection_near_lanes_finds_the_near_past_the_last_cell() {
     // Points 2·10¹⁹ out along x, either way, where a point's cell is past
     // the largest index or the least and is held at it: the cells round
     // one are looked up without stepping past that index, and the grid
@@ -2419,10 +2459,10 @@ fn test_projection_near_pairs_finds_the_pairs_past_the_last_cell() {
             [(0, 1)],
             "precondition: at {out}, the first two lanes are near, the third clear of both"
         );
-        assert_eq!(
-            near_pairs(&samples, &widths, &[true; 3], &Default::default()),
-            pairwise,
-            "at {out}: the grid's pairs against every pair measured"
+        assert_near(
+            &near_lanes(&samples, &widths, &[true; 3], &[None; 3]),
+            &pairwise,
+            &format!("at {out}"),
         );
     }
 }
@@ -2466,8 +2506,8 @@ fn test_projection_untangle_takes_every_round_on_two_paths_that_meet_along_their
 #[test]
 fn test_projection_untangle_keeps_one_stamp_a_lane_on_a_very_wide_side() {
     // Four thousand paths on one side, as a node with that many children
-    // in a row has: what untangling them allocates to know which pairs it
-    // has found grows with the paths, one stamp each a round, not with
+    // in a row has: what untangling them allocates to know which lanes it
+    // has met grows with the paths, one stamp each a round, not with
     // their pairs — 16 million entries a round as a table of pairs, which
     // past 46 340 paths no longer fits a 32-bit address space. Each path
     // here is short and clear of the others, so one round settles them
