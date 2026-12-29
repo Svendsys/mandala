@@ -523,9 +523,11 @@ pub(crate) struct Lane {
 /// Cost: at most [`UNTANGLE_ROUNDS`] rounds. The first samples every
 /// lane's curves, each to at most the sampling's cap (`sample`), and each
 /// after it those of the lanes it halved alone; each round grids them and
-/// measures them against the points of each lane near them
-/// ([`NearGrid`]); and once, the samples that no halving moves
-/// (`always_near`).
+/// measures each only until one lane too near it is found, as whether any
+/// is is all a round asks ([`NearGrid::near_lanes`]); and once, the
+/// samples that no halving moves (`always_near`). So a junction whose
+/// paths all run over one another costs what its paths' samples do, not
+/// its pairs of paths (#420).
 pub(crate) fn untangle(lanes: &[Lane]) -> Vec<f32> {
     let mut handles = vec![1.0_f32; lanes.len()];
     if lanes.len() < 2 {
@@ -576,7 +578,7 @@ pub(crate) fn untangle(lanes: &[Lane]) -> Vec<f32> {
         grid.insert(k, points);
     }
     let mut fresh = vec![true; lanes.len()];
-    let mut pairs = rustc_hash::FxHashSet::default();
+    let mut near = vec![None; lanes.len()];
     let mut best = (usize::MAX, handles.clone());
     let mut always: Option<usize> = None;
     for round in 0..UNTANGLE_ROUNDS {
@@ -599,13 +601,8 @@ pub(crate) fn untangle(lanes: &[Lane]) -> Vec<f32> {
         }
         #[cfg(test)]
         UNTANGLE_GRIDS.with(|count| count.set(count.get() + 1));
-        pairs = grid.near_pairs(&samples, &fresh, &pairs);
-        let mut near = vec![false; lanes.len()];
-        for &(k, j) in &pairs {
-            near[k] = true;
-            near[j] = true;
-        }
-        let count = near.iter().filter(|&&n| n).count();
+        near = grid.near_lanes(&samples, &fresh, &near);
+        let count = near.iter().flatten().count();
         if count < best.0 {
             best = (count, handles.clone());
         }
@@ -615,7 +612,7 @@ pub(crate) fn untangle(lanes: &[Lane]) -> Vec<f32> {
         for (k, h) in handles.iter_mut().enumerate() {
             // A straight lane is fixed: its segment follows no handles,
             // so it keeps them.
-            let halved = if near[k] && !lanes[k].straight {
+            let halved = if near[k].is_some() && !lanes[k].straight {
                 (*h * 0.5).max(LEAST_HANDLES)
             } else {
                 *h
@@ -647,12 +644,8 @@ fn always_near(lanes: &[Lane], widths: &[f32], taken: &[Vec<Vec2>]) -> usize {
             }
         })
         .collect();
-    let mut near = vec![false; lanes.len()];
-    for (k, j) in near_pairs(&fixed, widths, &vec![true; lanes.len()], &Default::default()) {
-        near[k] = true;
-        near[j] = true;
-    }
-    near.iter().filter(|&&n| n).count()
+    let near = near_lanes(&fixed, widths, &vec![true; lanes.len()], &vec![None; lanes.len()]);
+    near.iter().flatten().count()
 }
 
 /// The samples of curved lane `lane` that [`untangle`] takes in every
@@ -863,17 +856,18 @@ fn cell_of(p: Vec2, side: f32) -> CellKey {
 }
 
 /// `points` in cells of `side`, consecutive points in one cell, as
-/// samples a fraction of a cell apart mostly are, put in with one lookup
-/// between them: each run of them passed to `put` with its cell. O(points).
-fn runs(points: &[Vec2], side: f32, mut put: impl FnMut(CellKey, &[Vec2])) {
-    let mut from = 0;
-    for k in 1..=points.len() {
-        let at = cell_of(points[from], side);
-        if k == points.len() || cell_of(points[k], side) != at {
-            put(at, &points[from..k]);
-            from = k;
-        }
-    }
+/// samples a fraction of a cell apart mostly are, together, so that they
+/// take one lookup between them: each run of them with its cell. O(points)
+/// in all.
+fn runs(points: &[Vec2], side: f32) -> impl Iterator<Item = (CellKey, &[Vec2])> {
+    let mut rest = points;
+    std::iter::from_fn(move || {
+        let at = cell_of(*rest.first()?, side);
+        let len = rest.iter().take_while(|&&p| cell_of(p, side) == at).count();
+        let (run, after) = rest.split_at(len);
+        rest = after;
+        Some((at, run))
+    })
 }
 
 /// Every lane's points of a junction, in **coarse** cells as wide as the
@@ -923,108 +917,110 @@ impl<'a> NearGrid<'a> {
 
     /// Put lane `lane`'s `points` in. O(points).
     fn insert(&mut self, lane: usize, points: &[Vec2]) {
-        let cells = &mut self.cells;
-        runs(points, self.cell, |at, run| {
-            cells
-                .entry(at)
-                .or_default()
-                .entry(lane)
-                .or_default()
-                .extend_from_slice(run);
-        });
+        for (at, run) in runs(points, self.cell) {
+            let held = self.cells.entry(at).or_default();
+            held.entry(lane).or_default().extend_from_slice(run);
+        }
         self.fine[lane] = Default::default();
     }
 
     /// Take lane `lane`'s points, `points`, out again. O(points and the
     /// cells they lie in).
     fn remove(&mut self, lane: usize, points: &[Vec2]) {
-        let cells = &mut self.cells;
-        runs(points, self.cell, |at, _| {
-            if let Some(cell) = cells.get_mut(&at) {
+        for (at, _) in runs(points, self.cell) {
+            if let Some(cell) = self.cells.get_mut(&at) {
                 cell.remove(&lane);
                 if cell.is_empty() {
-                    cells.remove(&at);
+                    self.cells.remove(&at);
                 }
             }
-        });
+        }
         self.fine[lane] = Default::default();
     }
 
-    /// The pairs of lanes, each `(lower, higher)`, whose points come
-    /// nearer each other than [`CLEARANCE`] times the wider of their
-    /// widths, the grid holding every lane's `samples`: of the pairs with
-    /// a `fresh` lane, those measured now; of the pairs of two lanes not
-    /// fresh, those in `before`, whose points have not moved since it was
-    /// measured.
+    /// Of each lane, one lane whose points come nearer its own than
+    /// [`CLEARANCE`] times the wider of their widths, `None` where none
+    /// does, the grid holding every lane's `samples`. `before` is what
+    /// this gave before the `fresh` lanes' points last changed, and says
+    /// all there is to say of two lanes neither of which is fresh.
     ///
-    /// Cost: per fresh lane, each of its coarse cells once, the lanes in
-    /// the nine round it, and per such lane the thinner one's points there
-    /// ([`Self::near_at`]); one stamp a lane.
-    fn near_pairs(
+    /// Which of the lanes near it a lane is given is no matter; whether
+    /// there is one is all that is asked, so a lane is measured until the
+    /// first is found, and that one is found by it. It is not measured at
+    /// all when `before` has one for it and neither has changed.
+    ///
+    /// Cost: per lane still to be told, its coarse cells, each once, and
+    /// the lanes in the nine round it, one by one ([`Self::near_at`]), up
+    /// to the first near; of a lane not fresh that `before` found clear,
+    /// only the cells beside a fresh lane's. The lanes that go through a
+    /// cell with none found there are as far apart as their widths ask, so
+    /// only so many fit: a cell costs a few times the lanes in it, not
+    /// their pairs, however many lie on one another (#420). One stamp a
+    /// lane.
+    fn near_lanes(
         &self,
         samples: &[impl AsRef<[Vec2]>],
         fresh: &[bool],
-        before: &rustc_hash::FxHashSet<(usize, usize)>,
-    ) -> rustc_hash::FxHashSet<(usize, usize)> {
-        let mut pairs: rustc_hash::FxHashSet<(usize, usize)> = before
-            .iter()
-            .copied()
-            .filter(|&(k, j)| !fresh[k] && !fresh[j])
-            .collect();
-        // The fresh lane each lane was last found near: a pair carried from
-        // `before` is of two lanes not fresh, so never met in the loop
-        // below, and a pair of two fresh lanes is measured from the lower
-        // one, nearness being symmetric. One stamp a lane, not a table of
-        // pairs.
-        let mut seen = vec![usize::MAX; samples.len()];
+        before: &[Option<usize>],
+    ) -> Vec<Option<usize>> {
+        let mut search = NearSearch {
+            grid: self,
+            fresh,
+            before,
+            near: (0..samples.len())
+                .map(|k| before[k].filter(|&j| !fresh[k] && !fresh[j]))
+                .collect(),
+            clear: vec![false; samples.len()],
+            listed: vec![0; samples.len()],
+            stamp: 0,
+        };
         #[cfg(test)]
-        UNTANGLE_SCRATCH.with(|count| count.set(count.get() + seen.len()));
-        // The cell each lane was last listed for, by a count of the cells:
-        // a lane is listed once a cell in one step, not by a search of the
-        // list.
-        let (mut listed, mut stamp) = (vec![0_usize; samples.len()], 0);
-        for (k, points) in samples
-            .iter()
-            .map(AsRef::as_ref)
-            .enumerate()
-            .filter(|&(k, _)| fresh[k])
-        {
+        UNTANGLE_SCRATCH.with(|count| count.set(count.get() + search.listed.len()));
+        for (k, points) in samples.iter().map(AsRef::as_ref).enumerate() {
+            if search.near[k].is_none() && !search.settled(k) {
+                let mut visited: FxHashSet<CellKey> = FxHashSet::default();
+                let cells = runs(points, self.cell)
+                    .map(|(at, _)| at)
+                    .filter(|&at| visited.insert(at));
+                search.walk(samples, k, cells);
+                search.clear[k] = search.near[k].is_none();
+            }
+        }
+        // The settled lanes, along the cells where a fresh one that is near
+        // some lane may be near them too: a fresh one found clear is clear
+        // of them all.
+        let mut beside: FxHashMap<usize, Vec<CellKey>> = FxHashMap::default();
+        if (0..samples.len()).any(|k| search.near[k].is_none() && search.settled(k)) {
             let mut visited: FxHashSet<CellKey> = FxHashSet::default();
-            // The cells of a thinner lane's points measured against `k`'s
-            // already, each once.
-            let mut measured: FxHashSet<(usize, CellKey)> = FxHashSet::default();
-            let mut lanes: Vec<usize> = Vec::new();
-            runs(points, self.cell, |at, _| {
-                if !visited.insert(at) {
-                    return;
+            let mut round: FxHashSet<CellKey> = FxHashSet::default();
+            for (k, points) in samples.iter().enumerate() {
+                if !fresh[k] || search.clear[k] {
+                    continue;
                 }
-                // The lanes that may come near `k`'s points in `at`: those
-                // with points in the nine cells round it.
-                lanes.clear();
-                stamp += 1;
-                for (x, y) in around(at) {
-                    for &j in self.cells.get(&(x, y)).into_iter().flat_map(|held| held.keys()) {
-                        #[cfg(test)]
-                        UNTANGLE_LISTED.with(|count| count.set(count.get() + 1));
-                        if j != k && !(fresh[j] && j < k) && seen[j] != k && listed[j] != stamp {
-                            listed[j] = stamp;
-                            lanes.push(j);
+                for (at, _) in runs(points.as_ref(), self.cell) {
+                    if !visited.insert(at) {
+                        continue;
+                    }
+                    for cell in around(at).filter(|&cell| round.insert(cell)) {
+                        for &j in self.cells.get(&cell).into_iter().flat_map(FxHashMap::keys) {
+                            if search.near[j].is_none() && search.settled(j) {
+                                beside.entry(j).or_default().push(cell);
+                            }
                         }
                     }
                 }
-                for &j in &lanes {
-                    if self.near_at(samples, at, k, j, &mut measured) {
-                        seen[j] = k;
-                        pairs.insert((k.min(j), k.max(j)));
-                    }
-                }
-            });
+            }
         }
-        pairs
+        for (k, cells) in beside {
+            if search.near[k].is_none() {
+                search.walk(samples, k, cells.into_iter());
+            }
+        }
+        search.near
     }
 
-    /// Whether fresh lane `k`'s points in coarse cell `at` come nearer
-    /// lane `j`'s than [`CLEARANCE`] times the wider of their widths: the
+    /// Whether lane `k`'s points in coarse cell `at` come nearer lane
+    /// `j`'s than [`CLEARANCE`] times the wider of their widths: the
     /// thinner lane's points — `k`'s in `at`, or `j`'s in the nine cells
     /// round it but those `measured` against `k` already, which it adds
     /// to — each against the wider lane's points in the nine fine cells
@@ -1050,9 +1046,9 @@ impl<'a> NearGrid<'a> {
         let side = (CLEARANCE * self.widths[wider]).max(1e-3);
         let fine = self.fine[wider].get_or_init(|| {
             let mut fine: FxHashMap<CellKey, Vec<Vec2>> = FxHashMap::default();
-            runs(samples[wider].as_ref(), side, |at, run| {
+            for (at, run) in runs(samples[wider].as_ref(), side) {
                 fine.entry(at).or_default().extend_from_slice(run);
-            });
+            }
             fine
         });
         let mut nearby: (Option<CellKey>, Vec<&Vec<Vec2>>) = (None, Vec::with_capacity(9));
@@ -1084,6 +1080,62 @@ impl<'a> NearGrid<'a> {
     }
 }
 
+/// What [`NearGrid::near_lanes`] knows so far.
+struct NearSearch<'a> {
+    grid: &'a NearGrid<'a>,
+    fresh: &'a [bool],
+    before: &'a [Option<usize>],
+    /// Of each lane, the one it was found near.
+    near: Vec<Option<usize>>,
+    /// The lanes measured against every lane that might be near them, and
+    /// found near none.
+    clear: Vec<bool>,
+    /// The cell each lane was last listed for, by a count of the cells, so
+    /// that it is met once a cell in one step.
+    listed: Vec<usize>,
+    stamp: usize,
+}
+
+impl NearSearch<'_> {
+    /// Whether lane `k` was found clear before, and has not changed since:
+    /// only a fresh lane can be near it. O(1).
+    fn settled(&self, k: usize) -> bool {
+        !self.fresh[k] && self.before[k].is_none()
+    }
+
+    /// Measure lane `k`'s points in each of its `cells` against the lanes
+    /// in the nine round it, but those known to be clear of it, up to the
+    /// first near it. O(as [`NearGrid::near_lanes`] says).
+    fn walk(&mut self, samples: &[impl AsRef<[Vec2]>], k: usize, cells: impl Iterator<Item = CellKey>) {
+        // The cells of a thinner lane's points measured against `k`'s
+        // already, each once.
+        let mut measured: FxHashSet<(usize, CellKey)> = FxHashSet::default();
+        let grid = self.grid;
+        for at in cells {
+            self.stamp += 1;
+            for &j in around(at)
+                .filter_map(|cell| grid.cells.get(&cell))
+                .flat_map(FxHashMap::keys)
+            {
+                #[cfg(test)]
+                UNTANGLE_LISTED.with(|count| count.set(count.get() + 1));
+                let known = j == k
+                    || self.clear[j]
+                    || self.settled(j) && !self.fresh[k]
+                    || self.settled(k) && !self.fresh[j];
+                if known || std::mem::replace(&mut self.listed[j], self.stamp) == self.stamp {
+                    continue;
+                }
+                if grid.near_at(samples, at, k, j, &mut measured) {
+                    self.near[k] = Some(j);
+                    self.near[j].get_or_insert(k);
+                    return;
+                }
+            }
+        }
+    }
+}
+
 /// The nine cells round `at`, `at` among them. At the largest index or
 /// the least, where [`cell_of`] holds every point further out, no cell
 /// lies beyond: `at` stands for it, and is given more than once.
@@ -1091,25 +1143,20 @@ fn around((x, y): CellKey) -> impl Iterator<Item = CellKey> {
     (-1..=1).flat_map(move |dx| (-1..=1).map(move |dy| (x.saturating_add(dx), y.saturating_add(dy))))
 }
 
-/// The pairs of lanes, each `(lower, higher)`, whose points `samples`
-/// come nearer each other than [`CLEARANCE`] times the wider of their
-/// `widths`: of the pairs with a `fresh` lane, those measured now; of the
-/// pairs of two lanes not fresh, those in `before` ([`NearGrid`], built
-/// for the one question).
-///
-/// Cost: O(the points) to grid them, and what [`NearGrid::near_pairs`]
-/// costs.
-pub(crate) fn near_pairs(
+/// Of each lane, one lane too near it, or `None`, its points `samples`
+/// and its width `widths`: [`NearGrid::near_lanes`] of a grid built for
+/// the one question. O(the points) to grid them, and what that costs.
+pub(crate) fn near_lanes(
     samples: &[impl AsRef<[Vec2]>],
     widths: &[f32],
     fresh: &[bool],
-    before: &rustc_hash::FxHashSet<(usize, usize)>,
-) -> rustc_hash::FxHashSet<(usize, usize)> {
+    before: &[Option<usize>],
+) -> Vec<Option<usize>> {
     let mut grid = NearGrid::new(widths);
     for (k, points) in samples.iter().enumerate() {
         grid.insert(k, points.as_ref());
     }
-    grid.near_pairs(samples, fresh, before)
+    grid.near_lanes(samples, fresh, before)
 }
 
 #[cfg(any(test, fuzzing))]
@@ -1151,7 +1198,7 @@ fn within_ceiling(points: usize) -> bool {
 #[cfg(test)]
 thread_local! {
     /// Test counter: the rounds of [`untangle`] on this thread, each
-    /// measuring a junction's lanes ([`NearGrid::near_pairs`]).
+    /// measuring a junction's lanes ([`NearGrid::near_lanes`]).
     pub(crate) static UNTANGLE_GRIDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Test counter: the samples [`untangle`]'s rounds have put in their
     /// grid on this thread: every lane's once, and after that a lane's
@@ -1160,16 +1207,16 @@ thread_local! {
     /// Test counter: the samples [`untangle`] has taken on this thread,
     /// gridded or not.
     pub(crate) static UNTANGLE_SAMPLED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Test counter: the entries of the tables [`NearGrid::near_pairs`]
-    /// has allocated on this thread to know which pairs it has found.
+    /// Test counter: the entries of the tables [`NearGrid::near_lanes`]
+    /// has allocated on this thread to know which lanes it has met.
     pub(crate) static UNTANGLE_SCRATCH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Test counter: the points [`NearGrid::near_pairs`] has measured
+    /// Test counter: the points [`NearGrid::near_lanes`] has measured
     /// another point against on this thread.
     pub(crate) static UNTANGLE_MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Test counter: the points [`NearGrid::near_pairs`] has measured
+    /// Test counter: the points [`NearGrid::near_lanes`] has measured
     /// against another lane on this thread, each time it did.
     pub(crate) static UNTANGLE_CLOSE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Test counter: the steps [`NearGrid::near_pairs`] has taken on this
+    /// Test counter: the steps [`NearGrid::near_lanes`] has taken on this
     /// thread listing the lanes near a cell, one for each lane it read in
     /// the nine cells round it.
     pub(crate) static UNTANGLE_LISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

@@ -338,8 +338,9 @@ fn test_projection_an_ellipses_text_hides_to_its_corners() {
 /// laid again: the hide stage is a view over the placement. Only the path
 /// its old region met is hidden again.
 ///
-/// Control: with `hide` recording no reads, red on the glyphs shown —
-/// nothing marks the path when the node leaves it.
+/// Control: with `rehide` asking for the paths its new region meets alone,
+/// red on the glyphs shown — nothing finds the path when the node leaves
+/// it.
 #[test]
 fn test_projection_a_node_moved_off_a_path_shows_its_glyphs_again() {
     let mut p = Projected::new(two_paths(ON_P, json!({}), json!({})));
@@ -368,8 +369,8 @@ fn test_projection_a_node_moved_off_a_path_shows_its_glyphs_again() {
 /// the one its old region met and the one its new region meets — and the
 /// first is drawn whole again.
 ///
-/// Controls: with `rehide` finding no path in the paths' index, red on
-/// the glyphs hidden behind it; with it queuing every path, red on the
+/// Controls: with `rehide` asking for the paths its old region met alone,
+/// red on the glyphs hidden behind it; with it queuing every path, red on the
 /// path it is not on hidden again.
 #[test]
 fn test_projection_a_node_moved_onto_a_path_rehides_only_the_paths_it_meets() {
@@ -622,9 +623,10 @@ fn test_projection_a_container_hides_by_what_it_draws() {
 /// Controls: with `hide` heeding neither opacity nor zoom, red on the
 /// nodes that hide nothing; with no window held, red on the window that
 /// holds the path's; with `drawn_wherever`'s `max` side reading `min`,
-/// red on a `max` case; with `hide` not reading the node's opacity, red
-/// on the glyphs shown when it is set to 0; with `hide` not reading its
-/// visibility, red on the glyphs shown when its zoom window is set.
+/// red on a `max` case; with a change of its opacity to or from 0 not
+/// noted as one of what it hides, red on the glyphs shown when it is set
+/// to 0; with a change of its zoom window not noted, red on the glyphs
+/// shown when that is set.
 #[test]
 fn test_projection_a_node_hides_only_where_it_is_drawn() {
     let cases = [
@@ -847,8 +849,8 @@ fn test_projection_a_label_over_another_node_is_hidden_whole() {
 
 /// A node moved off a label shows it again, and moved back onto it hides
 /// it again, each time through the path's hide stage alone and with the
-/// oracle agreeing: the label is found through the paths' index and read
-/// through `Region`, as the path's glyphs are.
+/// oracle agreeing: the label is found through the paths' index, as the
+/// path's glyphs are.
 ///
 /// Control: with the label's box kept out of the paths' index, red on the
 /// label drawn once the node is back on it.
@@ -953,8 +955,8 @@ fn test_projection_a_label_is_hidden_only_where_its_node_is_drawn() {
 /// does not hold the path's it is drawn, the window taken away it is
 /// hidden. The oracle agrees after each step.
 ///
-/// Control: with the label reading its node's region but not its opacity
-/// and visibility, red on the label still hidden at opacity 0.
+/// Control: with a change of the node's opacity or zoom window not noted
+/// as one of what it hides, red on the label still hidden at opacity 0.
 #[test]
 fn test_projection_a_label_follows_its_nodes_opacity_and_zoom() {
     use crate::document::values::ZoomWindow;
@@ -1384,7 +1386,7 @@ fn test_projection_a_paths_own_label_hides_the_cap_under_it() {
 /// each cell a path is found in, and one where it is kept apart.
 fn meeting(index: &PathCells, rect: Rect) -> Vec<NodeId> {
     let mut found = Vec::new();
-    index.each_meeting(rect, |path| found.push(path));
+    index.each_meeting(&[rect], |path| found.push(path));
     found.sort_unstable();
     found
 }
@@ -1523,6 +1525,61 @@ fn test_projection_a_region_past_the_cells_scans_the_cells_that_hold_a_path() {
     );
 }
 
+/// Many regions asked together find each path any one of them finds, on
+/// its own, and no other; and a path that a pile of them all meets is
+/// passed once a cell and not once for each of them (#420): fifty paths
+/// under fifty regions in one cell are fifty, and not 2,500; with one
+/// region more that meets them all, past the cells, at most a hundred.
+///
+/// Controls: with the regions asked one after another, red on the paths
+/// passed; with those past the cells asked for only where no other lists
+/// a cell, red on the paths found.
+#[test]
+fn test_projection_regions_asked_together_pass_a_path_once_a_cell() {
+    let nodes: Vec<Value> = (1..=60).map(|id| node(id, None, json!({}))).collect();
+    let doc = load_map(json!({ "nodes": nodes }));
+    let mut index = PathCells::default();
+    for id in 1..=60u32 {
+        // Fifty in the pile's cell, ten in cells of their own.
+        let at = if id <= 50 {
+            Vec2::splat(20.0 + id as f32)
+        } else {
+            Vec2::new((id - 50) as f32 * 1024.0, 20.0)
+        };
+        index.set(ident(&doc, id), &[Rect::new(at, Vec2::splat(10.0))]);
+    }
+    let passed = |rects: &[Rect]| {
+        let mut found = Vec::new();
+        index.each_meeting(rects, |path| found.push(path));
+        found.sort_unstable();
+        found
+    };
+    let distinct = |mut found: Vec<NodeId>| {
+        found.dedup();
+        found
+    };
+    let pile: Vec<Rect> = (0..50)
+        .map(|k| Rect::new(Vec2::splat(k as f32 * 0.5), Vec2::splat(100.0)))
+        .collect();
+    let out_there = Rect::new(Vec2::new(3.0 * 1024.0, 0.0), Vec2::splat(50.0));
+    let wide = Rect::new(Vec2::splat(-10.0), Vec2::splat(4096.0));
+    let apart = Rect::new(Vec2::new(200.0, 0.0), Vec2::splat(10.0));
+    assert_eq!(passed(&pile).len(), 50, "each path of the pile, once");
+    let mut asked = pile;
+    asked.extend([out_there, wide, apart]);
+    let found = passed(&asked);
+    assert!(
+        found.len() <= 2 * 60,
+        "{} paths passed: at most twice for each cell",
+        found.len()
+    );
+    let mut each: Vec<NodeId> = asked.iter().flat_map(|&rect| meeting(&index, rect)).collect();
+    each.sort_unstable();
+    let each = distinct(each);
+    assert_eq!(each.len(), 53, "precondition: the wide region reaches three more");
+    assert_eq!(distinct(found), each, "the paths each region finds on its own");
+}
+
 /// Whether `region` is within `d` of `glyph` on both axes — what `glyph`
 /// grown by `d` reaches — read in `f64`, which holds every such edge.
 fn reached(glyph: Rect, d: f32, region: Rect) -> bool {
@@ -1631,7 +1688,10 @@ fn test_projection_a_glyph_box_grown_past_f32_is_found_by_every_region_it_reache
             );
         }
         let mut found = Vec::new();
-        regions.each_within(grown, |node| found.push(node));
+        regions.any_within(grown, |node| {
+            found.push(node);
+            false
+        });
         found.sort_unstable();
         found.dedup();
         let mut want: Vec<NodeId> = bodies
@@ -1696,8 +1756,8 @@ fn set_gap(p: &mut Projected, id: u32, gap: f32) {
 /// inside the ring; with a body set again not taken out first, red on the
 /// oracle after the gap is set; with a body kept apart left in its list
 /// when it is set again, red on the oracle after the move and, that one
-/// taken out, on the last; with a region set again not marking the paths
-/// that read it, red on the paths shown.
+/// taken out, on the last; with a region set again finding none of the
+/// paths its old one met, red on the paths shown.
 #[test]
 fn test_projection_a_ring_past_the_cells_hides_the_paths_inside_it() {
     let mut rings: Vec<Value> = (0..600).map(|_| json!({})).collect();

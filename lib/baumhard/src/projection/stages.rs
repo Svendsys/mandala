@@ -89,6 +89,10 @@ pub(crate) struct PhaseWork {
     /// was marked, and the nodes a section of which was placed elsewhere or
     /// dropped — and the paths to hide glyphs of (#332).
     regions_moved: FxHashSet<NodeId>,
+    /// Phase D: the nodes that came to hide paths elsewhere, or at other
+    /// zooms, with nothing of them moved: those whose opacity went to or
+    /// from 0, or whose zoom window changed (#420).
+    hiding_changed: FxHashSet<NodeId>,
     hide: Vec<NodeId>,
     /// The phase running.
     phase: u8,
@@ -498,9 +502,20 @@ impl Projector {
             }
         }
         work.phase = HIDE;
+        let changed = std::mem::take(&mut work.hiding_changed);
+        let mut rects = Vec::new();
         for id in std::mem::take(&mut work.regions_moved) {
-            self.rehide(id, work);
+            self.moved.insert(id);
+            if !changed.contains(&id) {
+                self.rehide(id, false, &mut rects);
+            }
         }
+        for id in changed {
+            self.rehide(id, true, &mut rects);
+        }
+        self.path_cells.each_meeting(&rects, |path| {
+            self.queue(work, Dependent::new(path, Stage::Hide));
+        });
         while let Some(id) = work.hide.pop() {
             if work.take(Dependent::new(id, Stage::Hide)) {
                 self.hide(id);
@@ -541,6 +556,11 @@ impl Projector {
         let changed_binding = state.binding != binding;
         let changed_opacity = state.opacity != opacity;
         let changed_zoom = state.zoom != zoom;
+        // What it hides reads whether it is drawn at all, and its window
+        // (`behind::hide`), never how opaque it is.
+        if (state.opacity > 0.0) != (opacity > 0.0) || changed_zoom {
+            work.hiding_changed.insert(id);
+        }
         state.carried_from = Some((own, zoom));
         state.binding = binding;
         state.opacity = opacity;

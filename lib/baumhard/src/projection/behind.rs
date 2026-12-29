@@ -48,15 +48,20 @@
 //! ([`PathCells`](crate::projection::behind::PathCells)). A path's hide
 //! stage, run once every path is laid and every ring and section placed,
 //! tries each of its glyphs, and its label's text, against the regions in
-//! their cells, and records reading the region, opacity and zoom window of
-//! each node it meets. Each node whose region may have moved — its
-//! geometry or reach marked, a section of it placed elsewhere or dropped —
-//! has its region found again; if it changed, it is set again in the
-//! region index, its [`ProjectionInput::Region`] is marked, which marks
-//! exactly the paths with a glyph or a label its old region met, and it
-//! finds the paths with a glyph or a label its new region meets in the
-//! paths' index, in the cells that region covers. A path laid again is
-//! hidden again.
+//! their cells until one hides it. Each node whose region may have moved —
+//! its geometry or reach marked, a section of it placed elsewhere or
+//! dropped, its opacity gone to or from 0 — has its region found again; if
+//! it changed, it is set again in the region index, and the paths with a
+//! glyph or a label where its old region was, or where its new one is, are
+//! found in the paths' index, in the cells those regions cover, and hidden
+//! again. So are those a node's region covers when its zoom window
+//! changes. A path laid again is hidden again.
+//!
+//! So no path keeps which nodes it met. Nodes linked and labeled in one
+//! place, as an imported map not yet laid out has them, all meet each
+//! other's paths, and a record of each meeting grew with their number
+//! squared (#420); the two indices hold each region and each path once per
+//! cell it is in, however many share it.
 //!
 //! A path is hidden again **whole**: the paths a moved node meets are the
 //! unit of work, not the glyphs near it. So each frame of a drag across a
@@ -71,9 +76,8 @@ use crate::flow::{PlacedRun, Rect};
 use crate::gfx_structs::run::{GlyphRunData, RunShape};
 use crate::gfx_structs::shape::NodeShape;
 use crate::projection::geometry::node_shape;
-use crate::projection::hit::{cell_count, cells, span, BodyIndex};
-use crate::projection::input::{Dependent, ProjectionInput, Stage};
-use crate::projection::stages::{gap_and_size, glyph_ink, run_data, PhaseWork};
+use crate::projection::hit::{cell_count, cells, span, BodyIndex, RectTree};
+use crate::projection::stages::{gap_and_size, glyph_ink, run_data};
 use crate::projection::state::UnitBody;
 use crate::projection::Projector;
 
@@ -179,38 +183,58 @@ impl PathCells {
         }
     }
 
-    /// Each path with glyphs whose box, in one of `rect`'s cells, `rect`
-    /// meets, passed to `f` — once for each such cell. `rect`'s own cells
-    /// are walked when they are fewer than the cells that hold a path, and
-    /// those are scanned otherwise. O(the lesser of the two, and the
-    /// entries tried).
-    pub(crate) fn each_meeting(&self, rect: Rect, mut f: impl FnMut(NodeId)) {
-        let mut each = |list: &[(NodeId, Rect, u32)]| {
-            for (path, b, _) in list {
-                if meet(b, &rect) {
+    /// Each path with glyphs whose box, in one of the cells, any of `rects`
+    /// meets, passed to `f` — once for each such cell, or twice. A
+    /// rectangle's own cells are walked when they are no more than the
+    /// cells that hold a path, and those are scanned otherwise. The rectangles are asked
+    /// together, so that an edit that moves a pile of nodes, as moving the
+    /// parent they all hang from does, asks a path under them once a cell
+    /// and not once for each (#420). O(the cells walked or scanned, their
+    /// entries, and the rectangles an entry is tried against, none after
+    /// the first it meets).
+    pub(crate) fn each_meeting(&self, rects: &[Rect], mut f: impl FnMut(NodeId)) {
+        for (&path, b) in &self.large {
+            if rects.iter().any(|rect| meet(b, rect)) {
+                f(path);
+            }
+        }
+        // The rectangles in each cell that holds a path, and those with
+        // more cells than hold one.
+        let mut here: FxHashMap<Cell, RectTree<Rect>> = FxHashMap::default();
+        let mut wide: RectTree<Rect> = RectTree::default();
+        for &rect in rects {
+            match span(rect) {
+                Some(((x0, y0), (x1, y1))) if cell_count((x0, y0), (x1, y1)) <= self.cells.len() as u64 => {
+                    for x in x0..=x1 {
+                        for y in y0..=y1 {
+                            #[cfg(test)]
+                            self.meeting_cells.set(self.meeting_cells.get() + 1);
+                            if self.cells.contains_key(&(x, y)) {
+                                here.entry((x, y)).or_default().add(rect, rect);
+                            }
+                        }
+                    }
+                }
+                Some(_) => wide.add(rect, rect),
+                None => {}
+            }
+        }
+        let mut each = |cell: &Cell, rects: &RectTree<Rect>| {
+            for (path, b, _) in self.cells.get(cell).into_iter().flatten() {
+                if rects.any_near(*b, |rect| meet(b, &rect)) {
                     f(*path);
                 }
             }
         };
-        for (&path, b) in &self.large {
-            each(&[(path, *b, 0)]);
+        for (cell, rects) in &here {
+            each(cell, rects);
         }
-        match span(rect) {
-            Some(((x0, y0), (x1, y1))) if cell_count((x0, y0), (x1, y1)) <= self.cells.len() as u64 => {
-                for x in x0..=x1 {
-                    for y in y0..=y1 {
-                        #[cfg(test)]
-                        self.meeting_cells.set(self.meeting_cells.get() + 1);
-                        each(self.cells.get(&(x, y)).map_or(&[], Vec::as_slice));
-                    }
-                }
-            }
-            Some(_) => self.cells.values().for_each(|list| {
+        if !wide.is_empty() {
+            for cell in self.cells.keys() {
                 #[cfg(test)]
                 self.meeting_cells.set(self.meeting_cells.get() + 1);
-                each(list)
-            }),
-            None => {}
+                each(cell, &wide);
+            }
         }
     }
 
@@ -292,9 +316,9 @@ pub(crate) fn bits(r: Rect) -> [u32; 4] {
 /// none of it, or none of any area.
 pub(crate) type Region = (Option<Rect>, Option<(Rect, NodeShape)>);
 
-/// Every visible node's region, each part in a body index of its own: the
-/// text part as a rectangle, the rings part by the node's outline — so
-/// the corners of an ellipse's text, outside the ellipse, hide as the rest
+/// The region of every visible node drawn at an opacity above 0, each part
+/// in a body index of its own: the text part as a rectangle, the rings part
+/// by the node's outline — so the corners of an ellipse's text, outside the ellipse, hide as the rest
 /// of its text does, and the empty corners of its rings' box do not.
 #[derive(Debug, Default)]
 pub(crate) struct Regions {
@@ -323,12 +347,20 @@ impl Regions {
         }
     }
 
-    /// Each node with a part of its region `rect` overlaps by that part's
-    /// shape, passed to `f` — once for each part and each cell it is found
-    /// in ([`BodyIndex::each_within`]). O(the bodies tried in both parts).
-    pub(crate) fn each_within(&self, rect: Rect, mut f: impl FnMut(NodeId)) {
-        self.text.each_within(rect, &mut f);
-        self.rings.each_within(rect, f);
+    /// Whether `f` takes any node with a part of its region `rect`
+    /// overlaps by that part's shape, each passed as it is found and none
+    /// after the one it takes ([`BodyIndex::any_within`]). O(the bodies
+    /// tried in both parts).
+    pub(crate) fn any_within(&self, rect: Rect, mut f: impl FnMut(NodeId) -> bool) -> bool {
+        self.text.any_within(rect, &mut f) || self.rings.any_within(rect, f)
+    }
+
+    /// How many regions have been tried against a glyph's or a label's
+    /// box, and none kept of the count: what the tests of a pile of nodes
+    /// read (#420). Test builds only.
+    #[cfg(test)]
+    pub(crate) fn take_tried(&self) -> usize {
+        self.text.within_tried.take() + self.rings.within_tried.take()
     }
 
     /// Whether `self` and `other` hold the same regions, part by part:
@@ -350,9 +382,10 @@ impl Projector {
     /// the box round its sections' text, each glyph's cell, as a rectangle;
     /// and the box round its rings' inks, shaped by its outline, which the
     /// rings run round. A part the node draws nothing of, or nothing of any
-    /// area, is `None`; a node with neither hides nothing. O(its units).
+    /// area, is `None`, as both are of a node at an opacity of 0; a node
+    /// with neither hides nothing. O(its units).
     pub(crate) fn region(&self, node: NodeId) -> Region {
-        let Some(n) = self.nodes.get(&node) else {
+        let Some(n) = self.nodes.get(&node).filter(|n| n.opacity > 0.0) else {
             return (None, None);
         };
         let (mut text, mut inks): (Option<Rect>, Option<Rect>) = (None, None);
@@ -373,28 +406,26 @@ impl Projector {
 
     /// Phase D for an element whose region may have moved — a node whose
     /// geometry or reach was marked, or one a section of which was placed
-    /// elsewhere or dropped: its region set again in the region index if it
-    /// changed, the paths that met the old one marked through
-    /// [`ProjectionInput::Region`], which they read, and those with a glyph
-    /// or a label the new one meets queued to be hidden again. A node no
-    /// longer visible, or one that now draws nothing, leaves the index; an
-    /// element that is no node was never in it. Notes `id` as an element
-    /// whose drawn geometry the update may have moved
-    /// ([`Projector::geometry_moved`]). O(its units, and the new region's
-    /// cells in the paths' index).
-    pub(crate) fn rehide(&mut self, id: NodeId, work: &mut PhaseWork) {
-        self.moved.insert(id);
-        let region = self.region(id);
-        if self.regions.get(id) == region {
+    /// elsewhere or dropped — or, `anew`, for a node that hides other paths
+    /// where it is, its zoom window changed or its opacity gone to or from
+    /// 0: its region set again in the region index if it changed, and the
+    /// paths with a glyph or a label where the old one was or the new one
+    /// is, added to `rects`, are to be hidden again where the region changed
+    /// or `anew` asks it: phase D finds them for every such element at once
+    /// ([`PathCells::each_meeting`]). A node no longer visible, or one that
+    /// now draws nothing, leaves the index; an element that is no node was
+    /// never in it.
+    /// O(its units, and the cells of both regions).
+    pub(crate) fn rehide(&mut self, id: NodeId, anew: bool, rects: &mut Vec<Rect>) {
+        let (was, region) = (self.regions.get(id), self.region(id));
+        let mut add = |(text, rings): Region| rects.extend(text.into_iter().chain(rings.map(|(r, _)| r)));
+        if was != region {
+            add(was);
+            self.regions.set(id, region);
+        } else if !anew {
             return;
         }
-        self.regions.set(id, region);
-        self.mark(work, ProjectionInput::Region(id));
-        for rect in [region.0, region.1.map(|(r, _)| r)].into_iter().flatten() {
-            self.path_cells.each_meeting(rect, |path| {
-                self.queue(work, Dependent::new(path, Stage::Hide));
-            });
-        }
+        add(region);
     }
 
     /// Phase D for a drawn connector or line link: its body's and caps'
@@ -407,15 +438,16 @@ impl Projector {
     /// grown by its gap, meet the box round the label's text are left out
     /// too (#340), a cap's as its body's, so the path stops one gap short
     /// of its label on each side; a label hidden hides nothing of its
-    /// path. Records reading the region, opacity and zoom window of each
-    /// node it meets, and sets where its glyphs and its label are. A path
-    /// not drawn has nothing hidden, and leaves the paths' index. Every
-    /// path laid again is hidden again, so `id` is noted as one whose
-    /// curve the update may have moved ([`Projector::geometry_moved`]).
-    /// A line drawn as portals has nothing to hide (#316).
+    /// path. Sets where its glyphs and its label are, drawn or not, by
+    /// which a node that changes finds it again ([`Self::rehide`]), and
+    /// records no reads. A path not drawn has nothing hidden, and leaves
+    /// the paths' index. Every path laid again is hidden again, so `id` is
+    /// noted as one whose curve the update may have moved
+    /// ([`Projector::geometry_moved`]). A line drawn as portals has nothing
+    /// to hide (#316).
     ///
-    /// Cost: O(its glyphs and its label's, and the regions in each glyph's
-    /// cells and its label's).
+    /// Cost: O(its glyphs and its label's, and the regions tried in each
+    /// glyph's cells and its label's, none after one that hides it).
     pub(crate) fn hide(&mut self, id: NodeId) {
         self.moved.insert(id);
         let Some(UnitBody::Line(line)) = self.units.get(&id).map(|u| &u.body) else {
@@ -432,29 +464,18 @@ impl Projector {
             return;
         }
         let gap = gap_and_size(line).0.max(0.0);
-        let mut reads = Vec::new();
         let mut boxes = Vec::new();
         // Whether `rect`, of a run in `zoom`, meets the region of a node the
-        // path does not end at that is drawn wherever the run is; each node
-        // met is read.
-        let mut behind = |rect: Rect, zoom: Option<ZoomWindow>| {
-            let mut hidden = false;
-            self.regions.each_within(rect, |node| {
-                if node == from || node == to {
-                    return;
-                }
-                reads.push(ProjectionInput::Region(node));
-                reads.push(ProjectionInput::Opacity(node));
-                reads.push(ProjectionInput::Visibility(node));
-                if self
-                    .nodes
-                    .get(&node)
-                    .is_some_and(|n| n.opacity > 0.0 && drawn_wherever(n.zoom, zoom))
-                {
-                    hidden = true;
-                }
-            });
-            hidden
+        // path does not end at that is drawn wherever the run is.
+        let behind = |rect: Rect, zoom: Option<ZoomWindow>| {
+            self.regions.any_within(rect, |node| {
+                node != from
+                    && node != to
+                    && self
+                        .nodes
+                        .get(&node)
+                        .is_some_and(|n| drawn_wherever(n.zoom, zoom))
+            })
         };
         // The label first: the box round its text, hidden whole where it
         // meets a node's region (the owner's answer on #334); drawn, it is
@@ -520,7 +541,6 @@ impl Projector {
                 run.zoom(),
             )
         });
-        self.deps.record(Dependent::new(id, Stage::Hide), &reads);
         self.path_cells.set(id, &boxes);
         if let Some(unit) = self.units.get_mut(&id) {
             for (slot, want) in unit.slots.iter_mut().zip(wants) {
@@ -529,11 +549,9 @@ impl Projector {
         }
     }
 
-    /// Forget what the path `id` hid: what its hide stage read, where its
-    /// glyphs were, and its runs as laid — for a path no longer drawn as a
-    /// line. O(its reads and cells).
+    /// Forget what the path `id` hid: where its glyphs were, and its runs
+    /// as laid — for a path no longer drawn as a line. O(its cells).
     pub(crate) fn unhide(&mut self, id: NodeId) {
-        self.deps.clear(Dependent::new(id, Stage::Hide));
         self.path_cells.remove(id);
         if let Some(UnitBody::Line(line)) = self.units.get_mut(&id).map(|u| &mut u.body) {
             line.laid = Default::default();

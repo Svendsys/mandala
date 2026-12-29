@@ -51,19 +51,19 @@ pub(crate) struct BodyIndex {
     /// Each body's rectangle and shape, and whether it is large.
     bodies: FxHashMap<NodeId, (Rect, NodeShape, bool)>,
     /// The bodies in each cell.
-    cells: FxHashMap<(i32, i32), Vec<NodeId>>,
+    cells: FxHashMap<(i32, i32), RectTree<NodeId>>,
     /// The bodies too large for the cells.
     large: Vec<NodeId>,
     /// How many cell entries the index has added and removed: what the
     /// test that holds a move to its own cells reads. Test builds only.
     #[cfg(test)]
     pub(crate) cell_writes: usize,
-    /// How many cells `within`, `each_within` and `meeting` (their shared
-    /// `candidates`) have visited: what the test that holds a rubber band
+    /// How many cells `within`, `any_within` and `meeting` (their shared
+    /// `any_candidate`) have visited: what the test that holds a rubber band
     /// to its own cells reads. Test builds only.
     #[cfg(test)]
     pub(crate) within_cells: std::cell::Cell<usize>,
-    /// How many bodies `within` and `each_within` (their shared
+    /// How many bodies `within` and `any_within` (their shared
     /// `overlaps`) have tried against their rectangles. Test builds only.
     #[cfg(test)]
     pub(crate) within_tried: std::cell::Cell<usize>,
@@ -73,6 +73,149 @@ pub(crate) struct BodyIndex {
     /// only.
     #[cfg(test)]
     pub(crate) meeting_tried: std::cell::Cell<usize>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test counter: the steps [`RectTree::any_near`] has taken down a tree
+    /// on this thread, one for each item whose branch it read and each end
+    /// of one it came to.
+    pub(crate) static RECTS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Items with a rectangle each, in a binary tree that says of every item
+/// what holds its rectangle and those of all the items below it: a query
+/// is told in one step that it is clear of a whole branch. Beside a pile
+/// of nodes in one place it so tries next to none of them, whatever else
+/// is in the cell (#420). The tree is a heap in a list — the items below
+/// the one at `i` are at `2i + 1` and `2i + 2` — so an item joins at the
+/// end and one that leaves is replaced by the last, and either changes
+/// only the branch above it.
+#[derive(Debug)]
+pub(crate) struct RectTree<T> {
+    items: Vec<Boxed<T>>,
+}
+
+/// One item of a [`RectTree`], with its bounds and its branch's.
+#[derive(Debug)]
+struct Boxed<T> {
+    item: T,
+    own: Bounds,
+    /// What holds `own` and the bounds of every item below this one.
+    branch: Bounds,
+}
+
+/// A rectangle, or the least one holding several, as its two corners,
+/// which joining more to it does not round.
+#[derive(Copy, Clone, Debug)]
+struct Bounds {
+    low: Vec2,
+    high: Vec2,
+}
+
+impl Bounds {
+    fn of(rect: Rect) -> Self {
+        Bounds {
+            low: rect.origin,
+            high: rect.max(),
+        }
+    }
+
+    fn join(self, other: Self) -> Self {
+        Bounds {
+            low: self.low.min(other.low),
+            high: self.high.max(other.high),
+        }
+    }
+
+    /// Whether these and `other` are apart by more than an `f32` could
+    /// round away: `false` says only that what is in them must be tried,
+    /// so an edge that touches is decided by what tries it, whichever way
+    /// it reckons that.
+    fn clear_of(self, other: Self) -> bool {
+        let slack = (self.low.abs() + self.high.abs()) * (2.0 * f32::EPSILON);
+        other.high.cmplt(self.low - slack).any() || other.low.cmpgt(self.high + slack).any()
+    }
+}
+
+impl<T> Default for RectTree<T> {
+    /// A tree of no item.
+    fn default() -> Self {
+        RectTree { items: Vec::new() }
+    }
+}
+
+impl<T: Copy + PartialEq> RectTree<T> {
+    /// Add `item` with its `rect`, which is finite. O(log items).
+    pub(crate) fn add(&mut self, item: T, rect: Rect) {
+        let own = Bounds::of(rect);
+        self.items.push(Boxed {
+            item,
+            own,
+            branch: own,
+        });
+        let mut at = self.items.len() - 1;
+        while at > 0 {
+            at = (at - 1) / 2;
+            self.items[at].branch = self.items[at].branch.join(own);
+        }
+    }
+
+    /// Take `item` out, when it is in. O(items) to find it, O(log items)
+    /// to take it.
+    pub(crate) fn remove(&mut self, item: T) {
+        let Some(at) = self.items.iter().position(|i| i.item == item) else {
+            return;
+        };
+        self.items.swap_remove(at);
+        // The branches above where the last item was, and above the one
+        // left, which the last now fills.
+        for mut at in [self.items.len(), at] {
+            loop {
+                if at < self.items.len() {
+                    self.items[at].branch = [2 * at + 1, 2 * at + 2]
+                        .iter()
+                        .filter_map(|&below| self.items.get(below))
+                        .fold(self.items[at].own, |all, below| all.join(below.branch));
+                }
+                if at == 0 {
+                    break;
+                }
+                at = (at - 1) / 2;
+            }
+        }
+    }
+
+    /// Whether no item is in. O(1).
+    pub(crate) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// Every item, in no set order.
+    fn iter(&self) -> impl Iterator<Item = T> + '_ {
+        self.items.iter().map(|i| i.item)
+    }
+
+    /// Whether `f` takes any item whose rectangle `rect` meets, touches or
+    /// is within rounding of, passed in no set order and none after the
+    /// one it takes. O(the items passed, and for each the branch down to
+    /// it).
+    pub(crate) fn any_near(&self, rect: Rect, mut f: impl FnMut(T) -> bool) -> bool {
+        self.any_below(0, Bounds::of(rect), &mut f)
+    }
+
+    /// [`Self::any_near`] of the item at `at` and those below it. As deep
+    /// as the tree, which is balanced.
+    fn any_below(&self, at: usize, rect: Bounds, f: &mut impl FnMut(T) -> bool) -> bool {
+        #[cfg(test)]
+        RECTS_READ.set(RECTS_READ.get() + 1);
+        let Some(here) = self.items.get(at).filter(|here| !here.branch.clear_of(rect)) else {
+            return false;
+        };
+        (!here.own.clear_of(rect) && f(here.item))
+            || self.any_below(2 * at + 1, rect, f)
+            || self.any_below(2 * at + 2, rect, f)
+    }
 }
 
 /// The cell coordinate of `v`, clamped to the grid.
@@ -138,7 +281,7 @@ impl BodyIndex {
             Some(((x0, y0), (x1, y1))) => {
                 for x in x0..=x1 {
                     for y in y0..=y1 {
-                        self.cells.entry((x, y)).or_default().push(node);
+                        self.cells.entry((x, y)).or_default().add(node, rect);
                         #[cfg(test)]
                         {
                             self.cell_writes += 1;
@@ -172,13 +315,13 @@ impl BodyIndex {
         if let Some(((x0, y0), (x1, y1))) = cells(rect) {
             for x in x0..=x1 {
                 for y in y0..=y1 {
-                    if let Some(list) = self.cells.get_mut(&(x, y)) {
-                        list.retain(|&n| n != node);
+                    if let Some(cell) = self.cells.get_mut(&(x, y)) {
+                        cell.remove(node);
                         #[cfg(test)]
                         {
                             self.cell_writes += 1;
                         }
-                        if list.is_empty() {
+                        if cell.is_empty() {
                             self.cells.remove(&(x, y));
                         }
                     }
@@ -197,10 +340,10 @@ impl BodyIndex {
             .cells
             .get(&cell)
             .into_iter()
-            .flatten()
-            .chain(self.large.iter());
+            .flat_map(RectTree::iter)
+            .chain(self.large.iter().copied());
         let mut best: Option<(f32, NodeId)> = None;
-        for &node in candidates {
+        for node in candidates {
             let Some(&(rect, shape, _)) = self.bodies.get(&node) else {
                 continue;
             };
@@ -230,12 +373,12 @@ impl BodyIndex {
     /// holding the point ([`NodeShape::intersects_local_aabb`]); a body
     /// of zero area is never in, as it is never hit, and a `rect` that is
     /// no rectangle ([`is_rectangle`]) finds nothing. A query covering at
-    /// most [`MAX_CELLS`] cells tries only the bodies of those cells and
-    /// the large ones; a larger one tries every body. O(the bodies
-    /// tried), plus a sort of what is found.
+    /// most [`MAX_CELLS`] cells tries only the bodies of those cells it
+    /// is not clear of, and the large ones; a larger one tries every body.
+    /// O(the bodies tried), plus a sort of what is found.
     pub(crate) fn within(&self, rect: Rect) -> Vec<NodeId> {
         let mut found = Vec::new();
-        self.candidates(rect, |node| found.push(node));
+        self.each_candidate(rect, |node| found.push(node));
         found.sort_unstable();
         found.dedup();
         found.retain(|&node| self.overlaps(node, rect));
@@ -249,7 +392,7 @@ impl BodyIndex {
     /// bodies tried), plus a sort of them.
     pub(crate) fn meeting(&self, rect: Rect) -> Vec<NodeId> {
         let mut found = Vec::new();
-        self.candidates(rect, |node| found.push(node));
+        self.each_candidate(rect, |node| found.push(node));
         found.sort_unstable();
         found.dedup();
         found.retain(|node| {
@@ -265,43 +408,52 @@ impl BodyIndex {
         found
     }
 
-    /// Each body [`Self::within`] finds, passed to `f` as it is found and
-    /// nothing collected: a body in more than one of the cells tried is
-    /// passed once for each, in no set order. For a caller that asks of
-    /// one small box after another (#332). O(the bodies tried).
-    pub(crate) fn each_within(&self, rect: Rect, mut f: impl FnMut(NodeId)) {
-        self.candidates(rect, |node| {
-            if self.overlaps(node, rect) {
-                f(node);
-            }
+    /// Whether `f` takes any body [`Self::within`] finds, each passed as
+    /// it is found, in no set order, and none after the one it takes: a
+    /// body in more than one of the cells tried may be passed once for
+    /// each. For a caller that asks of one small box after another whether
+    /// anything is over it (#332): under a pile of bodies the first
+    /// answers, whatever its height (#420). O(the bodies tried).
+    pub(crate) fn any_within(&self, rect: Rect, mut f: impl FnMut(NodeId) -> bool) -> bool {
+        self.any_candidate(rect, |node| self.overlaps(node, rect) && f(node))
+    }
+
+    /// Every candidate ([`Self::any_candidate`]), passed to `f`.
+    fn each_candidate(&self, rect: Rect, mut f: impl FnMut(NodeId)) {
+        self.any_candidate(rect, |node| {
+            f(node);
+            false
         });
     }
 
-    /// The bodies `rect`'s cells hold, and the large ones — or every
-    /// body, for a `rect` spanning more than [`MAX_CELLS`] cells — passed
-    /// to `f`, a body in more than one of those cells once for each. A
-    /// `rect` that is no rectangle ([`is_rectangle`]) has none.
-    fn candidates(&self, rect: Rect, mut f: impl FnMut(NodeId)) {
+    /// The bodies of `rect`'s cells whose rectangles it is not clear of
+    /// ([`RectTree::any_near`]), and the large ones — or every body, for a
+    /// `rect` spanning more than [`MAX_CELLS`] cells — passed to `f`, a
+    /// body in more than one of those cells once for each, until `f` takes
+    /// one: whether it did. A `rect` that is no rectangle
+    /// ([`is_rectangle`]) has none.
+    fn any_candidate(&self, rect: Rect, mut f: impl FnMut(NodeId) -> bool) -> bool {
         if !is_rectangle(rect) {
-            return;
+            return false;
         }
         match cells(rect) {
             Some(((x0, y0), (x1, y1))) => {
-                self.large.iter().copied().for_each(&mut f);
+                if self.large.iter().copied().any(&mut f) {
+                    return true;
+                }
                 for x in x0..=x1 {
                     for y in y0..=y1 {
                         #[cfg(test)]
                         self.within_cells.set(self.within_cells.get() + 1);
-                        self.cells
-                            .get(&(x, y))
-                            .into_iter()
-                            .flatten()
-                            .copied()
-                            .for_each(&mut f);
+                        let cell = self.cells.get(&(x, y));
+                        if cell.is_some_and(|cell| cell.any_near(rect, &mut f)) {
+                            return true;
+                        }
                     }
                 }
+                false
             }
-            None => self.bodies.keys().copied().for_each(f),
+            None => self.bodies.keys().copied().any(f),
         }
     }
 
@@ -325,7 +477,7 @@ impl BodyIndex {
             let mut v: Vec<_> = b
                 .cells
                 .iter()
-                .flat_map(|(&c, list)| list.iter().map(move |&n| (c, n)))
+                .flat_map(|(&c, cell)| cell.iter().map(move |n| (c, n)))
                 .chain(b.large.iter().map(|&n| ((i32::MIN, i32::MIN), n)))
                 .collect();
             v.sort_unstable();

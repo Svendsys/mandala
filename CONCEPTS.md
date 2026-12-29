@@ -1997,15 +1997,17 @@ the layers to learn what the document is, and nothing flows back.
   laid (`Projector::laid`), and the glyph comes back when the node moves
   off. Indices on the hit grid keep it incremental: the regions, a body
   index for each part (`Projector::regions`), and where each path's
-  glyphs and label are (`Projector::path_cells`). A path's hide records
-  reading the `Region`, opacity and zoom window of each node it met, so a
-  node whose region changes marks it; that node then finds, in the path
-  cells, the paths its new region meets.
+  glyphs and label are (`Projector::path_cells`). A path keeps no record
+  of the nodes it met: a node whose region, opacity or zoom window
+  changes finds, in the path cells, the paths its old region and its new
+  one meet, and all such regions are asked together, so a pile of nodes
+  over a pile of paths costs in step with the two and not with their
+  pairs (#420).
 - **Captured dependencies.** Every read of another element's state goes
   through a recorder into the dependency index (`projection::Input`:
   the resolvers' `document::resolve::Input`s, and the projection's own
-  `Geometry`, `Size`, `Visibility`, `Opacity`, `Parent`, `Inner`,
-  `Reach` and `Region` of an element), keyed by the stage that read it. The change
+  `Geometry`, `Size`, `Visibility`, `Opacity`, `Parent`, `Inner` and
+  `Reach` of an element), keyed by the stage that read it. The change
   records' `inputs` and `rows` (ruling B7.2) seed it, and a touched
   element seeds only the stage its unclassified fields feed: a label, a
   portal end or a cap its unit's placement, a section's offset its box,

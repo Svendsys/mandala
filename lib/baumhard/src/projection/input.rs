@@ -53,10 +53,6 @@ pub enum ProjectionInput {
     /// a ring's ink box changed, or a ring left; a node with no ring marks
     /// its [`Self::Geometry`] instead, which the paths read too.
     Reach(NodeId),
-    /// The region a node hides paths' glyphs by (#332): the box round its
-    /// sections' text and its rings' inks, and its outline. Marked when it
-    /// changed, once every ring is placed.
-    Region(NodeId),
     /// The faces of an installed family, by a hash of its name
     /// ([`installed_family`]): read by every resolution of a unit whose
     /// text resolved to draw in it, whether or not this machine has it.
@@ -117,7 +113,10 @@ pub enum Stage {
     /// Which of a connector's or line link's placed glyphs are left out:
     /// those the nodes it does not end at hide (#332), and those within
     /// its gap of its own drawn label (#340). A view decision over its
-    /// placement, run after every path is laid.
+    /// placement, run after every path is laid. It records no reads: a node
+    /// over a pile of paths would be one read of each (#420), so a path is
+    /// found where it is instead, by the region of the node that changed
+    /// (`behind::PathCells`).
     Hide,
 }
 

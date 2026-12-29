@@ -173,7 +173,7 @@ pub struct Projector {
     /// ([`Projector::geometry_moved`]): each element phase D found again —
     /// a node, a section or a ring whose geometry or reach was marked, a
     /// node a section of which was placed elsewhere or dropped
-    /// (`behind::rehide`) — and each path laid or hidden again
+    /// (`PhaseWork::note_region`) — and each path laid or hidden again
     /// (`behind::hide`). Emptied at the start of every update, and kept
     /// proportional to it: the load's set, which holds the whole map, is
     /// dropped at the end of [`Projector::project_full`], and a set grown

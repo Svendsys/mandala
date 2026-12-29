@@ -10,6 +10,9 @@ mod connector_tests;
 pub mod corpus;
 /// A chain as deep as memory allows.
 pub mod deep_tests;
+/// Maps with everything near everything (#420).
+#[cfg(test)]
+mod dense_tests;
 /// One test per kind of dependency.
 #[cfg(test)]
 mod dependency_tests;

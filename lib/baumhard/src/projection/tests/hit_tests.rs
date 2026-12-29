@@ -14,7 +14,7 @@ use crate::document::tests::writer_support::{request, single};
 use crate::flow::Rect;
 use crate::gfx_structs::run::RunShape;
 use crate::gfx_structs::shape::NodeShape;
-use crate::projection::hit::{cell_count, cells, is_rectangle, span, BodyIndex};
+use crate::projection::hit::{cell_count, cells, is_rectangle, span, BodyIndex, RectTree, RECTS_READ};
 use crate::projection::tests::maps::{huge_box, ident, kid, kids, load_map, node, HUGE_LENGTHS};
 use crate::projection::tests::support::Projected;
 use crate::projection::Layer;
@@ -453,6 +453,89 @@ fn covered_by_brute_force(bodies: &[(NodeId, Rect, bool)], rect: Rect) -> Vec<No
     out
 }
 
+/// A [`RectTree`] passes every rectangle a query meets, edges included,
+/// and none it is clear of, whatever joined it and left it before, in
+/// whatever order (#420).
+///
+/// Controls: with an item's bounds joined only to the item right above
+/// it, or the branches above a place the last item took left as they
+/// were, red on a rectangle not passed; with an item passed on its
+/// branch's bounds and not its own, red on one passed that is clear.
+#[test]
+fn test_projection_a_rect_tree_passes_what_a_query_meets_alone() {
+    let mut rng = Lcg(0x4200);
+    let mut tree = RectTree::default();
+    let mut held: Vec<(u32, Rect)> = Vec::new();
+    let mut met = 0;
+    for step in 0..4000u32 {
+        if rng.below(5) < 2 && !held.is_empty() {
+            let (item, _) = held.swap_remove(rng.below(held.len() as u64) as usize);
+            tree.remove(item);
+        } else if held.len() < 40 {
+            let at = Vec2::new(rng.coord(-300, 300), rng.coord(-300, 300));
+            let rect = Rect::new(at, Vec2::new(rng.coord(0, 80), rng.coord(0, 80)));
+            tree.add(step, rect);
+            held.push((step, rect));
+        }
+        let at = Vec2::new(rng.coord(-300, 300), rng.coord(-300, 300));
+        let rect = Rect::new(at, Vec2::new(rng.coord(0, 80), rng.coord(0, 80)));
+        let mut passed = Vec::new();
+        tree.any_near(rect, |item| {
+            passed.push(item);
+            false
+        });
+        passed.sort_unstable();
+        // Whole coordinates, so the edges compare exactly and no two
+        // rectangles are apart by less than one.
+        let mut want: Vec<u32> = held
+            .iter()
+            .filter(|(_, r)| r.origin.cmple(rect.max()).all() && rect.origin.cmple(r.max()).all())
+            .map(|&(item, _)| item)
+            .collect();
+        want.sort_unstable();
+        met += want.len();
+        assert_eq!(passed, want, "step {step}: what {rect:?} meets of {}", held.len());
+        assert_eq!(tree.is_empty(), held.is_empty(), "step {step}");
+    }
+    assert!(met > 1000, "precondition: the queries meet something, {met}");
+}
+
+/// The branches of a [`RectTree`] shrink as what they held leaves: a query
+/// far from all that is left is told so at the root, in one step, wherever
+/// in the tree the ones that left were (#420).
+///
+/// Control: with a branch joined to what it held before and not made again
+/// from its item's own bounds, red: the root still reaches where the query
+/// is.
+#[test]
+fn test_projection_a_rect_tree_shrinks_as_its_items_leave() {
+    let side = Vec2::splat(10.0);
+    let row = |i: u32| if i.is_multiple_of(2) { 0.0 } else { 5000.0 };
+    let mut tree = RectTree::default();
+    for i in 0..40u32 {
+        tree.add(i, Rect::new(Vec2::new(i as f32 * 20.0, row(i)), side));
+    }
+    let read = |tree: &RectTree<u32>| {
+        RECTS_READ.set(0);
+        let far = Rect::new(Vec2::ZERO, Vec2::new(800.0, 10.0));
+        let mut passed = 0;
+        tree.any_near(far, |_| {
+            passed += 1;
+            false
+        });
+        (passed, RECTS_READ.get())
+    };
+    let (passed, before) = read(&tree);
+    assert!(
+        passed == 20 && before > 20,
+        "precondition: {passed} of 40 met, {before} read"
+    );
+    for i in (0..40).step_by(2) {
+        tree.remove(i);
+    }
+    assert_eq!(read(&tree), (0, 1), "nothing left is near: the root says so");
+}
+
 /// A random map of `count` nodes, some ellipses, some large enough to
 /// leave the cell grid, and every node's body as the generator made it.
 fn random_bodies(rng: &mut Lcg, count: u32) -> (Projected, Vec<(NodeId, Rect, bool)>) {
@@ -849,7 +932,11 @@ fn test_projection_a_body_past_the_cells_is_kept_apart_and_tried_by_every_query(
         assert_eq!(index.within(near), both, "a rubber band over both");
         assert_eq!(index.meeting(at_far), vec![huge], "a rectangle far out meets it");
         let mut found = Vec::new();
-        index.each_within(at_far, |node| found.push(node));
+        let taken = index.any_within(at_far, |node| {
+            found.push(node);
+            false
+        });
+        assert!(!taken, "no body taken, so none is said to be");
         assert_eq!(found, vec![huge], "passed once, from the list apart");
 
         index.remove(huge);
