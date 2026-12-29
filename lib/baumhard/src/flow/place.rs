@@ -4194,12 +4194,18 @@ fn close_ring(
         let ahead = first_c + length - last_c;
         let (row, reach) = (owed - owing.spaced, last_half + first_half);
         let kept = |between: Vec2| kept_gap(signed_gap(between - reach), between, reach.x, owed, row);
+        let lap = least_extent(last_half * 2.0, first_half * 2.0);
         if ahead <= 0.0 {
-            return owed - kept(Vec2::ZERO) - ahead;
+            let least = if row > INK_TOLERANCE {
+                -lap
+            } else {
+                kept(Vec2::ZERO)
+            };
+            return owed - least - ahead;
         }
         // Owed less than the two can lie over each other by, no gap says
         // how far apart they are set: the path does.
-        if row > INK_TOLERANCE && owed <= -least_extent(last_half * 2.0, first_half * 2.0) {
+        if row > INK_TOLERANCE && owed <= -lap {
             return end + g - length;
         }
         owed - kept((first_at - last).abs())
