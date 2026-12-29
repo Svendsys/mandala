@@ -406,7 +406,7 @@ fn allowed_faces(fs: &glyphon::FontSystem, fonts: &[FontRef]) -> Vec<glyphon::fo
 /// Controls: with the ornament families left out of the fallback list,
 /// red on the demo maps' `✦`, `❦` and `🌸`, drawn as `.notdef`s or in a
 /// decorative face; before #228, with the host's faces hidden, red on
-/// the connectors' `~`, drawn in `212Keyboard`.
+/// the connectors' `~`, drawn in a decorative face.
 #[test]
 fn test_demo_maps_draw_every_glyph_in_a_face_they_pin_or_the_fallback() {
     let maps = demo_maps();

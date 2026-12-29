@@ -786,8 +786,8 @@ pub(crate) fn face_family_name_for_pin(
 /// exactly the requested weight, or a variable face whose `wght` axis
 /// covers it. A request for a weight the family lacks skips the pin and
 /// draws in another face that has that weight: before #228 the CI
-/// runner's `DejaVuSans-ExtraLight` for SilhousTwo at 200, and now the
-/// default face, whose axis covers every weight from 100 to 900. Every
+/// runner's `DejaVuSans-ExtraLight` for a single-weight face at 200, and
+/// now the default face, whose axis covers every weight from 100 to 900. Every
 /// shaping path that pins a family therefore asks for
 /// [`PinnedFamily::weight_for`] the weight it wants, never the weight
 /// itself. The weights and the axes listed are all the weights the

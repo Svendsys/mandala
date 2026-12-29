@@ -33,7 +33,7 @@ Until #228 those generic names were cosmic-text's own, "Open Sans" and
 "Noto Sans Mono", which no compiled face bears. On a Linux desktop the
 text reached the host's DejaVu Sans through the fallback; in the
 browser, or on a host with no fonts, it was drawn in a decorative face
-(`212Keyboard`, `Skullphabet`) or as `.notdef` boxes, and the
+(such as `Skullphabet`) or as `.notdef` boxes, and the
 connector's `·` drew nothing.
 
 Why Inter:
@@ -90,74 +90,27 @@ holds this list to the loader's own rule both ways, and
 compiled face to having one of them, so a face cannot be compiled in
 that no span can be pinned to.
 
-- `212 Keyboard`
-- `2Peas Heart's Delight`
-- `a Apple Tea`
-- `a Arigatou Gozaimasu`
 - `African`
-- `Alice in Wonderland`
-- `AlphaMusicMan`
-- `AlphaSports`
-- `Carnivalee Freakshow`
-- `Carnivalee Freakshow Demo`
-- `Casanova`
-- `Chubby Dotty`
-- `Critters1DC`
-- `Culinary Art`
 - `Dense Letters`
-- `Distor`
 - `Egyptienne Zierinitialien`
-- `Evilz`
-- `Fabulous Steampunk`
 - `Faster One`
-- `Flowers3`
 - `Galatia SIL`
 - `Inter Variable` (the default face)
-- `Little City 2000`
 - `Mandala Emoji`
 - `Mandala Ornaments`
 - `Mexican Ornaments`
-- `NIGHTCROW`
 - `Norse`
 - `Noto Sans Devanagari`
 - `Noto Sans Egyptian Hieroglyphs`
 - `Noto Sans Hebrew`
 - `Noto Serif Tibetan`
 - `Novem`
-- `Perpetrator`
 - `picto people`
 - `Pinewood`
 - `Public Pixel`
-- `Razzle Dazzle`
 - `RC Rocket`
-- `Regal`
-- `Scrapbook Chinese`
-- `Ships`
-- `SilhousTwo`
 - `skullphabet`
-- `Super Plumber Brothers`
-- `Symbols1`
-- `Toy Train`
-- `Tree Root`
 - `X Typewriter`
-- `zoefingerabc graffiti`
-
-`Scrapbook Chinese` could not be named until #355. The face as published
-has no PostScript name, which the font system's loader requires, so it
-was compiled in but never loaded, and every launch logged a `WARN` for
-it. The compiled face is the published one with a PostScript name
-added, on both of its name platforms, by
-`scripts/scrapbook_chinese_font.sh`, which rebuilds it byte for byte
-(its `info.txt` records both files). It is a symbol font: its glyphs,
-decorative characters in the manner of Chinese script and not a Chinese
-text face, are drawn for every printable character of U+0020–U+00FF,
-which the shaper reads at U+F020–U+F0FF in its character map. It also
-maps 24 C1 control code points (U+0082–U+008C, U+0091–U+009C, U+009F),
-which text that does not pin it never reaches: `Razzle Dazzle` maps all
-of U+0080–U+009F and comes before it in the last pass. What that pass
-newly meets in it is the private-use code points it lists at
-U+F020–U+F0FF, all but U+F034–U+F068, where `NIGHTCROW` comes first. No
-map, built-in style or chrome glyph uses either range.
 
 ## Installed families
 
@@ -248,7 +201,7 @@ A pinned family is drawn only in its compiled faces — an installed
 family in its faces on this machine — at the nearest weight they have
 (ruling R30 on #278). A request for a weight the
 family's compiled faces lack — `"bold"` on a single-weight face, `300`
-on SilhousTwo — is matched within the family as CSS Fonts 4 §5.2
+on Novem — is matched within the family as CSS Fonts 4 §5.2
 matches `font-weight`, and nothing is synthesized: a weight the family
 has is kept; for one from 400 to 500, the lightest heavier weight up
 to 500, then the heaviest lighter one, then the lightest above 500; for
@@ -262,7 +215,7 @@ The reason is the shaper. cosmic-text keeps a pinned family only
 through a face of exactly the weight asked for, or a variable face
 whose axis spans it, and otherwise draws in another face that has that
 weight — before #228 the CI runner's `DejaVuSans-ExtraLight` for
-SilhousTwo at 200, now the default face, whose axis spans every weight.
+a single-weight face at 200, now the default face, whose axis spans every weight.
 Every shaping path resolves the weight before cosmic-text sees it: a
 TextFlow span's style weight (`flow::span_attrs`, and the tab check
 that measures with it), and the regular weight the measuring and region
@@ -368,7 +321,10 @@ holds to the default face or `Mandala Ornaments`. A code point the
 default face holds is not added: the default face draws it, and the
 test that holds the ornament faces apart from it refuses it. The two
 licenses cannot share one font file, which is why there are two ornament
-faces. Each face's `info.txt` and `misc/` record its source and license.
+faces. Each face's `info.txt` and `misc/` record its source and license. An
+`info.txt` whose `license:` line is a label and no named license quotes
+the terms and their source on a `terms:` line, which
+`font/tests/license_tests.rs` holds every bundled face to.
 
 ### Between installed faces
 

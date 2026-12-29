@@ -1,2 +1,3 @@
 ﻿license: Public Domain
 link: https://www.fontspace.com/public-pixel-font-f72305
+terms: "Creative Commons Zero v1.0 Universal" (the license record of the font file; https://creativecommons.org/publicdomain/zero/1.0/)

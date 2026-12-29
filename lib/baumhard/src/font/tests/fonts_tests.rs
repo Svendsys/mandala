@@ -489,18 +489,12 @@ pub fn do_a_compiled_family_maps_its_name_only_where_its_face_holds_every_letter
     assert_eq!(
         unable,
         [
-            "Critters1DC",
-            "Culinary Art",
-            "Flowers3",
             "Mandala Emoji",
             "Mandala Ornaments",
             "Noto Sans Devanagari",
             "Noto Sans Egyptian Hieroglyphs",
             "Noto Sans Hebrew",
             "Noto Serif Tibetan",
-            "Regal",
-            "Ships",
-            "Symbols1",
             "picto people",
         ],
         "the compiled families whose faces cannot draw their own names"
@@ -762,9 +756,9 @@ pub fn do_a_pinned_family_lists_its_compiled_weights_and_faces() {
         }
     }
     assert_eq!(regular.weight_for(600), 700);
-    let silhous = fonts::pinned_family(&fs, AppFont::SilhousTwo).unwrap();
-    assert_eq!(silhous.weights, vec![400]);
-    assert_eq!(silhous.weight_for(200), 400);
+    let novem = fonts::pinned_family(&fs, AppFont::Novem).unwrap();
+    assert_eq!(novem.weights, vec![400]);
+    assert_eq!(novem.weight_for(200), 400);
 }
 
 /// Whether the font file `data` (a single face or a collection's first)
@@ -818,14 +812,14 @@ pub fn do_only_the_default_face_is_variable_and_its_pin_spans_its_axis() {
         }
         read += 1;
     }
-    assert!(read >= 50, "precondition: the compiled sources are read ({read})");
+    assert!(read >= 20, "precondition: the compiled sources are read ({read})");
     assert_eq!(variable, vec![DEFAULT_FACE.0], "the variable compiled faces");
     fonts::init();
-    let (inter, silhous) = {
+    let (inter, novem) = {
         let fs = acquire_font_system_write("fonts_tests::do_*");
         (
             fonts::pinned_family(&fs, DEFAULT_FACE.0).unwrap(),
-            fonts::pinned_family(&fs, AppFont::SilhousTwo).unwrap(),
+            fonts::pinned_family(&fs, AppFont::Novem).unwrap(),
         )
     };
     assert_eq!(inter.weights, vec![400], "precondition: Inter's static weight");
@@ -834,8 +828,8 @@ pub fn do_only_the_default_face_is_variable_and_its_pin_spans_its_axis() {
         assert_eq!(inter.weight_for(weight), weight, "Inter at {weight}");
     }
     assert_eq!(inter.weight_for(950), 900, "beyond its axis, its heaviest");
-    assert_eq!(silhous.axes, Vec::new(), "a static family has no axis");
-    assert_eq!(silhous.weight_for(250), 400);
+    assert_eq!(novem.axes, Vec::new(), "a static family has no axis");
+    assert_eq!(novem.weight_for(250), 400);
 }
 
 #[test]
@@ -916,7 +910,7 @@ pub fn do_no_host_face_bears_a_compiled_name_or_comes_before_a_compiled_face() {
         "control: a face of a family left out is found ({control:?})"
     );
     assert!(
-        compiled.len() >= 50,
+        compiled.len() >= 20,
         "precondition: the compiled faces are loaded"
     );
     assert_eq!(
@@ -962,14 +956,49 @@ fn slant_weights_agree(faces: &[(String, u16, bool)]) -> Result<(), String> {
 #[test]
 fn test_no_compiled_family_has_a_slant_at_a_weight_its_other_slant_lacks() {
     do_no_compiled_family_has_a_slant_at_a_weight_its_other_slant_lacks();
+    // The precondition of the check: the reading sees a slant. No compiled
+    // family has two, so one is planted: an italic of Galatia SIL's 400
+    // face, in a font system of its own, beside its upright 400 and 700.
+    // Control: the reading taking every face for upright turns it red.
+    let mut fs = crate::font::fonts::compiled_font_system();
+    let mut ids: Vec<cosmic_text::fontdb::ID> = [AppFont::GalatiaSIL, AppFont::GalatiaSILBold]
+        .iter()
+        .flat_map(|font| fonts::COMPILED_FONT_ID_MAP[font].iter().copied())
+        .collect();
+    let mut italic = fs.db().face(ids[0]).cloned().expect("the compiled Galatia face");
+    italic.style = cosmic_text::fontdb::Style::Italic;
+    italic.weight = cosmic_text::fontdb::Weight::NORMAL;
+    italic.id = cosmic_text::fontdb::ID::dummy();
+    ids.push(fs.db_mut().push_face_info(italic));
+    let read = slants_of(&fs, &ids);
+    assert!(
+        read.iter().any(|(_, _, italic)| *italic),
+        "the italic is read as one"
+    );
+    assert!(
+        slant_weights_agree(&read).is_err(),
+        "a family with a bold and no italic bold is found: {read:?}"
+    );
+}
+
+/// The family name, weight and slantedness of each of the faces `ids`.
+fn slants_of(fs: &cosmic_text::FontSystem, ids: &[cosmic_text::fontdb::ID]) -> Vec<(String, u16, bool)> {
+    ids.iter()
+        .filter_map(|id| fs.db().face(*id))
+        .flat_map(|face| {
+            let italic = face.style != cosmic_text::fontdb::Style::Normal;
+            face.families
+                .iter()
+                .map(move |(name, _)| (name.clone(), face.weight.0, italic))
+        })
+        .collect()
 }
 
 /// [`fonts::PinnedFamily::weights`] mixes a family's upright and italic
 /// faces, where CSS Fonts 4 §5.2 narrows the faces by slant before it
 /// matches the weight. The two agree while no family that has both
-/// slants has one at a weight the other lacks (Perpetrator's Regular
-/// and Italic are both 400); a face that breaks it must widen the rule
-/// first. A family with one slant is narrowed to it either way. The
+/// slants has one at a weight the other lacks; a face that breaks it
+/// must widen the rule first. A family with one slant is narrowed to it either way. The
 /// check is held to a planted family before it is trusted.
 pub fn do_no_compiled_family_has_a_slant_at_a_weight_its_other_slant_lacks() {
     let planted = vec![
@@ -987,22 +1016,14 @@ pub fn do_no_compiled_family_has_a_slant_at_a_weight_its_other_slant_lacks() {
     );
     fonts::init();
     let fs = acquire_font_system_write("fonts_tests::do_*");
-    let faces: Vec<(String, u16, bool)> = fonts::COMPILED_FONT_ID_MAP
+    let ids: Vec<cosmic_text::fontdb::ID> = fonts::COMPILED_FONT_ID_MAP
         .values()
-        .flat_map(|ids| ids.iter())
-        .filter_map(|id| fs.db().face(*id))
-        .flat_map(|face| {
-            let italic = face.style != cosmic_text::fontdb::Style::Normal;
-            face.families
-                .iter()
-                .map(move |(name, _)| (name.clone(), face.weight.0, italic))
-        })
+        .flat_map(|ids| ids.iter().copied())
         .collect();
+    let faces = slants_of(&fs, &ids);
     assert!(
-        faces
-            .iter()
-            .any(|(name, _, italic)| name == "Perpetrator" && *italic),
-        "precondition: a family with both slants is read"
+        faces.len() >= ids.len() && !ids.is_empty(),
+        "precondition: every compiled face is read"
     );
     if let Err(why) = slant_weights_agree(&faces) {
         panic!("{why}");
@@ -1036,14 +1057,13 @@ fn test_every_compiled_source_loads_every_face_it_holds() {
 /// is a face compiled into the binary that nothing can draw with. The
 /// ids' count is not the measure: a static fallback face is registered
 /// once more at each weight it lacks (`fallback::register_every_weight`),
-/// under the same index. Until #355 the published Scrapbook Chinese was
-/// such a face: it has no PostScript name (name ID 6), which `fontdb`
-/// requires, so every launch logged "Failed to load a font face 0 from
-/// source cause font doesn't have a family name".
-/// `scripts/scrapbook_chinese_font.sh` adds the record.
+/// under the same index. A face with no PostScript name (name ID 6), which
+/// `fontdb` requires, is such a face: it warns "Failed to load a font face
+/// 0 from source cause font doesn't have a family name" at every launch
+/// (#355).
 ///
-/// Control: the face as published restored over the repaired one, red
-/// on `ScrapbookChinese: faces [] loaded, of 1`.
+/// Control: Novem's name ID 6 record taken out of its file, red on
+/// `Novem: faces [] loaded, of 1`.
 pub fn do_every_compiled_source_loads_every_face_it_holds() {
     fonts::init();
     let fs = fonts::acquire_font_system_read("fonts_tests::do_*");
@@ -1070,7 +1090,7 @@ pub fn do_every_compiled_source_loads_every_face_it_holds() {
         read += 1;
     }
     drop(fs);
-    assert!(read >= 50, "precondition: the compiled sources are read ({read})");
+    assert!(read >= 20, "precondition: the compiled sources are read ({read})");
     faults.sort();
     assert!(
         faults.is_empty(),
@@ -1091,12 +1111,11 @@ fn test_every_compiled_face_has_a_family_a_map_can_name() {
 /// compiled faces bear that name. So no face is compiled in that a span
 /// cannot be pinned to.
 ///
-/// Controls: the face as published restored over the repaired one, red
-/// on `ScrapbookChinese: no face loaded`, with no other line;
-/// `place::nameable_font` refusing `AppFont::ScrapbookChinese`, red on
-/// `a map cannot name its family "Scrapbook Chinese" (None)`; and the
-/// vendored cosmic-text's `Font` constructor refusing that face, red on
-/// `cosmic-text cannot open face`.
+/// Controls: Novem's name ID 6 record taken out of its file, red on
+/// `Novem: no face loaded`; `document::format::font` reading
+/// `AppFont::Novem` as an installed family, red on `a map cannot name its
+/// family "Novem"`; and the vendored cosmic-text's `Font` constructor
+/// refusing that face, red on `cosmic-text cannot open face`.
 pub fn do_every_compiled_face_has_a_family_a_map_can_name() {
     fonts::init();
     let mut faults = Vec::new();
@@ -1130,7 +1149,7 @@ pub fn do_every_compiled_face_has_a_family_a_map_can_name() {
         }
     }
     assert!(
-        faces.len() >= 50,
+        faces.len() >= 20,
         "precondition: the compiled faces are read ({})",
         faces.len()
     );
@@ -1190,13 +1209,13 @@ fn test_format_fonts_lists_exactly_the_compiled_families() {
 ///
 /// Controls: a family deleted from the list, red naming it unlisted; a
 /// family added that no face bears, red naming it listed and not
-/// nameable; and the face as published restored over the repaired
-/// Scrapbook Chinese, red on `Scrapbook Chinese` listed and not nameable.
+/// nameable; and Novem's name ID 6 record taken out of its file, red on
+/// `Novem` listed and not nameable.
 pub fn do_format_fonts_lists_exactly_the_compiled_families() {
     let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../format/fonts.md"))
         .expect("format/fonts.md is read");
     let mut listed = families_listed(&doc);
-    assert!(listed.len() >= 40, "precondition: the list is read ({listed:?})");
+    assert!(listed.len() >= 20, "precondition: the list is read ({listed:?})");
     listed.sort();
     let total = listed.len();
     listed.dedup();

@@ -12,7 +12,7 @@
 ///
 /// Order is meaningful: it is the preference order used to break a
 /// collision between two files that describe the same font, so
-/// `TreeRoot-x.ttf` wins over `Treeroot-y.otf`.
+/// `PineCone-x.ttf` wins over `Pinecone-y.otf`.
 pub const FONT_EXTENSIONS: [&str; 2] = ["ttf", "otf"];
 
 /// Shortest token [`fallback_sanitize`] keeps when a font's `name`
@@ -25,9 +25,9 @@ pub const MIN_TOKEN_LEN: usize = 4;
 /// Length at which [`fallback_sanitize`] treats a stem's first
 /// token as the whole name and ignores what follows.
 ///
-/// Font hosts ship `ToyTrain-WYdO.ttf`: a real name followed by a
+/// Font hosts ship `TinDrum-WYdO.ttf`: a real name followed by a
 /// cache-busting suffix. A first token this long is the name, and
-/// gluing the suffix onto it would only produce `ToyTrainWYdO`.
+/// gluing the suffix onto it would only produce `TinDrumWYdO`.
 /// Below the threshold the token is too generic to stand alone and
 /// the remaining tokens are joined onto it.
 pub const SELF_SUFFICIENT_TOKEN_LEN: usize = 5;
@@ -179,7 +179,7 @@ pub fn extension_rank(extension: &str) -> usize {
 ///
 /// Font hosts ship the same face as both a TTF and an OTF with the
 /// same stem prefix and different random suffixes
-/// (`AppleTea-jELql.otf` / `AppleTea-z8R1a.ttf`). Both describe one
+/// (`AmberLeaf-jELql.otf` / `AmberLeaf-z8R1a.ttf`). Both describe one
 /// font, and this key is what brings the pair together.
 ///
 /// **It is a coarse key, not a statement that two files are the
@@ -204,7 +204,7 @@ pub fn family_key(file_stem: &str) -> String {
 ///
 /// Deliberately *not* a lowercasing pass over the tail: font names
 /// carry meaningful internal capitalization (`GalatiaSIL`,
-/// `RCRocket`, `NIGHTCROW`) that a naive title-case would destroy.
+/// `RCRocket`, `BLACKBIRD`) that a naive title-case would destroy.
 ///
 /// Costs: one `String` allocation, one pass over `word`.
 pub fn capitalize_first(word: &str) -> String {
@@ -216,10 +216,10 @@ pub fn capitalize_first(word: &str) -> String {
 }
 
 /// Move a run of leading ASCII digits to the end of `name`, so
-/// `212Keyboard` becomes `Keyboard212`.
+/// `404Bricks` becomes `Bricks404`.
 ///
-/// A Rust identifier cannot start with a digit, and several fonts
-/// in the tree do (`212 Keyboard`, `2Peas Hearts Delight`).
+/// A Rust identifier cannot start with a digit, and font hosts
+/// publish fonts whose names do (`404 Bricks`, `7Owls Night Song`).
 /// Rotating rather than dropping keeps the digits — they are part
 /// of the font's identity — while producing a legal variant name.
 ///
@@ -277,8 +277,8 @@ pub fn camel_case(ascii_name: &str) -> Option<String> {
 /// leave nothing. Then:
 ///
 /// - a first token of at least [`SELF_SUFFICIENT_TOKEN_LEN`]
-///   characters *is* the name (`ToyTrain-WYdO` → `ToyTrain`, not
-///   `ToyTrainWYdO`);
+///   characters *is* the name (`TinDrum-WYdO` → `TinDrum`, not
+///   `TinDrumWYdO`);
 /// - otherwise the tokens are capitalized and joined while the
 ///   result fits [`MAX_FALLBACK_LEN`].
 ///
@@ -499,8 +499,8 @@ pub struct FontSelection {
 ///
 ///    The container test is what makes the rule safe, and it cannot
 ///    be replaced by comparing stems: hosts publish the pair with
-///    per-container stems (`AppleTea-jELql.otf` beside
-///    `AppleTea-z8R1a.ttf`), so the stems of one face routinely
+///    per-container stems (`AmberLeaf-jELql.otf` beside
+///    `AmberLeaf-z8R1a.ttf`), so the stems of one face routinely
 ///    differ. Two earlier keys were both wrong, in the same
 ///    direction — each discarded a file that pass 3 could have kept:
 ///
@@ -527,9 +527,9 @@ pub struct FontSelection {
 ///
 ///    Suffixes are assigned in variant order and skip names already
 ///    spoken for, so a suffixed name can displace a font that
-///    legitimately derives it: two fonts deriving `Regal` plus one
-///    deriving `Regal 2` emit `Regal`, `Regal2`, `Regal22`, with
-///    the genuine `Regal 2` pushed to `Regal22` if it sorts last.
+///    legitimately derives it: two fonts deriving `Quill` plus one
+///    deriving `Quill 2` emit `Quill`, `Quill2`, `Quill22`, with
+///    the genuine `Quill 2` pushed to `Quill22` if it sorts last.
 ///    Deterministic and warned about, which is what matters here;
 ///    picking a "better" claimant would mean ranking a derived name
 ///    against a generated one, and there is no principled order.
@@ -559,7 +559,7 @@ pub fn select_font_variants(candidates: Vec<FontCandidate>) -> FontSelection {
     // when every file in it sits in a *different* container. That is
     // the one shape this pass exists for — the same face shipped as
     // `.ttf` and `.otf`, which font hosts publish with per-container
-    // stems (`AppleTea-jELql.otf` beside `AppleTea-z8R1a.ttf`), so a
+    // stems (`AmberLeaf-jELql.otf` beside `AmberLeaf-z8R1a.ttf`), so a
     // stem cannot identify a face and the extension has to.
     //
     // Two files sharing a container are two faces, however their

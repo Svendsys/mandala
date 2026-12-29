@@ -1556,7 +1556,7 @@ names is missing.
 ```jsonc
 {"id": 1, "cmd": "query.fonts"}
 {"id": 1, "ok": true, "result": {
-  "families": [{"name": "212 Keyboard", "source": "compiled"}, …, {"name": "DejaVu Serif", "source": "installed"}, …],
+  "families": [{"name": "African", "source": "compiled"}, …, {"name": "DejaVu Serif", "source": "installed"}, …],
   "named": [{"family": "Garamond Premier Pro", "installed": false, "elements": 2, "definitions": []}],
   "missing": ["Garamond Premier Pro"], "stand_in": "Inter Variable"}}
 ```

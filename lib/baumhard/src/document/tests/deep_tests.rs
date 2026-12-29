@@ -529,7 +529,7 @@ pub fn do_document_deep_chain_reports_and_replaces_an_installed_family() {
             .collect::<Vec<_>>(),
         vec![("Nope Sans".to_string(), 2)]
     );
-    let steps = replace_steps(&doc, &family, &FontRef::Compiled(AppFont::Evilz)).expect("the steps");
+    let steps = replace_steps(&doc, &family, &FontRef::Compiled(AppFont::PublicPixel)).expect("the steps");
     doc.apply(EditRequest::new(steps, "font replace"), ChangeSource::Action)
         .expect("the replacement applies");
     for node in [top, at] {
@@ -537,7 +537,7 @@ pub fn do_document_deep_chain_reports_and_replaces_an_installed_family() {
             doc.get(node)
                 .and_then(DocElement::as_node)
                 .and_then(|data| data.style.text.font.clone()),
-            Some(FontRef::Compiled(AppFont::Evilz))
+            Some(FontRef::Compiled(AppFont::PublicPixel))
         );
     }
     assert!(missing_families(&doc).is_empty());
