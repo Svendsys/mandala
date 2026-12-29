@@ -60,10 +60,10 @@ pub(crate) use path::ArcPath;
 /// measured on, its table's and the projection's samples' (#313, #356).
 pub(crate) use path::Local;
 pub use path::{MAX_PATH_LENGTH, MAX_TABLE_SAMPLES};
+pub(crate) use place::clear::{place_ring_clear, placed_inks};
 /// The glyph steps a directional ring's one reshape charges, before its
 /// lay reads its budget: what the projection harness's bound counts for
 /// such a ring (#387).
-pub(crate) use place::clear::{place_ring_clear, placed_inks};
 pub(crate) use place::directional::reshape_steps;
 /// The glyph steps a directional ring charges before its lay reads its
 /// budget, its reshape and its inking: what the flow harnesses bound such

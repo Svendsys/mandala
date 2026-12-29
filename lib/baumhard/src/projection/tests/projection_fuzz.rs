@@ -629,8 +629,11 @@ const RING_STEP_NANOS: u64 = 8_900;
 /// and 0.25 of their node, spaced 0, 0.25 and 1, round an ellipse, a sharp
 /// and a rounded rectangle from 10 to 1,000 across — the most any took was
 /// 101,894 steps, in four lays: `🌸·` at a quarter of a sharp rectangle
-/// 1,000 across, 78 glyphs. The check holds every ring the fuzzer lays to
-/// it (`rings_within_their_work`), so a fuzz run finds the next one.
+/// 1,000 across, 78 glyphs. Of 4,032 more, to 2,500 by 1,500 and some
+/// too short for one copy of their text, the most any of up to 99 glyphs
+/// took was 156,318: `🌸·` six times over at 40 points, round an ellipse
+/// 1,000 by 300. The check holds every ring the fuzzer lays to it
+/// (`rings_within_their_work`), so a fuzz run finds the next one.
 #[cfg(any(test, fuzzing))]
 pub(crate) const RING_SEARCH_STEPS: usize =
     (INPUT_WORK_MICROS * 1_000 / RING_STEP_NANOS) as usize / RING_LAYS_A_CHECK;

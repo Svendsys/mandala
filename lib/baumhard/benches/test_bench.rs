@@ -2609,6 +2609,9 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("flow_readable_a_ring_of_touching_marks_is_evenly_inked", |b| {
         b.iter(do_flow_readable_a_ring_of_touching_marks_is_evenly_inked)
     });
+    c.bench_function("flow_readable_a_filler_runs_to_the_end_of_a_bend", |b| {
+        b.iter(do_flow_readable_a_filler_runs_to_the_end_of_a_bend)
+    });
     // a repeat ring laid clear of its outline (#400, ruling B52.2) //
     c.bench_function(
         "flow_readable_a_spaced_ring_closes_round_a_sharp_box_or_says_it_is_uneven",

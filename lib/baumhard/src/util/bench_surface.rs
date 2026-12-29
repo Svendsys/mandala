@@ -364,6 +364,11 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
     &[
         (
             "flow/tests/clear_tests.rs",
+            "test_flow_clear_a_phrase_longer_than_its_ring_is_pushed_by_what_it_is_short",
+            Unconverted,
+        ),
+        (
+            "flow/tests/clear_tests.rs",
             "test_flow_clear_a_ring_at_the_sure_push_clears",
             Unconverted,
         ),

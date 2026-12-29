@@ -109,6 +109,56 @@ pub fn do_flow_clear_a_repeat_ring_clears_its_outline() {
     );
 }
 
+/// A ring too short for one whole copy of its phrase is pushed as any
+/// other: by about what it falls short, whatever its node's width.
+///
+/// Control: a lay cut by its path read as one stopped by its budget,
+/// and so laid at the sure push, as before #417's review: red, a ring
+/// 0.02 short pushed 78.8.
+#[test]
+fn test_flow_clear_a_phrase_longer_than_its_ring_is_pushed_by_what_it_is_short() {
+    let texts = [
+        ("a time to weep, a time to laugh · ", 14.0, 0.0),
+        ("To see a World in a Grain of Sand ✦ ", 16.0, 0.0),
+        ("🌸·", 12.0, 60.0),
+    ];
+    let (mut too_short, mut pushed) = (0, 0);
+    for (text, points, spacing) in texts {
+        let flow = style(points);
+        for shape in [
+            Shape::Rectangle {
+                radius: Percent::new(25),
+            },
+            Shape::Ellipse,
+        ] {
+            for w in 20..=120 {
+                let node = Rect::new(Vec2::ZERO, Vec2::new(w as f32, 30.0));
+                let path = &offset(&outline(node, shape), 6.0);
+                with_fonts(|fs| {
+                    let run = real_run(text, &flow, fs);
+                    let inks = inked(&run, fs.fonts());
+                    let layout = RingLayout {
+                        spacing,
+                        ..RingLayout::whole()
+                    };
+                    let (way, fit) = (Direction::Clockwise, &FitMode::Repeat);
+                    let (_, first) = place_on_closed(&run, path, TOP, way, fit, &layout, true, &flow, fs);
+                    let (_, placed) = place_ring_clear(&run, &inks, path, TOP, way, &layout, &flow, fs);
+                    let short = -nearest(&inks, &first, path).min(0.0);
+                    assert!(
+                        placed.pushed <= 2.0 * short + 1.0,
+                        "{text:?} round {path:?}: pushed {} for {short}",
+                        placed.pushed
+                    );
+                    too_short += usize::from(first.truncated);
+                    pushed += usize::from(first.truncated && placed.pushed > 0.0);
+                });
+            }
+        }
+    }
+    assert!(too_short > 100 && pushed > 10, "{too_short} cut, {pushed} pushed");
+}
+
 /// The search ends, whatever its lays answer: after at most [`LAYS`] and
 /// one more, and with a lay that clears wherever the sure push does. Lays
 /// that need a fixed push, at every size; lays that fall short by nearly as

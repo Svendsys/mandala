@@ -1145,6 +1145,42 @@ pub fn do_flow_readable_a_ring_of_touching_marks_is_evenly_inked() {
 }
 
 #[test]
+fn test_flow_readable_a_filler_runs_to_the_end_of_a_bend() {
+    do_flow_readable_a_filler_runs_to_the_end_of_a_bend();
+}
+
+/// A connector's filler runs to its end round every bend: past the last
+/// copy laid there is no room for another two. On the inside of a bend a
+/// copy whose ink is wider than its advance ends no further along than it
+/// began, and the copies after it go on (#400).
+///
+/// Control: the filler stopped at a copy whose end is no further along,
+/// its mark not asked, as before #417's review: red, 16 of 192 stopped
+/// short, the worst with 499 units left.
+pub fn do_flow_readable_a_filler_runs_to_the_end_of_a_bend() {
+    let mut short = Vec::new();
+    for (text, filler) in [("●", "─"), ("◆", "─"), ("─", "─"), ("■", "━")] {
+        let fit = FitMode::Once {
+            filler: Some(filler.to_string()),
+        };
+        for (x, y) in [(120.0, 80.0), (240.0, 300.0), (420.0, 160.0)] {
+            for bend in 0..16 {
+                let turn = Vec2::from_angle(bend as f32 * std::f32::consts::TAU / 16.0);
+                let (to, by) = (Vec2::new(x, y), 200.0 * turn);
+                let curve = Curve::Cubic(Vec2::ZERO, by, to + by, to);
+                let laid = along(text, &curve, &fit, 0.0);
+                let &(s, step) = laid.trace.laid.last().unwrap();
+                let left = laid.path.length() - (s + step);
+                if left > 2.0 * laid.run.line_height {
+                    short.push(format!("{text}, {filler} along {curve:?}: {left} left"));
+                }
+            }
+        }
+    }
+    assert!(short.is_empty(), "{} short: {short:#?}", short.len());
+}
+
+#[test]
 fn test_flow_readable_a_spaced_ring_closes_round_a_sharp_box_or_says_it_is_uneven() {
     do_flow_readable_a_spaced_ring_closes_round_a_sharp_box_or_says_it_is_uneven();
 }

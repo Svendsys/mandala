@@ -628,6 +628,15 @@ impl Laying {
         self.steps.truncate(mark.steps);
         self.trail = mark.trail;
     }
+
+    /// Whether the copy laid since `mark`, from `s` and ending at `next`,
+    /// moved on along the path: one that does not would repeat forever.
+    /// Round a bend a mark's step may end no further on than it began, its
+    /// ink set further along all the same (ruling B52.2).
+    fn moved_on(&self, mark: &Mark, s: f32, next: f32) -> bool {
+        let center = |trail: &Trail| trail.last.map(|(_, _, center)| center);
+        next > s || center(&self.trail) > center(&mark.trail)
+    }
 }
 
 /// What an ornament's walk remembers of the ink it set last (ruling R31):
@@ -3911,10 +3920,7 @@ fn once<'p>(
         match walk.lay(&filled.glyphs, &copy, s, gap, &mut glyphs) {
             Laid::Fits(next) => {
                 copies += 1;
-                if next <= s {
-                    // A copy that does not advance would repeat forever. (Round
-                    // a sharp corner an ink may lie further on where the step
-                    // it was set by ends no further.)
+                if !glyphs.moved_on(&before, s, next) {
                     break;
                 }
                 s = next;
@@ -3984,17 +3990,10 @@ fn repeat(run: &ShapedRun, walk: &PathWalk<'_>, gap: f32, closed: bool) -> Walke
         if let Some(work) = walk.work {
             work.ends_by(s - gap);
         }
-        let last = glyphs
-            .trail
-            .last
-            .map_or(f32::NEG_INFINITY, |(_, _, center)| center);
         match walk.lay(&run.glyphs, &clusters, s, gap, &mut glyphs) {
             Laid::Fits(next) => {
                 copies += 1;
-                if next <= s && glyphs.trail.last.is_none_or(|(_, _, center)| center <= last) {
-                    // A copy that does not advance would repeat forever. (Round
-                    // a sharp corner an ink may lie further on where the step
-                    // it was set by ends no further.)
+                if !glyphs.moved_on(&before, s, next) {
                     break false;
                 }
                 s = next;

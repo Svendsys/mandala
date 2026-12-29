@@ -9,10 +9,11 @@
 //! solved for but searched ([`least_clear`]): the ring is laid, its inks
 //! are measured against the outline ([`short_of`]), and it is laid again.
 //!
-//! **Cost:** at most [`LAYS`] + 1 lays of the ring, 2 of one whose lay
-//! was cut by its own bound, each a [`place_on_closed`] and one O(1) test
-//! an ink. A ring that clears where it was to run, as most rings of text
-//! do, is laid once.
+//! **Cost:** at most [`LAYS`] + 1 lays of the ring, 2 of one that a bound
+//! on its work stopped, its budget or its cap, each a
+//! [`place_on_closed`](crate::flow::place_on_closed) and one O(1) test an
+//! ink. A ring that clears where it was to run, as most rings of text do,
+//! is laid once.
 
 use glam::Vec2;
 
@@ -21,7 +22,8 @@ use crate::document::values::{Direction, FitMode, StartPoint};
 use crate::flow::outline::{offset, Outline, Rect};
 use crate::flow::path::direction_of;
 use crate::flow::place::halves::clears_at;
-use crate::flow::place::{place_on_closed, PlacedRun, RingLayout};
+use crate::flow::place::ring::RingLoss;
+use crate::flow::place::{place_on_closed_traced, PlacedRun, RingLayout, Trace};
 #[cfg(any(test, fuzzing))]
 use crate::flow::place::{CLOSED_STEPS, MOST_RING_SEARCH};
 use crate::flow::shape::ShapedRun;
@@ -63,7 +65,8 @@ pub(crate) fn placed_inks<'a>(run: &'a ShapedRun, placed: &'a PlacedRun) -> impl
     })
 }
 
-/// `run` laid round `path` as [`place_on_closed`] lays a `repeat` ring
+/// `run` laid round `path` as
+/// [`place_on_closed`](crate::flow::place_on_closed) lays a `repeat` ring
 /// outward, on the path moved outward by the least distance at which every
 /// ink's box clears `path` ([`least_clear`]), which the placement returned
 /// holds as its [`pushed`](PlacedRun::pushed). `inked` is `run` with its
@@ -85,7 +88,8 @@ pub(crate) fn place_ring_clear(
     #[cfg(any(test, fuzzing))]
     let before = CLOSED_STEPS.with(std::cell::Cell::get);
     let laid = least_clear(sure_push(inked, path), |pushed| {
-        let (replaced, mut placed) = place_on_closed(
+        let mut trace = Trace::default();
+        let (replaced, mut placed) = place_on_closed_traced(
             run,
             &offset(path, pushed),
             start,
@@ -95,12 +99,15 @@ pub(crate) fn place_ring_clear(
             true,
             flow,
             fs,
+            Some(&mut trace),
         );
         placed.pushed = pushed;
         let short = placed_inks(inked, &placed)
             .map(|ink| short_of(path, &ink))
             .fold(f32::NEG_INFINITY, f32::max);
-        let cut = placed.truncated;
+        // Laid whole, its seam uneven at most, or a bound stopped it. One
+        // cut because its path has no room for a copy reports no loss.
+        let cut = trace.ring > Some(RingLoss::Uneven);
         ((replaced, placed), short, cut)
     });
     #[cfg(any(test, fuzzing))]
@@ -113,8 +120,9 @@ pub(crate) fn place_ring_clear(
 
 /// What `lay` lays at the least push at which it clears. `lay` answers for
 /// a push what it laid, how much further out the worst of it must go to
-/// clear (negative: how much nearer in it could stand), and whether it was
-/// cut short by a bound on its work; `sure` is a push at which anything it
+/// clear (negative: how much nearer in it could stand), and whether a bound
+/// on its work stopped it, which a path too short for one whole copy is
+/// not; `sure` is a push at which anything it
 /// lays clears.
 ///
 /// The first push is 0. From one that crosses, the next is further out by
@@ -130,7 +138,7 @@ pub(crate) fn place_ring_clear(
 /// it, not the least there is.
 ///
 /// **It always ends:** after [`LAYS`] lays with the least push found
-/// clear, and where none was, or a lay that crosses was cut short, with
+/// clear, and where none was, or a lay that crosses was stopped, with
 /// one at `sure`.
 pub(in crate::flow) fn least_clear<T>(sure: f32, mut lay: impl FnMut(f32) -> (T, f32, bool)) -> T {
     let mut crossing = 0.0_f32;
