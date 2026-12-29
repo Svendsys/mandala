@@ -1,2 +1,3 @@
 ﻿license: Freeware
 link: https://www.fontspace.com/pinewood-font-f12324
+terms: "I am giving out my fonts to everyone for free for commercial purposes without any restrictions" (Dieter Steffmann, https://www.1001fonts.com/users/steffmann; FontSpace names him as the maker)

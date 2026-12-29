@@ -239,7 +239,7 @@ fn test_a_font_must_have_a_name_a_file_can_write_for_files_and_edits() {
         "precondition: no compiled face is Nope Sans"
     );
     assert!(!nameable_font(&AppFont::Any.into()));
-    assert!(nameable_font(&AppFont::Evilz.into()));
+    assert!(nameable_font(&AppFont::PublicPixel.into()));
     assert!(nameable_font(&installed));
     let faces: Vec<FontRef> = std::iter::once(AppFont::Any)
         .chain(crate::font::fonts::FONT_DATA.iter().map(|(font, _)| *font))

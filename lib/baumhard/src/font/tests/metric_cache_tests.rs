@@ -311,7 +311,7 @@ pub fn do_glyph_advance_distinct_per_face() {
     // shapes rather than reading a neighbor's entry.
     const FACES: [AppFont; 5] = [
         AppFont::PublicPixel,
-        AppFont::CarnivaleeFreakshow,
+        AppFont::MexicanOrnaments,
         AppFont::XTypewriter,
         AppFont::Norse,
         AppFont::African,

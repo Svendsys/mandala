@@ -979,7 +979,10 @@ pub fn do_document_validate_refuses_the_fallback_font() {
         validate(&set_font(Some(AppFont::Any.into())), &doc),
         Err(MutationError::AnyFont { .. })
     ));
-    assert_eq!(validate(&set_font(Some(AppFont::Evilz.into())), &doc), Ok(()));
+    assert_eq!(
+        validate(&set_font(Some(AppFont::PublicPixel.into())), &doc),
+        Ok(())
+    );
     assert_eq!(validate(&set_font(None), &doc), Ok(()));
 
     let section_with = |font| {
@@ -1005,7 +1008,7 @@ pub fn do_document_validate_refuses_the_fallback_font() {
         Err(MutationError::AnyFont { at }) => assert_eq!(at.subtree, Some(vec![0])),
         other => panic!("expected the fallback font refused, got {other:?}"),
     }
-    assert_eq!(validate(&section_with(AppFont::Evilz.into()), &doc), Ok(()));
+    assert_eq!(validate(&section_with(AppFont::PublicPixel.into()), &doc), Ok(()));
 
     let replace = |font| {
         let mut defaults = DefaultsData::default();
@@ -1019,7 +1022,7 @@ pub fn do_document_validate_refuses_the_fallback_font() {
         validate(&replace(AppFont::Any.into()), &doc),
         Err(MutationError::AnyFont { .. })
     ));
-    assert_eq!(validate(&replace(AppFont::Evilz.into()), &doc), Ok(()));
+    assert_eq!(validate(&replace(AppFont::PublicPixel.into()), &doc), Ok(()));
 }
 
 #[test]

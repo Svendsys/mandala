@@ -1,2 +1,3 @@
 ﻿license: Postcardware
 link: https://www.fontspace.com/mexican-ornaments-font-f2351
+terms: "Feel free to distribute these fonts, but please keep this text-file with them!" (misc/listemageren.txt)

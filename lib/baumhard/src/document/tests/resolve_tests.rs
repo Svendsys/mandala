@@ -229,7 +229,7 @@ pub fn do_document_resolve_is_per_field() {
     style(&mut builder, span, |s| s.font = Some(AppFont::Novem.into()));
     style(&mut builder, section, |s| {
         s.color = rgba(GREEN);
-        s.font = Some(AppFont::Regal.into());
+        s.font = Some(AppFont::Skullphabet.into());
     });
     let resolved = text(&builder, span).0;
     assert_eq!(resolved.font, AppFont::Novem.into());

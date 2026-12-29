@@ -68,7 +68,7 @@ fn area_field_for(tag: GlyphAreaFieldType) -> GlyphAreaField {
 /// One representative payload per model field tag. Exhaustive by
 /// construction — see [`area_field_for`].
 fn model_field_for(tag: GlyphModelFieldType) -> GlyphModelField {
-    let line = || GlyphLine::new_with(GlyphComponent::text("m", AppFont::AppleTea, Color::black()));
+    let line = || GlyphLine::new_with(GlyphComponent::text("m", AppFont::Pinewood, Color::black()));
     match tag {
         GlyphModelFieldType::GlyphMatrix => {
             let mut matrix = GlyphMatrix::new();
@@ -132,7 +132,7 @@ pub fn do_same_type_ignores_payload() {
     assert!(GlyphAreaField::scale(1.0).same_type(&GlyphAreaField::scale(99.0)));
     assert!(!GlyphAreaField::scale(1.0).same_type(&GlyphAreaField::line_height(1.0)));
 
-    let line = GlyphLine::new_with(GlyphComponent::text("x", AppFont::AppleTea, Color::black()));
+    let line = GlyphLine::new_with(GlyphComponent::text("x", AppFont::Pinewood, Color::black()));
     assert!(GlyphModelField::Layer(0).same_type(&GlyphModelField::Layer(7)));
     assert!(!GlyphModelField::Layer(0).same_type(&GlyphModelField::GlyphLine(0, line)));
 

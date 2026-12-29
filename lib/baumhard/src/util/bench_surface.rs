@@ -653,6 +653,23 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
             "test_a_pin_whose_file_cannot_be_read_is_asked_again",
             CannotCompileIntoTheLibrary,
         ),
+        // These three plant a face in a font system of their own
+        // (`compiled_font_system`), which only a test build can (#407).
+        (
+            "font/tests/fonts_tests.rs",
+            "test_no_compiled_family_has_a_slant_at_a_weight_its_other_slant_lacks",
+            CannotCompileIntoTheLibrary,
+        ),
+        (
+            "font/tests/ornament_tests.rs",
+            "test_a_face_without_a_space_gets_the_default_faces",
+            CannotCompileIntoTheLibrary,
+        ),
+        (
+            "font/tests/ornament_tests.rs",
+            "test_a_symbol_fonts_letters_are_read_as_the_shaper_draws_them",
+            CannotCompileIntoTheLibrary,
+        ),
         // Gives a scan a content its files do not have, which only a test
         // build can (#402).
         (
