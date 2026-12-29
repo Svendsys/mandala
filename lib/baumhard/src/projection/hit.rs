@@ -93,12 +93,12 @@ thread_local! {
 /// only the branch above it.
 #[derive(Debug)]
 pub(crate) struct RectTree<T> {
-    items: Vec<Item<T>>,
+    items: Vec<Boxed<T>>,
 }
 
-/// One item of a [`RectTree`].
+/// One item of a [`RectTree`], with its bounds and its branch's.
 #[derive(Debug)]
-struct Item<T> {
+struct Boxed<T> {
     item: T,
     own: Bounds,
     /// What holds `own` and the bounds of every item below this one.
@@ -149,7 +149,7 @@ impl<T: Copy + PartialEq> RectTree<T> {
     /// Add `item` with its `rect`, which is finite. O(log items).
     pub(crate) fn add(&mut self, item: T, rect: Rect) {
         let own = Bounds::of(rect);
-        self.items.push(Item {
+        self.items.push(Boxed {
             item,
             own,
             branch: own,

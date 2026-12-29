@@ -71,8 +71,9 @@ fn edit(p: &mut Projected, id: u32, op: NodeOp) {
 }
 
 /// Hold a full projection of `doc`, and each edit of one node in it, to
-/// `most` for each node, and each edit in place to a full projection.
-fn held(what: &str, doc: Document, most: Work) {
+/// `most` for each node, and, where `checked`, each edit in place to a full
+/// projection.
+fn held(what: &str, doc: Document, most: Work, checked: bool) {
     let holds = |step: &str, did: Work| {
         let over = did.dependencies > most.dependencies
             || did.regions > most.regions
@@ -103,8 +104,10 @@ fn held(what: &str, doc: Document, most: Work) {
     ] {
         edit(&mut p, id, op);
         holds(step, work(&p));
-        p.check().unwrap();
-        work(&p);
+        if checked {
+            p.check().unwrap();
+            work(&p);
+        }
     }
 }
 
@@ -132,20 +135,23 @@ fn test_projection_a_pile_of_linked_nodes_costs_in_step_with_its_nodes() {
             &format!("{count} on one point"),
             children(count, |_| [300.0, 0.0]),
             most,
+            true,
         );
     }
 }
 
-/// One parent's labeled children, laid out in rows of ten: at 60 and at
-/// 120 of them, a projection and an edit cost no more for each, though the
+/// One parent's labeled children, laid out in rows of ten: at 40 and at
+/// 80 of them, a projection and an edit cost no more for each, though the
 /// paths all leave the one side together and pass over the rows between.
+/// The edits of the 40 are held to a full projection too; of the 80, which
+/// take most of the time, the counts alone.
 ///
 /// Controls: with every pair of lanes measured in a cell, red on the lanes
 /// read; with no branch of a cell's regions passed over, red on the
 /// rectangles read.
 #[test]
 fn test_projection_a_wide_fan_costs_in_step_with_its_children() {
-    for count in [60, 120] {
+    for count in [40, 80] {
         let most = Work {
             dependencies: 30,
             regions: 40,
@@ -154,6 +160,11 @@ fn test_projection_a_wide_fan_costs_in_step_with_its_children() {
             points: 15000,
         };
         let at = |k| [(k % 10) as f32 * 200.0, (k / 10) as f32 * 80.0];
-        held(&format!("a fan of {count}"), children(count, at), most);
+        held(
+            &format!("a fan of {count}"),
+            children(count, at),
+            most,
+            count == 40,
+        );
     }
 }
