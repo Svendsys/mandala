@@ -54,8 +54,9 @@ fn test_flow_clear_a_repeat_ring_clears_its_outline() {
 /// Rings of ornaments and of letters round every one of [`outlines`]:
 /// every ink's box clears the outline, by the outline's plain geometry;
 /// the push is the least about it — a ring pushed at all has an ink within
-/// [`CLOSE`] of the outline, or crosses it laid that much nearer in — and
-/// most ornaments' are pushed, most letters' not.
+/// twice [`CLOSE`] of the outline, or crosses it laid that much nearer in,
+/// twice for a search ended by [`LAYS`] — and most ornaments' are pushed,
+/// most letters' not.
 ///
 /// Controls, each red: the ring laid once, where it was to run, as until
 /// B52.2 (`least_clear`'s `LAYS` 1 and `sure` 0); the first push that
@@ -82,10 +83,10 @@ pub fn do_flow_clear_a_repeat_ring_clears_its_outline() {
                         return;
                     }
                     pushed[letters] += 1;
-                    if off <= CLOSE + REACH_TOLERANCE {
+                    if off <= 2.0 * CLOSE + REACH_TOLERANCE {
                         return;
                     }
-                    let nearer = offset(path, placed.pushed - CLOSE);
+                    let nearer = offset(path, placed.pushed - 2.0 * CLOSE);
                     let fit = &FitMode::Repeat;
                     let (_, crosses) = place_on_closed(&run, &nearer, TOP, way, fit, &whole, true, &flow, fs);
                     assert!(
@@ -108,13 +109,15 @@ pub fn do_flow_clear_a_repeat_ring_clears_its_outline() {
 
 /// The search ends, whatever its lays answer: after at most [`LAYS`] and
 /// one more, and with a lay that clears wherever the sure push does. Lays
-/// that need a fixed push, at every size; lays whose need jumps with the
-/// push, as a ring's marks do; lays that never clear, that clear only at
-/// the sure push, that answer no number, and that are cut short, which are
-/// laid once more and no oftener.
+/// that need a fixed push, at every size; lays that fall short by nearly as
+/// much after each step, as a wide mark that slides round a sharp corner
+/// does, whose push is found and not left at the sure one; lays whose need
+/// jumps with the push, as a ring's marks do; lays that never clear, that
+/// clear only at the sure push, that answer no number, and that are cut
+/// short, which are laid once more and no oftener.
 ///
 /// Controls, each red: no lay at `sure` after the search; a cut lay
-/// searched on.
+/// searched on; the steps out not doubled, the sliding mark's push 100.
 #[test]
 fn test_flow_clear_the_search_for_the_least_push_ends() {
     const SURE: f32 = 100.0;
@@ -141,6 +144,9 @@ fn test_flow_clear_the_search_for_the_least_push_ends() {
         0.0,
         "nothing that draws"
     );
+    // A mark that slides: each unit out leaves it a fifth less short.
+    let ((pushed, _), _) = search(&|p| (4.0 - 0.2 * p, false));
+    assert!((20.0..=20.5).contains(&pushed), "a sliding mark: {pushed}");
     // Jumps: at 2.6 the need falls from 5 to nothing, 2 to spare.
     let ((pushed, _), _) = search(&|p| (if p < 2.6 { 5.0 - p } else { -2.0 }, false));
     assert!((2.6..=2.6 + CLOSE).contains(&pushed), "a jump: {pushed}");

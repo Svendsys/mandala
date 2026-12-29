@@ -643,9 +643,9 @@ line (cosmic-text gives each glyph's advance), then placed:
    line's box by is in its ink box. The marks change with the constant
    (the ring grows longer), so it is searched for, not solved
    (`flow/place/clear.rs`): the ring is laid, the constant moves by what
-   its worst ink was short or had to spare, and after a few lays by
-   halves, at most 12 lays and one more at a distance that clears
-   whatever the marks do. Marks may jump as the ring moves, so what is
+   its worst ink was short (doubled each time it falls short again) or
+   had to spare, and after a few lays by halves, at most 10 lays and
+   one more at a distance that clears whatever the marks do. Marks may jump as the ring moves, so what is
    found is the least about it. A directional ring
    (§6.4) is offset with its outline's corners kept
    (`offset_keeping_corners`): a sharp rectangle grows into a sharp

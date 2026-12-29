@@ -14,9 +14,10 @@ use crate::flow::tests::flow_fuzz::MAX_FRAME_GLYPHS;
 use crate::flow::LINE_HEIGHT_FACTOR;
 use crate::projection::tests::maps::{load_map, node};
 use crate::projection::tests::projection_fuzz::{
-    check_projects, frame_steps, projection_counts, repeat_glyphs, rings_within_their_work, under_ceiling,
-    widest_advance, within_bound, EXTENT, MAX_UNITS, MAX_UNTANGLE_SAMPLES, MOST_RING_GLYPHS,
-    MOST_RING_LINE_HEIGHT, RING_LAYS_A_CHECK, RING_SETUP_STEPS, RING_STEPS_A_GLYPH,
+    check_projects, count_lays_afresh, frame_steps, projection_counts, repeat_glyphs,
+    rings_within_their_work, under_ceiling, widest_advance, within_bound, EXTENT, MAX_UNITS,
+    MAX_UNTANGLE_SAMPLES, MOST_RING_GLYPHS, MOST_RING_LINE_HEIGHT, RING_LAYS_A_CHECK, RING_PUSH,
+    RING_SETUP_STEPS, RING_STEPS_A_GLYPH,
 };
 use crate::projection::tests::support::Projected;
 use crate::util::tests::choices::Choices;
@@ -101,6 +102,7 @@ fn one_node(fields: serde_json::Value) -> serde_json::Value {
 /// `test_every_ring_the_bound_admits_lies_within_the_extent` projects those
 /// inside. The frame's cases: its node's rectangle grown by its `inset`, a
 /// `gap` for each ring inside its outermost and those rings' line heights,
+/// each with the most a ring may be pushed out ([`RING_PUSH`], #400),
 /// as the projection grows its outline (`stages::clearance`), within
 /// `EXTENT`, at it and a unit past it; a ring inside that lays text by
 /// direction alone takes a line height, and is a ring of text. The
@@ -118,7 +120,7 @@ fn bound_cases() -> Vec<(String, serde_json::Value, bool)> {
     // The node's far side is 100 along `x`: an outline reaching
     // `EXTENT - 100` past it reaches `EXTENT`.
     let edge = f64::from(EXTENT) - 100.0;
-    let height = f64::from(MOST_RING_LINE_HEIGHT);
+    let height = (1.0 + RING_PUSH) * f64::from(MOST_RING_LINE_HEIGHT);
     let text = json!({"spans": [{"text": "a"}]});
     // Spaced, so that its glyphs are few wherever it lies (ruling B47.3).
     let vertical = json!({"fit": "repeat", "size": 1.0, "spacing": 1600.0, "vertical": "|"});
@@ -565,8 +567,7 @@ fn test_every_ring_the_bound_admits_lies_within_the_extent() {
             continue;
         }
         admitted += 1;
-        crate::flow::MOST_RING_LAY.with(|most| most.set(0));
-        crate::flow::MOST_OPEN_LAY.with(|most| most.set(0));
+        count_lays_afresh();
         let p = Projected::new(doc);
         if let Err(why) = rings_within_the_extent(&p, &mut reached) {
             past.push(format!("{what}: {why}"));
@@ -615,11 +616,13 @@ fn ringed(across: f64, shape: &serde_json::Value, inset: f64, ring: &serde_json:
 /// and the two of a fallback face the sweeps found most steps a glyph in
 /// (`RING_STEPS_A_GLYPH`): `🌸·` at a quarter of a node up to 1,000 across,
 /// and `·\u{200B}`, whose U+200B the shaper hides and the bound reads as
-/// stepping nothing. Every row is of text the compiled faces draw, so each
+/// stepping nothing; and `🌸·` round a sharp rectangle as large, which took
+/// the most steps in search of its push (`RING_SEARCH_STEPS`). Every row is of text the compiled faces draw, so each
 /// edge lies where it does on every host.
 fn densest_admitted_rings() -> Vec<(String, serde_json::Value, serde_json::Value)> {
     let ellipse = json!("ellipse");
     let dots = json!({"fit": "repeat", "size": 0.25, "spans": [{"text": "·"}]});
+    let blossom = json!({"fit": "repeat", "size": 0.25, "spans": [{"text": "🌸·"}]});
     let rows = [
         ("`·` round an ellipse", 1.0, ellipse.clone(), dots.clone()),
         (
@@ -670,11 +673,12 @@ fn densest_admitted_rings() -> Vec<(String, serde_json::Value, serde_json::Value
             json!({"rectangle": {"radius": 0}}),
             json!({"fit": "repeat", "size": 0.25, "spacing": 2.0, "vertical": "-"}),
         ),
+        ("`🌸·` round an ellipse", 1000.0, ellipse.clone(), blossom.clone()),
         (
-            "`🌸·` round an ellipse",
+            "`🌸·` round a sharp rectangle",
             1000.0,
-            ellipse.clone(),
-            json!({"fit": "repeat", "size": 0.25, "spans": [{"text": "🌸·"}]}),
+            json!({"rectangle": {"radius": 0}}),
+            blossom,
         ),
         (
             "`·\\u{200B}` round an ellipse",
@@ -855,6 +859,10 @@ fn test_the_ring_an_edit_lays_again_is_held_to_its_work() {
 /// rings the review measured under ASan ([`measured_rings`]) and the
 /// three loader findings of a ring far out are outside, so none is laid.
 ///
+/// One of them, `🌸·` round a sharp rectangle, is pushed out to clear it,
+/// and laid several times for that (#400): what its lays took together is
+/// held to `RING_SEARCH_STEPS` by the same property.
+///
 /// Under ASan (`cargo fuzz run load_raw <file> -- -runs=1`, the load
 /// average some 3), against `FUZZ_TIMEOUT_SECONDS`, 20 s, each input's run
 /// as libFuzzer reports it: `🌸·` round an ellipse 1,000 across, the most
@@ -874,6 +882,8 @@ fn test_the_ring_an_edit_lays_again_is_held_to_its_work() {
 /// ellipse 1,000 across, 344 out, 47,370 steps a lay of 46,400 allowed;
 /// with a quarter of it held here, `🌸·`, 32,861 steps against 96 a glyph
 /// of 99 and 8,192, and in the check's own property, 32,861 of 17,696; with
+/// half of `RING_SEARCH_STEPS`, `🌸·` round a sharp rectangle, 101,894
+/// steps in search of its push of 84,269; with
 /// no reach in a ring's perimeter, the dots out to the extent and 1,300 out
 /// inside. With no `RING_STEP_SLACK` no ring here lays past its bound: the
 /// slack is held by the sweeps it is stated from and by every check's
@@ -920,6 +930,7 @@ fn test_every_repeat_ring_the_bound_admits_fits_the_share() {
     assert!(admitted.is_empty(), "inside the bound: {admitted:?}");
     let grid = densest_admitted_rings();
     let mut reached = Reached::default();
+    let mut searched = 0;
     for (what, map, further) in &grid {
         // The edge is the work bound's, not the extent's: a unit further
         // out the ring may lay more than `MOST_RING_GLYPHS`.
@@ -954,8 +965,7 @@ fn test_every_repeat_ring_the_bound_admits_fits_the_share() {
             repeat_glyphs(doc.tree(), frame, ring).unwrap_or_else(|| panic!("{what}: a `Repeat` ring"));
         LAST_RING.with(|last| last.set(None));
         LAST_DIRECTIONAL.with(|last| last.set(None));
-        crate::flow::MOST_RING_LAY.with(|most| most.set(0));
-        crate::flow::MOST_OPEN_LAY.with(|most| most.set(0));
+        count_lays_afresh();
         let projected = Projected::new(doc);
         rings_within_the_extent(&projected, &mut reached).unwrap_or_else(|why| panic!("{what}: {why}"));
         // What every check of a fuzz run holds the ring to.
@@ -974,7 +984,14 @@ fn test_every_repeat_ring_the_bound_admits_fits_the_share() {
             spent <= RING_STEPS_A_GLYPH * bound + RING_SETUP_STEPS,
             "{what}: {spent} steps, past {RING_STEPS_A_GLYPH} a glyph of {bound} and {RING_SETUP_STEPS}"
         );
+        let search = crate::flow::MOST_RING_SEARCH.with(std::cell::Cell::get);
+        searched = searched.max(search);
     }
+    eprintln!("the most steps in search of a push: {searched}");
+    assert!(
+        searched > 2 * (RING_STEPS_A_GLYPH * MOST_RING_GLYPHS + RING_SETUP_STEPS),
+        "a ring searched for its push took {searched} steps, no more than two lays may"
+    );
 }
 
 /// A map of one ellipse node `across` wide and high, about the origin, its
@@ -1151,8 +1168,7 @@ fn test_every_text_frame_the_bound_admits_fits_the_share() {
             .unwrap_or_else(|| panic!("{what}: a ring"));
         let bound = frame_steps(doc.tree(), frame, ring).unwrap_or_else(|| panic!("{what}: laid by halves"));
         LAST_FRAME.with(|last| last.set(None));
-        crate::flow::MOST_RING_LAY.with(|most| most.set(0));
-        crate::flow::MOST_OPEN_LAY.with(|most| most.set(0));
+        count_lays_afresh();
         let projected = Projected::new(doc);
         // What every check of a fuzz run holds the frame to.
         let most = crate::flow::MOST_RING_LAY.with(std::cell::Cell::get);
@@ -1392,6 +1408,14 @@ fn reach_cases() -> Vec<(&'static str, serde_json::Value)> {
             ]})),
         ),
         (
+            "an ornament's ring pushed out, at its whole size",
+            json!({"nodes": [node(1, None, json!({
+                "min_size": [5000.0, 5000.0],
+                "shape": {"rectangle": {"radius": 0}},
+                "frame": {"rings": [{"fit": "repeat", "size": 1.0, "spans": [{"text": "🌸·"}]}, {}]},
+            }))]}),
+        ),
+        (
             "the inset and the gap the defaults'",
             json!({
                 "defaults": {"frame": {"inset": 40.0, "gap": 30.0}},
@@ -1452,6 +1476,7 @@ fn test_the_bound_reads_no_less_reach_than_the_projection_grows_an_outline_by() 
         let (heights, count) = inside.extent.unwrap_or_else(|| panic!("{what}: placed inside"));
         let grown =
             f64::from(resolved.inset) + f64::from(heights) + f64::from(count) * f64::from(resolved.gap);
+        eprintln!("{what}: grown {grown}, {reach} read");
         // The projection sums in `f32`, which may round a sum up.
         assert!(
             grown <= reach * (1.0 + 4.0 * f64::from(f32::EPSILON)),
@@ -1662,8 +1687,7 @@ fn test_a_connector_body_that_reshapes_is_held_to_its_bound() {
     // took, and under the same seam, its bound and the map's property.
     let laid_at = |budget: usize| {
         with_seam(&BUDGET_OVERRIDE, budget, || {
-            crate::flow::MOST_RING_LAY.with(|most| most.set(0));
-            crate::flow::MOST_OPEN_LAY.with(|most| most.set(0));
+            count_lays_afresh();
             let p = Projected::new(doc.clone());
             let laid = crate::flow::MOST_OPEN_LAY.with(std::cell::Cell::get);
             let bound = line_body_steps(&p);

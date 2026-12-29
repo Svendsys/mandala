@@ -114,6 +114,12 @@ pub(crate) use place::MOST_OPEN_LAY;
 /// holds each ring's work to (ruling B47.3).
 #[cfg(any(test, fuzzing))]
 pub(crate) use place::MOST_RING_LAY;
+/// The most glyph steps the lays of one `repeat` ring in search of its
+/// push have taken together on this thread since it was cleared, a test
+/// and fuzz counter: what the projection harness holds each such ring's
+/// work to (#400).
+#[cfg(any(test, fuzzing))]
+pub(crate) use place::MOST_RING_SEARCH;
 /// The one reshape a placement along an open path may run past its
 /// budget, and the frame budget's test seam, which the projection's test
 /// of a connector's body reads (#387).

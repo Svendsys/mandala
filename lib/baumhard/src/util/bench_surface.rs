@@ -363,6 +363,21 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
     use PlainShape::*;
     &[
         (
+            "flow/tests/clear_tests.rs",
+            "test_flow_clear_a_ring_at_the_sure_push_clears",
+            Unconverted,
+        ),
+        (
+            "flow/tests/clear_tests.rs",
+            "test_flow_clear_an_ink_is_short_where_it_reaches_into_the_outline",
+            Unconverted,
+        ),
+        (
+            "flow/tests/clear_tests.rs",
+            "test_flow_clear_the_search_for_the_least_push_ends",
+            Unconverted,
+        ),
+        (
             "flow/tests/directional_tests.rs",
             "test_flow_directional_counts_its_setup_past_its_budget",
             CannotCompileIntoTheLibrary,

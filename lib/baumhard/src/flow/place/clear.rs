@@ -22,6 +22,8 @@ use crate::flow::outline::{offset, Outline, Rect};
 use crate::flow::path::direction_of;
 use crate::flow::place::halves::clears_at;
 use crate::flow::place::{place_on_closed, PlacedRun, RingLayout};
+#[cfg(any(test, fuzzing))]
+use crate::flow::place::{CLOSED_STEPS, MOST_RING_SEARCH};
 use crate::flow::shape::ShapedRun;
 use crate::font::fonts::FontSystemLease;
 
@@ -31,17 +33,19 @@ const CROSSING: f32 = 0.01;
 
 /// How near the least push is found, in points: a ring whose nearest ink
 /// stands this far off the outline, or that crosses it this much nearer
-/// in, is as near as it is laid.
+/// in, is as near as it is laid; a search ended by [`LAYS`] may leave a
+/// little more.
 pub(in crate::flow) const CLOSE: f32 = 0.05;
 
 /// The most pushes tried in search of the least.
-pub(in crate::flow) const LAYS: usize = 12;
+pub(in crate::flow) const LAYS: usize = 10;
 
 /// The lays that step in from the push last found clear by what it had to
 /// spare, before the rest halve the way between a push that crosses and
 /// one that clears: a ring whose marks jump as it moves would step to and
-/// fro.
-const STEPS: usize = 6;
+/// fro. The six halvings left cut what is between them to a
+/// sixty-fourth: 0.1 points of 6.
+const STEPS: usize = 4;
 
 /// The canvas box of each glyph of `placed` that draws, by `run`'s
 /// metrics, inked ([`inked`](crate::flow::inked)): its ink. A space draws
@@ -78,7 +82,9 @@ pub(crate) fn place_ring_clear(
     flow: &ResolvedText,
     fs: &mut FontSystemLease,
 ) -> (Option<ShapedRun>, PlacedRun) {
-    least_clear(sure_push(inked, path), |pushed| {
+    #[cfg(any(test, fuzzing))]
+    let before = CLOSED_STEPS.with(std::cell::Cell::get);
+    let laid = least_clear(sure_push(inked, path), |pushed| {
         let (replaced, mut placed) = place_on_closed(
             run,
             &offset(path, pushed),
@@ -96,7 +102,13 @@ pub(crate) fn place_ring_clear(
             .fold(f32::NEG_INFINITY, f32::max);
         let cut = placed.truncated;
         ((replaced, placed), short, cut)
-    })
+    });
+    #[cfg(any(test, fuzzing))]
+    {
+        let spent = CLOSED_STEPS.with(std::cell::Cell::get) - before;
+        MOST_RING_SEARCH.with(|most| most.set(most.get().max(spent)));
+    }
+    laid
 }
 
 /// What `lay` lays at the least push at which it clears. `lay` answers for
@@ -106,13 +118,16 @@ pub(crate) fn place_ring_clear(
 /// lays clears.
 ///
 /// The first push is 0. From one that crosses, the next is further out by
-/// what was short; from one that clears, nearer in by what was to spare,
-/// or, where that is known to cross and after [`STEPS`] lays, halfway to
-/// the furthest that crosses. It ends at a push that clears with no more
-/// than [`CLOSE`] to spare, or that close past one that crosses — where
-/// moving the ring in sets its marks another way, across the outline — or
-/// at 0. What clears need not be one stretch of pushes, so the push found
-/// is the least about it, not the least there is.
+/// what was short — and where that crosses too, by twice what is short
+/// then, and twice as much again each time: a mark that slides round a
+/// corner as the ring grows falls short of it by nearly as much after each
+/// step. From one that clears, nearer in by what was to spare, or, where
+/// that is known to cross and after [`STEPS`] lays, halfway to the furthest
+/// that crosses. It ends at a push that clears with no more than [`CLOSE`]
+/// to spare, or that close past one that crosses — where moving the ring in
+/// sets its marks another way, across the outline — or at 0. What clears
+/// need not be one stretch of pushes, so the push found is the least about
+/// it, not the least there is.
 ///
 /// **It always ends:** after [`LAYS`] lays with the least push found
 /// clear, and where none was, or a lay that crosses was cut short, with
@@ -121,6 +136,7 @@ pub(in crate::flow) fn least_clear<T>(sure: f32, mut lay: impl FnMut(f32) -> (T,
     let mut crossing = 0.0_f32;
     let mut clear: Option<(f32, T)> = None;
     let mut pushed = 0.0;
+    let mut stride = 1.0;
     for tried in 1..=LAYS {
         let (laid, short, cut) = lay(pushed);
         if short > CROSSING {
@@ -128,7 +144,10 @@ pub(in crate::flow) fn least_clear<T>(sure: f32, mut lay: impl FnMut(f32) -> (T,
             if cut {
                 break;
             }
-            pushed += short;
+            if pushed > 0.0 {
+                stride *= 2.0;
+            }
+            pushed += short * stride;
         } else {
             let least = pushed == 0.0 || short >= -CLOSE || cut;
             clear = Some((pushed, laid));

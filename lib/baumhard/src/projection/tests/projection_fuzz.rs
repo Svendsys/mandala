@@ -81,7 +81,10 @@
 //! `RING_STEPS_A_GLYPH` a glyph and `RING_SETUP_STEPS`, stated from sweeps
 //! of the rings the bound admits — laid `RING_LAYS_A_CHECK` times, once in
 //! each projection the check makes, fits the input's share,
-//! `flow_fuzz::INPUT_STEPS`. The flow harnesses hold their rings to
+//! `flow_fuzz::INPUT_STEPS`. Such a ring is laid again at each push tried
+//! to clear its outline (#400), eleven times at most, and what those lays
+//! take together is held to a share of its own, `RING_SEARCH_STEPS`. The
+//! flow harnesses hold their rings to
 //! `MAX_RING_GLYPHS` for the same reason (B17.2b). A ring's glyphs are
 //! bounded as its outline's perimeter at its reach over the least step one
 //! of them takes along it: a copy of its text shaped as the ring shapes it,
@@ -236,7 +239,7 @@ use crate::document::writer::transaction::TransactionKind;
 use crate::document::writer::ChangeSource;
 use crate::engine::interpolate::Snap;
 use crate::engine::tree::Tree;
-use crate::flow::tests::flow_fuzz::{INPUT_STEPS, MAX_FRAME_GLYPHS};
+use crate::flow::tests::flow_fuzz::{INPUT_STEPS, INPUT_WORK_MICROS, MAX_FRAME_GLYPHS};
 use crate::flow::{Rect, LINE_HEIGHT_FACTOR, MAX_PLACED_GLYPHS};
 use crate::font::fallback::DEFAULT_FACE;
 use crate::font::fonts::{AppFont, FontSystemLease, COMPILED_FONT_ID_MAP, MAX_FONT_SIZE_PT};
@@ -317,9 +320,7 @@ fn left_the_bound(p: &Projected) -> bool {
         // The lays that follow are of the map as changed: their most is
         // counted afresh ([`laid_within`]).
         #[cfg(any(test, fuzzing))]
-        crate::flow::MOST_RING_LAY.with(|most| most.set(0));
-        #[cfg(any(test, fuzzing))]
-        crate::flow::MOST_OPEN_LAY.with(|most| most.set(0));
+        count_lays_afresh();
         #[cfg(test)]
         LAID_AFTER.with(|laid| laid.set(Some(0)));
         return false;
@@ -459,7 +460,8 @@ fn lays_glyphs(tree: &Tree<DocElement>, ring: NodeId) -> bool {
 /// node's outline by for it (`stages::clearance`), its frame's `inset` and
 /// a `gap` for each ring inside it, as resolved, and the line heights of
 /// the rings inside it — each [`MOST_RING_LINE_HEIGHT`] at most where it
-/// may lay a glyph ([`lays_glyphs`]), and none where it may not. No ring of
+/// may lay a glyph ([`lays_glyphs`]), with [`RING_PUSH`] of it more for how
+/// far it may be pushed out, and none where it may not. No ring of
 /// the frame lies further out than its outermost. `0` for a frame of no
 /// rings. O(its rings).
 pub(crate) fn outline_reach(tree: &Tree<DocElement>, frame: NodeId) -> f64 {
@@ -474,7 +476,7 @@ pub(crate) fn outline_reach(tree: &Tree<DocElement>, frame: NodeId) -> f64 {
     let laying = inside.iter().filter(|&&ring| lays_glyphs(tree, ring)).count();
     let resolved = resolve_frame(tree, frame, &mut ());
     f64::from(resolved.inset)
-        + laying as f64 * f64::from(MOST_RING_LINE_HEIGHT)
+        + laying as f64 * (1.0 + RING_PUSH) * f64::from(MOST_RING_LINE_HEIGHT)
         + inside.len() as f64 * f64::from(resolved.gap)
 }
 
@@ -525,8 +527,9 @@ pub(crate) fn drawn_bound(tree: &Tree<DocElement>, node: NodeId) -> Rect {
     geometry::drawn_rect(data.position, data.min_size, corners)
 }
 
-/// How many times a check lays a ring at most (ruling B47.3): once in each
-/// full projection it makes — its first, and the sweep's comparison — and
+/// How many times a check has a ring laid at most (ruling B47.3), a
+/// `Repeat` ring's search for its push one of them ([`RING_SEARCH_STEPS`]):
+/// once in each full projection it makes — its first, and the sweep's comparison — and
 /// for its one edit at most four updates, each followed by the oracle's
 /// full projection: a transaction's two stages, its interpolation and its
 /// commit (`sweep`). A fuzz build shares no placement between them. Each
@@ -601,8 +604,41 @@ pub const RING_SETUP_STEPS: usize = 8_192;
 /// `😀`, an emoji of the same width, in place of `🌸`, and the same glyphs
 /// and steps, it ran its input in 0.73 s under ASan (`cargo fuzz run
 /// load_raw <file> -- -runs=1`, the load average some 3), against the 20 s
-/// timeout, `flow_fuzz::FUZZ_TIMEOUT_SECONDS`.
+/// timeout, `flow_fuzz::FUZZ_TIMEOUT_SECONDS`. A ring that must be pushed
+/// out to clear its outline is laid several times for one of those lays
+/// (#400), and what they take together is [`RING_SEARCH_STEPS`]'s to hold.
 pub const MOST_RING_GLYPHS: usize = (INPUT_STEPS / RING_LAYS_A_CHECK - RING_SETUP_STEPS) / RING_STEPS_A_GLYPH;
+
+/// What a glyph step of a ring of ten thousand steps or more costs under
+/// the ASan fuzz build, in nanoseconds: the most measured of such
+/// placements, 8.9 µs. [`ASAN_STEP_NANOS`](crate::flow::tests::flow_fuzz::ASAN_STEP_NANOS),
+/// which has the measurement, is of a small one's first, cold run.
+#[cfg(any(test, fuzzing))]
+const RING_STEP_NANOS: u64 = 8_900;
+
+/// The most glyph steps a `Repeat` ring's lays in search of its push
+/// (`flow::place_ring_clear`: at most eleven, most rings' one or two) may
+/// take together in one projection (#400), 168,539: what laid
+/// [`RING_LAYS_A_CHECK`] times takes no longer than an input's share of the
+/// timeout, at [`RING_STEP_NANOS`] a step. Not bounded before the ring is
+/// laid: eleven lays each at the most of [`RING_STEPS_A_GLYPH`] would run
+/// past it, and no ring does that. Of 2,223 rings the bound admits — 39
+/// texts, ornaments, letters, emoji and code points no face draws, at 0.05
+/// and 0.25 of their node, spaced 0, 0.25 and 1, round an ellipse, a sharp
+/// and a rounded rectangle from 10 to 1,000 across — the most any took was
+/// 101,894 steps, in four lays: `🌸·` at a quarter of a sharp rectangle
+/// 1,000 across, 78 glyphs. The check holds every ring the fuzzer lays to
+/// it (`rings_within_their_work`), so a fuzz run finds the next one.
+#[cfg(any(test, fuzzing))]
+pub(crate) const RING_SEARCH_STEPS: usize =
+    (INPUT_WORK_MICROS * 1_000 / RING_STEP_NANOS) as usize / RING_LAYS_A_CHECK;
+
+/// How far a `Repeat` ring may be pushed out to clear its outline, in its
+/// line height, and the rings outside it with it (#400): a quarter. Stated
+/// from the sweep of [`RING_SEARCH_STEPS`], whose furthest was pushed 0.24
+/// of one. A ring's own push lengthens its path within what
+/// [`RING_STEP_SLACK`] adds.
+pub(crate) const RING_PUSH: f64 = 0.25;
 
 /// The most glyphs `ring` may lay, laid `Repeat` (ruling B47.3), bounded
 /// before it is laid: the perimeter its outline can have, over the least
@@ -1679,11 +1715,22 @@ pub(crate) fn under_ceiling<R>(check: impl FnOnce() -> R) -> (R, bool) {
     (checked, UNTANGLE_CUT.with(Cell::get))
 }
 
+/// Clears what this thread's lays have counted, for a projection whose
+/// lays are to be held ([`rings_within_their_work`]): the most steps of a
+/// lay round a closed path, of a `repeat` ring's lays in search of its
+/// push, and of a lay along an open path. O(1).
+#[cfg(any(test, fuzzing))]
+pub(crate) fn count_lays_afresh() {
+    crate::flow::MOST_RING_LAY.with(|most| most.set(0));
+    crate::flow::MOST_RING_SEARCH.with(|most| most.set(0));
+    crate::flow::MOST_OPEN_LAY.with(|most| most.set(0));
+}
+
 /// The work bound's end-to-end property (ruling B47.3), read from the
 /// projection `p` of a map inside the bound, whose rings' placements took
 /// at most `most` glyph steps each (`flow::MOST_RING_LAY`, cleared before
-/// it): every `Repeat` ring lays no more glyphs than [`repeat_glyphs`]
-/// read for it, and no ring's lay took more steps than the most the bound
+/// it, [`count_lays_afresh`]): every `Repeat` ring lays no more glyphs than
+/// [`repeat_glyphs`] read for it, and no ring's lay took more steps than the most the bound
 /// allows any ring of the map — [`RING_STEPS_A_GLYPH`] a glyph of a
 /// `Repeat` ring's bound and [`RING_SETUP_STEPS`], [`frame_steps`] for a
 /// ring laid by halves, and the larger setup for a ring of no text. The
@@ -1695,6 +1742,9 @@ pub(crate) fn under_ceiling<R>(check: impl FnOnce() -> R) -> (R, bool) {
 /// of a map still inside the bound (`laid_within`). `Ok(most)`, the steps
 /// it held. A placement the test build shares from an earlier projection
 /// (`stages::memo`) is not laid again, and counts nothing.
+///
+/// And no `repeat` ring's lays in search of its push took more steps
+/// together than [`RING_SEARCH_STEPS`] (`flow::MOST_RING_SEARCH`, #400).
 ///
 /// And every connector's and line link's body laid along its open path,
 /// as the projection laid them since `flow::MOST_OPEN_LAY` was last
@@ -1720,6 +1770,12 @@ pub(crate) fn rings_within_their_work(p: &Projected, most: usize) -> Result<usiz
                 "a body's lay along an open path took {open} glyph steps, past the {allowed} the bound allows its map's bodies (#387)"
             ));
         }
+    }
+    let search = crate::flow::MOST_RING_SEARCH.with(Cell::get);
+    if search > RING_SEARCH_STEPS {
+        return Err(format!(
+            "a ring's lays in search of its push took {search} glyph steps, past {RING_SEARCH_STEPS} (#400)"
+        ));
     }
     use crate::projection::state::UnitBody;
     let tree = p.doc.tree();
@@ -1898,9 +1954,7 @@ fn check_within_ceiling(doc: &Document) -> Result<(), String> {
     // oracle's full projections do (`stages::memo`): every property here
     // compares by value. A fuzz build shapes every flow.
     #[cfg(any(test, fuzzing))]
-    crate::flow::MOST_RING_LAY.with(|most| most.set(0));
-    #[cfg(any(test, fuzzing))]
-    crate::flow::MOST_OPEN_LAY.with(|most| most.set(0));
+    count_lays_afresh();
     #[cfg(test)]
     let mut p = Projected::new_shared(doc.clone());
     #[cfg(not(test))]

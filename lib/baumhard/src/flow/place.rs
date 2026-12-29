@@ -923,6 +923,18 @@ thread_local! {
     /// in a fuzz build as in a test.
     #[cfg(any(test, fuzzing))]
     pub(crate) static MOST_RING_LAY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test and fuzz counter (#400): the glyph steps every placement of
+    /// spans round a closed path has taken on this thread, added up: what a
+    /// ring laid again in search of its push (`clear::place_ring_clear`)
+    /// reads its lays' work from ([`MOST_RING_SEARCH`]).
+    #[cfg(any(test, fuzzing))]
+    static CLOSED_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test and fuzz counter (#400): the most glyph steps the lays of one
+    /// ring in search of its push have taken together on this thread since
+    /// it was last cleared: what the projection harness holds every such
+    /// ring to.
+    #[cfg(any(test, fuzzing))]
+    pub(crate) static MOST_RING_SEARCH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Test and fuzz counter (#387): the most glyph steps one placement
     /// along an open path — a connector's or a line link's body — has
     /// taken on this thread since it was last cleared, its reshapes
@@ -3714,6 +3726,7 @@ fn place(
     #[cfg(any(test, fuzzing))]
     if closed {
         MOST_RING_LAY.with(|most| most.set(most.get().max(spent)));
+        CLOSED_STEPS.with(|steps| steps.set(steps.get().saturating_add(spent)));
     } else {
         MOST_OPEN_LAY.with(|most| most.set(most.get().max(spent)));
     }

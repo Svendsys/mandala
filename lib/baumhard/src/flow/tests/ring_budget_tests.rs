@@ -671,16 +671,16 @@ fn test_flow_ring_budget_a_cut_short_keeps_a_prefix_in_reading_order() {
 /// The budget the run on is pinned at (ruling B17.1d): within the
 /// [`RUN_ON_WINDOW`] glyph steps between the least budget at which
 /// [`RUN_ON_RING`] closes holding back the run on of where its walk would
-/// end, 269,149, and the least at which it closes holding back the run on
-/// of its whole path, 273,242 — each bisected on #309's base and on every
-/// commit of #309 (review 5810838863; #311 measured 269,158 and 273,254 on
-/// the code before it).
-const RUN_ON_BUDGET: usize = 271_200;
+/// end, 271,240, and the least at which it closes holding back the run on
+/// of its whole path, 275,333 — each bisected for #400, whose close reads
+/// the path 2,091 steps more to part the inks at the seam as the ring's
+/// others (269,149 and 273,242 for #309, review 5810838863).
+const RUN_ON_BUDGET: usize = 273_300;
 
 /// How many glyph steps more [`RUN_ON_RING`] needs to close holding back
 /// the run on of its whole path than holding back the run on of where its
-/// walk would end: 273,242 less 269,149, measured for #309 (review
-/// 5810838863; #311's review 5802360938 measured 4,096 on the code before
+/// walk would end: 275,333 less 271,240, measured for #400 and as much for
+/// #309 (review 5810838863; #311's review 5802360938 measured 4,096 on the code before
 /// it). A ring that does not close [`RUN_ON_WINDOW`] below
 /// [`RUN_ON_BUDGET`] holding back its walk's run on would not close at
 /// [`RUN_ON_BUDGET`] holding back its whole path's: so the pin's
