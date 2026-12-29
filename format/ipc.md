@@ -1507,11 +1507,11 @@ running (`format/verbs.md` "Running").
 
 | result field | type | meaning |
 |---|---|---|
-| `moving` | boolean | Whether a frame is still owed, by the clock moving on: an edit is animating, an instance is on its way in or out, a verb waits on the clock to go on with its steps, or an instance is over and the next frame has yet to take it off the list (one stopped once its time was up, before a frame drew that). In the last case it is `true` while every instance listed has `moving: false`. An instance that holds — a `hold` or a `while` fully in — is playing and owes nothing. `false` is what `clock.wait until=animations_complete` waits for. |
-| `epoch` | integer | The presentation epoch, the reply's `presentation_epoch`: it advances with every start, stop and move of an instance, and with an instance's end, never with an edit's own writes — an edit that frees the node an instance waits on ends that instance, and that advances it. (The document's `revision` is the other way round: it never moves for a presentation.) |
+| `moving` | boolean | Whether a frame is still owed, by the clock moving on: an edit is animating, an instance is on its way in or out, a verb waits on the clock to go on with its steps, or an instance is over and the next frame has yet to take it off the list (one stopped once its time was up, before a frame drew that). In the last case it is `true` while every instance listed has `moving: false`. An instance that holds — a `hold` or a `while` fully in — is playing and owes nothing. Neither does one that is out of the map — an edit removed everything it plays on — whatever its lifecycle: nothing of it is drawn, though its time runs on. `false` is what `clock.wait until=animations_complete` waits for. |
+| `epoch` | integer | The presentation epoch, the reply's `presentation_epoch`: it advances with every start, stop and move of an instance, and with an instance's end, never with an edit's own writes. Two things a change does to an instance that is out of the map advance it: bringing it back, since its time ran on, and freeing the node it waits on, which ends it. Its progress while it is out does not. (The document's `revision` is the other way round: it never moves for a presentation.) |
 | `edit` | object | The animated edit running — `{"elapsed_ms", "t", "ms", "delay_ms", "easing"}`: how long ago it began by the app clock, its eased progress in `[0, 1]`, and its timing as the edit spells it — or `null`. |
 | `count` | integer | How many instances are playing. |
-| `presentations` | array | The instances, in start order, which is the order they are applied in. Each is `{"id", "presentation", "node", "layer", "play", "t", "direction", "moving", "elements", "refusal"}`: the instance's number (unique for the life of the document), the presentation's id, the node it plays on by integer id (`null` once an edit has taken the node out of the map; the instance comes back with an undo), `"document"` or `"glyph"`, the lifecycle (`"while"`, `"once"`, `"loop"`, `"hold"`), the eased progress in `[0, 1]` as of the last frame, `"in"` / `"hold"` / `"out"`, whether it is on its way, how many elements it plays on, and — when the document refuses what it would write, which leaves it playing and showing nothing — the refusal in the writer's words (`null` otherwise). |
+| `presentations` | array | The instances, in start order, which is the order they are applied in. Each is `{"id", "presentation", "node", "layer", "play", "t", "direction", "moving", "elements", "refusal"}`: the instance's number (unique for the life of the document), the presentation's id, the node it plays on by integer id (`null` once an edit has taken the node out of the map; the instance comes back with an undo), `"document"` or `"glyph"`, the lifecycle (`"while"`, `"once"`, `"loop"`, `"hold"`), the eased progress in `[0, 1]` as of the last frame (for an instance out of the map, which no frame draws, as of the last time the app read the clock), `"in"` / `"hold"` / `"out"`, whether it is on its way and in the map (`false` while everything it plays on is out of it), how many elements it plays on, and — when the document refuses what it would write, which leaves it playing and showing nothing — the refusal in the writer's words (`null` otherwise). |
 | `verbs` | array | The map verbs running, in the order they were invoked. Each is `{"id", "verb", "node", "held", "resumes_at_ms"}`: the run's number, the verb's id, the node it runs on by integer id (`null` for none, or once it has left the map), whether it is held (a hover's, kept until the pointer leaves the node), and the app-clock reading a `wait` resumes it at (`null` when it is not waiting: a held run whose steps have all run). |
 
 The events that report the same things as they begin and end, and how
@@ -1556,7 +1556,7 @@ names is missing.
 ```jsonc
 {"id": 1, "cmd": "query.fonts"}
 {"id": 1, "ok": true, "result": {
-  "families": [{"name": "212 Keyboard", "source": "compiled"}, …, {"name": "DejaVu Serif", "source": "installed"}, …],
+  "families": [{"name": "African", "source": "compiled"}, …, {"name": "DejaVu Serif", "source": "installed"}, …],
   "named": [{"family": "Garamond Premier Pro", "installed": false, "elements": 2, "definitions": []}],
   "missing": ["Garamond Premier Pro"], "stand_in": "Inter Variable"}}
 ```
@@ -2613,12 +2613,15 @@ Wait conditions, defined against the frame (above) and CONCEPTS §5
   presentation instance is on its way in or out, and none that is over
   is still listed for the next frame to take off. An instance that holds
   where it is — a `hold`, a `while` fully in — does not keep it from
-  holding: nothing more will move until something starts or stops. It
+  holding: nothing more will move until something starts or stops. Nor
+  does an instance that is out of the map, a `loop` among them: nothing
+  of it is drawn, so it owes no frame. Its end is still reported when it
+  comes (`presentation_stopped`), which may be after the wait held. It
   says nothing about what is drawn: a client that wants the last frame of an
   animation drawn waits for `settled` after it. Two cases time out by
   design, and the `timeout` message names which:
 
-  - **a `loop` is playing**: it ends only when it is stopped, so the
+  - **a `loop` is playing** on something in the map: it ends only when it is stopped, so the
     wait cannot hold until `present stop` is sent — "a looping
     presentation is playing, which ends only when it is stopped
     (`present stop`)";
@@ -2640,8 +2643,10 @@ Wait conditions, defined against the frame (above) and CONCEPTS §5
 
 There is deliberately **no** third `"idle"` condition: once settled,
 the loop parks by construction (`ControlFlow::Wait`), and the only
-residual timer is the FPS overlay's idle-grace flip — a diagnostic
-that observes behavior and must not become observable behavior.
+residual timers are the FPS overlay's idle-grace flip — a diagnostic
+that observes behavior and must not become observable behavior — and
+the end of a presentation instance that is out of the map, which draws
+nothing and is told by `presentation_stopped`.
 
 **The determinism contract.** With a virtual clock engaged before the
 script starts, the same document and the same command sequence leave
@@ -2707,7 +2712,7 @@ connection that dies without it is exit `2`.
 | counter | where | advances on |
 |---|---|---|
 | `document_revision` | `MindMapDocument::revision()`, the document's own `Document::revision`; every reply, every `document_*` event, the geometry sidecar | every committed change: each apply through the document's one writer, each undo, each redo. Never on a query, a screenshot, a preview, a selection, the camera or a presentation. A replaced document (`open`, `new`) starts its own at zero, announced by `document_replaced` with the new document's `generation`. |
-| `presentation_epoch` | `Document::presentation_epoch`; every reply and every `presentation_*` event | every change to the presentation layer: an instance starting, moving, stopping or ending. A change of the map alone does not move it, and it moves no `document_revision`. Per document, like `document_revision`. |
+| `presentation_epoch` | `Document::presentation_epoch`; every reply and every `presentation_*` event | every change to the presentation layer: an instance starting, moving, stopping or ending, or coming back into the map with an undo or a redo. A change of the map alone does not move it, and it moves no `document_revision`. Per document, like `document_revision`. |
 | `revision` | the event layer; every reply, every event | once per *observation* in which any event class had something to report — so a zoom or a selection moves it while `document_revision` stays put. |
 
 `revision` is **monotonic per process**. `document_revision` is
@@ -2741,7 +2746,7 @@ observation that produced it.
 | `camera_changed` | `camera` (as `query.camera` reports it) | the camera's center, zoom or surface size differs |
 | `mode_changed` | `mode` (the interaction mode, as `query.mode` reports it under `interaction_mode`, with the same exception for its `sources`): `kind` `Default`, `Reparent` or `Connect` with their `sources`, `Resize` with its `target`, `NodeEdit` with the `node` whose sections a click picks; `truncated` | the interaction mode differs |
 | `presentation_started` | `presentation_epoch`, `instances`: `[{instance, presentation, nodes, play}]`, `truncated` | presentation instances began; `instance` is the number `query.animations` calls `id`, `presentation` the presentation's id, `nodes` the integer ids of the nodes it plays on (one per instance) and `play` its lifecycle. Starting a presentation that is already playing on a node begins nothing |
-| `presentation_stopped` | the same as `presentation_started` | instances have fully ended: after their way out, or when the change that took their node out of the map can no longer be undone. Removing the node stops nothing by itself: the instance is shown nowhere, its time runs on, and an undo that brings the node back shows it again |
+| `presentation_stopped` | the same as `presentation_started` | instances have fully ended: after their way out, or when the change that took their node, or everything they play on, out of the map can no longer be undone. Removing the node stops nothing by itself: the instance is shown nowhere, its time runs on, and an undo that brings the node back shows it again, where its time then stands. One whose time runs out meanwhile ends all the same and is reported when it does, though no frame is owed for it: in real time as its time runs out, under a virtual clock at the first heartbeat of a `clock.step` at or past it |
 | `edit_animation_started` | `edit` (its id), `anchors` (the integer ids of the nodes it runs at), `truncated` | an animated edit began |
 | `edit_animation_completed` | the same as `edit_animation_started` | it was committed: run to its end, or finished early by whatever came next |
 | `verb_started` | `run`, `verb` (its id), `self` (a node id, or `null`), `held`, `cancelled` (`false`) | a map verb was run |

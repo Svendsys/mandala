@@ -101,7 +101,8 @@ pub(super) const FAMILY: Family = Family {
                     true,
                     "\"settled\": the rendered scene is the final consequence of every command sent so far. \
                      \"animations_complete\": no animated edit, presentation instance or waiting verb owes a \
-                     frame (query.animations' moving is false); a looping presentation keeps it from holding, \
+                     frame (query.animations' moving is false); a looping presentation keeps it from holding \
+                     while what it plays on is in the map, \
                      and under a virtual clock what owes a frame, an instance that is over among it, owes it \
                      until a clock.step.",
                 ),

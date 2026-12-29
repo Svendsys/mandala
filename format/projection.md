@@ -110,8 +110,11 @@ node to the node it leads to.
   one. The gaps at its two ends are among them, each measured from
   its end glyph's ink to the nearest ink of the node's rings, or to its
   rectangle: the end glyph moves back past the side's midpoint, through
-  the rings and never into the rectangle, or on, to keep it. Any other
-  path is walked by its fit mode from its start.
+  the rings and never into the rectangle, or on, to keep it. Round a
+  tight bend, at a sharp corner or where a path folds back on itself, a
+  gap between two inks may differ from the rest; the glyphs then lie as
+  evenly as was found. Any other path is walked by its fit mode from
+  its start.
 - **Behind a node.** A node's contents take priority over every path
   that does not end at it. A glyph of a path's body or caps is not drawn
   where its box — its ink where its ink was read, and otherwise its
@@ -204,12 +207,17 @@ are, until no end has such a place.
 "Fits", "clear" and "no nearer" are read to within a hundredth of the
 narrowest unset end's width, and never more than a hundred-thousandth of
 the outline's perimeter, or of the unset ends' widths summed where those
-are longer. Places along an outline are 32-bit floats, though, and
-nothing is read closer than their rounding allows, some 5e-7 of that same
-length. On an outline more than some 20 000 times as long as its
-narrowest end is wide that rounding is the wider, and past some two
-million times it is wider than the end itself, which may then be left on
-a path or on a set end beside a free place.
+are longer. So "with room" and "a whole place" are read too; only a
+stretch that an end overflows by less than that is passed over, where
+passing it on would add nearly as much as it spares. Places along an
+outline are given as 32-bit floats, though, and nothing is read closer
+than their rounding allows, some 2.4e-7 of that same length: what is
+summed along the outline — the paths' and set ends' edges, the stretches,
+the ends' widths and places — is summed in 64 bits, and each end's place
+rounded once, when it is held. On an outline more than some 40 000 times
+as long as its narrowest end is wide that rounding is the wider, and past
+some four million times it is wider than the end itself, which may then be
+left on a path or on a set end beside a free place.
 
 An end with `border_t` set is never moved by the others or by the
 paths: it is drawn where its `border_t` says, on a path, on another set

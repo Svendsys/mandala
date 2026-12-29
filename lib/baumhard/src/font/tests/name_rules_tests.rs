@@ -125,11 +125,11 @@ fn test_ascii_font_name_reduces_to_identifier_material() {
 /// Non-ASCII characters and punctuation go; whitespace runs collapse
 /// to one space so [`camel_case`] sees clean word boundaries; the
 /// result is trimmed at both ends. Internal capitalization is
-/// preserved — `GalatiaSIL` and `NIGHTCROW` are real variant names
+/// preserved — `GalatiaSIL` and `BLACKBIRD` are real variant names
 /// and a lowercasing pass would wreck them.
 pub fn do_ascii_font_name_reduces_to_identifier_material() {
-    assert_eq!(ascii_font_name("Alice In Wonderland"), "Alice In Wonderland");
-    assert_eq!(ascii_font_name("  Toy\t\nTrain  "), "Toy Train");
+    assert_eq!(ascii_font_name("Owl In Winter"), "Owl In Winter");
+    assert_eq!(ascii_font_name("  Tin\t\nDrum  "), "Tin Drum");
     assert_eq!(ascii_font_name("R.C. Rocket (Demo)!"), "RC Rocket Demo");
     assert_eq!(ascii_font_name("Galatia SIL"), "Galatia SIL");
     assert_eq!(ascii_font_name("日本語"), "");
@@ -142,23 +142,17 @@ fn test_camel_case_joins_and_rotates_digits() {
 }
 
 /// Words are capitalized and joined; leading digits rotate to the
-/// end because a Rust identifier cannot start with one. Both
-/// rotations below are live in the tree today (`212 Keyboard`,
-/// `2Peas Hearts Delight`), so a regression here renames real
-/// variants.
+/// end because a Rust identifier cannot start with one. Names like
+/// `404 Bricks` and `7Owls Night Song` are what a font host
+/// publishes, so a regression here renames such a variant when one
+/// is added.
 ///
 /// See [`do_camel_case_capitalizes_after_rotating`] for the case
 /// where rotation exposes a character that was not word-initial.
 pub fn do_camel_case_joins_and_rotates_digits() {
-    assert_eq!(
-        camel_case("Alice In Wonderland").as_deref(),
-        Some("AliceInWonderland")
-    );
-    assert_eq!(camel_case("212 Keyboard").as_deref(), Some("Keyboard212"));
-    assert_eq!(
-        camel_case("2Peas Hearts Delight").as_deref(),
-        Some("PeasHeartsDelight2")
-    );
+    assert_eq!(camel_case("Owl In Winter").as_deref(), Some("OwlInWinter"));
+    assert_eq!(camel_case("404 Bricks").as_deref(), Some("Bricks404"));
+    assert_eq!(camel_case("7Owls Night Song").as_deref(), Some("OwlsNightSong7"));
     assert_eq!(
         camel_case("picto people Regular").as_deref(),
         Some("PictoPeopleRegular")
@@ -187,7 +181,7 @@ pub fn do_camel_case_capitalizes_after_rotating() {
     assert_eq!(fallback_sanitize("1abcd"), "Abcd1");
     assert_eq!(fallback_sanitize("8bit-wonder"), "BitWonder8");
 
-    for name in ["8bit Wonder", "3d Blocks", "1st Place", "212 Keyboard"] {
+    for name in ["8bit Wonder", "3d Blocks", "1st Place", "404 Bricks"] {
         let variant = camel_case(name).expect("every sample yields a variant name");
         let first = variant.chars().next().expect("a non-empty variant name");
         assert!(
@@ -224,8 +218,8 @@ fn test_rotate_leading_digits() {
 /// (they are part of the font's identity), and is a no-op when the
 /// name already starts with a letter.
 pub fn do_rotate_leading_digits() {
-    assert_eq!(rotate_leading_digits("212Keyboard"), "Keyboard212");
-    assert_eq!(rotate_leading_digits("Flowers3"), "Flowers3");
+    assert_eq!(rotate_leading_digits("404Bricks"), "Bricks404");
+    assert_eq!(rotate_leading_digits("Clover3"), "Clover3");
     assert_eq!(rotate_leading_digits(""), "");
     assert_eq!(rotate_leading_digits("2000"), "2000");
 }
@@ -235,15 +229,15 @@ fn test_capitalize_first_preserves_internal_case() {
     do_capitalize_first_preserves_internal_case();
 }
 
-/// Only the first character is touched. `SIL`, `RC`, and `NIGHTCROW`
+/// Only the first character is touched. `SIL`, `RC`, and `BLACKBIRD`
 /// keep their shouting; a title-casing implementation would silently
 /// rename three variants.
 pub fn do_capitalize_first_preserves_internal_case() {
     assert_eq!(capitalize_first("picto"), "Picto");
     assert_eq!(capitalize_first("SIL"), "SIL");
-    assert_eq!(capitalize_first("NIGHTCROW"), "NIGHTCROW");
+    assert_eq!(capitalize_first("BLACKBIRD"), "BLACKBIRD");
     assert_eq!(capitalize_first(""), "");
-    assert_eq!(capitalize_first("2Peas"), "2Peas");
+    assert_eq!(capitalize_first("7Owls"), "7Owls");
 }
 
 #[test]
@@ -259,7 +253,7 @@ pub fn do_fallback_sanitize_from_file_stem() {
     assert_eq!(fallback_sanitize("some-broken-face"), "SomeBrokenFace");
     // A long first token is the name; the host's cache-busting
     // suffix is dropped rather than glued on.
-    assert_eq!(fallback_sanitize("ToyTrain-WYdO"), "ToyTrain");
+    assert_eq!(fallback_sanitize("TinDrum-WYdO"), "TinDrum");
     // Short tokens are noise — until they are all there is.
     assert_eq!(fallback_sanitize("x-y-face"), "Face");
     assert_eq!(fallback_sanitize("a-b-c"), "ABC");
@@ -301,10 +295,10 @@ fn test_variant_name_prefers_name_table_then_stem() {
 /// fallback — the old scan's `expect("Not UTF-8")` made that
 /// fallback unreachable for exactly the fonts that needed it.
 pub fn do_variant_name_prefers_name_table_then_stem() {
-    assert_eq!(variant_name(Some("Toy Train"), "ToyTrain-WYdO"), "ToyTrain");
-    assert_eq!(variant_name(None, "ToyTrain-WYdO"), "ToyTrain");
-    assert_eq!(variant_name(Some("   "), "ToyTrain-WYdO"), "ToyTrain");
-    assert_eq!(variant_name(Some("日本語"), "ToyTrain-WYdO"), "ToyTrain");
+    assert_eq!(variant_name(Some("Tin Drum"), "TinDrum-WYdO"), "TinDrum");
+    assert_eq!(variant_name(None, "TinDrum-WYdO"), "TinDrum");
+    assert_eq!(variant_name(Some("   "), "TinDrum-WYdO"), "TinDrum");
+    assert_eq!(variant_name(Some("日本語"), "TinDrum-WYdO"), "TinDrum");
     assert_eq!(variant_name(None, "1234"), "");
 }
 
@@ -342,10 +336,10 @@ fn test_family_key_groups_container_pairs() {
 /// written as `Family-Style` share a key while being two different
 /// faces.
 pub fn do_family_key_groups_container_pairs() {
-    assert_eq!(family_key("AppleTea-jELql"), "appletea");
-    assert_eq!(family_key("AppleTea-z8R1a"), "appletea");
-    assert_eq!(family_key("Treeroot-OVyJo"), "treeroot");
-    assert_eq!(family_key("TreeRoot-ZVgOl"), "treeroot");
+    assert_eq!(family_key("AmberLeaf-jELql"), "amberleaf");
+    assert_eq!(family_key("AmberLeaf-z8R1a"), "amberleaf");
+    assert_eq!(family_key("Pinecone-OVyJo"), "pinecone");
+    assert_eq!(family_key("PineCone-ZVgOl"), "pinecone");
     assert_ne!(family_key("Norse-KaWl"), family_key("NorseBold-2Kge"));
     assert_eq!(family_key("Novem"), "novem");
     assert_eq!(
@@ -361,11 +355,11 @@ pub fn do_family_key_groups_container_pairs() {
 /// because the input happened to be sorted fails here.
 fn scrambled_sample() -> Vec<FontCandidate> {
     vec![
-        candidate("toy-train-font/ToyTrain-WYdO.ttf", Some("Toy Train")),
+        candidate("tin-drum-font/TinDrum-WYdO.ttf", Some("Tin Drum")),
         candidate("norse-font/NorseBold-2Kge.otf", Some("Norse Bold")),
-        candidate("a-apple-tea-font/AppleTea-jELql.otf", Some("Apple Tea")),
+        candidate("amber-leaf-font/AmberLeaf-jELql.otf", Some("Amber Leaf")),
         candidate("norse-font/Norse-KaWl.otf", Some("Norse")),
-        candidate("a-apple-tea-font/AppleTea-z8R1a.ttf", Some("Apple Tea")),
+        candidate("amber-leaf-font/AmberLeaf-z8R1a.ttf", Some("Amber Leaf")),
     ]
 }
 
@@ -383,7 +377,7 @@ fn test_select_font_variants_sorts_by_variant_name() {
 pub fn do_select_font_variants_sorts_by_variant_name() {
     let selection = select_font_variants(scrambled_sample());
     let names: Vec<&str> = selection.fonts.iter().map(|font| font.variant.as_str()).collect();
-    assert_eq!(names, ["AppleTea", "Norse", "NorseBold", "ToyTrain"]);
+    assert_eq!(names, ["AmberLeaf", "Norse", "NorseBold", "TinDrum"]);
 }
 
 #[test]
@@ -422,7 +416,7 @@ fn test_select_font_variants_prefers_ttf_container() {
     do_select_font_variants_prefers_ttf_container();
 }
 
-/// `AppleTea` ships as both `.otf` and `.ttf` under one family key
+/// `AmberLeaf` ships as both `.otf` and `.ttf` under one family key
 /// *and* derives the same variant name from both, which is what
 /// makes the pair redundant. One face, so one variant — and the TTF
 /// is the one embedded, matching the preference the scan has always
@@ -430,12 +424,12 @@ fn test_select_font_variants_prefers_ttf_container() {
 /// tree, not a problem worth a build warning.
 pub fn do_select_font_variants_prefers_ttf_container() {
     let selection = select_font_variants(scrambled_sample());
-    let apple_tea = selection
+    let amber_leaf = selection
         .fonts
         .iter()
-        .find(|font| font.variant == "AppleTea")
-        .expect("AppleTea survives family dedup");
-    assert_eq!(apple_tea.relative_path, "a-apple-tea-font/AppleTea-z8R1a.ttf");
+        .find(|font| font.variant == "AmberLeaf")
+        .expect("AmberLeaf survives family dedup");
+    assert_eq!(amber_leaf.relative_path, "amber-leaf-font/AmberLeaf-z8R1a.ttf");
     assert!(selection.warnings.is_empty());
 }
 
@@ -451,19 +445,19 @@ fn test_select_font_variants_breaks_ties_by_path() {
 /// and would make the choice machine-dependent.
 ///
 /// The rename is the point. An earlier revision keyed the collapse on
-/// `(family_key, variant)` and silently discarded `Regal-vmJE`, the
+/// `(family_key, variant)` and silently discarded `Quill-vmJE`, the
 /// same data loss as the `Family-Style` case reached through another
 /// door. Only a genuine container pair may make a file disappear.
 pub fn do_select_font_variants_breaks_ties_by_path() {
     let selection = select_font_variants(vec![
-        candidate("regal-font/Regal-vmJE.ttf", Some("Regal")),
-        candidate("regal-font/Regal-aaaa.ttf", Some("Regal")),
+        candidate("quill-font/Quill-vmJE.ttf", Some("Quill")),
+        candidate("quill-font/Quill-aaaa.ttf", Some("Quill")),
     ]);
     assert_eq!(selection.fonts.len(), 2, "two distinct faces must both survive");
-    assert_eq!(selection.fonts[0].variant, "Regal");
-    assert_eq!(selection.fonts[0].relative_path, "regal-font/Regal-aaaa.ttf");
-    assert_eq!(selection.fonts[1].variant, "Regal2");
-    assert_eq!(selection.fonts[1].relative_path, "regal-font/Regal-vmJE.ttf");
+    assert_eq!(selection.fonts[0].variant, "Quill");
+    assert_eq!(selection.fonts[0].relative_path, "quill-font/Quill-aaaa.ttf");
+    assert_eq!(selection.fonts[1].variant, "Quill2");
+    assert_eq!(selection.fonts[1].relative_path, "quill-font/Quill-vmJE.ttf");
     assert_eq!(selection.warnings.len(), 1, "the rename is warned, not silent");
 }
 
@@ -511,15 +505,15 @@ fn test_select_font_variants_collapses_one_face_in_two_containers() {
 /// because a redundant container is not a collision.
 pub fn do_select_font_variants_collapses_one_face_in_two_containers() {
     let selection = select_font_variants(vec![
-        candidate("regal-font/Regal.otf", Some("Regal")),
-        candidate("regal-font/Regal.ttf", Some("Regal")),
+        candidate("quill-font/Quill.otf", Some("Quill")),
+        candidate("quill-font/Quill.ttf", Some("Quill")),
     ]);
     assert_eq!(
         selection.fonts.len(),
         1,
         "one face in two containers is one variant"
     );
-    assert_eq!(selection.fonts[0].relative_path, "regal-font/Regal.ttf");
+    assert_eq!(selection.fonts[0].relative_path, "quill-font/Quill.ttf");
     assert!(
         selection.warnings.is_empty(),
         "container dedup is not a collision"
@@ -554,13 +548,13 @@ pub fn do_select_font_variants_keeps_distinct_styles_of_one_family() {
             "noto-font/NotoSerifTibetan-Regular.ttf",
             Some("Noto Serif Tibetan Regular"),
         ),
-        candidate("a-apple-tea-font/AppleTea-jELql.otf", Some("Apple Tea")),
-        candidate("a-apple-tea-font/AppleTea-z8R1a.ttf", Some("Apple Tea")),
+        candidate("amber-leaf-font/AmberLeaf-jELql.otf", Some("Amber Leaf")),
+        candidate("amber-leaf-font/AmberLeaf-z8R1a.ttf", Some("Amber Leaf")),
     ]);
     let names: Vec<&str> = selection.fonts.iter().map(|font| font.variant.as_str()).collect();
     assert_eq!(
         names,
-        ["AppleTea", "NotoSerifTibetanBold", "NotoSerifTibetanRegular"],
+        ["AmberLeaf", "NotoSerifTibetanBold", "NotoSerifTibetanRegular"],
         "two styles of one family are two faces; only the container pair is redundant"
     );
     assert!(
@@ -703,10 +697,10 @@ fn test_select_font_variants_skips_unnamable_files() {
 pub fn do_select_font_variants_skips_unnamable_files() {
     let selection = select_font_variants(vec![
         candidate("odd-font/1234.ttf", None),
-        candidate("regal-font/Regal-vmJE.ttf", Some("Regal")),
+        candidate("quill-font/Quill-vmJE.ttf", Some("Quill")),
     ]);
     assert_eq!(selection.fonts.len(), 1);
-    assert_eq!(selection.fonts[0].variant, "Regal");
+    assert_eq!(selection.fonts[0].variant, "Quill");
     assert_eq!(selection.warnings.len(), 1);
     assert!(selection.warnings[0].contains("odd-font/1234.ttf"));
 }
@@ -717,16 +711,13 @@ fn test_font_candidate_display_name_falls_back_to_stem() {
 }
 
 /// The display name feeds the generated variant's doc comment. It
-/// carries the font's own spacing (`Alice In Wonderland`) rather
+/// carries the font's own spacing (`Owl In Winter`) rather
 /// than the squashed identifier, and degrades to the file stem when
 /// the name table gave nothing.
 pub fn do_font_candidate_display_name_falls_back_to_stem() {
-    let named = candidate(
-        "alice-in-wonderland-font/AliceInWonderland-1GzL0.ttf",
-        Some("Alice In Wonderland"),
-    );
-    assert_eq!(named.display_name, "Alice In Wonderland");
-    assert_eq!(named.variant, "AliceInWonderland");
+    let named = candidate("owl-in-winter-font/OwlInWinter-1GzL0.ttf", Some("Owl In Winter"));
+    assert_eq!(named.display_name, "Owl In Winter");
+    assert_eq!(named.variant, "OwlInWinter");
 
     let unnamed = candidate("odd-font/SomeFace-abcd.ttf", None);
     assert_eq!(unnamed.display_name, "SomeFace-abcd");

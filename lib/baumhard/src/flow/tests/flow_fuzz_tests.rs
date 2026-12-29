@@ -5,11 +5,15 @@
 //! property on hostile strings, and each property shown to go red on a
 //! planted violation.
 
+use std::sync::Arc;
+
+use cosmic_text::fontdb::{Language, Source};
 use glam::Vec2;
 
 use crate::document::resolve::ResolvedText;
 use crate::document::values::Align;
-use crate::document::values::{FontSize, Rgba, Weight};
+use crate::document::values::{FamilyName, FontRef, FontSize, Rgba, Weight};
+use crate::flow::shape::{shape_box_in, shape_run_in};
 use crate::flow::tests::flow_fuzz::{
     check_box, check_flow_bytes, check_flow_bytes_in_every_fit, check_flow_generated,
     check_flow_generated_in, check_flow_structured_as_found, check_placement, check_run, every_face,
@@ -19,8 +23,10 @@ use crate::flow::tests::support::{real_run, style, with_fonts};
 use crate::flow::{
     shape_box, shape_run, FlowSpan, Outline, PlacedGlyph, PlacedRun, Rect, RingLayout, FILLER_SPAN,
 };
-use crate::font::fonts::AppFont;
-use crate::util::test_faces::drawn_by_no_face;
+use crate::font::fonts::{self, AppFont, PinnedFamily};
+use crate::font::FontSystem;
+use crate::util::test_faces::{any_face, drawn_by_no_face};
+use crate::util::test_hosts::zero_width_space;
 use crate::util::tests::choices::Choices;
 
 /// The seeds a sweep of the structured generator's seeds 0 to 5,000 found
@@ -319,25 +325,21 @@ fn test_generated_far_frames_lay_their_sides_as_their_twins_at_the_origin() {
 }
 
 /// The sweep above over [`every_face`]: `faces()`, the ornament
-/// fallback's two (#297), the default face (#228) and Scrapbook Chinese
-/// (#355), which a map's `font` can pin as it pins any other. `faces()`
-/// stays as it is, since every committed structured seed and finding
-/// chose its faces from that list; this sweep and the
-/// flow_structured_every_face target are where a span pins `Mandala
-/// Ornaments`, `Mandala Emoji` — the first compiled face with no outline
-/// and no space — `Inter Variable`, the first variable one, or `Scrapbook
-/// Chinese`, the first symbol font that maps the whole printable Latin-1
-/// range and so draws a text-shaped string entirely in its own glyphs
-/// (`Symbols1`, a symbol font holding only capital letters, is in
-/// `faces()`).
+/// fallback's two (#297) and the default face (#228), which a map's
+/// `font` can pin as it pins any other. `faces()` stays as it is, since
+/// every committed structured seed and finding chose its faces from that
+/// list; this sweep and the flow_structured_every_face target are where a
+/// span pins `Mandala Ornaments`, `Mandala Emoji` — the first compiled
+/// face with no outline and no space — or `Inter Variable`, the first
+/// variable one.
 /// The seeds are other inputs than the sweep above's, the list being
 /// longer.
 ///
 /// Precondition: each of [`later_faces`] is pinned by some seed's spans
 /// or flow, so the sweep cannot pass without meeting them. Controls: with
 /// `every_face` returning `faces()` alone, red on it; with
-/// `ScrapbookChinese` left out of `every_face` but kept in `later_faces`,
-/// red on `ScrapbookChinese`.
+/// the default face left out of `every_face` but kept in `later_faces`,
+/// red on `InterVariable`.
 #[test]
 fn test_generated_flows_over_every_face_hold_every_flow_property() {
     let faces = every_face();
@@ -358,18 +360,17 @@ fn test_generated_flows_over_every_face_hold_every_flow_property() {
     }
 }
 
-/// `faces()` never changes, as its doc says: a choice picks the face at
+/// `faces()` does not change, as its doc says: a choice picks the face at
 /// its value modulo the list's length, so a face added anywhere, one
 /// taken out, or one renamed (the list sorts by name, and the build names
 /// each `AppFont` after its face's full name) moves committed
 /// flow_structured seeds and findings to other faces, and silently, since
 /// each still passes. So the list is held, face by face and in order, to
-/// what it was when they were drawn. #355 is how it nearly moved:
-/// Scrapbook Chinese, left out only because it had no ids until then,
-/// gained them and would have joined it. A face a map can newly pin goes
-/// in `later_faces` instead. Controls: `ScrapbookChinese` taken out of
-/// `later_faces`, red on the face added; and `Regal` in the literal
-/// spelled `Regal2`, red on the face that differs.
+/// what it was when they were last drawn or translated (#407, which
+/// removed faces and translated every choice to the list that was left).
+/// A face a map can newly pin goes in `later_faces` instead. Controls:
+/// the default face left out of `later_faces`, red on the face added; and
+/// `Novem` in the literal spelled `Novem2`, red on the face that differs.
 #[test]
 fn test_the_structured_flow_face_list_keeps_the_faces_its_seeds_chose_from() {
     let faces: Vec<String> = crate::flow::tests::flow_fuzz::faces()
@@ -379,34 +380,16 @@ fn test_the_structured_flow_face_list_keeps_the_faces_its_seeds_chose_from() {
     assert_eq!(faces, FACES_THE_SEEDS_CHOSE_FROM, "faces() changed");
 }
 
-/// `faces()` when the flow_structured seeds and findings were drawn from
-/// it, each face by its `AppFont` name.
-const FACES_THE_SEEDS_CHOSE_FROM: [&str; 51] = [
+/// `faces()` as the flow_structured seeds and findings read it, each face
+/// by its `AppFont` name.
+const FACES_THE_SEEDS_CHOSE_FROM: [&str; 21] = [
     "African",
-    "AliceInWonderland",
-    "AlphaMusicMan",
-    "AlphaSports",
-    "AppleTea",
-    "ArigatouGozaimasu",
-    "CarnivaleeFreakshow",
-    "CarnivaleeFreakshowDemo",
-    "Casanova",
-    "ChubbyDotty",
-    "Critters1DCSemiBold",
-    "CulinaryArt",
     "DenseLetters",
-    "DistorRegular",
     "EgyptienneZierinitialien",
-    "Evilz",
-    "FabulousSteampunk",
     "FasterOne",
-    "Flowers3",
     "GalatiaSIL",
     "GalatiaSILBold",
-    "Keyboard212",
-    "LittleCity2000",
     "MexicanOrnaments",
-    "NIGHTCROW",
     "Norse",
     "NorseBold",
     "NotoSansDevanagariRegular",
@@ -414,25 +397,13 @@ const FACES_THE_SEEDS_CHOSE_FROM: [&str; 51] = [
     "NotoSansHebrewRegular",
     "NotoSerifTibetanRegular",
     "Novem",
-    "PeasHeartsDelight2",
-    "PerpetratorItalic",
-    "PerpetratorRegular",
     "PictoPeopleRegular",
     "Pinewood",
     "PublicPixel",
     "RCRocketRegular",
-    "RazzleDazzle",
-    "Regal",
-    "Ships",
-    "SilhousTwo",
     "Skullphabet",
-    "SuperPlumberBrothers",
-    "Symbols1",
-    "ToyTrain",
-    "TreeRoot",
     "XTypewriter",
     "XTypewriterBold",
-    "ZOEGERMANYFingeralphabetGraffiti",
 ];
 
 #[test]
@@ -551,37 +522,54 @@ fn test_the_placement_property_finds_a_position_that_is_not_finite() {
         .contains("placed glyph 2 of 2"));
 }
 
-/// The style of the flow finding: a face whose space has no width, at
-/// the weight and slant SilhousTwo has (R30). The finding was shaped at
-/// 200 italic; SilhousTwo has only a 400 upright face, and before R30 a
-/// weight it lacks was drawn in whatever host face had that weight — the
-/// CI runner's `DejaVuSans-ExtraLight`, whose space measures — so these
-/// tests never met a zero-width space there.
-fn zero_width_space_style() -> ResolvedText {
-    ResolvedText {
-        font: AppFont::SilhousTwo.into(),
-        size: FontSize::Pt(16.0),
-        color: Rgba::new(255, 255, 255, 255),
-        weight: Weight::NORMAL,
-        italic: false,
-    }
+/// The family [`zero_width_fonts`] plants.
+const ZERO_SPACE: &str = "Zero Width Space";
+
+/// What the tab tests of the flow finding shape in: a font system of its
+/// own holding the compiled faces and one more, Novem with its space's
+/// advance set to 0 (`test_hosts::zero_width_space`), planted as the
+/// installed family [`ZERO_SPACE`]; the style that pins it; and that pin.
+/// The guard `test_faces` holds a test to compiled faces, so the caller
+/// holds `any_face`. O(1) faces planted.
+fn zero_width_fonts() -> (FontSystem, ResolvedText, PinnedFamily) {
+    fonts::init();
+    let mut fs = fonts::compiled_font_system();
+    let novem = fonts::COMPILED_FONT_ID_MAP[&AppFont::Novem][0];
+    let mut planted = fs.db().face(novem).cloned().expect("the compiled Novem face");
+    let Some(Source::Binary(data)) = fonts::FONT_SOURCES.get(&AppFont::Novem) else {
+        panic!("precondition: Novem is a compiled face held in memory");
+    };
+    planted.source = Source::Binary(Arc::new(zero_width_space((**data).as_ref())));
+    planted.families = vec![(ZERO_SPACE.to_string(), Language::English_UnitedStates)];
+    planted.id = cosmic_text::fontdb::ID::dummy();
+    let id = fs.db_mut().push_face_info(planted);
+    let pin = fonts::installed_pinned_family(&mut fs, ZERO_SPACE).expect("the planted family pins");
+    assert_eq!(
+        pin.faces,
+        vec![id],
+        "precondition: it pins the planted face alone"
+    );
+    let face = ResolvedText {
+        font: FontRef::Installed(FamilyName::checked(ZERO_SPACE)),
+        ..style(16.0)
+    };
+    (fs, face, pin)
 }
 
-/// `Err` naming the first laid-out glyph of `buffer` not drawn in a
-/// compiled face of `font`'s family (ruling R30): the precondition that a
-/// test of a face shapes in that face, on every machine.
-fn drawn_in(buffer: &crate::font::Buffer, font: AppFont) -> Result<(), String> {
-    drawn_in_lines(buffer, font, |_| true)
+/// `Err` naming the first laid-out glyph of `buffer` not drawn in a face
+/// of `pin`, a family of `fs`: the precondition that a test of a face
+/// shapes in that face, on every machine (ruling R30).
+fn drawn_in(fs: &FontSystem, buffer: &crate::font::Buffer, pin: &PinnedFamily) -> Result<(), String> {
+    drawn_in_lines(fs, buffer, pin, |_| true)
 }
 
 /// [`drawn_in`] for the lines `which` keeps.
 fn drawn_in_lines(
+    fs: &FontSystem,
     buffer: &crate::font::Buffer,
-    font: AppFont,
+    pin: &PinnedFamily,
     which: impl Fn(usize) -> bool,
 ) -> Result<(), String> {
-    let fs = crate::font::fonts::acquire_font_system_write("drawn_in");
-    let pin = crate::font::fonts::pinned_family(&fs, font).ok_or("the face has no family")?;
     for run in buffer.layout_runs().filter(|run| which(run.line_i)) {
         for glyph in run.glyphs {
             if !pin.faces.contains(&glyph.font_id) {
@@ -602,10 +590,13 @@ fn drawn_in_lines(
 }
 
 /// `Err` naming the first glyph of span `span` of `run` not drawn in a
-/// compiled face of `font`'s family.
-fn span_drawn_in(run: &crate::flow::ShapedRun, span: usize, font: AppFont) -> Result<(), String> {
-    let fs = crate::font::fonts::acquire_font_system_write("span_drawn_in");
-    let pin = crate::font::fonts::pinned_family(&fs, font).ok_or("the face has no family")?;
+/// face of `pin`, a family of `fs`.
+fn span_drawn_in(
+    fs: &FontSystem,
+    run: &crate::flow::ShapedRun,
+    span: usize,
+    pin: &PinnedFamily,
+) -> Result<(), String> {
     for (glyph, metrics) in run.layout_glyphs().zip(&run.glyphs) {
         if metrics.span == span && !pin.faces.contains(&glyph.font_id) {
             let face = fs
@@ -621,11 +612,24 @@ fn span_drawn_in(run: &crate::flow::ShapedRun, span: usize, font: AppFont) -> Re
     Ok(())
 }
 
-/// The precondition of the zero-width tests: SilhousTwo's space has no
-/// width as drawn here, in SilhousTwo.
-fn assert_zero_width_space(face: &ResolvedText) {
-    let space = with_fonts(|fs| real_run(" ", face, fs));
-    if let Err(why) = drawn_in(&space.buffer, AppFont::SilhousTwo) {
+/// `text` shaped as one run in one span of `style`, in `fs`, at scale 1.
+fn run_in(fs: &mut FontSystem, text: &str, style: &ResolvedText) -> crate::flow::ShapedRun {
+    shape_run_in(
+        &[FlowSpan {
+            text,
+            style,
+            link: None,
+        }],
+        1.0,
+        fs,
+    )
+}
+
+/// The precondition of the zero-width tests: the planted face's space has
+/// no width as drawn here, in that face.
+fn assert_zero_width_space(fs: &mut FontSystem, face: &ResolvedText, pin: &PinnedFamily) {
+    let space = run_in(fs, " ", face);
+    if let Err(why) = drawn_in(fs, &space.buffer, pin) {
         panic!("precondition: {why}");
     }
     assert_eq!(
@@ -642,27 +646,24 @@ fn assert_zero_width_space(face: &ResolvedText) {
 /// can measure a stop keeps it.
 #[test]
 fn test_a_tab_in_a_face_whose_space_has_no_width_shapes_finite() {
-    let face = zero_width_space_style();
-    assert_zero_width_space(&face);
+    let _any = any_face();
+    let (mut fs, face, pin) = zero_width_fonts();
+    assert_zero_width_space(&mut fs, &face, &pin);
     for text in ["\t", "\tab\tc"] {
         let spans = [FlowSpan {
             text,
             style: &face,
             link: None,
         }];
-        let (run, shaped) = with_fonts(|fs| {
-            (
-                shape_run(&spans, 1.0, fs),
-                shape_box(&spans, None, Align::Left, fs),
-            )
-        });
+        let run = shape_run_in(&spans, 1.0, &mut fs);
+        let shaped = shape_box_in(&spans, None, Align::Left, &mut fs);
         assert_eq!(
             run.glyphs.len(),
             text.chars().count(),
             "{text:?}: one glyph per character"
         );
         for buffer in [&run.buffer, &shaped.buffer] {
-            if let Err(why) = drawn_in(buffer, AppFont::SilhousTwo) {
+            if let Err(why) = drawn_in(&fs, buffer, &pin) {
                 panic!("precondition, {text:?}: {why}");
             }
         }
@@ -707,7 +708,8 @@ fn test_a_tab_in_a_face_whose_space_has_no_width_shapes_finite() {
 #[test]
 fn test_a_measurable_tab_keeps_its_stop_beside_one_that_cannot_be_measured() {
     let plain = style(16.0);
-    let face = zero_width_space_style();
+    let _any = any_face();
+    let (mut fs, face, pin) = zero_width_fonts();
     // The tab's advance in the plain face, the first glyph after `a`.
     let tab_in = |run: &crate::flow::ShapedRun| run.glyphs[1].advance;
     // The width of the box's first laid-out glyph on `line`.
@@ -718,8 +720,9 @@ fn test_a_measurable_tab_keeps_its_stop_beside_one_that_cannot_be_measured() {
             .find(|run| run.line_i == line)
             .and_then(|run| run.glyphs.first().map(|glyph| glyph.w))
     };
-    let (alone, mixed, box_alone, box_mixed) = with_fonts(|fs| {
-        let alone = shape_run(
+    let (alone, mixed, box_alone, box_mixed) = {
+        let fs = &mut fs;
+        let alone = shape_run_in(
             &[FlowSpan {
                 text: "a\tb",
                 style: &plain,
@@ -728,7 +731,7 @@ fn test_a_measurable_tab_keeps_its_stop_beside_one_that_cannot_be_measured() {
             1.0,
             fs,
         );
-        let mixed = shape_run(
+        let mixed = shape_run_in(
             &[
                 FlowSpan {
                     text: "a\tb",
@@ -744,7 +747,7 @@ fn test_a_measurable_tab_keeps_its_stop_beside_one_that_cannot_be_measured() {
             1.0,
             fs,
         );
-        let box_alone = shape_box(
+        let box_alone = shape_box_in(
             &[FlowSpan {
                 text: "\tx",
                 style: &plain,
@@ -754,7 +757,7 @@ fn test_a_measurable_tab_keeps_its_stop_beside_one_that_cannot_be_measured() {
             Align::Left,
             fs,
         );
-        let box_mixed = shape_box(
+        let box_mixed = shape_box_in(
             &[
                 FlowSpan {
                     text: "\tx\n",
@@ -772,14 +775,14 @@ fn test_a_measurable_tab_keeps_its_stop_beside_one_that_cannot_be_measured() {
             fs,
         );
         (alone, mixed, box_alone, box_mixed)
-    });
-    // Preconditions (R30): the face that cannot measure is SilhousTwo's
+    };
+    // Preconditions (R30): the face that cannot measure is the planted face's
     // zero-width space, on the run and on line 1 of the box.
-    assert_zero_width_space(&face);
-    if let Err(why) = span_drawn_in(&mixed, 1, AppFont::SilhousTwo) {
+    assert_zero_width_space(&mut fs, &face, &pin);
+    if let Err(why) = span_drawn_in(&fs, &mixed, 1, &pin) {
         panic!("precondition: {why}");
     }
-    if let Err(why) = drawn_in_lines(&box_mixed.buffer, AppFont::SilhousTwo, |line| line == 1) {
+    if let Err(why) = drawn_in_lines(&fs, &box_mixed.buffer, &pin, |line| line == 1) {
         panic!("precondition: {why}");
     }
     let space = with_fonts(|fs| real_run(" ", &plain, fs)).glyphs[0].advance;
@@ -820,7 +823,7 @@ fn test_a_measurable_tab_keeps_its_stop_beside_one_that_cannot_be_measured() {
 /// The test drives the check through a hook, `TABS_NOT_FINITE_IN`, which
 /// makes it count every tab laid out in one face (Novem, whose tab stops
 /// are finite) as not finite, so the guard runs the same way on every
-/// machine. (Its first version relied on cosmic-text laying SilhousTwo's
+/// machine. (Its first version relied on cosmic-text laying a decorative face's
 /// tab out as `0 / 0` once the up-front check was told to pass it; that
 /// held on one machine and not on CI's runner, so the test went red there
 /// with the guard never reached.) `TABS_RELAID` shows that the guard, not
@@ -983,8 +986,8 @@ fn test_a_tab_the_up_front_check_lets_through_is_laid_out_again_as_a_space() {
 /// compiled faces lack, is drawn in that family at the nearest weight it
 /// has — on every machine. Before R30 cosmic-text skipped the pin and
 /// drew it in any face of the exact weight: the CI runner's
-/// `DejaVuSans-ExtraLight` for SilhousTwo at 200. Since #228 the face
-/// that would take it is the default face, the first face of the
+/// `DejaVuSans-ExtraLight` for a single-weight face at 200.
+/// Since #228 the face that would take it is the default face, the first face of the
 /// fallback, whose `wght` axis covers 200 and which holds every letter
 /// of the text. This is the style the R24 finding was shaped in, and the
 /// control that the zero-width tests' precondition bites.
@@ -995,13 +998,14 @@ fn test_a_span_at_a_weight_its_family_lacks_is_drawn_in_its_family() {
     let face = ResolvedText {
         weight: Weight::new(200).unwrap(),
         italic: true,
-        ..zero_width_space_style()
+        font: AppFont::Novem.into(),
+        ..style(16.0)
     };
     let (default, pin) = with_fonts(|fs| {
         let fs: &crate::font::FontSystem = fs.fonts();
         (
             pinned_family(fs, DEFAULT_FACE.0),
-            pinned_family(fs, AppFont::SilhousTwo),
+            pinned_family(fs, AppFont::Novem),
         )
     });
     assert!(
@@ -1011,12 +1015,8 @@ fn test_a_span_at_a_weight_its_family_lacks_is_drawn_in_its_family() {
             .any(|(lightest, heaviest)| (*lightest..=*heaviest).contains(&200))),
         "precondition: a face at 200 the matcher falls back to"
     );
-    let pin = pin.expect("precondition: SilhousTwo has a family");
-    assert_eq!(
-        pin.weights,
-        vec![400],
-        "precondition: SilhousTwo has only a 400 face"
-    );
+    let pin = pin.expect("precondition: Novem has a family");
+    assert_eq!(pin.weights, vec![400], "precondition: Novem has only a 400 face");
     assert_eq!(pin.weight_for(200), 400);
     for text in ["a b\tc", "\t"] {
         let spans = [FlowSpan {
@@ -1031,7 +1031,8 @@ fn test_a_span_at_a_weight_its_family_lacks_is_drawn_in_its_family() {
             )
         });
         for (what, buffer) in [("run", &run.buffer), ("box", &shaped.buffer)] {
-            if let Err(why) = drawn_in(buffer, AppFont::SilhousTwo) {
+            let fs = crate::font::fonts::acquire_font_system_write("flow_fuzz_tests::weight");
+            if let Err(why) = drawn_in(&fs, buffer, &pin) {
                 panic!("{text:?}, the {what}: {why}");
             }
         }
@@ -1039,20 +1040,22 @@ fn test_a_span_at_a_weight_its_family_lacks_is_drawn_in_its_family() {
 }
 
 /// R24.2 on a real `0 / 0`: the up-front check, told by
-/// `TRUST_EVERY_FACE` to pass every face, lets SilhousTwo's tab through
-/// — as it would one shaped in a fallback face it cannot see — and
-/// cosmic-text lays it out with a zero-width space as its stop. The
-/// last-resort check finds it and lays out again with the tab as a
-/// space: on that line alone in a box, and throughout a run. Since R30
-/// SilhousTwo is drawn in SilhousTwo on every machine, so this is the
-/// same `0 / 0` everywhere; `test_a_tab_the_up_front_check_lets_through_is_laid_out_again_as_a_space`
+/// `TRUST_EVERY_FACE` to pass every face, lets through the tab of a face
+/// whose space is zero-width ([`zero_width_fonts`]) — as it would one
+/// shaped in a fallback face it cannot see — and cosmic-text lays it out
+/// with that space as its stop. The last-resort check finds it and lays
+/// out again with the tab as a space: on that line alone in a box, and
+/// throughout a run. The face is planted and pinned, so this is the same
+/// `0 / 0` on every machine;
+/// `test_a_tab_the_up_front_check_lets_through_is_laid_out_again_as_a_space`
 /// drives the same guard through a face whose stops are finite.
 #[test]
 fn test_a_real_zero_width_tab_stop_the_up_front_check_lets_through_is_laid_out_again() {
     use crate::flow::shape::{failing_lines, TABS_RELAID, TRUST_EVERY_FACE};
     let plain = style(16.0);
-    let face = zero_width_space_style();
-    assert_zero_width_space(&face);
+    let _any = any_face();
+    let (mut fs, face, pin) = zero_width_fonts();
+    assert_zero_width_space(&mut fs, &face, &pin);
     let first_on = |shaped: &crate::flow::ShapedBox, line: usize| {
         shaped
             .buffer
@@ -1084,22 +1087,23 @@ fn test_a_real_zero_width_tab_stop_the_up_front_check_lets_through_is_laid_out_a
             link: None,
         },
     ];
-    let (box_alone, hooked_box, hooked_run, relaid) = with_fonts(|fs| {
-        let box_alone = shape_box(&box_spans[..1], None, Align::Left, fs);
+    let (box_alone, hooked_box, hooked_run, relaid) = {
+        let fs = &mut fs;
+        let box_alone = shape_box_in(&box_spans[..1], None, Align::Left, fs);
         TRUST_EVERY_FACE.with(|trust| trust.set(true));
         let before = TABS_RELAID.with(std::cell::Cell::get);
-        let hooked_box = shape_box(&box_spans, None, Align::Left, fs);
-        let hooked_run = shape_run(&run_spans, 1.0, fs);
+        let hooked_box = shape_box_in(&box_spans, None, Align::Left, fs);
+        let hooked_run = shape_run_in(&run_spans, 1.0, fs);
         TRUST_EVERY_FACE.with(|trust| trust.set(false));
         let relaid = TABS_RELAID.with(std::cell::Cell::get) - before;
         (box_alone, hooked_box, hooked_run, relaid)
-    });
-    // Preconditions: the tab that came through is SilhousTwo's, and the
+    };
+    // Preconditions: the tab that came through is the planted face's, and the
     // guard, not the up-front check, laid both flows out again.
-    if let Err(why) = drawn_in_lines(&hooked_box.buffer, AppFont::SilhousTwo, |line| line == 1) {
+    if let Err(why) = drawn_in_lines(&fs, &hooked_box.buffer, &pin, |line| line == 1) {
         panic!("precondition: {why}");
     }
-    if let Err(why) = span_drawn_in(&hooked_run, 1, AppFont::SilhousTwo) {
+    if let Err(why) = span_drawn_in(&fs, &hooked_run, 1, &pin) {
         panic!("precondition: {why}");
     }
     assert_eq!(relaid, 2, "precondition: the guard laid both flows out again");
@@ -1119,7 +1123,7 @@ fn test_a_real_zero_width_tab_stop_the_up_front_check_lets_through_is_laid_out_a
     assert_eq!(
         first_on(&hooked_box, 1),
         Some(0.0),
-        "the failing line's tab is SilhousTwo's space"
+        "the failing line's tab is the planted face's space"
     );
     assert_eq!(check_box(&box_spans, &hooked_box, None), Ok(()), "the box");
     assert_eq!(check_run(&run_spans, &hooked_run, "the run"), Ok(()), "the run");
@@ -1862,11 +1866,13 @@ fn test_a_repeat_ring_whose_strides_move_its_ink_takes_every_stride() {
 /// by bisection, its slide and its centering likewise, and a round of
 /// the clearance draws back only the line with the slack to give, its
 /// step damped by what drawing back eases the break wanted — so the
-/// review's input is held at R27's size, 1,083 `track`s in all; and 2,113
+/// review's input is held at R27's size, 1,083 `track`s in all; and 8,794
 /// since #400, whose inks clear the outline by their boxes: the offset a
 /// letter at the rectangle's rounded corner wants moves with where it
-/// lies, and the clearance is grown at two offsets, then the offset
-/// settled against it.
+/// lies, the clearance is grown at two offsets and the offset settled
+/// against it (2,113 to here), and the frame, at each size its shrink
+/// tries, is searched for the nearest place it stands at
+/// (`Layout::nearest`), its few glyphs a line at a time.
 ///
 /// The shrink itself is held by a frame that reaches it on every
 /// machine: the README quatrain in the pinned face (`FACE`, so no host
@@ -1886,7 +1892,7 @@ fn test_a_repeat_ring_whose_strides_move_its_ink_takes_every_stride() {
 /// builds, at most 10.
 ///
 /// Control: with the tracking bisected, the review's input passes its
-/// bound (1,943 `track`s). With the shrink bisected to its full
+/// bound (11,367 `track`s). With the shrink bisected to its full
 /// precision (C64), the quatrain takes 14 builds. The line memo, the cheap look, the seeded
 /// clearance and the probe's single halving no longer move either count
 /// past its bound on their own: each is a refinement no claim here rests
@@ -1912,8 +1918,8 @@ fn test_a_shrunk_frame_lays_a_bounded_number_of_lines() {
         }
     });
     assert!(
-        tracks <= 2_600,
-        "the review's input: {tracks} lines tracked, at most 2,600"
+        tracks <= 10_000,
+        "the review's input: {tracks} lines tracked, at most 10,000"
     );
 
     let quatrain = "To see a World in a Grain of Sand, And a Heaven in a Wild Flower, \
@@ -2105,12 +2111,13 @@ fn test_a_frame_round_an_outline_whose_width_is_not_a_number_is_not_cut() {
 /// 2,893 `track`s and 69 s in the ASan `flow_raw` binary, too slow to be
 /// committed where `scripts/fuzz.sh` feeds it to that binary. With
 /// R43's cheaper steps and fewer of them it is committed: every
-/// property holds, in at most 2,500 `track`s and 4,000,000 path lookups
+/// property holds, in at most 3,400 `track`s and 4,000,000 path lookups
 /// (528 and 696,428 on one machine, 856 and 935,189 on another, while
-/// its frames laid all 420 glyphs; 1,575 `track`s and 49,106 lookups since
-/// #400, whose inks clear the outline by their boxes, the bound 1,500
-/// until then; the bounds are kept well clear of
-/// every host's count, ruling R44.5), and no glyph step of a line above
+/// its frames laid all 420 glyphs; 2,792 `track`s and 72,279 lookups since
+/// #400, whose inks clear the outline by their boxes and whose frames are
+/// searched for the nearest place they stand at, the bound 1,500 until
+/// then; the bounds are kept well clear of every host's count, ruling
+/// R44.5), and no glyph step of a line above
 /// 64 lookups. Since R44.2 the harness lays a frame from the first
 /// [`MAX_FRAME_GLYPHS`](crate::flow::tests::flow_fuzz::MAX_FRAME_GLYPHS)
 /// glyphs of its text, what one frame lays inside the fuzz timeout: 247
@@ -2155,8 +2162,8 @@ fn test_a_raw_frame_cut_apart_lays_a_bounded_number_of_lines() {
         "precondition: its three frames are laid along their halves ({counts})"
     );
     assert!(
-        tracks <= 2_500,
-        "the fuzzer's input: {counts}; at most 2,500 tracks"
+        tracks <= 3_400,
+        "the fuzzer's input: {counts}; at most 3,400 tracks"
     );
     assert!(
         lookups <= 4_000_000,

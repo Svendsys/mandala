@@ -1626,7 +1626,11 @@ presentation changes what is drawn and is stopped.
 - **On the clock.** The frame's tick (`app::animation::tick`) brings
   every instance to the app clock's reading, then writes the animated
   edit; `keeps_ticking` owes the loop a frame while an instance is on
-  its way and none while it holds. `query.animations` lists them, and
+  its way and none while it holds, nor while everything it plays on is
+  out of the map. It is then *absent*: its time runs on with nobody
+  reading it, and an idle loop is told instead when it ends
+  (`wakes_in_ms`), so native sleeps until then and the browser arms a
+  timer (`run_wasm::wake`). `query.animations` lists them, and
   `clock.wait until=animations_complete` waits for them to come to
   rest.
 
@@ -1728,9 +1732,14 @@ element.
   whole glyphs evenly gapped from node to node (`place_pitched`, #296):
   as many inks as bring every gap, box to box, nearest the pattern's
   own, whichever way the path runs, its two end gaps among them, each
-  measured to the boxes at its end (the frame's inks). A frame's text is sized with the level step (ruling R28,
-  `PathWalk::level_len`: `w` horizontally), then laid by its letters'
-  inks along its half (below). Around an outline each cluster is pushed
+  measured to the boxes at its end (the frame's inks) or held as far out
+  as its junction's fan asks. The placed inks are measured: where an end
+  gap is more than 0.0011 of a point off, or a gap between two inks more
+  than a hundredth, as they can be round a tight bend or where a path
+  folds back, the placement's trace, which only the crate reads, says so
+  (`RingLoss::Uneven`). A frame's text is sized with the level step
+  (ruling R28, `PathWalk::level_len`: `w` horizontally), then laid by its
+  letters' inks along its half (below). Around an outline each cluster is pushed
   outward by half its extent, so text sits on the outline rather than
   across it.
 - **Readable path text** (D33, #291). Path text reads left to right or

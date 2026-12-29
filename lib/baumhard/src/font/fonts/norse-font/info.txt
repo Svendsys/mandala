@@ -1,2 +1,5 @@
 ﻿license: Freeware
 link: https://www.fontspace.com/norse-font-f21080
+terms: "Norse is 100% free for personal and commercial use." (https://www.joelcarrouche.com/fonts/norse)
+terms: "You may also embed the font file in pdf documents, applications, web pages or flash animations." (misc/freefont_EULA_1-3.txt)
+terms: "You may not redistribute or share this font without written permission of Joël Carrouché." (misc/freefont_EULA_1-3.txt)

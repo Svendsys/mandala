@@ -88,12 +88,54 @@ impl KeyedState {
     /// many states came before. O(1); the first in a process draws the
     /// process key.
     pub fn new() -> Self {
+        #[cfg(test)]
+        if let Some(state) = fixed::next() {
+            return state;
+        }
         let (k0, k1) = process_key();
         let made = MADE.fetch_add(1, Ordering::Relaxed);
         KeyedState {
             k0: k0.wrapping_add(made),
             k1,
         }
+    }
+}
+
+/// Keys a test chooses: what a count of compares is held at
+/// (`NAMES_COMPARED`). How many candidates of a table a probe compares
+/// besides the one it looks for is chance under a random key, and a name
+/// looked up a thousand times pays for such a one a thousand times.
+#[cfg(test)]
+pub(crate) mod fixed {
+    use super::KeyedState;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// The number of the next state made on this thread, while its keys
+        /// are fixed.
+        static NEXT: Cell<Option<u64>> = const { Cell::new(None) };
+    }
+
+    /// The next state, where this thread's keys are fixed.
+    pub(super) fn next() -> Option<KeyedState> {
+        let made = NEXT.get()?;
+        NEXT.set(Some(made + 1));
+        Some(KeyedState { k0: made, k1: 0 })
+    }
+
+    /// Run `f` with the states made on this thread keyed by their number in
+    /// it alone, the same in every process.
+    pub(crate) fn keys<R>(f: impl FnOnce() -> R) -> R {
+        /// Ends it, should `f` panic too.
+        struct Random;
+        impl Drop for Random {
+            fn drop(&mut self) {
+                NEXT.set(None);
+            }
+        }
+        let _random = Random;
+        NEXT.set(Some(0));
+        f()
     }
 }
 

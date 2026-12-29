@@ -605,7 +605,7 @@ thread_local! {
         const { std::cell::Cell::new(None) };
     /// Test hook (R24.2): while set on a thread, [`space_measures`]
     /// passes every face, so a tab in a face that cannot measure its stop
-    /// (SilhousTwo, drawn in SilhousTwo on every machine since R30)
+    /// (one with a zero-width space, drawn in its own family since R30)
     /// reaches cosmic-text, as one shaped in a fallback face would, and
     /// is laid out as a real `0 / 0` that only the last-resort check in
     /// [`new_buffer`] stands between and placement.
@@ -1328,8 +1328,18 @@ pub fn shape_box(
     align: Align,
     fs: &mut FontSystemLease,
 ) -> ShapedBox {
+    shape_box_in(spans, min_size, align, fs.fonts())
+}
+
+/// [`shape_box`] in the font system `fs`, whichever it is, as
+/// [`shape_run_in`] is [`shape_run`]'s.
+pub(crate) fn shape_box_in(
+    spans: &[FlowSpan<'_>],
+    min_size: Option<Vec2>,
+    align: Align,
+    fs: &mut FontSystem,
+) -> ShapedBox {
     let before = shapings_in_every_face();
-    let fs = fs.fonts();
     let families = families_of(spans.iter().map(|span| span.style), fs);
     let untabbed = untabbed(spans, &families, 1.0, fs);
     let spans = &with_untabbed(spans, &untabbed);

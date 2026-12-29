@@ -766,9 +766,11 @@ pub(crate) struct Trace {
     /// For a `Repeat` or directional ring, and since #313 for a placement
     /// along an open path and a whole-glyph pattern along one, how its
     /// budget or its cap left it, when either stopped any of its work
-    /// (#310): `None` when its work fit. Its `spent`, `budget` and
-    /// `glyphs` are its own, as a frame's are. A frame reports what it
-    /// left in `unheld` and `cut_apart` instead. For every placement, a
+    /// (#310), or that a gap of a pitched lay is not what its slack makes
+    /// it ([`RingLoss::Uneven`], #358): `None` when its work fit and its
+    /// gaps are even. Its `spent`, `budget` and `glyphs` are its own, as a
+    /// frame's are. A frame reports what it left in `unheld` and
+    /// `cut_apart` instead. For every placement, a
     /// frame's too, that its path is longer than placement lays
     /// ([`RingLoss::TooLong`], #363): nothing is laid, and of the trace
     /// only this and its paths' tables, in `tables` and `spent`, are

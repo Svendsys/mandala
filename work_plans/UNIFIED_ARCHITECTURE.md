@@ -1700,7 +1700,9 @@ committed document ⊕ open transaction ⊕ presentation layer   →  projection
 - Save writes the document with the layer reverted. A presentation
   can never reach the file.
 - Starting a presentation that is already active on the same target
-  restarts it rather than stacking it.
+  restarts it rather than stacking it. An instance none of whose
+  elements is in the map is not active: a start replaces it where the
+  target names something now.
 - `glyph`-layer instances re-apply to any glyph run the projector
   rewrites (the glyph journal names them).
 

@@ -155,7 +155,11 @@ fn test_format_font_reads_what_the_loader_reads() {
             }
         }
     }
-    assert!(compiled >= 50, "control: the compiled families load ({compiled})");
+    assert_eq!(
+        compiled,
+        crate::font::fonts::compiled_families().len(),
+        "control: every compiled family loads"
+    );
     assert!(
         installed >= 2,
         "control: names no compiled face bears load ({installed})"

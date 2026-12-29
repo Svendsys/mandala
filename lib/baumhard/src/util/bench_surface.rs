@@ -384,12 +384,27 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
         ),
         (
             "flow/tests/directional_tests.rs",
+            "test_flow_directional_lays_a_capped_ring_alike_at_every_size",
+            CannotCompileIntoTheLibrary,
+        ),
+        (
+            "flow/tests/directional_tests.rs",
             "test_flow_directional_lays_no_less_for_more_budget",
             CannotCompileIntoTheLibrary,
         ),
         (
             "flow/tests/pitch_tests.rs",
+            "test_flow_pitched_says_where_no_slack_lays_it_evenly",
+            CannotCompileIntoTheLibrary,
+        ),
+        (
+            "flow/tests/pitch_tests.rs",
             "test_flow_pitched_solves_past_a_round_the_lay_does_not_answer",
+            CannotCompileIntoTheLibrary,
+        ),
+        (
+            "flow/tests/pitch_tests.rs",
+            "test_flow_pitched_solves_round_a_turn_as_tight_as_its_inks",
             CannotCompileIntoTheLibrary,
         ),
         (
@@ -638,11 +653,35 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
             "test_a_pin_whose_file_cannot_be_read_is_asked_again",
             CannotCompileIntoTheLibrary,
         ),
+        // These three plant a face in a font system of their own
+        // (`compiled_font_system`), which only a test build can (#407).
+        (
+            "font/tests/fonts_tests.rs",
+            "test_no_compiled_family_has_a_slant_at_a_weight_its_other_slant_lacks",
+            CannotCompileIntoTheLibrary,
+        ),
+        (
+            "font/tests/ornament_tests.rs",
+            "test_a_face_without_a_space_gets_the_default_faces",
+            CannotCompileIntoTheLibrary,
+        ),
+        (
+            "font/tests/ornament_tests.rs",
+            "test_a_symbol_fonts_letters_are_read_as_the_shaper_draws_them",
+            CannotCompileIntoTheLibrary,
+        ),
         // Gives a scan a content its files do not have, which only a test
         // build can (#402).
         (
             "font/tests/host_faces_tests.rs",
             "test_a_file_that_changes_while_the_host_is_read_is_taken_as_it_became",
+            CannotCompileIntoTheLibrary,
+        ),
+        // Gives a scan a content its files do not have, which only a test
+        // build can (#402).
+        (
+            "font/tests/host_faces_tests.rs",
+            "test_a_file_that_cannot_be_read_says_nothing_of_what_it_holds",
             CannotCompileIntoTheLibrary,
         ),
         // Waits past the file system's step for each link of a chain, and
@@ -651,6 +690,13 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
         (
             "font/tests/host_faces_tests.rs",
             "test_a_directory_behind_a_chain_of_links_is_asked_for_at_each",
+            EnumerationIsTheRuntime,
+        ),
+        // Waits past that step once, so a file moved into place says it is
+        // old: the wait is the runtime (#402).
+        (
+            "font/tests/host_faces_tests.rs",
+            "test_a_file_the_scan_can_no_longer_ask_about_is_told_from_one_that_is_gone",
             EnumerationIsTheRuntime,
         ),
         // Calls every bench body of its file over and over, as a bench

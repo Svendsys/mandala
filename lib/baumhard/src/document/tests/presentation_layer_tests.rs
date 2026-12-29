@@ -3,8 +3,8 @@
 //! The presentation layer at the size it runs at (V1-D2, #251): a map
 //! of [`NODES`] nodes with a presentation on every one of them — a
 //! frame that moves every instance, a change made under them, the layer
-//! set aside and brought back for a read, and a start and a stop on
-//! every node.
+//! set aside and brought back for a read, a start and a stop on every
+//! node, and frames read while every node is out of the map.
 //!
 //! These are the layer's `do_*()` bodies (`lib/baumhard/CONVENTIONS.md`
 //! §B8): each is a test and a row of `benches/test_bench.rs`. What an
@@ -16,9 +16,10 @@ use crate::arena::NodeId;
 use crate::document::element::{DocElement, DocKind};
 use crate::document::format::load;
 use crate::document::ids::Document;
+use crate::document::mutation::compose::delete;
 use crate::document::presentation::{parse_presentations, PresentationDef};
 use crate::document::tests::writer_support::place;
-use crate::document::writer::ChangeSource;
+use crate::document::writer::{ChangeSource, EditRequest};
 use glam::Vec2;
 
 /// How many nodes the map holds: a screenful of a large map.
@@ -196,4 +197,38 @@ pub fn do_presentation_starts_and_stops_on_every_node() {
     assert_eq!(doc.presentations().count(), NODES - half.len());
     assert_eq!(shown(&doc, nodes[0]).0, Vec2::new(0.0, 0.0));
     assert_eq!(shown(&doc, nodes[1]).0, Vec2::new(300.0, -8.0));
+}
+
+#[test]
+fn test_presentation_absent_instances_are_owed_nothing() {
+    do_presentation_absent_instances_are_owed_nothing();
+}
+
+/// A lift stopped on every node of the row and every node deleted: ten
+/// readings of the clock on the way out draw nothing and move nothing,
+/// the one at the named end takes every instance off, and an undo brings
+/// back the map alone.
+pub fn do_presentation_absent_instances_are_owed_nothing() {
+    let (mut doc, nodes) = row();
+    let before = doc.save_json().expect("saves");
+    doc.start_presentation(&presentation(LIFT), &nodes, 0.0)
+        .expect("starts");
+    doc.tick_presentations(200.0);
+    doc.stop_presentation("lift", &nodes, 200.0);
+    let steps = delete(&doc, &nodes).expect("composes");
+    doc.apply(EditRequest::new(steps, "delete"), ChangeSource::Action)
+        .expect("applies");
+    let epoch = doc.presentation_epoch();
+    for frame in 0..10u32 {
+        assert!(!doc.tick_presentations(200.0 + f64::from(frame) * 20.0));
+        assert!(!doc.presentations_moving(), "frame {frame} owes no other");
+    }
+    assert_eq!(doc.presentation_epoch(), epoch);
+    assert_eq!(doc.presentations().count(), NODES);
+    assert_eq!(doc.absent_presentation_ends_ms(), Some(400.0));
+    assert!(!doc.tick_presentations(400.0), "their end draws nothing");
+    assert_eq!(doc.presentations().count(), 0);
+    doc.undo().expect("undoes");
+    assert_eq!(doc.save_json().expect("saves"), before);
+    assert_eq!(shown(&doc, nodes[1]), (Vec2::new(300.0, 0.0), 1.0));
 }

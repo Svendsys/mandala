@@ -858,7 +858,7 @@ pub fn do_same_content_separates_a_recolor_from_equality() {
     let range = Range::new(0, 4);
     let red = ColorFontRegion::new(range, None, Some([1.0, 0.0, 0.0, 1.0]));
     let blue = ColorFontRegion::new(range, None, Some([0.0, 0.0, 1.0, 1.0]));
-    let red_pinned = ColorFontRegion::new(range, Some(AppFont::AppleTea), Some([1.0, 0.0, 0.0, 1.0]));
+    let red_pinned = ColorFontRegion::new(range, Some(AppFont::Pinewood), Some([1.0, 0.0, 0.0, 1.0]));
 
     assert!(red.same_content(&red));
     assert_eq!(red, blue, "range identity is what `Eq` means here");

@@ -216,7 +216,9 @@ fn test_flow_a_frame_reads_each_distinct_glyphs_outline_once_an_inking() {
 /// all at [`TRACK_READS_A_STEP`] to a step rounded up, #313 ruling
 /// B18.1 §2), and the read's own.
 ///
-/// Over the sweep, 841 lines read in 138 frames.
+/// Over the sweep, 441 lines read in 117 frames. A frame that takes
+/// [`CLOSED_IN_STEPS`] without the memo is left out: its search for a
+/// nearer place may stop there, and lay fewer lines than with it (#400).
 ///
 /// Controls (run, not committed): the memo answering none, red on the
 /// precondition; its key without the gap, red on "placed otherwise"; a
@@ -227,7 +229,7 @@ fn test_flow_a_frame_reads_each_distinct_glyphs_outline_once_an_inking() {
 #[test]
 fn test_flow_a_frames_remembered_lines_are_the_lines_and_cost_what_they_are() {
     use crate::flow::place::halves::{
-        NO_TRACK_MEMO, TRACKED_STEPS, TRACK_CALL_STEPS, TRACK_READS, TRACK_READS_A_STEP,
+        CLOSED_IN_STEPS, NO_TRACK_MEMO, TRACKED_STEPS, TRACK_CALL_STEPS, TRACK_READS, TRACK_READS_A_STEP,
     };
     struct On;
     impl Drop for On {
@@ -267,6 +269,9 @@ fn test_flow_a_frames_remembered_lines_are_the_lines_and_cost_what_they_are() {
             reads() - read_before,
         );
         NO_TRACK_MEMO.with(|off| off.set(false));
+        if t_off.spent >= CLOSED_IN_STEPS {
+            continue;
+        }
         assert!(
             bits(&with) == bits(&without),
             "{what}: placed otherwise with the memo"

@@ -18,8 +18,8 @@ use crate::document::element::DocKind;
 use crate::document::resolve::{resolve_portal_end, BorderPoint};
 use crate::flow::{Curve, Rect};
 use crate::projection::geometry::{
-    held_apart, held_clear, held_round, marker_size, portal_along, portal_point, portal_walls, reach,
-    Leaving, RoundEnd,
+    held_apart, held_clear, held_round, marker_size, on_outline, portal_along, portal_point, portal_walls,
+    reach, Leaving, RoundEnd,
 };
 use crate::projection::state::{Placed, UnitBody};
 use crate::projection::tests::maps::{ident, kid, kids, load_map, node, text_section};
@@ -800,6 +800,15 @@ fn test_projection_held_clear_lets_walls_yield_before_ends_overlap() {
     );
 }
 
+/// [`held_round`]'s places as [`held_clear`] gives them: on the outline,
+/// and rounded.
+fn held_there(ends: &[RoundEnd], perimeter: f64) -> Vec<f32> {
+    held_round(ends, perimeter)
+        .into_iter()
+        .map(|place| on_outline(place, perimeter))
+        .collect()
+}
+
 /// **Bounds that cannot all be met are left by the least in all, not by
 /// the least squares**: two unbounded ends 40 wide between an end 20 wide
 /// held to 0 or more and one held to 99 or less, whose centers must be 100
@@ -811,14 +820,14 @@ fn test_projection_held_clear_lets_walls_yield_before_ends_overlap() {
 /// alone is red.
 #[test]
 fn test_projection_held_round_leaves_its_bounds_by_the_least_in_all() {
-    let end = |at: f32, width: f32, bounds| RoundEnd { at, width, bounds };
+    let end = |at: f64, width: f64, bounds| RoundEnd { at, width, bounds };
     let ends = [
         end(0.0, 20.0, Some((0.0, 30.0))),
         end(40.0, 40.0, None),
         end(80.0, 40.0, None),
         end(95.0, 20.0, Some((94.0, 99.0))),
     ];
-    let held = held_round(&ends, 1000.0);
+    let held = held_there(&ends, 1000.0);
     for (k, want) in [0.0_f32, 30.0, 70.0, 100.0].into_iter().enumerate() {
         assert!(
             round(held[k], want, 1000.0) < 1e-3,
@@ -843,6 +852,670 @@ fn test_projection_held_apart_holds_ends_that_fill_the_outline_across_the_seam()
     all_clear(&ends, &held, &[], 100.0).unwrap_or_else(|e| panic!("{e}: {held:?}"));
 }
 
+/// Random numbers of `0..1`, in millionths, from `seed`.
+fn units(mut seed: u32) -> impl FnMut() -> f64 {
+    move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        f64::from(seed % 1_000_000) / 1_000_000.0
+    }
+}
+
+/// `n` ends round an outline `perimeter` long, at random places, that just
+/// fill it: one `narrow` wide, the others of random widths, scaled to take
+/// the rest. Only rounding each width to an `f32` leaves them over the
+/// perimeter or short of it, by half a rounding of it at most.
+fn filled_ring(unit: &mut impl FnMut() -> f64, n: usize, perimeter: f32, narrow: f64) -> Vec<(f32, f32)> {
+    let length = f64::from(perimeter);
+    let raw: Vec<f64> = (1..n).map(|_| 0.1 + unit()).collect();
+    let scale = (length - narrow) / raw.iter().sum::<f64>();
+    let mut ends: Vec<(f32, f32)> = std::iter::once(narrow)
+        .chain(raw.iter().map(|w| w * scale))
+        .map(|width| ((unit() * length) as f32, width as f32))
+        .collect();
+    ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+    ends
+}
+
+/// The most by which any two neighbors of `ends`, in their order round an
+/// outline `perimeter` long, overlap where they are held, in `f64`: half
+/// their widths summed less how far apart their places are.
+fn most_overlap(ends: &[(f32, f32)], held: &[f32], perimeter: f32) -> f64 {
+    let (n, perimeter) = (ends.len(), f64::from(perimeter));
+    (0..n)
+        .map(|i| {
+            let j = (i + 1) % n;
+            let on = (f64::from(held[j]) - f64::from(held[i])).rem_euclid(perimeter);
+            0.5 * (f64::from(ends[i].1) + f64::from(ends[j].1)) - on.min(perimeter - on)
+        })
+        .fold(0.0, f64::max)
+}
+
+/// The most that ends which fit may overlap by where they are held: the
+/// tolerance — a hundred-thousandth of the perimeter, a hundredth of the
+/// narrowest end at most, two roundings of the perimeter at least — and
+/// the one rounding that the places of two ends are off by together.
+fn overlap_allowed(perimeter: f32, narrow: f64) -> f64 {
+    let (length, rounding) = (f64::from(perimeter), f64::from(f32::EPSILON * perimeter));
+    (1e-5 * length).min(0.01 * narrow).max(2.0 * rounding) + rounding
+}
+
+/// **Many ends that just fill a long outline are held apart too**, one of
+/// them narrow, so that the tolerance is no more than four roundings of
+/// the perimeter: 160 ends round 20 000, whose widths summed one by one in
+/// `f32` round by more than that; and 400 round 200 000, whose levels
+/// summed in `f32` for the one level nearest all of them put it off, and the
+/// draws of the ends from it, summed up to a cut, off by as much for each.
+///
+/// Controls: the widths summed in `f32` is red at the first, by 137.6, the
+/// ring read as too full and left as its first cut holds it; a block's
+/// levels summed in `f32` is red at the second, by 33.6, the wrong cut
+/// found.
+#[test]
+fn test_projection_held_apart_holds_many_ends_that_just_fill_a_long_outline() {
+    for (seed, n, perimeter, narrow) in [(56, 160, 20_000.0_f32, 0.8), (38_809, 400, 200_000.0, 8.0)] {
+        let ends = filled_ring(&mut units(seed), n, perimeter, narrow);
+        let widths: f64 = ends.iter().map(|e| f64::from(e.1)).sum();
+        assert!(
+            widths <= f64::from(perimeter),
+            "precondition: {n} ends fit, {widths} wide"
+        );
+        let over = most_overlap(&ends, &held_apart(&ends, perimeter), perimeter);
+        let allowed = overlap_allowed(perimeter, narrow);
+        assert!(
+            over <= allowed,
+            "{n} ends round {perimeter} overlap by {over}, not {allowed} at most"
+        );
+    }
+}
+
+/// **Nor do any that just fill it, in 1200 random rings**: 160 ends round
+/// 20 000, 400 round 200 000, and from two to sixty round outlines from 100
+/// to a million long, the narrowest from a millionth of the outline to an
+/// even share of it. Their widths, each rounded to an `f32`, come to a hair
+/// more than the outline in half of them: those fit it too.
+///
+/// Precondition: a third of the rings are such a hair over.
+///
+/// Controls: the widths summed in `f32`; the ends packed tight in `f32`; and
+/// a tolerance with no floor for rounding, with which a ring a hair over is
+/// read as too full, are each red.
+#[test]
+fn test_projection_held_apart_holds_any_ends_that_just_fill_the_outline() {
+    let mut unit = units(423);
+    let (mut hair, mut wrong) = (0, Vec::new());
+    for ring in 0..1200 {
+        let (n, perimeter, narrow) = match ring % 4 {
+            0 => (160, 20_000.0, 0.8),
+            1 if ring % 8 == 1 => (400, 200_000.0, 8.0),
+            _ => {
+                let n = 2 + (59.0 * unit()) as usize;
+                let perimeter = 100.0 * 10_f64.powf(4.0 * unit()) as f32;
+                let share = 10_f64.powf(-6.0 * unit()) / n as f64;
+                (n, perimeter, f64::from(perimeter) * share.max(1e-6))
+            }
+        };
+        let ends = filled_ring(&mut unit, n, perimeter, narrow);
+        hair += usize::from(ends.iter().map(|e| f64::from(e.1)).sum::<f64>() > f64::from(perimeter));
+        let over = most_overlap(&ends, &held_apart(&ends, perimeter), perimeter);
+        let allowed = overlap_allowed(perimeter, narrow);
+        if over > allowed {
+            wrong.push(format!(
+                "ring {ring}, {n} ends round {perimeter}: by {over}, not {allowed}"
+            ));
+        }
+    }
+    assert!(hair > 400, "precondition: only {hair} rings are a hair over");
+    assert!(
+        wrong.is_empty(),
+        "{} rings overlap: {}",
+        wrong.len(),
+        wrong[..wrong.len().min(5)].join("; ")
+    );
+}
+
+/// **Ends that just fill the stretch they face stay in it**, on an outline
+/// 20 000 long whose other stretch is free: an end 1 wide and 100 alike,
+/// facing a free 8050 between two walls, whose widths summed one by one in
+/// `f32` come to more than it by over the tolerance; and one 0.01 wide and
+/// 100 alike facing 12 850, whose widths, each rounded to an `f32`, do come
+/// to more than it, by less than a thousandth. One end was passed on across
+/// a wall at the first.
+///
+/// Controls: each stretch's widths summed in `f32` is red at the first, and
+/// a tolerance with no floor for rounding, for what a stretch overflows by,
+/// at the second: one end past a wall.
+#[test]
+fn test_projection_held_clear_keeps_ends_that_just_fill_their_stretch_in_it() {
+    let perimeter = 20_000.0_f32;
+    for (free, narrow, hair) in [(8050.0_f32, 1.0_f32, false), (12_850.0, 0.01, true)] {
+        let walls = [(0.0, 10.0), (free + 10.0, 10.0)];
+        let width = (free - narrow) / 100.0;
+        let mut ends = vec![(5.0, narrow)];
+        ends.extend((0..100).map(|i| (5.0 + free * (i as f32 + 0.5) / 100.0, width)));
+        let widths: f64 = ends.iter().map(|e| f64::from(e.1)).sum();
+        assert_eq!(
+            widths > f64::from(free),
+            hair,
+            "precondition: {widths} wide, {free} free"
+        );
+        let held = held_clear(&ends, &walls, perimeter);
+        let away: Vec<usize> = (0..ends.len())
+            .filter(|&k| !(5.0..=5.0 + free).contains(&held[k]))
+            .collect();
+        assert!(
+            away.is_empty(),
+            "{free} free: ends {away:?} left the stretch they fill"
+        );
+        let allowed = overlap_allowed(perimeter, f64::from(narrow));
+        let over = over_walls(&ends, &held, &walls, perimeter);
+        assert!(
+            f64::from(over) <= 2.0 * allowed,
+            "{free} free: over the walls by {over} in all"
+        );
+        let over = most_overlap(&ends, &held, perimeter);
+        assert!(
+            over <= allowed,
+            "{free} free: ends overlap by {over}, not {allowed} at most"
+        );
+    }
+}
+
+/// **An end is over a wall by more than the tolerance, not by less**. Held
+/// just clear of a wall, it is read as clear of it: round an outline 1000
+/// long, an end 59.57 wide facing into a wall goes to its nearer edge, and
+/// pushes the end facing the outline before that, a ten-thousandth wide,
+/// on; and one 59.55 wide is held so on a wall across the start. In the
+/// third row the two ends are together some 1.7 roundings wider than the
+/// stretch they fill, and stay in it, over its walls by half of that each.
+/// In the fourth, the narrowest of three is pushed over a wall by its whole
+/// width, 0.024, two roundings of the perimeter and a hundredth: it is
+/// taken to the nearest free place, past that wall.
+///
+/// Controls: half the tolerance, for how far an end is over a wall, is red
+/// at the third, the narrow end read as on the wall and taken past it; twice
+/// the tolerance is red at the fourth, the narrow end left where it is.
+#[test]
+fn test_projection_held_clear_reads_an_end_held_at_a_wall_as_clear_of_it() {
+    let rows: [Layout; 4] = [
+        (
+            &[(8.7, 1e-4), (14.09, 59.57)],
+            &[(36.4, 41.7)],
+            1000.0,
+            &[955.98, 985.765],
+        ),
+        (
+            &[(37.89, 1e-4), (72.84, 59.55)],
+            &[(93.54, 71.18)],
+            1000.0,
+            &[998.4, 28.175],
+        ),
+        (
+            &[(37227.68, 76826.12), (58824.38, 0.021494506)],
+            &[(5970.4624, 928.1604), (27345.516, 2672.4575)],
+            100_000.0,
+            &[67094.055, 5507.122],
+        ),
+        (
+            &[
+                (25385.748, 0.023974614),
+                (30144.871, 34499.1),
+                (81127.24, 56255.445),
+            ],
+            &[(3465.3748, 4657.2334), (42586.465, 4589.693)],
+            100_000.0,
+            &[44881.313, 23042.805, 73009.05],
+        ),
+    ];
+    held_as_wanted(&rows);
+}
+
+/// **An end held at the outline's start is held at 0, not at the
+/// perimeter**: it is one point, drawn the same by either number, and 0 is
+/// the one in the range the places are given in. The first of two ends, 0.7
+/// and 2.1 wide, that push each other to 0 and 1.4, a hair before the start
+/// in `f64`: with no walls, and clear of one far off. And the third of
+/// three that go to a free place, there a hair before the start.
+///
+/// Control: a place rounded up to the perimeter left there is red.
+#[test]
+fn test_projection_held_apart_holds_an_end_at_the_start_not_the_perimeter() {
+    let ends = [(0.2, 0.7), (1.199_999_9, 2.1)];
+    for walls in [&[][..], &[(50.0, 10.0)]] {
+        let held = held_clear(&ends, walls, 100.0);
+        assert!(
+            held[0] < 1e-6 && (held[1] - 1.4).abs() < 1e-6,
+            "held at {held:?}, not 0 and 1.4, round {walls:?}"
+        );
+    }
+    let held = held_clear(
+        &[
+            (160.31683, 0.0069452208),
+            (164.50583, 337.33185),
+            (189.38928, 26.830528),
+        ],
+        &[
+            (366.63147, 16.685509),
+            (227.58617, 7.740614),
+            (76.72067, 14.713909),
+            (41.005142, 8.649889),
+            (321.75583, 2.4961836),
+        ],
+        414.81995,
+    );
+    assert_eq!(held[2], 0.0, "the third end, of those held at {held:?}");
+}
+
+/// Ends, walls, the outline's perimeter, and where the ends are held.
+type Layout = (&'static [(f32, f32)], &'static [(f32, f32)], f32, &'static [f32]);
+
+/// Each of `rows`' ends are held where it says, to within three roundings
+/// of the perimeter.
+#[track_caller]
+fn held_as_wanted(rows: &[Layout]) {
+    let mut wrong = Vec::new();
+    for (row, &(ends, walls, perimeter, want)) in rows.iter().enumerate() {
+        let held = held_clear(ends, walls, perimeter);
+        let by = 3.0 * f32::EPSILON * perimeter;
+        assert_eq!(held.len(), want.len(), "row {row}");
+        if held.iter().zip(want).any(|(&a, &b)| round(a, b, perimeter) > by) {
+            wrong.push(format!("row {row}: held at {held:?}, not {want:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
+}
+
+/// **What is summed along the outline is summed in `f64`**, the walls'
+/// edges, the stretches and what they hold: ends and walls in whole units
+/// of some length, all but the last, so that an end has as far to go either
+/// way, or fits just what is free, but for the rounding of what it is given
+/// as. One more `f32`, in any of these sums, tips that the other way:
+///
+/// 0. an end centered on a wall, as far from either edge: it goes clockwise;
+/// 1. the same, the other edge the one that rounds;
+/// 2. one that faces a free place narrower than it is, as near to that past
+///    either wall beside it: it goes clockwise, to the stretch that runs
+///    past the outline's start;
+/// 3. one that faces the stretch that does, too narrow for it, as near to
+///    the other stretch either way;
+/// 4. as the third, but no stretch it can go to runs past the start on the
+///    way there;
+/// 5. three ends 17 units wide that walls leave 16, two of them passed on;
+/// 6. three held round the whole outline, one stretch being too full, the
+///    narrowest pushed over a wall and taken past it.
+///
+/// Controls, each one sum rounded to an `f32`: a wall's start is red at 0;
+/// its end, at 1; the last stretch's end, at 2; a stretch's length, at 3;
+/// how far an end faces from a stretch's start, at 4; the widths of the
+/// stretch an end is passed from, and those of the one it is passed to, each
+/// at 5; the places held round the whole outline, at 6.
+#[test]
+fn test_projection_held_clear_sums_nothing_in_f32() {
+    held_as_wanted(&[
+        (
+            &[(365.73798, 109.7214)],
+            &[(365.73798, 36.5738)],
+            804.6236,
+            &[438.88556],
+        ),
+        (&[(101.4, 31.2)], &[(101.4, 7.8)], 468.0, &[120.9]),
+        (
+            &[(465.6, 38.8)],
+            &[(485.0, 29.1), (446.2, 29.1)],
+            533.5,
+            &[518.95],
+        ),
+        (
+            &[(34.5748, 242.02359)],
+            &[(138.2992, 34.5748), (898.94476, 34.5748)],
+            968.09436,
+            &[276.5984],
+        ),
+        (
+            &[(122.9736, 30.7434)],
+            &[(138.3453, 15.3717), (107.6019, 15.3717)],
+            245.9472,
+            &[161.40286],
+        ),
+        (
+            &[(322.08682, 138.0372), (391.1054, 207.0558), (414.1116, 46.0124)],
+            &[(46.0124, 46.0124), (345.09302, 69.0186), (437.11783, 46.0124)],
+            529.14264,
+            &[506.13644, 212.80736, 86.27326],
+        ),
+        (
+            &[
+                (20397.867, 25377.406),
+                (56847.863, 0.025138367),
+                (90318.43, 73099.04),
+            ],
+            &[(38606.758, 1523.5743)],
+            100_000.0,
+            &[25156.29, 39368.535, 75918.07],
+        ),
+    ]);
+}
+
+/// **An end taken to a free place joins the others there in the order of
+/// the places they face, and of two that face one place the first is the
+/// first of them**, however each came to be there. Four that face one
+/// place, the last two alike, the second of those taken after the other;
+/// five that do; and two alike facing the outline's start, one of them held
+/// clockwise of it at first and the other taken there.
+///
+/// Controls: the place that the end taken faces found from the free one in
+/// `f32` is red at all three; the same in `f64`, not by the turn that place
+/// is on, at the last.
+#[test]
+fn test_projection_held_clear_keeps_ends_that_face_one_place_in_order() {
+    let unit = 44.1515_f64;
+    let on = |units: f64| (unit * units) as f32;
+    let both = |(along, width): (f64, f64)| (on(along), on(width));
+    let ends = [(0.0, 0.0), (0.0, 3.0), (0.0, 2.0), (0.0, 0.0)].map(both);
+    let held = held_clear(&ends, &[(17.0, 3.0), (1.0, 2.0)].map(both), on(20.0));
+    let want = [0.0, 3.5, 6.0, 0.0].map(on);
+    assert!(
+        held.iter().zip(want).all(|(&a, b)| round(a, b, on(20.0)) < 1e-2),
+        "held at {held:?}, not {want:?}"
+    );
+    held_as_wanted(&[
+        (
+            &[
+                (735.94635, 576.6803),
+                (735.94635, 93.45769),
+                (735.94635, 25.129366),
+                (735.94635, 25.129366),
+            ],
+            &[
+                (180.5765, 15.975548),
+                (57.69224, 16.965761),
+                (464.8594, 8.405458),
+                (0.0, 18.695162),
+            ],
+            797.4488,
+            &[593.04974, 235.29312, 96.505775, 121.63514],
+        ),
+        (
+            &[
+                (869.1026, 279.8369),
+                (869.1026, 2.0293572),
+                (869.1026, 2.0293572),
+                (869.1026, 1314.0729),
+                (869.1026, 68.334335),
+            ],
+            &[
+                (704.311, 6.8019757),
+                (1613.9645, 0.38527212),
+                (625.7188, 7.5593085),
+                (1109.2124, 0.95336705),
+                (0.0, 2.0422132),
+            ],
+            1692.9661,
+            &[446.7479, 587.681, 589.7104, 1247.7615, 245.99904],
+        ),
+    ]);
+}
+
+/// **"Fits" is read to within the tolerance, from either side of it**: an
+/// end facing a free 110 between two walls with one that makes the two
+/// wider than that by a little stays there when the little is less than the
+/// tolerance, and goes past the wall when it is more. Three tolerances: a
+/// hundred-thousandth of an outline 1000 long, 0.01; a hundredth of an end
+/// half a unit wide, 0.005; and two roundings of an outline a million long,
+/// 0.238.
+///
+/// Controls: half of `TOUCH` is red at the first row and twice it at the
+/// second; half of `TOUCH_OF_END` at the third and twice it at the fourth; a
+/// floor of one rounding at the fifth and of three at the sixth.
+#[test]
+fn test_projection_held_clear_reads_fits_to_within_the_tolerance_and_no_more() {
+    let walls = [(50.0, 20.0), (180.0, 20.0)];
+    for (row, (perimeter, narrow, little, stays)) in [
+        (1000.0_f32, 20.0_f32, 0.0075_f32, true),
+        (1000.0, 20.0, 0.015, false),
+        (1000.0, 0.5, 0.003_75, true),
+        (1000.0, 0.5, 0.0075, false),
+        (1_000_000.0, 0.5, 0.18, true),
+        (1_000_000.0, 0.5, 0.3, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ends = [(65.0, narrow), (110.0, 110.0 - narrow + little)];
+        let held = held_clear(&ends, &walls, perimeter);
+        let want = if stays {
+            60.0 + 0.5 * narrow
+        } else {
+            40.0 - 0.5 * narrow
+        };
+        assert!(
+            (held[0] - want).abs() < 0.1,
+            "row {row}: {little} wider than the stretch, held at {held:?}, the first not at {want}"
+        );
+    }
+}
+
+/// **An end goes to the nearest stretch it fits, to within the tolerance**,
+/// as one it faces is read as fitting it: an end 83.7 wide facing a free
+/// 15, the next stretch clockwise just its 83.7 long, but for what the
+/// walls' places round off, and 54.2 away; the other way it would go 80.2.
+/// And round a random layout in whole units, the end as wide as what is free
+/// between two walls.
+///
+/// Controls: a stretch with room for an end only where its width is no more
+/// than what is free, exactly, is red at both, the end past the stretch it
+/// fits.
+#[test]
+fn test_projection_held_clear_passes_an_end_to_a_stretch_it_just_fits() {
+    held_as_wanted(&[
+        (
+            &[(172.8, 83.7)],
+            &[(148.6, 28.4), (181.45, 7.3), (280.55, 23.5)],
+            1000.0,
+            &[226.95],
+        ),
+        (
+            &[(4.2051, 8.4102)],
+            &[(84.102005, 4.2051), (21.025501, 12.6153), (4.2051, 12.6153)],
+            96.7173,
+            &[90.40965],
+        ),
+    ]);
+}
+
+/// **And to a free place it fits, to within the tolerance and no more**: in
+/// units of 36 round 28 of them, the first of three ends, 2 wide, on a wall
+/// after the visits, and a free 2 between two walls, less a little. Less
+/// 0.0075, under the tolerance of 0.01, it goes there; less 0.015 it does
+/// not. In the last row an end is put at a free place itself that is 0.003
+/// too short for it, and is held in its middle, over what is either side by
+/// as much.
+///
+/// Controls: only a free place no shorter than the end, exactly, is red at
+/// the second; one shorter by up to twice the tolerance, at the third; an
+/// end put against one side of a place too short for it, at the last.
+#[test]
+fn test_projection_held_clear_takes_an_end_to_a_free_place_it_just_fits() {
+    let unit = 36.0_f32;
+    for (little, want) in [(0.0_f32, 576.0_f32), (0.0075, 575.996_3), (0.015, 393.0)] {
+        let ends = [
+            (unit, 2.0 * unit),
+            (13.0 * unit, 9.0 * unit),
+            (26.0 * unit, 6.0 * unit),
+        ];
+        let walls = [
+            (3.0 * unit, unit),
+            (23.0 * unit, 2.0 * unit),
+            (8.0 * unit, 2.0 * unit),
+            (19.0 * unit, 4.0 * unit + 2.0 * little),
+            (13.0 * unit, 4.0 * unit),
+        ];
+        let held = held_clear(&ends, &walls, 28.0 * unit);
+        assert!(
+            (held[0] - want).abs() < 1e-3,
+            "{little} short: the first held at {} not {want}: {held:?}",
+            held[0]
+        );
+    }
+    let held = held_clear(
+        &[
+            (103.726, 66.681),
+            (118.544, 88.908),
+            (140.771, 44.454),
+            (348.223, 81.499),
+            (377.859, 81.499),
+            (407.495, 7.409),
+        ],
+        &[
+            (37.045, 29.636),
+            (66.681, 7.409),
+            (392.677, 7.409),
+            (0.0, 29.636),
+            (207.452, 14.818),
+            (281.542, 29.642),
+        ],
+        429.722,
+    );
+    assert!(
+        (held[5] - 263.018).abs() < 5e-4,
+        "the last held at {}, not 263.018: {held:?}",
+        held[5]
+    );
+}
+
+/// **Ends meant to fill a stretch are never read as wider than it, however
+/// what they are given as rounds**: 20 000 outlines from 1000 to 140 000
+/// long, two walls just before the start, and one to three ends that fill
+/// all but what is between those two, with one a few millionths of the
+/// outline wide. Each number is rounded to an `f32`, and nothing else is.
+/// None goes to the free place between the walls.
+///
+/// Preconditions: in some hundreds of the layouts what is so rounded makes
+/// the ends wider than the stretch by over one rounding of the perimeter,
+/// and in none by over two: the tolerance's floor.
+///
+/// Control: a floor of one rounding is red, 410 layouts.
+#[test]
+fn test_projection_held_clear_reads_what_is_meant_to_fit_as_fitting() {
+    let mut unit = units(405);
+    let (mut over, mut most, mut gone) = (0, 0.0_f64, 0);
+    for layout in 0..20_000 {
+        let length = 1024.0 * f64::from(1 << (layout % 8)) * (1.03 + 0.02 * unit());
+        let mut wall = |from: f64| (length * (from + 0.005 * unit()), length * 0.004 * (0.2 + unit()));
+        let (before, after) = (wall(0.98), wall(0.99));
+        let start = after.0 + 0.5 * after.1;
+        let free = length + before.0 - 0.5 * before.1 - start;
+        let narrow = length * (1e-6 + 9e-6 * unit());
+        let raw: Vec<f64> = (0..1 + (3.0 * unit()) as usize).map(|_| 0.1 + unit()).collect();
+        let scale = (free - narrow) / raw.iter().sum::<f64>();
+        let mut ends: Vec<(f32, f32)> = std::iter::once(narrow)
+            .chain(raw.iter().map(|w| w * scale))
+            .map(|width| {
+                let along = (start + free * (0.01 + 0.98 * unit())).rem_euclid(length);
+                (along as f32, width as f32)
+            })
+            .collect();
+        ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let walls = [before, after].map(|(along, width)| (along as f32, width as f32));
+        let perimeter = length as f32;
+        let edge = |(along, width): (f32, f32), side: f64| f64::from(along) + side * f64::from(width);
+        let free = f64::from(perimeter) + edge(walls[0], -0.5) - edge(walls[1], 0.5);
+        let widths: f64 = ends.iter().map(|e| f64::from(e.1)).sum();
+        let rounding = f64::from(f32::EPSILON) * f64::from(perimeter);
+        over += usize::from(widths - free > rounding);
+        most = most.max((widths - free) / rounding);
+        let held = held_clear(&ends, &walls, perimeter);
+        gone += usize::from(held.iter().any(|at| (walls[0].0..walls[1].0).contains(at)));
+    }
+    assert!(over > 200, "precondition: {over} layouts over by a rounding");
+    assert!(most < 2.0, "precondition: over by {most} roundings");
+    assert_eq!(gone, 0, "layouts with an end gone from the stretch it is to fill");
+}
+
+/// **Every shed spares more than it adds by the tolerance**, which is what
+/// bounds how many there are ([`held_clear`]): in 30 000 layouts of two to
+/// five walls round outlines from 1000 to 100 000 long, each stretch filled
+/// with one to three ends, or left free, and then one end wider by a part
+/// of the tolerance or a few times it. The sheds end, and are no more than
+/// four times the widths summed over the tolerance.
+///
+/// And an end no stretch has room for, seven units wide round an outline of
+/// 20 that two walls leave twice six, stays in the one it faces: its going
+/// would add as much as it spares, but for a rounding.
+///
+/// Precondition: thousands of the layouts shed an end.
+///
+/// Controls: an end passed to any stretch it fits to within the tolerance,
+/// whatever that adds; and one passed where it spares more than it adds by
+/// any amount, are each red.
+#[test]
+fn test_projection_held_clear_sheds_only_what_spares_more_than_it_adds() {
+    use crate::projection::geometry::LEAST_GAIN;
+    let held = held_clear(&[(63.03, 147.07)], &[(294.14, 84.04), (84.04, 84.04)], 420.2);
+    assert!((held[0] - 399.19).abs() < 1e-3, "held at {held:?}");
+
+    let mut unit = units(405);
+    let (mut shedding, mut wrong) = (0, Vec::new());
+    for layout in 0..30_000 {
+        let length = [1000.0_f64, 20_000.0, 100_000.0][layout % 3];
+        let m = 2 + (4.0 * unit()) as usize;
+        let mut walls: Vec<(f64, f64)> = (0..m)
+            .map(|_| (length * unit(), 0.01 + 0.05 * length * unit()))
+            .collect();
+        walls.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut ends: Vec<(f32, f32)> = Vec::new();
+        for j in 0..m {
+            let next = if j + 1 == m {
+                (walls[0].0 + length, walls[0].1)
+            } else {
+                walls[j + 1]
+            };
+            let start = walls[j].0 + 0.5 * walls[j].1;
+            let free = next.0 - 0.5 * next.1 - start;
+            if free < 1.0 || unit() < 0.3 {
+                continue;
+            }
+            let narrow = 0.01 + 0.1 * unit();
+            let raw: Vec<f64> = (0..1 + (3.0 * unit()) as usize).map(|_| 0.1 + unit()).collect();
+            let scale = (free - narrow) / raw.iter().sum::<f64>();
+            let mut widths: Vec<f64> = std::iter::once(narrow)
+                .chain(raw.iter().map(|w| w * scale))
+                .collect();
+            if unit() < 0.5 {
+                let least = (0.01 * narrow).max(2.0 * f64::from(f32::EPSILON) * length);
+                widths[1] += 3.0 * unit() * least;
+            }
+            ends.extend(widths.iter().map(|&width| {
+                let along = (start + free * unit()).rem_euclid(length);
+                (along as f32, width as f32)
+            }));
+        }
+        ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let walls: Vec<(f32, f32)> = walls.iter().map(|w| (w.0 as f32, w.1 as f32)).collect();
+        LEAST_GAIN.with(|gain| gain.set(f64::INFINITY));
+        let (_, shed) = read_and_shed(&ends, &walls, length as f32);
+        let gain = LEAST_GAIN.with(std::cell::Cell::get);
+        shedding += usize::from(shed > 0);
+        let widths: f64 = ends.iter().map(|e| f64::from(e.1)).sum();
+        let bound = 4.0 * widths / (2.0 * f64::from(f32::EPSILON) * length.max(widths));
+        // Its own sums round off far less than a thousandth of it.
+        if gain < 0.999 || shed as f64 > bound {
+            wrong.push(format!("layout {layout}: {shed} shed, the least by {gain}"));
+        }
+    }
+    assert!(
+        shedding > 3_000,
+        "precondition: only {shedding} layouts shed an end"
+    );
+    assert!(
+        wrong.is_empty(),
+        "{} layouts: {}",
+        wrong.len(),
+        wrong[..wrong.len().min(5)].join("; ")
+    );
+}
+
 /// The ends' places nearest `ends`' in all — the least squares — that
 /// keep each its bounds and each two neighbors round an outline
 /// `perimeter` long half their widths summed apart, by Dykstra's
@@ -851,14 +1524,14 @@ fn test_projection_held_apart_holds_ends_that_fill_the_outline_across_the_seam()
 /// shares nothing with the isotonic fit but the problem.
 fn projected(ends: &[RoundEnd], perimeter: f64) -> Vec<f64> {
     let n = ends.len();
-    let mut x: Vec<f64> = ends.iter().map(|e| f64::from(e.at)).collect();
+    let mut x: Vec<f64> = ends.iter().map(|e| e.at).collect();
     let mut apart = vec![(0.0_f64, 0.0_f64); n];
     let mut within = vec![0.0_f64; n];
     for _ in 0..3000 {
         for i in 0..n {
             let j = (i + 1) % n;
             let seam = if j == 0 { perimeter } else { 0.0 };
-            let need = 0.5 * f64::from(ends[i].width + ends[j].width);
+            let need = 0.5 * (ends[i].width + ends[j].width);
             let (a, b) = (x[i] + apart[i].0, x[j] + apart[i].1);
             let push = (0.5 * (need - (b + seam - a))).max(0.0);
             apart[i] = (push, -push);
@@ -867,7 +1540,7 @@ fn projected(ends: &[RoundEnd], perimeter: f64) -> Vec<f64> {
         for i in 0..n {
             if let Some((low, high)) = ends[i].bounds {
                 let a = x[i] + within[i];
-                x[i] = a.clamp(f64::from(low), f64::from(high));
+                x[i] = a.clamp(low, high);
                 within[i] = a - x[i];
             }
         }
@@ -885,20 +1558,14 @@ fn projected(ends: &[RoundEnd], perimeter: f64) -> Vec<f64> {
 /// and a block placed at its mean whatever its bounds, are each red.
 #[test]
 fn test_projection_held_round_is_the_least_squares_of_the_moves() {
-    let mut seed = 398_u32;
-    let mut unit = move || {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        (seed % 1_000_000) as f32 / 1_000_000.0
-    };
-    let perimeter = 100.0_f32;
+    let mut unit = units(398);
+    let perimeter = 100.0_f64;
     for ring in 0..200 {
         let n = 3 + (unit() * 4.0) as usize;
         let fill = [50.0, 80.0, 95.0, 99.9][ring % 4];
-        let raw: Vec<f32> = (0..n).map(|_| 5.0 + 35.0 * unit()).collect();
-        let sum: f32 = raw.iter().sum();
-        let widths: Vec<f32> = raw.iter().map(|w| w * fill / sum).collect();
+        let raw: Vec<f64> = (0..n).map(|_| 5.0 + 35.0 * unit()).collect();
+        let sum: f64 = raw.iter().sum();
+        let widths: Vec<f64> = raw.iter().map(|w| w * fill / sum).collect();
         // A placement that holds them all apart, from a random turn on:
         // each just past the one before, by an even share of what is free.
         let mut from = 20.0 * unit();
@@ -906,7 +1573,7 @@ fn test_projection_held_round_is_the_least_squares_of_the_moves() {
             .iter()
             .map(|&width| {
                 let there = from + 0.5 * width;
-                from += width + (perimeter - fill) / n as f32;
+                from += width + (perimeter - fill) / n as f64;
                 let bounds = (unit() < 0.5).then(|| (there - 6.0 * unit(), there + 6.0 * unit()));
                 RoundEnd {
                     at: 0.0,
@@ -915,16 +1582,16 @@ fn test_projection_held_round_is_the_least_squares_of_the_moves() {
                 }
             })
             .collect();
-        let mut places: Vec<f32> = (0..n).map(|_| perimeter * unit()).collect();
-        places.sort_by(f32::total_cmp);
+        let mut places: Vec<f64> = (0..n).map(|_| perimeter * unit()).collect();
+        places.sort_by(f64::total_cmp);
         for (end, at) in ends.iter_mut().zip(places) {
             end.at = at;
         }
-        let held = held_round(&ends, perimeter);
-        let want = projected(&ends, f64::from(perimeter));
+        let held = held_there(&ends, 100.0);
+        let want = projected(&ends, perimeter);
         for k in 0..n {
             assert!(
-                round(held[k], want[k].rem_euclid(100.0) as f32, perimeter) < 1e-2,
+                round(held[k], want[k].rem_euclid(perimeter) as f32, 100.0) < 1e-2,
                 "ring {ring}: end {k} held at {}, the least squares are at {:?}: {ends:?} at {held:?}",
                 held[k],
                 want
@@ -960,17 +1627,17 @@ fn test_projection_held_apart_keeps_the_first_cut_where_the_widths_do_not_fit() 
 /// `TOUCH` of the perimeter, are left so; by more, they are held apart**:
 /// two ends 100 wide round an outline 1000 long, one bounded to 0 and one
 /// to 900 and a little more, so that across the seam they are nearer than
-/// 100 by that little. A hundredth is what `TOUCH` allows there: at half of it each
-/// stays within its bounds, and at twice it the second yields to 900. An
-/// end of no width between them makes the tolerance no narrower.
+/// 100 by that little. A hundredth is what `TOUCH` allows there: at half of
+/// it each stays within its bounds, and at twice it the second yields to
+/// 900. An end of no width between them makes the tolerance no narrower.
 ///
 /// Controls: a `TOUCH` of 0 is red at the first row, as is one that takes
 /// the end of no width for the narrowest; a `TOUCH` ten times as large, or
 /// a tolerance of the narrowest end alone, at the second.
 #[test]
 fn test_projection_held_round_reads_ends_within_the_tolerance_as_touching() {
-    for (little, want) in [(0.005_f32, 900.005_f32), (0.02, 900.0)] {
-        let end = |at: f32, low: f32, high: f32| RoundEnd {
+    for (little, want) in [(0.005_f64, 900.005_f32), (0.02, 900.0)] {
+        let end = |at: f64, low: f64, high: f64| RoundEnd {
             at,
             width: 100.0,
             bounds: Some((low, high)),
@@ -981,7 +1648,7 @@ fn test_projection_held_round_reads_ends_within_the_tolerance_as_touching() {
             bounds: None,
         };
         let ends = [end(10.0, 0.0, 0.0), bare, end(500.0, 900.0 + little, 950.0)];
-        let held = held_round(&ends, 1000.0);
+        let held = held_there(&ends, 1000.0);
         assert!(
             round(held[0], 0.0, 1000.0) < 1e-3 && (held[2] - want).abs() < 1e-3,
             "{little} nearer than touching, the ends are held at {held:?}, not 0 and {want}"
@@ -999,13 +1666,13 @@ fn test_projection_held_round_reads_ends_within_the_tolerance_as_touching() {
 /// Control: only the first reading tried is red.
 #[test]
 fn test_projection_held_round_reads_a_bound_at_the_common_level_both_ways() {
-    let end = |at: f32, width: f32, bounds| RoundEnd { at, width, bounds };
+    let end = |at: f64, width: f64, bounds| RoundEnd { at, width, bounds };
     let ends = [
         end(30.0, 10.0, None),
         end(40.0, 25.0, None),
         end(90.0, 45.0, Some((70.0, 75.0))),
     ];
-    let held = held_round(&ends, 100.0);
+    let held = held_there(&ends, 100.0);
     for (k, want) in [22.5_f32, 40.0, 75.0].into_iter().enumerate() {
         assert!(
             round(held[k], want, 100.0) < 1e-3,
@@ -1031,21 +1698,15 @@ fn test_projection_held_round_reads_a_bound_at_the_common_level_both_ways() {
 #[test]
 fn test_projection_held_round_grows_as_a_sort_with_its_ends() {
     use crate::projection::geometry::{BOUNDS_HANDLED, LINES_HELD};
-    let mut seed = 398_u32;
-    let mut unit = move || {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        (seed % 1_000_000) as f32 / 1_000_000.0
-    };
-    let perimeter = 1000.0_f32;
+    let mut unit = units(398);
+    let perimeter = 1000.0_f64;
     let (mut again, mut joined) = (false, false);
     for n in [200_usize, 400, 800] {
-        for fill in [0.95_f32, 0.999, 1.1] {
+        for fill in [0.95_f64, 0.999, 1.1] {
             for (piled, bounded) in [(false, false), (false, true), (true, true)] {
-                let raw: Vec<f32> = (0..n).map(|_| 0.2 + unit()).collect();
-                let sum: f32 = raw.iter().sum();
-                let mut places: Vec<f32> = (0..n)
+                let raw: Vec<f64> = (0..n).map(|_| 0.2 + unit()).collect();
+                let sum: f64 = raw.iter().sum();
+                let mut places: Vec<f64> = (0..n)
                     .map(|_| {
                         if piled {
                             0.5 * perimeter
@@ -1054,7 +1715,7 @@ fn test_projection_held_round_grows_as_a_sort_with_its_ends() {
                         }
                     })
                     .collect();
-                places.sort_by(f32::total_cmp);
+                places.sort_by(f64::total_cmp);
                 let ends: Vec<RoundEnd> = raw
                     .iter()
                     .zip(places)
@@ -1066,7 +1727,7 @@ fn test_projection_held_round_grows_as_a_sort_with_its_ends() {
                     .collect();
                 LINES_HELD.with(|lines| lines.set(0));
                 BOUNDS_HANDLED.with(|bounds| bounds.set(0));
-                held_round(&ends, perimeter);
+                held_round(&ends, 1000.0);
                 let lines = LINES_HELD.with(std::cell::Cell::get);
                 let handled = BOUNDS_HANDLED.with(std::cell::Cell::get);
                 let row = format!("{n} ends, fill {fill}, piled {piled}, bounded {bounded}");
@@ -1141,7 +1802,7 @@ fn left_on_a_wall(ends: &[(f32, f32)], held: &[f32], walls: &[(f32, f32)], perim
 }
 
 /// **No end is left on a wall while a whole free place for it stands
-/// open**: the third review's two layouts, the fourth's two, and six
+/// open**: the third review's two layouts, the fourth's two, and seven
 /// more, round an outline 200 long, each held as worked out here.
 ///
 /// In the first, one round of visits leaves three ends in a stretch 75.5
@@ -1158,21 +1819,24 @@ fn left_on_a_wall(ends: &[(f32, f32)], held: &[f32], walls: &[(f32, f32)], perim
 /// In the fifth, more than one end is on a wall beside a free place, and
 /// the one with least far to go is taken first, not the first of them. In
 /// the sixth, the last end's nearest free places are as far either way,
-/// and it goes clockwise. In the last four, an end is held in the free
+/// and it goes clockwise. In the next four, an end is held in the free
 /// place nearest the one it faces: before it, after it, before it across
-/// the outline's start, and after it across the outline's start.
+/// the outline's start, and after it across the outline's start. In the
+/// last, that is the free place before it, though another starts later round
+/// the outline.
 ///
 /// Controls: one round of visits is red at the second; no end taken to a
 /// free place's stretch at the third, every one put at it itself; none put
 /// at it itself at the fourth; one round and none of either at the first;
 /// the first end on a wall taken, however far it has to go, at the fifth;
-/// a tie read counterclockwise at the sixth; and, at the last four in
-/// turn, no free place looked up after the one faced, none before it, none
-/// before it across the start, none after it across the start.
+/// a tie read counterclockwise at the sixth; at the next four in turn, no
+/// free place looked up after the one faced, none before it, none before it
+/// across the start, none after it across the start; and, at the last, only
+/// the free place that starts last looked up as the one before it.
 #[test]
 fn test_projection_held_clear_leaves_no_end_on_a_wall_beside_a_free_place() {
     type Row = (&'static [(f32, f32)], &'static [(f32, f32)], &'static [f32]);
-    let rows: [Row; 10] = [
+    let rows: [Row; 11] = [
         (
             &[(7.0, 24.0), (45.0, 25.0), (102.0, 58.0), (161.0, 30.0)],
             &[(6.0, 6.0), (88.0, 7.0), (103.0, 4.0), (163.0, 5.0), (186.0, 7.0)],
@@ -1266,6 +1930,18 @@ fn test_projection_held_clear_leaves_no_end_on_a_wall_beside_a_free_place() {
             ],
             &[192.5, 127.5, 37.5],
         ),
+        (
+            &[(15.0, 5.0), (65.0, 70.0), (90.0, 70.0)],
+            &[
+                (10.0, 10.0),
+                (185.0, 10.0),
+                (30.0, 10.0),
+                (155.0, 10.0),
+                (75.0, 10.0),
+                (15.0, 10.0),
+            ],
+            &[2.5, 45.0, 115.0],
+        ),
     ];
     let mut wrong = Vec::new();
     for (row, (ends, walls, want)) in rows.into_iter().enumerate() {
@@ -1358,41 +2034,47 @@ fn test_projection_held_clear_leaves_no_end_on_a_wall_beside_a_free_place_in_any
     );
 }
 
-/// **Of two ends alike on a wall, the first is taken first**, though a free
-/// place beside it is as wide as it is to within an `f32`'s rounding: round
-/// an outline 2176 long, the third and fourth ends face one place and are
-/// as wide as each other, and both go counterclockwise past the seam. The
-/// first of them is held at the seam, and the other beyond it.
+/// **Two ends alike that face one place are held in their order, whatever
+/// their widths round off**: ends and walls laid out in whole units round an
+/// outline of 40, 24 and 20 of them, the unit such that its multiples round,
+/// and in one that is whole itself. The third and fourth ends face one place
+/// and are as wide as each other, and both go counterclockwise to the
+/// start: the fourth is held at it, the third before it, in each.
 ///
-/// Control: the free place on one side of an end alone, its own place left
-/// out, offered to it as well, rounds to nearer for the third end than the
-/// whole one does, and the two are held in each other's places.
+/// Control: the place that the end taken faces found from the free one in
+/// `f32` is red at the three units that round, the two in each other's
+/// places.
 #[test]
-fn test_projection_held_clear_takes_the_first_of_two_ends_alike() {
-    let ends = [
-        (0.0, 0.0),
-        (54.40161, 0.0),
-        (54.40161, 54.40161),
-        (54.40161, 54.40161),
-        (163.20483, 54.40161),
-        (217.60645, 54.40161),
-        (217.60645, 54.40161),
-        (272.00806, 0.0),
-    ];
-    let walls = [
-        (272.00806, 163.20483),
-        (54.40161, 54.40161),
-        (326.40967, 108.80322),
-    ];
-    let want = [
-        2094.462, 81.60242, 0.0, 2121.6628, 108.80322, 163.20483, 408.0121, 190.40564,
-    ];
-    let perimeter = 2176.0645;
-    let held = held_clear(&ends, &walls, perimeter);
-    assert!(
-        held.iter().zip(want).all(|(&a, b)| round(a, b, perimeter) < 1e-2),
-        "held at {held:?}, not {want:?}"
-    );
+fn test_projection_held_clear_holds_two_ends_alike_in_their_order() {
+    let mut wrong = Vec::new();
+    for (unit, turn) in [
+        (54.401_61_f64, 40.0),
+        (34.112_21, 24.0),
+        (10.580_45, 20.0),
+        (4.0, 24.0),
+    ] {
+        let on = |units: f64| (unit * units) as f32;
+        let both = |(along, width): (f64, f64)| (on(along), on(width));
+        let ends = [
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (1.0, 1.0),
+            (3.0, 1.0),
+            (4.0, 1.0),
+            (4.0, 1.0),
+            (5.0, 0.0),
+        ]
+        .map(both);
+        let walls = [(5.0, 3.0), (1.0, 1.0), (6.0, 2.0)].map(both);
+        let want = [turn - 1.5, 1.5, turn - 1.0, 0.0, 2.0, 3.0, 7.5, 3.5].map(on);
+        let perimeter = on(turn);
+        let held = held_clear(&ends, &walls, perimeter);
+        if held.iter().zip(want).any(|(&a, b)| round(a, b, perimeter) > 1e-2) {
+            wrong.push(format!("round {perimeter}: held at {held:?}, not {want:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
 }
 
 /// What [`held_clear`] reads for `ends` round `walls`: every end, wall,
@@ -1493,16 +2175,14 @@ fn test_projection_held_clear_walks_no_stretch_for_an_end_that_cannot_go() {
 /// outline is**: the fourth review's three ends 11 wide, facing one free
 /// stretch between two walls, too short for all three, on an outline 200
 /// long and on two far longer. On each an end is shed, and all three are
-/// clear of both walls to within a hundredth of an end, or an `f32`'s four
+/// clear of both walls to within a hundredth of an end, or an `f32`'s two
 /// roundings there.
 ///
 /// Controls: a tolerance that is the present part of the perimeter however
 /// narrow the ends sheds none on the two long outlines, and leaves the
-/// outer two over the walls, by 0.75 on the first; one with no floor for
-/// rounding is red in
-/// `test_projection_held_clear_ends_whatever_the_widths`; one that is a
-/// part of the narrowest end alone, not capped by the perimeter's, in
-/// `test_projection_held_round_reads_ends_within_the_tolerance_as_touching`.
+/// outer two over the walls, by 0.75 on the first. The tolerance is held
+/// from both sides in
+/// `test_projection_held_clear_reads_fits_to_within_the_tolerance_and_no_more`.
 #[test]
 fn test_projection_held_clear_reads_a_long_outline_to_within_a_part_of_an_end() {
     let ends = [(115.0, 11.0), (120.0, 11.0), (121.0, 11.0)];
@@ -1516,7 +2196,7 @@ fn test_projection_held_clear_reads_a_long_outline_to_within_a_part_of_an_end() 
         let (_, shed) = read_and_shed(&ends, &walls, perimeter);
         let row = format!("perimeter {perimeter}: held at {held:?}, {shed} shed");
         assert_eq!(shed, want_shed, "{row}");
-        let rounding = 4.0 * f32::EPSILON * perimeter;
+        let rounding = 2.0 * f32::EPSILON * perimeter;
         let over = over_walls(&ends, &held, &walls, perimeter);
         assert!(over <= rounding.max(0.11), "{row}: {over} over the walls");
         assert!(
@@ -1543,17 +2223,17 @@ fn held_in_time(ends: &[(f32, f32)], walls: &[(f32, f32)], perimeter: f32) -> (V
 }
 
 /// **The visits end whatever the widths are**: five ends, some 1e30 times
-/// as wide in all as the outline is long, round eight walls; four ends four
-/// times as wide in all as the outline, beside one so narrow that no part
-/// of it is as much as the sums of those widths round off; and three ends
-/// thirty million times as wide in all, whose sums are rounded by more than
-/// any part of the perimeter. Two stretches could pass an end to each other
-/// for such a rounding, over and over; no more ends are shed than there
-/// are.
+/// as wide in all as the outline is long, round eight walls; three ends
+/// wider in all than the outline beside three so narrow that no part of
+/// them is as much as the `f64` sums of the wide ones round off; and three
+/// some 1e10 times as wide beside three narrow ones, whose sums are rounded
+/// by more than any part of the perimeter. Two stretches could pass an end
+/// to each other for such a rounding, over and over; no more ends are shed
+/// than there are.
 ///
-/// Controls: a tolerance with no floor for rounding sheds 5 484 223 ends on
-/// the second; one of the perimeter alone, not of the widths summed,
-/// 6 220 622 on the last.
+/// Controls: a tolerance with no floor for rounding sheds 13 of the six
+/// ends of the second; one of the perimeter alone, not of the widths
+/// summed, passes them on without end at the last.
 #[test]
 fn test_projection_held_clear_ends_whatever_the_widths() {
     type Row = (&'static [(f32, f32)], &'static [(f32, f32)]);
@@ -1579,21 +2259,30 @@ fn test_projection_held_clear_ends_whatever_the_widths() {
         ),
         (
             &[
-                (11.804, 234.90135),
-                (135.19699, 261.84164),
-                (157.2988, 114.65713),
-                (163.0304, 1e-7),
-                (181.92659, 246.1241),
+                (36.8281, 54.42419),
+                (47.98658, 1.192357e-12),
+                (54.84496, 2.320379e-13),
+                (56.70097, 3.820384e-14),
+                (190.1647, 161.312),
+                (197.033, 80.84229),
             ],
-            &[(79.788605, 7.982128), (149.825, 5.891689)],
+            &[
+                (21.03813, 2.526107),
+                (79.21041, 7.737092),
+                (186.5141, 3.53349),
+                (36.65179, 3.33418),
+            ],
         ),
         (
             &[
-                (127.7, 2678309600.0),
-                (150.8, 1635607200.0),
-                (174.2, 2015260000.0),
+                (90.84825, 1.619408e12),
+                (113.7182, 0.008468936),
+                (119.7797, 0.0002126764),
+                (172.218, 0.0006775404),
+                (181.5618, 1.497787e12),
+                (184.7302, 8.121812e11),
             ],
-            &[(70.5, 5.2), (152.5, 6.6)],
+            &[(185.1608, 2.942834), (14.17689, 4.308786)],
         ),
     ];
     for (row, (ends, walls)) in rows.into_iter().enumerate() {
@@ -1607,27 +2296,22 @@ fn test_projection_held_clear_ends_whatever_the_widths() {
 }
 
 /// **The holds end for an outline no map has**: one end round an outline
-/// so short that half a width rounds off as much as lengths there are told
-/// apart by, so that the free place it is put at leaves it on the wall
-/// again, from the fourth review; and three ends round an outline of no
-/// length, and of a length that is no number, which are held apart as on an
-/// open line, no walls asked.
+/// so short that half a width is no `f32`, as the fourth review found, which
+/// is held against the wall it faces into, to an `f32`'s rounding there; and
+/// three ends round an outline of no length, and of a length that is no
+/// number, which are held apart as on an open line, no walls asked.
 ///
-/// Control: an end put at a free place as often as it is found on a wall
-/// never ends at the first.
+/// Control: the wall's start rounded to an `f32` is red at the first.
 #[test]
 fn test_projection_held_clear_ends_whatever_the_perimeter() {
-    let ends = [(1.7966e-41, 1.924e-42)];
-    let walls = [
-        (1.7965e-41, 4.68e-43),
-        (1.8318e-41, 1.02e-43),
-        (2.286e-42, 2.304e-42),
-        (1.959e-42, 1.29e-42),
-    ];
-    let perimeter = 2.5802e-41;
+    let ends = [(1.267e-41, 3.841e-42)];
+    let walls = [(1.2724e-41, 1.845e-42)];
+    let perimeter = 3.4857e-41;
     let (held, shed) = held_in_time(&ends, &walls, perimeter);
     assert!(shed <= 1, "{shed} ends shed");
-    assert!((0.0..=perimeter).contains(&held[0]), "held at {held:?}");
+    let half = 0.5 * (f64::from(ends[0].1) + f64::from(walls[0].1));
+    let want = (f64::from(walls[0].0) - half) as f32;
+    assert_eq!(held, [want]);
 
     let ends = [(5.0, 10.0), (5.0, 10.0), (50.0, 10.0)];
     for perimeter in [0.0, -200.0, f32::NAN, f32::INFINITY] {

@@ -213,7 +213,7 @@ pub(crate) fn font_family_completions(partial: &str) -> Vec<Completion> {
 /// `compiled_family_maps`); else none, and the row shows no sample — so
 /// a symbol or script face that lacks the letters draws no `.notdef`
 /// box. A face that maps them draws what it maps them to, which is the
-/// face's own design (212 Keyboard's keycaps); the row's name, in the
+/// face's own design (skullphabet's skulls); the row's name, in the
 /// console's face, reads whatever it is. An installed family, which the
 /// console cannot pin, has no compiled face and so no sample. Cost: one
 /// character-map read per face of the family.

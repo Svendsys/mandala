@@ -50,7 +50,8 @@ pub(super) enum Next {
     Now,
     /// At this instant, or at the next event before it: the FPS
     /// overlay's idle grace, a recording's next frame, a `clock.wait`'s
-    /// deadline. (`ControlFlow::WaitUntil`.)
+    /// deadline, the end of a presentation nothing of which is drawn.
+    /// (`ControlFlow::WaitUntil`.)
     Until(Instant),
     /// At the next event. (`ControlFlow::Wait`.)
     Idle,
@@ -91,7 +92,9 @@ pub(super) trait Iteration {
     /// frame (`format/ipc.md` §`capture.record_start`) — and so is a
     /// pending `clock.wait`'s deadline, which is wall-clock under either
     /// clock mode: it guards the client's liveness, and a parked loop
-    /// must still answer it.
+    /// must still answer it. So is the end of a presentation instance
+    /// none of whose elements is in the map (`animation::wake_at`), which
+    /// owes no frame and must still be reported when it comes.
     fn deadline(&self) -> Option<Instant>;
     /// Evaluate the pending `clock.wait` against the app as it stands.
     fn evaluate_wait(&mut self);
@@ -212,6 +215,7 @@ impl Iteration for Running<'_> {
     fn deadline(&self) -> Option<Instant> {
         [
             super::record_flow::deadline(&self.init.recorder, &self.init.clock),
+            super::animation::wake_at(self.init.document.as_ref(), &self.init.clock),
             self.ipc.as_ref().and_then(IpcServer::wait_deadline),
         ]
         .into_iter()
