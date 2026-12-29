@@ -172,6 +172,7 @@ fn circle(count: usize, glyphs: usize, center: Vec2, radius: f32, box_size: Vec2
             })
             .collect(),
         truncated: false,
+        pushed: 0.0,
     }
 }
 
@@ -259,6 +260,7 @@ fn test_a_glyph_run_of_500_glyphs_on_a_circle_draws_from_one_shaped_run_in_one_d
             })
             .collect(),
         truncated: false,
+        pushed: 0.0,
     };
     let replaced = path_run(shaped.clone(), moved, 1.0);
     let RunShape::Path { run: held, .. } = replaced.shaped() else { unreachable!("built as a path run") };
@@ -469,6 +471,7 @@ fn grid(text: &str, style: &ResolvedText, corner: Vec2, columns: usize, step: f3
             })
             .collect(),
         truncated: false,
+        pushed: 0.0,
     };
     path_run(Arc::new(shaped), placed, 1.0)
 }

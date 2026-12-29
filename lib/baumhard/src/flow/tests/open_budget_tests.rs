@@ -905,13 +905,14 @@ fn sweep_paths() -> Vec<(String, Curve)> {
 
 /// The connectors of the margin sweep whose lay is uneven, and why it is
 /// theirs to say so: the worst gap between two of their inks is off the
-/// rest, read between the placed ink boxes, by 0.0136, 0.0173 and 0.0110
-/// of a point, past the hundredth each is held to. #410 repairs the places
+/// rest, read between the placed ink boxes, by 0.0163, 0.0110 and 0.0562
+/// of a point, past the hundredth the first two are held to and the 0.048
+/// that the float steps of a path 200,000 long allow the last. #410 repairs the places
 /// that leave them so, and takes them out of here.
 const UNEVEN: [&str; 3] = [
-    "\"─═\" as whole glyphs along a 1000 cubic",
     "\"─═\" as whole glyphs along a 10000 cubic",
     "\"| ·\" as whole glyphs along a 10000 cubic",
+    "\"─═\" as whole glyphs along a 200000 cubic",
 ];
 
 /// The texts of the margin sweep: a connector's label, a word and a

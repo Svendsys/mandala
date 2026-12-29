@@ -25,8 +25,8 @@ use crate::document::element::DocElement;
 use crate::document::format::load;
 use crate::document::ids::Document;
 use crate::projection::tests::projection_fuzz::{
-    check_projects, directional_notdef_steps, face_metrics, frame_may_shape_notdef, may_lay_notdef,
-    projection_counts, ring_steps, within_bound, SHAPER_HIDDEN,
+    check_projects, count_lays_afresh, directional_notdef_steps, face_metrics, frame_may_shape_notdef,
+    may_lay_notdef, projection_counts, ring_steps, within_bound, SHAPER_HIDDEN,
 };
 use crate::projection::tests::support::Projected;
 use crate::util::tests::compiled_faces::{on_compiled_faces, report_hosts, this_test, CHILD};
@@ -192,7 +192,7 @@ fn blind_spot_maps() -> Vec<(&'static str, String, Held)> {
 fn plain_repeat_map() -> String {
     framed(
         10.0,
-        json!({"fit": "repeat", "spacing": 8.0, "spans": [{"text": "\u{1}\u{20e3}\u{2}\u{3}"}]}),
+        json!({"fit": "repeat", "spacing": 24.0, "spans": [{"text": "\u{1}\u{20e3}\u{2}\u{3}"}]}),
     )
 }
 
@@ -218,8 +218,7 @@ fn report_ring(what: &str, map: &str) {
     let allowed = ring_steps(doc.tree(), frame, ring).expect("a ring of text");
     let count = directional_notdef_steps(doc.tree(), frame, ring);
     let excluded = frame_may_shape_notdef(doc.tree(), ring);
-    crate::flow::MOST_RING_LAY.with(|most| most.set(0));
-    crate::flow::MOST_OPEN_LAY.with(|most| most.set(0));
+    count_lays_afresh();
     crate::flow::LAST_RESHAPE.with(|last| last.set(None));
     drop(Projected::new(doc.clone()));
     let laid = crate::flow::MOST_RING_LAY.with(std::cell::Cell::get);

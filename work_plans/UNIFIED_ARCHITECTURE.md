@@ -57,7 +57,7 @@ develops it.
 | D30 | **The file's node list is flat** (amends D3/D4; owner, #236). `nodes` is one array in depth-first pre-order; a node names its parent by `id` in `parent` (absent on a root) and has no `children` key. Pre-order is the one spelling and is checked in one pass; sibling order is order of appearance, so a subtree is one contiguous block. JSON nesting no longer grows with tree depth, and depth has **no bound of its own** (owner, #236 R13): like map size, it is limited only by memory. Every tree walk is iterative and linear in depth (§20 rule 11). | §7, §20 |
 | D31 | **A saved node is a block, one line per key** (owner, #236 Q2 option B, R20). After the two-space pretty-printed header, each node is `    {`, then one line per key it has (six spaces, `"key": value` in compact form, in schema order), then `    }`. A value never spans two lines, so a changed key is one changed line, and edits to keys of one node that are not on adjacent lines merge cleanly. Two edits to neighboring keys, or an edit to a node's last key while another branch appends a key after it, are one git conflict, as for any line-based text. The layout lives in the saver's writer alone. | §7.1 |
 | D32 | **New ids start above every id the map names** (amends §5.2's id rule; owner, #236 Q3 option B, R20). The counter is still not saved. At load it starts one above the highest node id and above every node id a verb or presentation target names, so a verb or presentation can never be silently retargeted to a new node after a reload. The named ids come from one hook, `ids::idents_named_by`, which V1-D1 to V1-D3 (#250–#252) extend when definitions gain targets. | §5.2, §7.2 |
-| D33 | **Path text is readable** (owner, #291; rulings R25, R25.1, R26, R27, R28, R31, R32, R33, R33.1, R34). Every path flow reads left to right or top to bottom. The owner, on the README samples: "In the sample images, the words are always backwards at the bottom. It's impossible to read basically. Can we instead try to make the text always straight forward?" Asked whether to keep the old look as an option: "Readable always, no option (Recommended)". **A frame's text is two lines along the outline's diagonal halves** (R27, R32, R33, R33.1, R34): a ring in `once`, `spread` or `fit` is parted into two lines as R27 parts it — the owner: "Couldn't it be formatted smarter like, defining lines for each halve, rather than one line that must be fitted to both" — and `fit` sizes it against the level parts of the outline (R27, R28); each line then follows its half of the outline split on the diagonal, the first from the top-left over the top and down the right side, the second down the left side and along the bottom, glyphs upright, so every steep run reads down — the owner: "It should follow the path of its halve, this should be adjustable in the solution". Each line is tracked evenly by its letters' inks (R31's pairwise rule, R32); `span` sets how far along its half it reaches, from its font's own gap at `natural` to the whole half at `whole`; each junction is a break of two word gaps, and `sides` sets an ornament in it (R33.1). **A pattern and a connector read stretch by stretch** (R25, R25.1, R26): on a `repeat` ring and on every connector, a leftward or upward stretch's glyphs are placed in reverse, so a loop reads like a seal, and a word is never torn across two stretches. It is the only behavior, with no field and no option. | §6.2, §6.4 |
+| D33 | **Path text is readable** (owner, #291; rulings R25, R25.1, R26, R27, R28, R31, R32, R33, R33.1, R34, B52.2, B52.5). Every path flow reads left to right or top to bottom. The owner, on the README samples: "In the sample images, the words are always backwards at the bottom. It's impossible to read basically. Can we instead try to make the text always straight forward?" Asked whether to keep the old look as an option: "Readable always, no option (Recommended)". **A frame's text is two lines along the outline's diagonal halves** (R27, R32, R33, R33.1, R34): a ring in `once`, `spread` or `fit` is parted into two lines as R27 parts it — the owner: "Couldn't it be formatted smarter like, defining lines for each halve, rather than one line that must be fitted to both" — and `fit` sizes it against the level parts of the outline (R27, R28); each line then follows its half of the outline split on the diagonal, the first from the top-left over the top and down the right side, the second down the left side and along the bottom, glyphs upright, so every steep run reads down — the owner: "It should follow the path of its halve, this should be adjustable in the solution". Each line is tracked evenly by its letters' inks (R31's pairwise rule, R32); `span` sets how far along its half it reaches, from its font's own gap at `natural` to the whole half at `whole`; each junction is a break of two word gaps, and `sides` sets an ornament in it (R33.1). **A pattern and a connector read stretch by stretch** (R25, R25.1, R26): on a `repeat` ring and on every connector, a leftward or upward stretch's glyphs are placed in reverse, so a loop reads like a seal, and a word is never torn across two stretches. It is the only behavior, with no field and no option. | §6.2, §6.4 |
 | D34 | **Connector geometry** (owner, #296, answered on #326). Control points are points the path passes through, at most 8, each an offset from its place along the line between the ends (amends §5.6's "0, 1 or 2 Bézier control points"); a path may instead be `straight`, one segment between its ends' side midpoints, with no control points; at a shared side it keeps the direction it leaves in, and the others fan round it, each path held out as its own neighbors need and never past a quarter of its chord (#326 review); two straight paths that leave a side in exactly one direction cannot be told apart and overlap, a question put to the owner. A connector's `repeat` ornament is whole glyphs with every gap between two inks the same, box to box, whichever way the path runs (amends §6.2/§6.4's box-step walk that cut its last copy). The paths that leave one side of a node fan from its midpoint and keep clear of each other along their whole length, so an insert or a remove there lays that side's paths again, and a drag that keeps their order lays the one dragged (amends the ruling that a connector never reads its parent's row, B7.5 on #241). | §5.6, §6.4, §12.3 |
 | D35 | **Replacing a font also rewrites the definitions that name it** (owner, #392; the one exception to §5.7). `font replace` rewrites an installed family in the map's edits and presentations, and so in what its verbs run, in the same undo step as the elements. The definitions moved from beside the tree into the Map element, so the change goes through the one engine as an op and is journaled and undone like any other. | §5.7, §9 |
 
@@ -644,10 +644,24 @@ line (cosmic-text gives each glyph's advance), then placed:
    than across it — on a level step straight up or down, as far as
    clears the outline along the normal, so the offset keeps the
    spacing. Ring *k* is placed on the outline offset outward
-   by `inset + Σ(thickness of rings < k) + k · gap`. A directional ring
+   by `inset + Σ(thickness of rings < k) + k · gap`. **A `repeat` ring
+   is pushed out from there by one constant** (ruling B52.2 on #400),
+   the same all round it, the least at which the ink box of every glyph
+   clears that outline; its thickness is its line height and its push.
+   Set by a box's half extent alone, an ink's corner crossed at a sharp
+   or round corner of the outline, by up to 3.6 pt in the shipped maps.
+   A ring of letters has no rule of its own: what an ink overhangs its
+   line's box by is in its ink box. The marks change with the constant
+   (the ring grows longer), so it is searched for, not solved
+   (`flow/place/clear.rs`): the ring is laid, the constant moves by what
+   its worst ink was short (doubled each time it falls short again) or
+   had to spare, and after a few lays by halves, at most 10 lays and
+   one more at a distance that clears whatever the marks do. Marks may jump as the ring moves, so what is
+   found is the least about it. A directional ring
    (§6.4) is offset with its outline's corners kept
    (`offset_keeping_corners`): a sharp rectangle grows into a sharp
-   rectangle, so its corners are where its sides meet.
+   rectangle, so its corners are where its sides meet. It clears as it
+   is laid, and is not pushed.
 4. **Every stretch reads left to right or top to bottom** (D33, #291).
    This step places a `repeat` ring and every connector; a frame's
    text is two lines instead (step 5). An ornament, with no letter or
@@ -901,7 +915,7 @@ When a flow's text is shorter or longer than its path:
 | Mode | Behavior | Frames | Connectors |
 |---|---|---|---|
 | `once { filler? }` | Text placed once from the start; the rest of the path gets the filler span repeated, or nothing. On a frame: two lines at the declared size along the diagonal halves (§6.2 step 6), cut only where a half cannot hold its line; the filler is the frame's `sides` when `sides` is unset | ✓ | ✓ |
-| `repeat` | Text repeated until the path is full. Along a connector an ornament (text with ink and no letter) is a whole number of glyphs, every gap between two inks the same box to box whichever way the path runs, the end gaps among them (D34), and text with letters is cut at a grapheme boundary; around a frame the ring holds a whole number of repetitions, evenly spaced, and closes without a seam (rulings R29, R31) | ✓ | ✓ (default — a `─` pattern) |
+| `repeat` | Text repeated until the path is full. Along a connector an ornament (text with ink and no letter) is a whole number of glyphs, every gap between two inks the same box to box whichever way the path runs, the end gaps among them (D34), two inks the font sets touching a row's beat apart instead (B52.5), and text with letters is cut at a grapheme boundary; around a frame the ring holds a whole number of repetitions, evenly spaced, and closes without a seam (rulings R29, R31) | ✓ | ✓ (default — a `─` pattern) |
 | `spread` | Text placed once with extra spacing distributed so it ends exactly at the path's end. On a frame: as `once`; how far each line reaches is its `span` | ✓ | ✓ |
 | `fit { min, max }` | Font size **and** spacing are scaled so the text fills the path exactly once (algorithm below). On a frame: one size for both lines, the largest at which each fits its level span (§6.2 step 5), laid along the diagonal halves (step 6) | ✓ (default) | ✓ |
 
@@ -1027,7 +1041,10 @@ the curve: `GlyphMetrics::ink`); text keeps its boxes (step 2). Then:
   along the normal of the chord across its own reach — on a side the
   box's half-extent, as text's; round a turn it turns with the normal,
   so the ink's center traces a convex path round a sharp corner, where
-  the box's corner reach would swing it out past the side and back.
+  the box's corner reach would swing it out past the side and back. So
+  the box's corner crosses the path there; the ring's one constant
+  (§6.2 step 3, ruling B52.2) is what keeps it off the outline, and
+  moves every ink alike, so the gaps below are the pattern's still.
 - Each glyph after the first is then set where its ink is as far from
   the last glyph's as a line would set them — the last's right bearing,
   every space's advance and every gap between steps since, and its own
@@ -1041,14 +1058,30 @@ the curve: `GlyphMetrics::ink`); text keeps its boxes (step 2). Then:
   each solving the centers' distance that leaves the gap the last
   round left, so the glyph moves continuously with the glyphs before
   it, as the ring's spacing solve needs.
+- Two inks the font sets touching or over each other in a row, as it
+  does `──`, keep a beat instead (ruling B52.5, `kept_gap`): their
+  centers lie as far apart as in that row, plus the spacing, all the way
+  round, corners included, and never nearer than where the inks just
+  touch. Held touching round a ring, a `─` would be a solid bar down
+  each side; kept to a beat it is a line along the top, a staircase on a
+  curve and rungs down the sides, and tall marks do not climb over each
+  other. An open path keeps the same beat.
 - A ring's seam is that same gap: the copies are spread until the last
-  glyph's ink is as far from the first's as owed. The last space, or a
+  glyph's ink is as far from the first's as owed. Where two inks touch in a row and no
+  spacing is asked, the ring takes a copy more than leaves a gap and
+  draws every beat nearer by an even share, so that its level sides show
+  none (B52.5). The last space, or a
   glyph whose ink was set further on than its steps, may step past the
-  path's end; its ink is then where the path begins again.
+  path's end; its ink is then where the path begins again. An ink that
+  leaves a sharp corner behind it may move many times as far as the
+  spacing does, or jump, along a stretch where its gap stays as it is,
+  so that no one spacing closes the seam (#367): such an ink is set
+  within that stretch, where the seam closes. A ring that closes
+  neither way (one so large that its floats cannot) reports it.
 
-Every two consecutive inks are so as far apart, measured box to box,
-wherever the ring runs: as far as the font sets them on a line, plus
-the spacing. `Fit` predicts an ornament's length the same way.
+Every two consecutive inks are so as far apart, measured box to box —
+or, of two that touch on a line, center to center — wherever the ring
+runs: as far as the font sets them on a line, plus the spacing. `Fit` predicts an ornament's length the same way.
 
 **A directional ring** (#324). A `repeat` ring with a `vertical` text
 or `corners` lays its spans where the outline runs level, its

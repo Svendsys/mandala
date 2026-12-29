@@ -51,7 +51,9 @@ lines are aligned by `align`; unset is `left`.
 **The outline** is the node's rectangle shaped by its `shape`
 ([schema](./schema.md#shape)). A frame's ring *k* runs around the outline
 grown by `inset`, the line heights the rings inside it were placed at,
-and `k × gap`, its glyphs set outside it.
+what a `repeat` ring among them was
+[moved out by](./schema.md#readable-path-text) to clear its outline, and
+`k × gap`, its glyphs set outside it.
 
 **A ring's size** is relative: `size × min(width, height)` of the node's
 drawn rectangle, in points, held to the shapeable range (0.5 pt to
@@ -107,7 +109,9 @@ node to the node it leads to.
   sets them at on a line plus its `spacing`, the difference spread evenly
   over all of them. The gaps are the same whichever way the path runs,
   so a wide glyph steps further along a level stretch than down a steep
-  one. The gaps at its two ends are among them, each measured from
+  one. Two glyphs whose inks the font sets touching keep
+  [a beat](./schema.md#marks-that-touch) instead: a level path of `─` is
+  a line, a steep one a ladder. The gaps at its two ends are among them, each measured from
   its end glyph's ink to the nearest ink of the node's rings, or to its
   rectangle: the end glyph moves back past the side's midpoint, through
   the rings and never into the rectangle, or on, to keep it. Round a

@@ -977,6 +977,7 @@ pub(super) fn place_directional(
         PlacedRun {
             glyphs: placed,
             truncated: truncated || capped,
+            pushed: 0.0,
         },
     ))
 }
