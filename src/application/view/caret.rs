@@ -267,13 +267,19 @@ fn owner_run<'l>(
 
 /// Where an owner that draws no glyph of its own text puts the caret:
 /// where it is drawn — a label's center, a path's middle, a portal end's
-/// marker. `None` for an owner not drawn.
+/// marker; for a line drawn as portals, which has no path (#316), the
+/// marker at its start, and at its end for its end's cap. `None` for an owner not drawn.
 fn fallback_place(doc: &Document, projector: &Projector, owner: NodeId) -> Option<(Vec2, f32)> {
+    let on_path = |path: NodeId, t: f32, end: usize| {
+        projector
+            .point_along(path, t)
+            .or_else(|| Some(projector.portal_marks(path)?[end]))
+    };
     let at = match kind_of(doc, owner)? {
         DocKind::Label => projector.label_pos(owner)?,
-        DocKind::Connector | DocKind::Link => projector.point_along(owner, 0.5)?,
-        DocKind::CapStart => projector.point_along(doc.parent(owner)?, 0.0)?,
-        DocKind::CapEnd => projector.point_along(doc.parent(owner)?, 1.0)?,
+        DocKind::Connector | DocKind::Link => on_path(owner, 0.5, 0)?,
+        DocKind::CapStart => on_path(doc.parent(owner)?, 0.0, 0)?,
+        DocKind::CapEnd => on_path(doc.parent(owner)?, 1.0, 1)?,
         DocKind::PortalEnd => projector.portal_end_pos(doc, owner)?,
         DocKind::Ring => projector.node_rect(doc.parent(doc.parent(owner)?)?)?.origin,
         _ => return None,
