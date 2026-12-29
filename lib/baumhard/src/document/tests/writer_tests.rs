@@ -17,7 +17,7 @@
 use crate::arena::NodeId;
 use crate::document::bounds::MAX_NODE_IDENT;
 use crate::document::element::{DocElement, DocKind, LinkData};
-use crate::document::format::{load, Limits};
+use crate::document::format::{load, Limits, WASM32_BYTES_PER_ELEMENT, WASM32_BYTES_PER_STRING_BYTE};
 use crate::document::ids::{Document, NodeIdent};
 use crate::document::mutation::compose::{
     add_section, create_child, create_root, delete, delete_text, insert_text, remove_links, reparent,
@@ -33,7 +33,7 @@ use crate::document::tests::writer_support::{
 use crate::document::values::LinkKind;
 use crate::document::writer::error::ApplyError;
 use crate::document::writer::feed::ElementAddress;
-use crate::document::writer::{ChangeSource, Derived, EditRequest, Revision};
+use crate::document::writer::{Budget, ChangeSource, Derived, EditRequest, Revision};
 use crate::engine::anchor::Anchors;
 use crate::engine::journal::Touch;
 use crate::engine::key::BranchKey;
@@ -806,64 +806,78 @@ fn test_writer_holds_edits_to_the_platform_budget() {
     do_writer_holds_edits_to_the_platform_budget();
 }
 
-/// Under limits just above the document's — as wasm32 holds a map to
-/// `MAX_ELEMENTS` and `MAX_MAP_BYTES` — an edit that would add more
-/// elements, or more text, than the limits allow is refused with the
-/// reason and changes nothing; one that fits applies, and so does each
-/// with no limits.
+/// Under a limit just above what the document needs — as wasm32 holds a
+/// map to `MAX_MAP_COST` — an edit that would add more elements, or more
+/// text, than fits is refused with the reason and changes nothing; one
+/// that fits applies, whichever of the two it adds, and so does each
+/// with no limit.
 pub fn do_writer_holds_edits_to_the_platform_budget() {
     let (mut doc, ids) = built();
     let start = doc.derived().budget;
     let pristine = saved(&doc);
+    let more = |elements: u64, text: u64| Budget {
+        elements: start.elements + elements,
+        text: start.text + text,
+    };
+    let limit = |max: Budget| Limits {
+        bytes: None,
+        cost: Some(max.cost()),
+    };
     // `create_child` adds three elements: the node, its section, its
     // connector.
-    doc.set_limits(Limits {
-        bytes: None,
-        elements: Some(start.elements + 2),
-    });
+    doc.set_limits(limit(more(2, 0)));
     let steps = create_child(&doc, ids.d, Vec2::ZERO).unwrap();
     let refused = doc.apply(EditRequest::new(steps, "create"), ChangeSource::Action);
     assert_eq!(
         refused,
-        Err(ApplyError::TooManyElements {
-            elements: start.elements + 3,
-            max: start.elements + 2,
+        Err(ApplyError::OverBudget {
+            budget: more(3, 0),
+            max: more(2, 0).cost(),
         })
     );
     assert_eq!(saved(&doc), pristine);
     assert_eq!(doc.derived().budget, start, "the budget is untouched");
-    doc.set_limits(Limits {
-        bytes: None,
-        elements: Some(start.elements + 3),
-    });
+    doc.set_limits(limit(more(3, 0)));
     let steps = create_child(&doc, ids.d, Vec2::ZERO).unwrap();
     doc.apply(EditRequest::new(steps, "create"), ChangeSource::Action)
         .unwrap();
-    assert_eq!(doc.derived().budget.elements, start.elements + 3);
+    assert_eq!(doc.derived().budget, more(3, 0));
     doc.undo().unwrap();
 
-    doc.set_limits(Limits {
-        bytes: Some(start.text + 2),
-        elements: None,
-    });
+    doc.set_limits(limit(more(0, 2)));
     let steps = insert_text(&doc, ids.a_title, 0, "abc".to_string()).unwrap();
     let refused = doc.apply(EditRequest::new(steps, "type"), ChangeSource::Input);
     assert_eq!(
         refused,
-        Err(ApplyError::TooMuchText {
-            bytes: start.text + 3,
-            max: start.text + 2,
+        Err(ApplyError::OverBudget {
+            budget: more(0, 3),
+            max: more(0, 2).cost(),
         })
     );
     assert_eq!(saved(&doc), pristine);
     let steps = insert_text(&doc, ids.a_title, 0, "ab".to_string()).unwrap();
     doc.apply(EditRequest::new(steps, "type"), ChangeSource::Input)
         .unwrap();
-    assert_eq!(doc.derived().budget.text, start.text + 2);
+    assert_eq!(doc.derived().budget, more(0, 2));
+    doc.undo().unwrap();
+
+    // One limit on the sum: room for one more element is as much room
+    // for the text that costs what it does, and no more.
+    doc.set_limits(limit(more(1, 0)));
+    let fits = (WASM32_BYTES_PER_ELEMENT / WASM32_BYTES_PER_STRING_BYTE) as usize;
+    let steps = insert_text(&doc, ids.a_title, 0, "x".repeat(fits + 1)).unwrap();
+    let refused = doc.apply(EditRequest::new(steps, "type"), ChangeSource::Input);
+    assert!(
+        matches!(refused, Err(ApplyError::OverBudget { .. })),
+        "{refused:?}"
+    );
+    let steps = insert_text(&doc, ids.a_title, 0, "x".repeat(fits)).unwrap();
+    doc.apply(EditRequest::new(steps, "type"), ChangeSource::Input)
+        .unwrap();
 
     doc.set_limits(Limits {
         bytes: None,
-        elements: None,
+        cost: None,
     });
     let steps = insert_text(&doc, ids.a_title, 0, "a longer text".to_string()).unwrap();
     doc.apply(EditRequest::new(steps, "type"), ChangeSource::Input)

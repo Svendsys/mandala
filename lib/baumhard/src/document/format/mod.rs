@@ -93,9 +93,11 @@ use crate::document::format::error::Seg;
 use crate::document::format::from_dto::{Builder, Keep};
 use crate::document::format::index::MapIndex;
 use crate::document::ids::Document;
+use crate::document::writer::Budget;
 
-/// Ceiling on the length of a map's text, in bytes, or `None` where the
-/// platform imposes none.
+/// The most memory a map may need, in bytes, or `None` where the
+/// platform imposes no limit: **the** limit on the size of a map
+/// (ruling B20.1 on #320).
 ///
 /// **`None` on native, and that is the design rather than an
 /// omission.** Mandala is meant to open maps as large as the machine
@@ -107,119 +109,101 @@ use crate::document::ids::Document;
 /// **`Some` on wasm32, because there the limit is physics.** `usize` is
 /// 32 bits and the address space is 4 GiB, shared with the runtime, the
 /// GPU buffers and the browser itself, and a failed allocation traps and
-/// kills the page. Memory is the only limit, and it has two axes: what a
-/// map costs grows with its text and with the number of elements it
-/// becomes, and a short text can become many elements. So wasm32 bounds
-/// both — this, and [`MAX_ELEMENTS`] — each to half of
-/// [`WASM32_MEMORY_BUDGET`], from costs measured per byte and per
-/// element (see [`WASM32_MAX_MAP_BYTES`]). This is a sanctioned target
-/// divergence, registered in `CLAUDE.md`'s dual-target section.
+/// kills the page. So a map is accepted there when what it needs is at
+/// most [`WASM32_MEMORY_BUDGET`]:
+///
+/// `elements × WASM32_BYTES_PER_ELEMENT + string bytes × WASM32_BYTES_PER_STRING_BYTE`
+///
+/// ([`Budget::cost`](crate::document::writer::Budget::cost)).
+/// One limit on the sum, not one on each part: a map of many bare nodes
+/// and a map of a few long texts may each use all of it. A load is
+/// refused past it with [`OverBudget`](LoadErrorKind::OverBudget), an
+/// edit with [`ApplyError::OverBudget`](crate::document::writer::error::ApplyError::OverBudget).
+/// This is a sanctioned target divergence, registered in `CLAUDE.md`'s
+/// dual-target section.
 #[cfg(not(target_arch = "wasm32"))]
-pub const MAX_MAP_BYTES: Option<u64> = None;
-
-/// See the native definition above for the rationale, and
-/// [`WASM32_MAX_MAP_BYTES`] for the value.
-#[cfg(target_arch = "wasm32")]
-pub const MAX_MAP_BYTES: Option<u64> = Some(WASM32_MAX_MAP_BYTES);
-
-/// Ceiling on the number of elements a map becomes, or `None` where the
-/// platform imposes none: [`MAX_MAP_BYTES`]'s other axis. `None` on
-/// native for the same reason; on wasm32, [`WASM32_MAX_ELEMENTS`]. The
-/// builder counts each element as it appends it and refuses the one past
-/// the bound with
-/// [`TooManyElements`](LoadErrorKind::TooManyElements), before it is
-/// built. Beside it, every target holds a map to the arena's capacity,
-/// [`ARENA_MAX_ELEMENTS`], which on native is the only element bound.
-#[cfg(not(target_arch = "wasm32"))]
-pub const MAX_ELEMENTS: Option<u64> = None;
+pub const MAX_MAP_COST: Option<u64> = None;
 
 /// See the native definition above.
 #[cfg(target_arch = "wasm32")]
-pub const MAX_ELEMENTS: Option<u64> = Some(WASM32_MAX_ELEMENTS);
+pub const MAX_MAP_COST: Option<u64> = Some(WASM32_MEMORY_BUDGET);
 
-/// The part of wasm32's 4 GiB address space a load or a save may use:
-/// 3 GiB. The remaining 1 GiB is reserved for the runtime (the module's
-/// code, data and stack) and for the first projection the app builds
-/// from the document — what the scene builders make of it, which this
-/// module does not measure.
-pub const WASM32_MEMORY_BUDGET: u64 = 3 * 1024 * 1024 * 1024;
+/// The part of wasm32's 4 GiB address space one map may need: 2 GiB, for
+/// the document, its first projection and the renderer's copy of that.
+/// The other 2 GiB is for the edit history, frames, the GPU's copies and
+/// the browser; that split is an assumption, not a measurement.
+pub const WASM32_MEMORY_BUDGET: u64 = 2 * 1024 * 1024 * 1024;
+
+/// What one element of a map needs on wasm32 — loaded, projected and
+/// copied by the renderer — beside its strings: 8 KB. The probe
+/// (`tests/wasm_font_lock/probe.rs`) measures the densest shapes a count
+/// bounds and holds them to it; the demo map `testament`, nodes with a
+/// frame, a label and a connector each, needs 7.7 KB per element.
+///
+/// A few shapes need more than in proportion to their size, and no count
+/// bounds them: nodes stacked on one point (#420), very long lines
+/// (#316), many long connectors on one node (#424), many `repeat` rings
+/// (#414).
+pub const WASM32_BYTES_PER_ELEMENT: u64 = 8 * 1024;
+
+/// What one byte of a string needs on wasm32, measured as
+/// [`WASM32_BYTES_PER_ELEMENT`] is: its shaped glyphs, for the most
+/// part. The probe holds long texts to it.
+pub const WASM32_BYTES_PER_STRING_BYTE: u64 = 400;
+
+/// The longest text a load reads, in bytes, or `None` where the platform
+/// imposes no limit (native). What a map needs is known only once it is
+/// read, and reading a text needs memory itself, so a browser refuses
+/// one that the budget could not even read, before parsing it. It
+/// follows from [`MAX_MAP_COST`] ([`WASM32_MAX_MAP_BYTES`]) and refuses
+/// no map the budget would hold but one whose text is nearly all
+/// something the budget does not count: whitespace, or the tables of a
+/// palette or a definition.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MAX_MAP_BYTES: Option<u64> = None;
+
+/// See the native definition above.
+#[cfg(target_arch = "wasm32")]
+pub const MAX_MAP_BYTES: Option<u64> = Some(WASM32_MAX_MAP_BYTES);
 
 /// The most heap a load or a save of a map needs **per byte of its
 /// text**, beside what its elements cost: the text itself, the strings
 /// the document holds from it, the extents the index keeps of it, and
 /// on a save the text being written. Measured
-/// (`tests/format_memory.rs`) on a map that is one long text, where the
-/// elements cost nothing next to it, and rounded up. 6 since V1-B12
-/// (#298) took the fill out of a palette group: the costliest text,
-/// one palette of many groups, measured by the probe at 5.96 bytes
-/// per byte; 7 before.
-pub const WASM32_BYTES_PER_TEXT_BYTE: u64 = 6;
+/// (`tests/format_memory.rs`, and by the probe on wasm32) on a map that
+/// is one long text, where the elements cost nothing next to it, and
+/// rounded up: the costliest text, one palette of many groups, takes
+/// 5.96 bytes per byte.
+pub const WASM32_LOAD_BYTES_PER_TEXT_BYTE: u64 = 6;
 
-/// The most heap a load or a save of a map needs **per element**,
-/// beside what its text costs ([`WASM32_BYTES_PER_TEXT_BYTE`] per
-/// byte): the arena slot, what the element holds on the heap, and a
-/// load's or a check's bookkeeping per node and per link. Measured
-/// (`tests/format_memory.rs`) on the densest maps the format allows —
-/// every kind of row a node can hold in bulk, rows of empty sections,
-/// empty rings, links and empty spans among them, spread over many
-/// nodes and held by one — at the load's peak and at the save's, and
-/// rounded up to 16 bytes. It is essentially three arena slots: the
-/// arena's old buffer and its new one, twice the size, while it doubles.
-/// 512 since V1-B24 (#329) let a text style name an installed font family
-/// by a shared name, a pointer where a compiled face's one byte was —
-/// measured by the probe at 501.5 (empty sections and empty rings on one
-/// node); 480 from V1-A7 (#301), which compacted the slot (124 bytes for
-/// a document element on wasm32, from 144); 576 before that.
-pub const WASM32_BYTES_PER_ELEMENT: u64 = 512;
+/// wasm32's ceiling on a map's text: the length whose load alone would
+/// need all of [`WASM32_MEMORY_BUDGET`].
+pub const WASM32_MAX_MAP_BYTES: u64 = WASM32_MEMORY_BUDGET / WASM32_LOAD_BYTES_PER_TEXT_BYTE;
 
-/// wasm32's ceiling on a map's text: half of [`WASM32_MEMORY_BUDGET`]
-/// over [`WASM32_BYTES_PER_TEXT_BYTE`].
-///
-/// **Why two halves.** The measured costs say a map's peak is at most
-/// `text × WASM32_BYTES_PER_TEXT_BYTE + elements × WASM32_BYTES_PER_ELEMENT`
-/// (`tests/format_memory.rs` checks every measured map against exactly
-/// that). A map under both ceilings therefore peaks under half the
-/// budget plus half the budget — whatever its shape, a long text with
-/// few elements, many elements from a short text, or anything between.
-pub const WASM32_MAX_MAP_BYTES: u64 = WASM32_MEMORY_BUDGET / 2 / WASM32_BYTES_PER_TEXT_BYTE;
-
-/// wasm32's ceiling on a map's elements: half of
-/// [`WASM32_MEMORY_BUDGET`] over [`WASM32_BYTES_PER_ELEMENT`]. See
-/// [`WASM32_MAX_MAP_BYTES`] for the model.
-pub const WASM32_MAX_ELEMENTS: u64 = WASM32_MEMORY_BUDGET / 2 / WASM32_BYTES_PER_ELEMENT;
-
-/// The most elements a load builds on **any** target, whatever
-/// [`MAX_ELEMENTS`] says: the arena's slot count
-/// ([`MAX_SLOTS`](crate::arena::MAX_SLOTS), `u32::MAX - 1`), since every
-/// element of the tree takes one arena slot (V1-A7, #301). On wasm32
-/// [`MAX_ELEMENTS`] is far below it. On native, where [`MAX_ELEMENTS`]
-/// is `None`, it is what refuses a map past the arena's capacity, with
-/// [`TooManyElements`](LoadErrorKind::TooManyElements), where the
-/// arena would otherwise panic: a load never panics. Definitions count
-/// toward it as they do toward [`MAX_ELEMENTS`], so it refuses a few
-/// elements before the arena is full, never after.
+/// The most elements a load builds, on any target: the arena's slot
+/// count ([`MAX_SLOTS`](crate::arena::MAX_SLOTS), `u32::MAX - 1`), since
+/// every element of the tree takes one arena slot (V1-A7, #301). It is
+/// what refuses a map past the arena's capacity on native, with
+/// [`TooManyElements`](LoadErrorKind::TooManyElements), where the arena
+/// would otherwise panic: a load never panics. On wasm32
+/// [`MAX_MAP_COST`] refuses a map long before it. Definitions count
+/// toward it as elements do, so it refuses a few elements before the
+/// arena is full, never after.
 pub const ARENA_MAX_ELEMENTS: u64 = crate::arena::MAX_SLOTS as u64;
 
-/// The bound a load counts its elements against: `max`, the target's
-/// [`MAX_ELEMENTS`] when it is lower, and [`ARENA_MAX_ELEMENTS`]
-/// otherwise — on native, always.
-pub(crate) fn element_bound(max: Option<u64>) -> u64 {
-    max.map_or(ARENA_MAX_ELEMENTS, |max| max.min(ARENA_MAX_ELEMENTS))
-}
-
-/// The two ceilings a load and a save are held to on this target.
+/// The ceilings a load, a save and an edit are held to on this target.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Limits {
     /// The longest text: [`MAX_MAP_BYTES`].
     pub bytes: Option<u64>,
-    /// The most elements: [`MAX_ELEMENTS`].
-    pub elements: Option<u64>,
+    /// The most memory a map may need: [`MAX_MAP_COST`].
+    pub cost: Option<u64>,
 }
 
 /// This target's [`Limits`].
 pub(crate) const LIMITS: Limits = Limits {
     bytes: MAX_MAP_BYTES,
-    elements: MAX_ELEMENTS,
+    cost: MAX_MAP_COST,
 };
 
 /// [`load`] for bytes: the entry point for input that is not known to
@@ -285,8 +269,10 @@ pub(crate) fn load_bytes_under(bytes: &[u8], limits: Limits) -> Result<Document,
 /// chain (as long as the tree is deep), a few words per pending link,
 /// and one node's DTO with one item of each row it holds: a row is its
 /// captured text, read one item at a time (`format/rows.rs`), however many items
-/// it has. Every element is counted against
-/// [`MAX_ELEMENTS`] as it is appended.
+/// it has. What the map needs is held to [`MAX_MAP_COST`] as each
+/// element is appended; a map past it is let go and read once more,
+/// keeping one node at a time, so that the refusal says how much the
+/// whole of it needs.
 pub fn load(json: &str) -> Result<Document, LoadError> {
     load_under(json, LIMITS)
 }
@@ -294,7 +280,7 @@ pub fn load(json: &str) -> Result<Document, LoadError> {
 /// [`load`] against caller-supplied limits.
 ///
 /// Split out so the refusals stay testable. [`MAX_MAP_BYTES`] and
-/// [`MAX_ELEMENTS`] are `None` on every target the test suite runs on,
+/// [`MAX_MAP_COST`] are `None` on every target the test suite runs on,
 /// so a test written against the constants would assert nothing and
 /// pass — and the arm it stopped covering is the one the browser
 /// depends on. This takes the limits as a parameter, so a native test
@@ -320,7 +306,50 @@ fn load_counted(json: &str, limits: Limits) -> Result<(Document, usize), LoadErr
             crate::document::edit::load::check_nesting(json, list, key)?;
         }
     }
-    let mut builder = begin_build(&index, limits)?;
+    match build(&index, limits) {
+        // The build stopped, and let go of what it held, at the element
+        // that passed the limit; what the whole map needs is not known.
+        Err(LoadError {
+            kind: LoadErrorKind::OverBudget { max, .. },
+            ..
+        }) => {
+            let budget = budget_of(&index)?;
+            Err(LoadError::new(
+                String::new(),
+                LoadErrorKind::OverBudget { budget, max },
+            ))
+        }
+        built => built,
+    }
+}
+
+/// Phase 3 of a load: the document, and how many rows were checked.
+fn build(index: &MapIndex<'_>, limits: Limits) -> Result<(Document, usize), LoadError> {
+    let mut builder = begin_build(index, limits)?;
+    build_nodes(index, &mut builder)?;
+    builder.finish().map_err(|error| placed(error, index, None))
+}
+
+/// What the whole of a map needs, for the refusal of one past the
+/// limit: every node read and checked as a load does, one kept at a
+/// time, so that a map too large to hold is still measured. A map that
+/// is also broken is refused for that instead — no other target opens
+/// it either — except for an id used twice or a link that names no
+/// node, which only a load that keeps every node finds. O(text).
+fn budget_of(index: &MapIndex<'_>) -> Result<Budget, LoadError> {
+    let header = header(index)?;
+    let mut builder =
+        Builder::begin(&header, Keep::OneNode, None).map_err(|error| placed(error, index, None))?;
+    build_nodes(index, &mut builder)?;
+    let budget = builder.budget();
+    builder
+        .finish_check()
+        .map_err(|error| placed(error, index, None))?;
+    Ok(budget)
+}
+
+/// Read each node of `index` from its extent and hand it to `builder`.
+fn build_nodes(index: &MapIndex<'_>, builder: &mut Builder) -> Result<(), LoadError> {
     for (i, extent) in index.nodes.iter().enumerate() {
         let dto: NodeDto = index::parse_extent(index.text, extent, &[Seg::Key("nodes"), Seg::Index(i)])
             .map_err(|error| LoadError {
@@ -335,9 +364,9 @@ fn load_counted(json: &str, limits: Limits) -> Result<(Document, usize), LoadErr
             })?;
         builder
             .node(i, &dto)
-            .map_err(|error| placed(error, &index, Some((i, &dto))))?;
+            .map_err(|error| placed(error, index, Some((i, &dto))))?;
     }
-    builder.finish().map_err(|error| placed(error, &index, None))
+    Ok(())
 }
 
 /// The fewest bytes of text a node that loads is written in: the
@@ -350,13 +379,17 @@ pub const MIN_NODE_TEXT: usize = 25;
 
 /// How many nodes a load makes room for before it builds — in the ident
 /// map and in the arena — when `nodes` holds `entries` entries of a
-/// text `text` bytes long: one per entry, but no more than the element
-/// bound allows ([`element_bound`]) and no more than the text could hold
+/// text `text` bytes long: one per entry, but no more than the arena
+/// ([`ARENA_MAX_ELEMENTS`]) and the limit on what a map needs allow, and
+/// no more than the text could hold
 /// as nodes that load ([`MIN_NODE_TEXT`]). So a damaged or hostile list
 /// of tiny entries, refused at its first, never asks for more room than
 /// a valid map of its length would need. O(1).
 pub(crate) fn node_reservation(entries: usize, text: usize, limits: Limits) -> usize {
-    let bound = usize::try_from(element_bound(limits.elements)).unwrap_or(usize::MAX);
+    let bound = limits.cost.map_or(ARENA_MAX_ELEMENTS, |max| {
+        ARENA_MAX_ELEMENTS.min(max / WASM32_BYTES_PER_ELEMENT)
+    });
+    let bound = usize::try_from(bound).unwrap_or(usize::MAX);
     entries.min(bound).min(text / MIN_NODE_TEXT)
 }
 
@@ -364,8 +397,8 @@ pub(crate) fn node_reservation(entries: usize, text: usize, limits: Limits) -> u
 /// root, with room made for the nodes ([`node_reservation`]).
 fn begin_build(index: &MapIndex<'_>, limits: Limits) -> Result<Builder, LoadError> {
     let header = header(index)?;
-    let mut builder = Builder::begin(&header, Keep::Document, limits.elements)
-        .map_err(|error| placed(error, index, None))?;
+    let mut builder =
+        Builder::begin(&header, Keep::Document, limits.cost).map_err(|error| placed(error, index, None))?;
     // One entry per node, made once: the map does not grow, and so never
     // holds its old table and its new one at the same time.
     let reserve = node_reservation(index.nodes.len(), index.text.len(), limits);
@@ -503,14 +536,14 @@ fn not_loadable(error: LoadError) -> SaveError {
 /// the index holds, other than its own node's, and at the end the index
 /// must hold no id but the nodes'. A parent is looked for on the chain,
 /// where a load finds it. So a check that passes is one the full build
-/// passes. A refusal about a node's own content, a bound, the element
-/// limit or anything the saver refuses is the one a load would give,
+/// passes. A refusal about a node's own content, a bound or anything
+/// the saver refuses is the one a load would give,
 /// and is returned as it is. Only a refusal about ids, parents or links
 /// — which the check answers from `doc`, not from the nodes a load keeps
 /// — is named by checking again with the full build, which keeps what a
 /// load keeps: that refusal, and only it, costs a second copy of the
-/// document. A document grown past the element limit is therefore
-/// refused without one.
+/// document. A document that needs more than [`MAX_MAP_COST`] is refused
+/// before any of this, from the sum the writer keeps.
 ///
 /// Cost: one iterative walk of the tree, building one node's DTO and
 /// elements at a time, and each row of it one item at a time;
@@ -528,10 +561,17 @@ pub fn check_savable(doc: &Document) -> Result<(), SaveError> {
 /// [`check_savable`] against caller-supplied limits, for the reason
 /// [`load_under`] takes them.
 pub(crate) fn check_savable_under(doc: &Document, limits: Limits) -> Result<(), SaveError> {
-    match check_one_node(doc, limits.elements) {
+    let budget = doc.derived().budget;
+    if let Some(max) = limits.cost.filter(|&max| budget.cost() > max) {
+        return Err(not_loadable(LoadError::new(
+            String::new(),
+            LoadErrorKind::OverBudget { budget, max },
+        )));
+    }
+    match check_one_node(doc) {
         OneNode::Passed(_) => {}
         OneNode::Refused(refusal) => return Err(refusal),
-        OneNode::Unsure => check_by_building(doc, limits.elements)?,
+        OneNode::Unsure => check_by_building(doc)?,
     }
     if let Some(max) = limits.bytes {
         let bytes = saved_length(doc)?;
@@ -545,30 +585,26 @@ pub(crate) fn check_savable_under(doc: &Document, limits: Limits) -> Result<(), 
     Ok(())
 }
 
-/// [`check_savable_under`] without the byte bound, and what its one-node
-/// check answered: the most elements it held at once when it passed. A
-/// test bounds the count by one node's, and asserts which refusals the
-/// full build names.
+/// [`check_savable`] without the limits, and what its one-node check
+/// answered: the most elements it held at once when it passed. A test
+/// bounds the count by one node's, and asserts which refusals the full
+/// build names.
 #[cfg(test)]
-pub(crate) fn check_savable_holding_under(
-    doc: &Document,
-    max_elements: Option<u64>,
-) -> (Result<(), SaveError>, OneNode) {
-    let answer = check_one_node(doc, max_elements);
+pub(crate) fn check_savable_answering(doc: &Document) -> (Result<(), SaveError>, OneNode) {
+    let answer = check_one_node(doc);
     let result = match &answer {
         OneNode::Passed(_) => Ok(()),
         OneNode::Refused(refusal) => Err(refusal.clone()),
-        OneNode::Unsure => check_by_building(doc, max_elements),
+        OneNode::Unsure => check_by_building(doc),
     };
     (result, answer)
 }
 
-/// [`check_savable_holding_under`] at this target's element bound, with
-/// the answer as the most elements held, `None` when the one-node check
-/// did not pass.
+/// [`check_savable_answering`], with the answer as the most elements
+/// held, `None` when the one-node check did not pass.
 #[cfg(test)]
 pub(crate) fn check_savable_holding(doc: &Document) -> (Result<(), SaveError>, Option<usize>) {
-    let (result, answer) = check_savable_holding_under(doc, LIMITS.elements);
+    let (result, answer) = check_savable_answering(doc);
     let held = match answer {
         OneNode::Passed(held) => Some(held),
         _ => None,
@@ -582,7 +618,7 @@ pub(crate) enum OneNode {
     /// The file would load; the most elements the check held at once.
     Passed(usize),
     /// The file would not load, for a reason the check names exactly as
-    /// a load would: a bound, the element limit, a value out of place,
+    /// a load would: a bound, a value out of place,
     /// anything the saver itself refuses. Each depends only on the node
     /// it is in and the header, which the check holds as a load does.
     Refused(SaveError),
@@ -609,12 +645,12 @@ fn needs_the_full_build(kind: &LoadErrorKind) -> bool {
 }
 
 /// The one-node check of [`check_savable`]. See [`OneNode`].
-fn check_one_node(doc: &Document, max_elements: Option<u64>) -> OneNode {
+fn check_one_node(doc: &Document) -> OneNode {
     let header = match to_dto::header_of(doc) {
         Ok(header) => header,
         Err(refusal) => return OneNode::Refused(refusal),
     };
-    let mut builder = match Builder::begin(&header, Keep::OneNode, max_elements) {
+    let mut builder = match Builder::begin(&header, Keep::OneNode, None) {
         Ok(builder) => builder,
         Err(error) if needs_the_full_build(&error.kind) => return OneNode::Unsure,
         Err(error) => return OneNode::Refused(not_loadable(error)),
@@ -690,15 +726,15 @@ fn node_refusal(doc: &Document, i: usize, id: crate::arena::NodeId, error: LoadE
 /// the same on every document the load_structured fuzz target makes
 /// (`document::tests::format_fuzz`, which is not compiled only under
 /// `cfg(test)`).
-pub(crate) fn check_savable_by_building(doc: &Document, max_elements: Option<u64>) -> Result<(), SaveError> {
-    check_by_building(doc, max_elements)
+pub(crate) fn check_savable_by_building(doc: &Document) -> Result<(), SaveError> {
+    check_by_building(doc)
 }
 
 /// The full build of [`check_savable`]: the document a load of the file
 /// would make, built and dropped, so that a refusal is exactly a load's.
-fn check_by_building(doc: &Document, max_elements: Option<u64>) -> Result<(), SaveError> {
+fn check_by_building(doc: &Document) -> Result<(), SaveError> {
     let header = to_dto::header_of(doc)?;
-    let mut builder = Builder::begin(&header, Keep::Document, max_elements).map_err(not_loadable)?;
+    let mut builder = Builder::begin(&header, Keep::Document, None).map_err(not_loadable)?;
     to_dto::each_node(doc, |i, id, dto| {
         builder
             .node(i, &dto)

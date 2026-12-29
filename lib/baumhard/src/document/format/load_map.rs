@@ -294,8 +294,8 @@ impl Builder {
     /// the verbs numbered in file order, and the verbs' steps read
     /// against the edits and the presentations (`document::verb::load`).
     ///
-    /// Each definition counts against
-    /// [`MAX_ELEMENTS`](crate::document::format::MAX_ELEMENTS) as an
+    /// Each definition counts toward
+    /// [`MAX_MAP_COST`](crate::document::format::MAX_MAP_COST) as an
     /// element does: what it costs is per definition, not per byte of
     /// its text.
     fn definitions(&mut self, dto: &MapHeaderDto) -> LoadResult<Definitions> {

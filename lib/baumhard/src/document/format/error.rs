@@ -9,6 +9,7 @@
 //! their position in the flat `nodes` list, never by id, so a path is
 //! always one `jq` can follow. The errors without one are about the
 //! whole text: [`TooLarge`](LoadErrorKind::TooLarge),
+//! [`OverBudget`](LoadErrorKind::OverBudget),
 //! [`ByteOrderMark`](LoadErrorKind::ByteOrderMark), text that is not
 //! UTF-8, and a [`Syntax`](LoadErrorKind::Syntax) error the reader
 //! raised where no value had begun.
@@ -49,6 +50,8 @@
 
 use crate::document::bounds::BoundError;
 use crate::document::format::context::shown;
+use crate::document::writer::budget::{size_down, size_up, write_over};
+use crate::document::writer::Budget;
 use std::fmt;
 
 /// How many ids a [`ParentNotOnChain`](LoadErrorKind::ParentNotOnChain)
@@ -137,16 +140,22 @@ pub enum LoadErrorKind {
         /// The longest text this target loads.
         max: u64,
     },
-    /// The map holds more elements than
-    /// [`MAX_ELEMENTS`](crate::document::format::MAX_ELEMENTS) allows on
-    /// this target, or than the arena holds on any
-    /// ([`ARENA_MAX_ELEMENTS`](crate::document::format::ARENA_MAX_ELEMENTS)):
-    /// the other half of the memory budget
-    /// [`TooLarge`](Self::TooLarge) bounds by bytes. Counted as the
-    /// elements are built, and raised at the one past the bound, before
-    /// it is appended.
+    /// The map needs more memory than
+    /// [`MAX_MAP_COST`](crate::document::format::MAX_MAP_COST) allows on
+    /// this target. Judged as the elements are built, so a map past it is
+    /// never held whole.
+    OverBudget {
+        /// What the whole map holds.
+        budget: Budget,
+        /// The most memory it may need, in bytes.
+        max: u64,
+    },
+    /// The map holds more elements than the arena does
+    /// ([`ARENA_MAX_ELEMENTS`](crate::document::format::ARENA_MAX_ELEMENTS)),
+    /// on any target. Counted as the elements are built, and raised at
+    /// the one past it, before it is appended.
     TooManyElements {
-        /// The most elements this target builds.
+        /// The most elements a map can have.
         max: u64,
     },
     /// The text starts with a UTF-8 byte-order mark. A file is UTF-8
@@ -450,12 +459,19 @@ impl fmt::Display for LoadErrorKind {
         match self {
             LoadErrorKind::TooLarge { bytes, max } => write!(
                 f,
-                "map is {bytes} bytes, over the {max} byte limit: refusing to load it. \
-                 A map this size is either damaged or hostile."
+                "this map's file is too large for the browser: it is {}, and the browser reads at most {}. \
+                 The desktop app opens it.",
+                size_up(*bytes),
+                size_down(*max),
             ),
+            LoadErrorKind::OverBudget { budget, max } => {
+                f.write_str("this map is too large for the browser: it holds ")?;
+                write_over(f, budget, *max)?;
+                f.write_str(" The desktop app opens it.")
+            }
             LoadErrorKind::TooManyElements { max } => write!(
                 f,
-                "map holds more than {max} elements, the most this build holds: \
+                "map holds more than {max} elements, the most Mandala can hold: \
                  refusing to load it"
             ),
             LoadErrorKind::ByteOrderMark => f.write_str(
