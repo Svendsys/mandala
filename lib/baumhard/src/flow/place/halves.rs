@@ -150,6 +150,8 @@
 //! The ornament is shaped into the run as a line of its own, the way a
 //! `Once` filler is.
 
+pub(super) mod letters;
+
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -4489,6 +4491,7 @@ impl Layout<'_> {
         } else {
             let (gap, tracked) = solve_tracking(
                 |g| self.track(&walk, &run.glyphs, &p.clusters, (sa, sb), g),
+                |tracked| tracked.short,
                 steps,
                 sb,
                 // The last gap moved by the part's change in length,
@@ -6990,13 +6993,14 @@ const GAP_PRECISION: f32 = 0.1 * GAP_TOLERANCE;
 /// Cost: one [`track`] at no gap, one per bracket widening (none on a
 /// straight path), and [`falsi`]'s, at most [`TRACK_ROUNDS`]; two more
 /// with `warm`, where they do not bracket the root.
-fn solve_tracking(
-    track: impl Fn(f32) -> Tracked,
+fn solve_tracking<T>(
+    track: impl Fn(f32) -> T,
+    short_of: impl Fn(&T) -> f32,
     steps: usize,
     end: f32,
     warm: Option<f32>,
     stop: &dyn Fn() -> bool,
-) -> (f32, Tracked) {
+) -> (f32, T) {
     let per_gap = steps.max(1) as f32;
     // The bracket closes no finer than the line's precision spread over
     // its gaps: past it, a narrower bracket moves the line's end by less
@@ -7004,11 +7008,12 @@ fn solve_tracking(
     let tolerance = line_tolerance(steps, end);
     let width = GAP_PRECISION.max(tolerance / per_gap);
     // A room that is not a number reads as past the end.
-    let short = |t: &Tracked| {
-        if t.short.is_nan() {
+    let short = |t: &T| {
+        let short = short_of(t);
+        if short.is_nan() {
             f32::NEG_INFINITY
         } else {
-            t.short
+            short
         }
     };
     if let Some(g0) = warm.filter(|g| g.is_finite() && *g > 0.0) {
@@ -7053,11 +7058,11 @@ fn solve_tracking(
     }
     let at_zero = track(0.0);
     // No room even at no gap, or a room that is not a number: no gap.
-    if at_zero.short.partial_cmp(&0.0) != Some(Ordering::Greater) {
+    if short(&at_zero).partial_cmp(&0.0) != Some(Ordering::Greater) {
         return (0.0, at_zero);
     }
     let aim = |g: f32| g * (1.0 + 1e-3) + f32::MIN_POSITIVE;
-    let mut low = (0.0_f32, at_zero.short, at_zero);
+    let mut low = (0.0_f32, short(&at_zero), at_zero);
     let mut g = aim(low.1 / per_gap);
     for round in 0..TRACK_DOUBLINGS {
         if !g.is_finite() || stop() {
@@ -9085,7 +9090,7 @@ pub(crate) fn solve_line_seam(
     let (_, steps) = gaps_of(&clusters);
     let layout = seam_layout(&halves, &run, &clusters, fs);
     let lay = |g: f32| track(&walk, &run.glyphs, &clusters, (sa, sb), g, layout.band());
-    let (gap, tracked) = solve_tracking(lay, steps, sb, None, &|| false);
+    let (gap, tracked) = solve_tracking(lay, |t| t.short, steps, sb, None, &|| false);
     let at_zero = lay(0.0).short;
     (
         gap,

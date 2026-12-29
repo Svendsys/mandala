@@ -3280,6 +3280,20 @@ fn lay_on_closed(
             return laid;
         }
     }
+    if run.glyphs.iter().any(|glyph| glyph.letter) {
+        let laid = halves::letters::place_letter_ring(
+            run,
+            path,
+            open_spacing(layout.spacing),
+            outward,
+            flow,
+            fs,
+            ring_cap,
+        );
+        if let Some(laid) = laid {
+            return (None, laid);
+        }
+    }
     let spacing = table_spacing(run, fit, flow);
     let arc = ArcPath::closed(path, start, direction, spacing);
     // A directional ring round an outline too long to lay has no runs and
@@ -3355,6 +3369,13 @@ pub(crate) fn place_on_open_capped(
     cap: usize,
     trace: Option<&mut Trace>,
 ) -> (Option<ShapedRun>, PlacedRun) {
+    if matches!(fit, FitMode::Repeat) && run.glyphs.iter().any(|glyph| glyph.letter) {
+        let curves = curve.as_ref();
+        let spacing = open_spacing(spacing);
+        if let Some(laid) = halves::letters::place_letter_line(run, curves, spacing, flow, fs, cap) {
+            return (None, laid);
+        }
+    }
     let arc = open_path(run, curve, fit, flow);
     let spacing = open_spacing(spacing);
     let laid = place(run, &arc, false, fit, spacing, false, flow, fs, cap, trace);
