@@ -142,7 +142,8 @@ pub const WASM32_MEMORY_BUDGET: u64 = 2 * 1024 * 1024 * 1024;
 ///
 /// A few shapes need more than in proportion to their size, and no count
 /// bounds them: nodes stacked on one point (#420), very long lines
-/// (#316), many `repeat` rings (#414).
+/// (#316), many long connectors on one node (#424), many `repeat` rings
+/// (#414).
 pub const WASM32_BYTES_PER_ELEMENT: u64 = 8 * 1024;
 
 /// What one byte of a string needs on wasm32, measured as
