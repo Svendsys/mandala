@@ -1101,7 +1101,7 @@ pub(super) fn pitch(
     let kept = |k: usize, a: &Rect, b: &Rect, want: f32| {
         let between = (b.origin + b.size * 0.5 - a.origin - a.size * 0.5).abs();
         let across = (a.size.x + b.size.x) * 0.5;
-        kept_gap(track.gap(a, b), between, across, want, mark_of(k).row)
+        kept_gap(track.gap(a, b), between, (across, 0.0), want, mark_of(k).row)
     };
     // How far from an ink's center its box's edge lies along `dir`.
     let edge = |k: usize, dir: Vec2| track.reach(size_of(k), dir);

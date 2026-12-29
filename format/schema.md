@@ -837,15 +837,16 @@ seam included. A ring outside it is set that much further out. A
 is not moved.
 
 <a id="marks-that-touch"></a>
-**Marks that touch.** Two neighbors whose inks the font sets touching in
-a row, such as `──` or `══`, keep a beat instead of a gap: they lie as
-far from center to center as in that row, plus the `spacing`, whichever
-way the ring or the path runs, and never nearer than where their inks
-just touch. So `─` is a line along a level stretch, a staircase round a
-curve and rungs down a side, and tall marks do not climb over each other.
-With no `spacing` the beat is never wider than the row's, so a line stays
-unbroken along the top and the bottom; to close the ring it is made a
-little narrower, by the same share all round.
+**Marks that touch.** Two neighbors whose inks the font sets touching in a
+row, such as `──` or `══`, keep a beat instead of a gap: they lie as far
+from center to center as in that row, plus the `spacing`, whichever way the
+ring or the path runs, and never nearer than where their inks just touch.
+That a ring sets a tall mark such as `┌` further out than a flat `─` beside
+it does not count: such a pair keeps its `spacing` too. So `─` is a line
+along a level stretch, a staircase round a curve and rungs down a side, and
+tall marks do not climb over each other. With no `spacing` the beat is never
+wider than the row's, so a line stays unbroken along the top and the bottom;
+to close the ring it is made a little narrower, by the same share all round.
 
 **A pattern and a connector read stretch by stretch.** On a `repeat`
 ring and along a connector or a link, glyphs are never rotated, so

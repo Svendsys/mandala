@@ -1061,6 +1061,20 @@ pub fn do_flow_readable_an_ornament_ring_is_evenly_inked() {
     }
 }
 
+/// What a plain row leaves between the ink of glyph `k` of `run`, repeated,
+/// and the next one's.
+fn row_gap(run: &ShapedRun, k: usize) -> f32 {
+    let glyphs = &run.glyphs;
+    let mut row = glyphs[k].advance - glyphs[k].ink.unwrap().max.x;
+    for next in (1..=glyphs.len()).map(|on| &glyphs[(k + on) % glyphs.len()]) {
+        if let Some(ink) = next.ink {
+            return row + ink.min.x;
+        }
+        row += next.advance;
+    }
+    unreachable!("glyph {k} is inked itself")
+}
+
 /// How uneven a closed ring of an ornament is, the seam from the last ink
 /// back to the first included, and the narrowest and the widest beat of it
 /// over a plain row's (rulings R31, B52.2, B52.5). Of each mark of the
@@ -1071,7 +1085,9 @@ pub fn do_flow_readable_an_ornament_ring_is_evenly_inked() {
 /// - two that touch there, how much the distance between their centers
 ///   does — the least of them their beat — but of a pair set further apart
 ///   than that, how far its boxes are from only touching as in a row, and
-///   of any, how much nearer they are than that.
+///   of any, how much nearer they are than that. Of two unlike in size one
+///   is pushed further out, by half of what they differ by at most: their
+///   beat may be as much longer as that sets them off one line.
 ///
 /// A beat counts as wide only where some gap of its marks is too. The
 /// beats are none, infinity to negative infinity, where no two touch.
@@ -1084,48 +1100,45 @@ fn unevenness(ring: &Placed) -> (f32, (f32, f32)) {
             apart.max_element()
         }
     };
-    let glyphs = &ring.run.glyphs;
-    // What a plain row leaves between glyph `k`'s ink and the next one's.
-    let row_of = |k: usize| {
-        let mut row = glyphs[k].advance - glyphs[k].ink.unwrap().max.x;
-        for next in (1..=glyphs.len()).map(|on| &glyphs[(k + on) % glyphs.len()]) {
-            if let Some(ink) = next.ink {
-                return row + ink.min.x;
-            }
-            row += next.advance;
-        }
-        unreachable!("glyph {k} is inked itself")
-    };
     let inked: Vec<(u32, (Vec2, Vec2))> = (0..ring.placed.glyphs.len())
         .filter_map(|k| ink_box(&ring.run, &ring.placed, k).map(|ink| (ring.placed.glyphs[k].glyph, ink)))
         .collect();
-    let mut pairs: BTreeMap<u32, Vec<(f32, f32, f32)>> = BTreeMap::new();
+    let mut pairs: BTreeMap<u32, Vec<(f32, f32, f32, Vec2)>> = BTreeMap::new();
     for (k, &(glyph, here)) in inked.iter().enumerate() {
         let next = inked[(k + 1) % inked.len()].1;
         let apart = ((next.0 + next.1) - (here.0 + here.1)).length() * 0.5;
         let across = ((here.1 - here.0) + (next.1 - next.0)).x * 0.5;
+        let rise = ((here.1 - here.0) - (next.1 - next.0)).abs() * 0.5;
         pairs
             .entry(glyph)
             .or_default()
-            .push((box_gap(here, next), apart, across));
+            .push((box_gap(here, next), apart, across, rise));
     }
     let (mut worst, mut beats) = (0.0_f32, (f32::INFINITY, f32::NEG_INFINITY));
     for (glyph, pairs) in pairs {
-        let row = row_of(glyph as usize);
+        let row = row_gap(&ring.run, glyph as usize);
         if row > 0.01 {
             let (least, most) = spread_of(pairs.iter().map(|pair| pair.0));
             worst = worst.max(most - least);
             continue;
         }
         let (beat, _) = spread_of(pairs.iter().map(|pair| pair.1));
-        let over = beat - pairs[0].2 - row;
+        let (across, rise) = (pairs[0].2, pairs[0].3);
+        let over = beat - across - row;
+        let risen = beat - (across + row).hypot(rise.max_element());
+        // The most two boxes may overlap by at that beat.
+        let level = (beat * beat - rise.min_element().powi(2)).max(0.0).sqrt();
         // Tall marks may only touch at the levelest place of an ellipse.
         let (_, widest) = spread_of(pairs.iter().map(|pair| pair.0));
-        beats = (beats.0.min(over), beats.1.max(over.min(widest - row)));
-        for (gap, apart, across) in pairs {
-            let touching = gap.clamp(row.min(beat - across), row);
+        beats = (beats.0.min(over), beats.1.max(risen.min(widest - row)));
+        for (gap, apart, ..) in pairs {
+            let touching = gap.clamp(row.min(level - across), row);
             let nearer = touching - gap;
-            worst = worst.max((apart - beat).min((gap - touching).abs()).max(nearer));
+            worst = worst.max(
+                (apart - beat.hypot(rise.max_element()))
+                    .min((gap - touching).abs())
+                    .max(nearer),
+            );
         }
     }
     (worst, beats)
@@ -1152,10 +1165,10 @@ fn test_flow_readable_a_ring_of_touching_marks_is_evenly_inked() {
 ///
 /// Controls, each red, of 432 rings: marks that touch held touching, as
 /// before ruling B52.5 (192 rings), and not kept from climbing over each
-/// other (150); the copy more that an unbroken ring starts from (9) and
-/// the one more it takes for a wide seam (227) taken out, beats 0.10 and
+/// other (122); the copy more that an unbroken ring starts from (8) and
+/// the one more it takes for a wide seam (154) taken out, beats 0.10 and
 /// 0.02 wider than a row's; the bracketed search for the count (40) and the
-/// pins at sharp corners (27) taken out.
+/// pins at sharp corners (28) taken out.
 pub fn do_flow_readable_a_ring_of_touching_marks_is_evenly_inked() {
     let top = start(Edge::Top, 0.0);
     let mut uneven = Vec::new();
@@ -1190,6 +1203,154 @@ pub fn do_flow_readable_a_ring_of_touching_marks_is_evenly_inked() {
         }
     }
     assert!(uneven.is_empty(), "{} uneven: {uneven:#?}", uneven.len());
+}
+
+/// A ring no two marks of which touch in a plain row lies as it did before
+/// ruling B52.5, which covers touching pairs only: its marks where commit
+/// `e53d5db4`, the last before the ruling, set them, to a fifth of a unit.
+/// Three rings of marks of unlike size, and of each the mark that moves
+/// most when its seam, measured past the first mark (`close_ring`), is
+/// read as a touching pair's is. Such a ring is even either way, to what
+/// its seam is solved to: only where it lies says it was touched.
+///
+/// Control, red: `least` in `close_ring` read as `kept(Vec2::ZERO)` for
+/// every pair moves the three 0.73, 0.62 and 0.59.
+#[test]
+fn test_flow_readable_a_ring_of_no_touching_marks_lies_as_before_the_plain_rows_beat() {
+    let (cw, ccw) = (Direction::Clockwise, Direction::CounterClockwise);
+    let cases = [
+        (
+            "✦ · ",
+            rounded(376.491, 45.178917, 25),
+            12.0_f32,
+            18.82455_f32,
+            cw,
+            32,
+            31,
+            (-1.901, 16.587),
+        ),
+        (
+            "✦ · ",
+            ellipse(78.0, 9.36),
+            18.0,
+            0.0,
+            ccw,
+            16,
+            9,
+            (56.536, -16.473),
+        ),
+        (
+            "|.",
+            rounded(101.39999, 30.419996, 0),
+            12.0,
+            0.0,
+            ccw,
+            66,
+            36,
+            (100.175, -13.176),
+        ),
+    ];
+    for (pattern, shape, points, spacing, direction, count, mark, (x, y)) in cases {
+        let layout = RingLayout {
+            spacing,
+            ..RingLayout::whole()
+        };
+        let way = (start(Edge::Top, 0.0), direction);
+        let ring = around_laid(pattern, points, &shape, way, &FitMode::Repeat, &layout, true);
+        let what = format!("{pattern:?} at {points} pt, {spacing} apart, round {shape:?}");
+        assert_eq!(ring.placed.glyphs.len(), count, "{what}: its marks");
+        let (at, before) = (ring.placed.glyphs[mark].pos, Vec2::new(x, y));
+        assert!(
+            at.distance(before) < 0.2,
+            "{what}: mark {mark} at {at:?}, before the ruling at {before:?}"
+        );
+    }
+}
+
+#[test]
+fn test_flow_readable_marks_of_unlike_height_keep_their_spacing_round_a_ring() {
+    do_flow_readable_marks_of_unlike_height_keep_their_spacing_round_a_ring();
+}
+
+/// Two marks a plain row sets touching, one tall and one flat (`┌─`,
+/// `╭─`), keep the `spacing` they are given all the way round a ring, as
+/// two alike do (ruling B52.5): along the level sides their inks lie the
+/// spacing apart, box to box, give or take their share of what closes the
+/// ring, up the sides their centers a plain row's distance and the
+/// spacing, and through the corners they are as even (`unevenness`). A
+/// ring pushes a tall mark further out than a flat one, which is no part
+/// of how far apart they are. Two nodes, four spacings, each way round. A
+/// pair one of whose marks reaches into a corner is held only to being
+/// even, and one that a row sets apart itself (`─╭`) to its even gap.
+///
+/// Control, red: the rise of one ink over the other not taken from the
+/// distance (`PathWalk::rise_at` returning zero), 530 pairs and rings off.
+pub fn do_flow_readable_marks_of_unlike_height_keep_their_spacing_round_a_ring() {
+    let mut off = Vec::new();
+    let (mut level, mut upright) = (0, 0);
+    for pattern in ["┌─", "╭─", "─"] {
+        for (w, h, radius, points) in [(360.0, 110.0, 10, 12.0), (260.0, 240.0, 50, 18.0)] {
+            for spacing in [1.0, 2.0, 3.0, 6.0] {
+                for direction in [Direction::Clockwise, Direction::CounterClockwise] {
+                    let layout = RingLayout {
+                        spacing,
+                        ..RingLayout::whole()
+                    };
+                    let (shape, way) = (rounded(w, h, radius), (start(Edge::Top, 0.0), direction));
+                    let ring = around_laid(pattern, points, &shape, way, &FitMode::Repeat, &layout, true);
+                    let copy: f32 = ring.run.glyphs.iter().map(|glyph| glyph.advance).sum();
+                    let marks = ring.placed.glyphs.len();
+                    let share = (copy + ring.run.glyphs.len() as f32 * spacing) / marks as f32 + 0.1;
+                    let (uneven, beats) = unevenness(&ring);
+                    if uneven > 0.1 || beats.0 < spacing - share {
+                        off.push(format!(
+                            "{pattern:?} {points} pt round {w} by {h} {direction:?}: uneven by {uneven}, \
+                             its beats {beats:?} over a row's, spacing {spacing}"
+                        ));
+                    }
+                    let inks: Vec<(Vec2, Vec2)> = (0..marks)
+                        .filter_map(|k| ink_box(&ring.run, &ring.placed, k))
+                        .collect();
+                    let corner = radius as f32 + points;
+                    for (k, &(min, max)) in inks.iter().enumerate() {
+                        let row = row_gap(&ring.run, ring.placed.glyphs[k].glyph as usize);
+                        if row > 0.01 {
+                            continue;
+                        }
+                        let (to_min, to_max) = inks[(k + 1) % inks.len()];
+                        let (low, high) = (min.min(to_min), max.max(to_max));
+                        let across = ((max - min) + (to_max - to_min)).x * 0.5;
+                        let apart = ((to_min + to_max) - (min + max)).abs() * 0.5;
+                        let gap = if low.x > corner && high.x < w - corner {
+                            level += 1;
+                            apart.x - across
+                        } else if low.y > corner && high.y < h - corner {
+                            upright += 1;
+                            apart.y - across
+                        } else {
+                            continue;
+                        };
+                        if (gap - row - spacing).abs() > share {
+                            off.push(format!(
+                                "{pattern:?} {points} pt round {w} by {h} {direction:?}: {gap} at {min:?}, \
+                                 spacing {spacing}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        level > 1000 && upright > 300,
+        "precondition: {level} pairs read level, {upright} upright"
+    );
+    assert!(
+        off.is_empty(),
+        "{} off: {:#?}",
+        off.len(),
+        &off[..off.len().min(12)]
+    );
 }
 
 #[test]

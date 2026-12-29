@@ -2572,6 +2572,10 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("flow_readable_every_stretch_reads_forward", |b| {
         b.iter(do_flow_readable_every_stretch_reads_forward)
     });
+    c.bench_function(
+        "flow_readable_marks_of_unlike_height_keep_their_spacing_round_a_ring",
+        |b| b.iter(do_flow_readable_marks_of_unlike_height_keep_their_spacing_round_a_ring),
+    );
     c.bench_function("flow_readable_a_loop_reads_like_a_seal", |b| {
         b.iter(do_flow_readable_a_loop_reads_like_a_seal)
     });

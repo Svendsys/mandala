@@ -675,15 +675,20 @@ impl Trail {
 /// center as in a row that sets them `owed` apart, whichever way the path
 /// runs, but never nearer than where their boxes touch as they do in the
 /// row. So a `─` is a line along a level stretch and rungs down an upright
-/// one, and tall marks do not climb over each other. What draws the marks
-/// of a ring nearer than a row does draws both.
+/// one, and tall marks do not climb over each other. A ring sets one of two
+/// unlike marks `rise` further out than the other
+/// ([`PathWalk::rise_at`]): the row it holds them to has its centers as
+/// far off one line, or the rise would pay for the gap. What draws the
+/// marks of a ring nearer than a row does draws both.
 ///
 /// Grows as the two move apart.
-fn kept_gap(boxes: f32, between: Vec2, across: f32, owed: f32, row: f32) -> f32 {
+fn kept_gap(boxes: f32, between: Vec2, (across, rise): (f32, f32), owed: f32, row: f32) -> f32 {
     if row > INK_TOLERANCE {
         return boxes;
     }
-    (corner_distance(between) - across).min(boxes + (owed - row).max(0.0))
+    let level = across + owed;
+    let slant = Vec2::new(level, rise).length() - level.abs();
+    (corner_distance(between) - slant - across).min(boxes + (owed - row).max(0.0))
 }
 
 /// Where a cluster was walked to ([`PathWalk::advance`]).
@@ -1362,15 +1367,38 @@ impl PathWalk<'_> {
         let size = ink.max - ink.min;
         let (mut center, tangent) = self.path.at(c);
         if self.outward {
-            let reach = 0.5 * size.length();
-            let dir = if reach > 0.0 {
-                self.chord(c - reach, 2.0 * reach)
-            } else {
-                tangent
-            };
-            center += support(self.path.outward(dir), size * 0.5);
+            center += support(self.push_at(c, size, tangent), size * 0.5);
         }
         center
+    }
+
+    /// The outward unit normal a closed path pushes a glyph's ink of `size`
+    /// along at `c` ([`ink_at`](Self::ink_at)): of the chord across the
+    /// ink's own reach, `tangent` for one that has none.
+    fn push_at(&self, c: f32, size: Vec2, tangent: Vec2) -> Vec2 {
+        let reach = 0.5 * size.length();
+        let dir = if reach > 0.0 {
+            self.chord(c - reach, 2.0 * reach)
+        } else {
+            tangent
+        };
+        self.path.outward(dir)
+    }
+
+    /// How much further out than an ink of semi-axes `half` a ring sets one
+    /// of `size` at `c`, or how much less far: a tall mark's center lies
+    /// further off a level side than a flat one's, which is no part of how
+    /// far apart along it the two are ([`kept_gap`]). None on an open path,
+    /// whose inks lie on it.
+    ///
+    /// Cost: none but on a ring, of two inks of unlike size: two path
+    /// lookups there.
+    fn rise_at(&self, c: f32, size: Vec2, half: Vec2) -> f32 {
+        if !self.outward || size * 0.5 == half {
+            return 0.0;
+        }
+        let out = self.push_at(c, size, Vec2::X);
+        ((out * size * 0.5).length() - (out * half).length()).abs()
     }
 
     /// Walk a cluster of `body` from `s`, `trail` remembering an
@@ -1521,10 +1549,13 @@ impl PathWalk<'_> {
         let reach = half + (ink.max - ink.min) * 0.5;
         let gap_at = |center: f32| {
             let between = (self.ink_at(center, ink) - last).abs();
-            (
-                between.length(),
-                kept_gap(signed_gap(between - reach), between, reach.x, owed, row),
-            )
+            let rise = if row > INK_TOLERANCE {
+                0.0
+            } else {
+                self.rise_at(center, ink.max - ink.min, half)
+            };
+            let gap = kept_gap(signed_gap(between - reach), between, (reach.x, rise), owed, row);
+            (between.length(), gap)
         };
         // Round a sharp corner the box rule can set an ink behind the last,
         // as far from it as owed: this one lies further on.
@@ -4193,7 +4224,8 @@ fn close_ring(
         // narrow as it gets, and narrower the further on.
         let ahead = first_c + length - last_c;
         let (row, reach) = (owed - owing.spaced, last_half + first_half);
-        let kept = |between: Vec2| kept_gap(signed_gap(between - reach), between, reach.x, owed, row);
+        let rise = walk.rise_at(first_c, first_half * 2.0, last_half);
+        let kept = |between: Vec2| kept_gap(signed_gap(between - reach), between, (reach.x, rise), owed, row);
         let lap = least_extent(last_half * 2.0, first_half * 2.0);
         if ahead <= 0.0 {
             let least = if row > INK_TOLERANCE {

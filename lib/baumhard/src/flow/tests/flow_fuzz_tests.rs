@@ -2917,7 +2917,7 @@ fn test_a_fit_in_a_window_wider_than_its_text_reports_no_loss() {
 /// The solve lays no smaller than its shrink laid the run whole (#313,
 /// ruling B18.1 §10.5, reviews 5905947478 and 5906753939): where the
 /// shrink lays the run whole after a round that overran, the bracket
-/// begins from that scale and moves only up. "━━━━" and "To see a World"
+/// begins from that scale and moves only up. "--------" and "To see a World"
 /// at 8, 16 and 32 pt round arches and loops 2 to 400 across, in
 /// `Fit {0.5, 2}`, `{0.9, 1.1}` and `{0.25, 4}` — the review's grid where
 /// a bracket bisecting up from the least settled on a lower island of
@@ -2933,7 +2933,7 @@ fn test_a_fit_lays_no_smaller_than_the_shrink_did() {
     use crate::flow::place::SHRINK_FIT;
     use crate::flow::Curve;
     let (mut bracketed, mut larger, mut smaller) = (0usize, 0usize, Vec::new());
-    for text in ["━━━━", "To see a World"] {
+    for text in ["--------", "To see a World"] {
         for points in [8.0_f32, 16.0, 32.0] {
             for i in 0..150 {
                 let length = 2.0 * 200f32.powf(i as f32 / 149.0);
@@ -2963,7 +2963,7 @@ fn test_a_fit_lays_no_smaller_than_the_shrink_did() {
         }
     }
     assert!(
-        bracketed >= 450,
+        bracketed >= 500,
         "precondition: {bracketed} brackets began from a whole round"
     );
     assert!(
@@ -2972,7 +2972,7 @@ fn test_a_fit_lays_no_smaller_than_the_shrink_did() {
         smaller.len(),
         &smaller[..smaller.len().min(5)]
     );
-    assert!(larger >= 450, "{larger} laid larger than their shrink");
+    assert!(larger >= 500, "{larger} laid larger than their shrink");
 }
 
 /// The invariant the bracket must keep (#313, ruling B18.1 §10.2, review

@@ -942,6 +942,11 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
             "test_document_validate_holds_an_inserted_name_to_the_files_rule",
             Unconverted,
         ),
+        (
+            "flow/tests/readable_tests.rs",
+            "test_flow_readable_a_ring_of_no_touching_marks_lies_as_before_the_plain_rows_beat",
+            Unconverted,
+        ),
     ]
 };
 
