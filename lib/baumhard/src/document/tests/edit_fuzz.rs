@@ -24,7 +24,7 @@
 //!   that defines the edits, replacing each installed family it names
 //!   writes the new name wherever a `font` or a `set_font` spelled the
 //!   old one, and nothing else, as one history entry
-//!   ([`check_font_replacement`]).
+//!   (`check_font_replacement`).
 //!
 //! The fuzz targets (`fuzz/fuzz_targets/edits_*.rs`) are thin wrappers
 //! over [`check_edits_json`] and [`check_edits_structured`]; the sweep in

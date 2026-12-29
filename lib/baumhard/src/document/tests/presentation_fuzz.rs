@@ -34,7 +34,7 @@
 //!   where the same instances stand with nothing deleted;
 //! - **a font replacement reaches the definitions** (#392): in a map
 //!   that defines the presentations, as the authored-edit targets hold
-//!   it of edits ([`edit_fuzz::check_font_replacement`]).
+//!   it of edits (`edit_fuzz::check_font_replacement`).
 //!
 //! A glyph-layer body is not held to the run-mutation properties here:
 //! they hold for every run mutation, whatever spells it, and the

@@ -411,11 +411,14 @@ fn test_a_playing_presentation_neither_counts_nor_is_written_by_a_replacement() 
     // span shows `Nope Sans`, the two that name another face included.
     // The report counts what the map names, and the replacement writes
     // what the map names: neither span is written, and once the
-    // presentation is over both are as the map had them.
-    // Control: either walk reading the element as shown (`Document::get`)
+    // presentation is over both are as the map had them. And what the
+    // replacement wrote names no installed family, though the spans it
+    // wrote still show one.
+    // Control: a walk reading the element as shown (`Document::get`)
     // instead of as the map has it (`Document::own`) turns its arm red —
     // the report at 12 elements, the replacement at `Other Missing` and
-    // `Public Pixel` gone from the map.
+    // `Public Pixel` gone from the map, `touched_names_installed` at the
+    // family the written spans show.
     let mut doc = load(MAP).expect("the map loads");
     let before = fonts(&doc);
     let from = family("Nope Sans");
@@ -438,8 +441,24 @@ fn test_a_playing_presentation_neither_counts_nor_is_written_by_a_replacement() 
     );
     let to = FontRef::Compiled(AppFont::PublicPixel);
     let steps = replace_steps(&doc, &from, &to).expect("the steps");
+    doc.take_changes();
     doc.apply(EditRequest::new(steps, "font replace"), ChangeSource::Action)
         .expect("the replacement applies");
+    let records = doc.take_changes();
+    assert!(
+        records
+            .iter()
+            .flat_map(|record| &record.touched)
+            .any(|(id, _)| doc
+                .get(*id)
+                .and_then(|element| element.text_style()?.font.as_ref()?.installed())
+                == Some(&from)),
+        "precondition: a written span still shows the family"
+    );
+    assert!(
+        !touched_names_installed(&doc, &records),
+        "the map names no installed family where it was written"
+    );
     let map = doc.without_presentations();
     for ((id, was), (_, now)) in before.iter().zip(fonts(&map)) {
         let expected = match was.as_ref().and_then(FontRef::installed) == Some(&from) {
