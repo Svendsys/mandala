@@ -299,9 +299,8 @@ pub(crate) fn signed_distance(path: &ArcPath, p: Vec2) -> f32 {
 
 /// What [`band_residual`] measures of a frame: the most an anchor lies
 /// off its band curve, the least and most distance from the outline, the
-/// anchors measured, and of them those [`folded`]; and how far past the
-/// offset the most any of its inks reaches toward the outline from its
-/// anchor lies.
+/// anchors measured, and of them those [`folded`]; and how far into the
+/// outline the ink nearest it reaches ([`clearance`]), a negative off it.
 pub(crate) type BandMeasure = (f32, (f32, f32), usize, usize, f32);
 
 /// How a frame's glyphs lie on its band curve (#308, ruling B15.1),
@@ -320,16 +319,19 @@ pub(crate) type BandMeasure = (f32, (f32, f32), usize, usize, f32);
 /// box, and one it draws nothing for has no ink, as the engine inks them
 /// (#333).
 ///
-/// And the most any ink not folded reaches toward the outline from its
-/// anchor, as the engine models an ink's reach: the support, along the
-/// outline's outward normal under the anchor ([`normal_under`]), of the
-/// ellipse its box bounds, less how far its center lies off its anchor
-/// that way, less the offset. Outward, the band curve lies as near the
-/// outline as lets every ink clear it (ruling B15.1): that most is the
-/// frame's offset, and this none.
+/// And how far the box of the ink nearest the outline, of those not
+/// folded, reaches into `outline`, the plain rectangle or ellipse
+/// `path` is walked round ([`clearance`]): a negative where it stands off
+/// it. Outward, the band curve lies as near the outline as lets every ink
+/// clear it (ruling B15.1), so this is none. Read from the boxes and the
+/// outline's own geometry, with no anchor, normal or measure of the
+/// engine's (#400, ruling B52.1): it read each ink as the ellipse its box
+/// bounds until then, as the engine did, and saw none of the letters whose
+/// corners the engine laid across a sharp corner.
 pub(crate) fn band_residual(
     run: &ShapedRun,
     placed: &PlacedRun,
+    outline: &Outline,
     path: &ArcPath,
     offset: f32,
     x_per_pt: &dyn Fn(usize) -> f32,
@@ -384,11 +386,69 @@ pub(crate) fn band_residual(
         worst = worst.max((d - offset).abs());
         least = least.min(d);
         most = most.max(d);
-        let normal = normal_under(path, anchor);
-        let half = 0.5 * (ink.1 - ink.0);
-        reach = reach.max((normal * half).length() - (center(ink) - anchor).dot(normal));
+        reach = reach.max(-clearance(outline, ink));
     }
-    (worst, (least, most), measured, fold, reach - offset)
+    (worst, (least, most), measured, fold, reach)
+}
+
+/// How far the box `ink`, its least and greatest corners, stands off
+/// `outline`, positive outside it and negative into it: from the
+/// outline's plain geometry (#400, ruling B52.1). A rounded rectangle is
+/// every point within its corner radius of a sharp one, so a box stands
+/// as far off it as off that one, less the radius; into the sharp one, by
+/// the least way out along an axis. Off an ellipse, the least distance
+/// from the box to a point round it; into it, from the box's point
+/// deepest in it.
+pub(crate) fn clearance(outline: &Outline, (min, max): (Vec2, Vec2)) -> f32 {
+    match outline {
+        Outline::RoundedRect { rect, .. } => {
+            let radius = Vec2::splat(outline.corner_radius());
+            let apart = (rect.origin + radius - max).max(min - (rect.max() - radius));
+            let off = if apart.min_element() > 0.0 {
+                apart.length()
+            } else {
+                apart.max_element()
+            };
+            off - radius.x
+        }
+        Outline::Ellipse { rect } => {
+            let (center, radii) = (rect.center(), 0.5 * rect.size);
+            // Scaled to a circle, the box's nearest point to the center is
+            // its deepest in the ellipse: each axis its own least.
+            let deepest = center.clamp(min, max);
+            let within = ((deepest - center) / radii).length() < 1.0;
+            let off = |angle: f32| {
+                let p = center + radii * Vec2::from_angle(angle);
+                if within {
+                    p.distance(deepest)
+                } else {
+                    p.distance(p.clamp(min, max))
+                }
+            };
+            const STEPS: usize = 256;
+            let step = std::f32::consts::TAU / STEPS as f32;
+            let near = (0..STEPS)
+                .map(|k| k as f32 * step)
+                .min_by(|a, b| off(*a).total_cmp(&off(*b)))
+                .unwrap_or(0.0);
+            // One least between the samples either side of the nearest.
+            let (mut lo, mut hi) = (near - step, near + step);
+            for _ in 0..40 {
+                let (a, b) = (lo + (hi - lo) / 3.0, hi - (hi - lo) / 3.0);
+                if off(a) <= off(b) {
+                    hi = b;
+                } else {
+                    lo = a;
+                }
+            }
+            let least = off(0.5 * (lo + hi));
+            if within {
+                -least
+            } else {
+                least
+            }
+        }
+    }
 }
 
 /// Whether the outline `path` is thinner than twice `offset` somewhere
@@ -429,8 +489,11 @@ pub(crate) fn folded(path: &ArcPath, p: Vec2, offset: f32) -> bool {
 
 /// How near the most any ink of a frame laid outward reaches toward the
 /// outline must lie to its offset, in points (#308, ruling B15.1): a
-/// hundredth, what the engine solves the offset to (`OFFSET_TOLERANCE`).
-pub(crate) const REACH_TOLERANCE: f32 = 0.01;
+/// hundredth, what the engine solves the offset to (`OFFSET_TOLERANCE`),
+/// and a ten-thousandth for what measuring it rounds, at coordinates of
+/// some hundred points: a frame found by halving stands at the edge of the
+/// engine's tolerance (`Layout::nearest`, #400).
+pub(crate) const REACH_TOLERANCE: f32 = 0.0101;
 
 /// The most a glyph's anchor may lie off its frame's band curve, and the
 /// most its frame's anchors' distance from the outline may spread, in
@@ -1764,8 +1827,16 @@ pub(crate) fn the_sweep() -> &'static SweepWork {
 /// and each is counted so (`halves::resizing_steps`,
 /// `halves::inking_steps`): that frame takes 35,520, and the worst, the
 /// quatrain outward round the 600 × 12 rectangle, `Once` at span ½ with
-/// sides, 41,814, most of it tracking and side lays. The bound is some
-/// 10% over that.
+/// sides, 41,814, most of it tracking and side lays: the bound was some
+/// 10% over that. Since #400 a cut frame is laid again without its sides
+/// only where they were made room for, and that frame takes 34,890; the
+/// worst, the quatrain outward round the rounded 10:1 rectangle, `Fit` at
+/// its natural span, 41,242, the last of it the search for a nearer place
+/// (`halves::CLOSED_IN_STEPS`).
+///
+/// Control: every cut frame with sides laid again without them
+/// (`sides_crowded` read as set), 63,280; that search not stopped at
+/// `CLOSED_IN_STEPS`, 102,081.
 pub const SWEEP_MOST_STEPS: usize = 46_000;
 
 /// The most path lookups a glyph step of a frame may take on the mean,
@@ -1810,15 +1881,15 @@ fn test_flow_halves_no_frame_of_the_sweep_takes_more_than_46000_glyph_steps() {
 /// work, the constant unchanged (R45's per-input bound rests on it), and
 /// R47.1 measured 400,000 over 59,468, ×6.7, most of the loss in shaping
 /// every reshape again. Since #304 a reshape at a size shapes nothing,
-/// and is counted so: 400,000 over 41,814, ×9.6.
+/// and is counted so: 400,000 over 41,814, ×9.6; and since #400 over
+/// 41,242, ×9.7.
 ///
-/// Controls: with the budget a tenth of what it is, red; with a size-only
-/// reshape counted as a shaping again, the sweep's worst frame takes
-/// 55,840, ×7.2, red; with a
-/// junction's step never aimed by what its last round gave, the worst
-/// frame took 42,219, and with a line's lay never warm-started from its
-/// last 41,734 (at R44, in tracking steps alone). (No `do_*` twin: it
-/// reads test counters.)
+/// Controls: with the budget a tenth of what it is, red; with a
+/// size-only reshape counted as a shaping again, the sweep's worst
+/// frame takes 55,840, ×7.2, red; with a junction's step never aimed by
+/// what its last round gave, the worst frame took 42,219, and with a
+/// line's lay never warm-started from its last 41,734 (at R44, in
+/// tracking steps alone). (No `do_*` twin: it reads test counters.)
 #[test]
 fn test_flow_halves_the_budget_is_nine_times_the_sweeps_worst_frame() {
     use crate::flow::place::halves::TRACK_BUDGET;
@@ -1980,8 +2051,10 @@ pub(crate) fn most_step_lookups(to: usize) -> usize {
 /// and `Once`, at span natural, ½ and whole, with sides and without
 /// (outward; rulings R34, R35). No two inks touch, text or ornament; no letter
 /// gap is below its line's font's own; no line's part runs backward; a
-/// line at a narrower span lies within its part at whole; and at every
-/// span each junction is a break, box to box (ruling R35.1): its two end
+/// line at a narrower span lies within its part at whole, or past it by
+/// no more than the two offsets off the outline are apart (each frame
+/// stands at the nearest found for it, #400); and at every span each
+/// junction is a break, box to box (ruling R35.1): its two end
 /// inks at least two word gaps apart — or, where their outward normals
 /// turn more than 135° apart, lines stacked across the thin outline,
 /// only not touching. What a frame's last resorts cannot hold it
@@ -2092,7 +2165,8 @@ pub fn do_flow_halves_hold_on_every_aspect() -> SweepWork {
                         .into_iter()
                         .take(sides_tried)
                     {
-                        let mut whole: (Vec<(f32, f32)>, f32, bool) = (Vec::new(), 0.0, false);
+                        let mut whole: (Vec<(f32, f32)>, f32, bool, Option<f32>) =
+                            (Vec::new(), 0.0, false, None);
                         for span in [
                             LineSpan::WHOLE,
                             LineSpan::new(0.5).unwrap_or(LineSpan::WHOLE),
@@ -2140,7 +2214,9 @@ pub fn do_flow_halves_hold_on_every_aspect() -> SweepWork {
                             if let Some(offset) = trace.offset {
                                 let inks_of = inks(&run, &placed);
                                 let (off, (least, most), measured, fold, past) =
-                                    band_residual(&run, &placed, &path, offset, &|_| x_height_per_point());
+                                    band_residual(&run, &placed, shape, &path, offset, &|_| {
+                                        x_height_per_point()
+                                    });
                                 work.anchors += measured;
                                 work.folded += fold;
                                 // Folds only where the outline is thinner
@@ -2290,13 +2366,15 @@ pub fn do_flow_halves_hold_on_every_aspect() -> SweepWork {
                             // Held against whole only at whole's size and
                             // cut: a last resort can end elsewhere.
                             if span == LineSpan::WHOLE {
-                                whole = (parts, size(&run), placed.truncated);
+                                whole = (parts, size(&run), placed.truncated, trace.offset);
                             } else if parts.len() == whole.0.len()
                                 && size(&run) == whole.1
                                 && placed.truncated == whole.2
                             {
+                                let offsets = trace.offset.zip(whole.3);
+                                let past = 1e-3 + offsets.map_or(0.0, |(a, b)| (a - b).abs());
                                 for (k, (part, at_whole)) in parts.iter().zip(&whole.0).enumerate() {
-                                    if part.0 < at_whole.0 - 1e-3 || part.1 > at_whole.1 + 1e-3 {
+                                    if part.0 < at_whole.0 - past || part.1 > at_whole.1 + past {
                                         faults.push(format!(
                                             "{what} line {k}: its part {part:?} passes its part at whole {at_whole:?}"
                                         ));
@@ -2770,7 +2848,7 @@ pub fn do_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance() {
         );
         let offset = trace.offset.expect("a frame on its halves has a band curve");
         let (off, _, measured, fold, past) =
-            band_residual(&run, &placed, &path, offset, &|_| x_height_per_point());
+            band_residual(&run, &placed, &shape, &path, offset, &|_| x_height_per_point());
         assert!(
             measured > 0 && off <= BAND_RESIDUAL && fold == 0,
             "{text:?}: {measured} anchors, the most {off} off its band curve, {fold} where it folds"
@@ -3744,7 +3822,7 @@ pub(crate) fn demo_map_frames() -> Vec<(String, usize, usize, Looks, BandMeasure
                                 let walked = ArcPath::closed(&path, f.start, f.direction, MIN_TABLE_SPACING);
                                 let heights: Vec<f32> =
                                     spans.iter().map(|(_, style)| x_height_of(style)).collect();
-                                band_residual(run, placed, &walked, offset, &|span| {
+                                band_residual(run, placed, &path, &walked, offset, &|span| {
                                     heights.get(span).copied().unwrap_or(f32::NAN)
                                 })
                             }
@@ -4331,12 +4409,13 @@ fn test_flow_halves_a_frames_shaping_inking_and_tracking_are_all_counted() {
 /// least 400,000 — ten times the most a frame of the aspect sweep took
 /// a glyph, rounded up, while a step counted tracking alone — and, as
 /// #304 restates it, at least eight times the sweep's most a glyph:
-/// 3,000 over 335, ×9.0. R47.1, once a step counted all of a frame's
-/// work (R46), held it to five: 3,000 over 599, ×5.0 (597 at d7242d38;
-/// on the frame's band curve 604 with the slide's stop at a step in its
-/// line's end removed, ruling B15.3 — the Ecclesiastes line inward round
-/// the 50:1 ellipse, `Fit`, both times), most of the loss in shaping
-/// every reshape again, which a reshape at a size no longer does.
+/// 3,000 over 335, ×9.0, and over 351 since #400, ×8.5. R47.1, once a
+/// step counted all of a frame's work (R46), held it to five: 3,000
+/// over 599, ×5.0 (597 at d7242d38; on the frame's band curve 604 with
+/// the slide's stop at a step in its line's end removed, ruling B15.3 —
+/// the Ecclesiastes line inward round the 50:1 ellipse, `Fit`, both
+/// times), most of the loss in shaping every reshape again, which a
+/// reshape at a size no longer does.
 /// Control: with the sweep's most a glyph past 375, red — as it is with a
 /// size-only reshape counted as a shaping again, 561 a glyph. (No `do_*`
 /// twin: it reads test counters.)
@@ -4363,18 +4442,20 @@ fn test_flow_halves_a_frames_budget_is_3000_glyph_steps_a_glyph() {
 /// where its side arcs meet them. Measured from the placement alone
 /// ([`band_residual`]: the x-height shaped in each span's style, the
 /// distance from the outline's nearest point): over the aspect sweep's
-/// 360 frames, 30,219 anchors, the most 0.0054 off its frame's curve and
+/// 360 frames, 30,237 anchors, the most 0.0054 off its frame's curve and
 /// the most a frame's spread 0.0108; over the demo maps' five frames,
 /// 0.0049 and 0.0098; within [`BAND_RESIDUAL`], 0.05, each.
 ///
 /// **Outward, the least offset that clears every ink.** The curve lies
 /// as near the outline as lets every ink of the frame, its side copies'
-/// included, clear it (ruling B15.1; review 5801763546): the most any ink
-/// reaches toward the outline from its anchor, as the engine models it
-/// ([`band_residual`]), is the frame's offset, within
-/// [`REACH_TOLERANCE`] — past it an ink crosses into the frame's gap,
-/// short of it the whole frame floats. Over the sweep's outward frames
-/// it lies from 0.0054 short of the offset to 0.0039 past it.
+/// included, clear it (ruling B15.1; review 5801763546): the box of the
+/// ink nearest the outline touches it, within [`REACH_TOLERANCE`],
+/// measured against the outline's plain geometry and nothing the engine
+/// reckons with ([`clearance`], #400, ruling B52.1; the ellipse in the
+/// box, as the engine took an ink, until then) — nearer, and it crosses
+/// into the frame's gap; further, and the whole frame floats. Over the
+/// sweep's outward frames it lies from 0.0087 off the outline to 0.0079
+/// into it.
 ///
 /// **Where the curve folds** (ruling B15.4). Inward round the 50:1
 /// ellipse, 600 × 12, the Ecclesiastes line `Once` at span whole lies on
@@ -4396,7 +4477,10 @@ fn test_flow_halves_a_frames_budget_is_3000_glyph_steps_a_glyph() {
 /// center read at the cap height, an `H` in place of the `x` (every
 /// frame, 4.91 at the most); the offset laid 5 further out than its inks
 /// want (the nearest inks 5.005 short of it), and 2 nearer (an ink 2.004
-/// past it). (No `do_*` twin: it reads the sweep and the demo maps.)
+/// past it); each ink's reach taken as its box's ellipse's (an ink 2.15
+/// past it, round a circle, #400); and the clearance grown afresh at each
+/// offset, not held (`Layout::clear_at`, #400: a line past its part at
+/// whole). (No `do_*` twin: it reads the sweep and the demo maps.)
 #[test]
 fn test_flow_halves_every_glyph_lies_on_its_frames_one_band_curve() {
     let sweep = the_sweep();
@@ -4983,7 +5067,8 @@ fn test_flow_halves_no_side_copy_is_left_across_the_outline() {
             None => lay(),
         };
         let offset = trace.offset.expect("a frame on its halves has a band curve");
-        let (_, _, _, _, past) = band_residual(&run, &placed, &path, offset, &|_| x_height_per_point());
+        let (_, _, _, _, past) =
+            band_residual(&run, &placed, &shape, &path, offset, &|_| x_height_per_point());
         let copies = placed
             .glyphs
             .iter()
@@ -5771,8 +5856,8 @@ fn extreme_touch_case(choices: &mut crate::util::tests::choices::Choices<'_>) ->
 /// frame's budget stopped keeps the copies it had where they hold the
 /// equal-gap rule, and is reported kept short, apart from an arc left
 /// empty: "To see a World in a Grain of Sand" at 16 pt round an ellipse
-/// 2,000 × 1,200 centered at (10⁶, 10⁶), `Spread` at span natural with
-/// `─═` on its sides, outward, at budgets from 40,000 to 60,000 in steps of
+/// 1,500 × 600 centered at (10⁶, 10⁶), `Spread` at span natural with
+/// `─═` on its sides, outward, at budgets from 20,000 to 50,000 in steps of
 /// 1,000. The first budget at which an arc is kept short places more
 /// glyphs than the last before it at which that arc was left empty, the
 /// other arc as it was.
@@ -5781,11 +5866,11 @@ fn extreme_touch_case(choices: &mut crate::util::tests::choices::Choices<'_>) ->
 /// their copies several times, where at the origin the band curve's forms
 /// answer for most of them (#362). Since the search moves to the count the
 /// solved gaps point to, a few solves where it once moved a count at a
-/// time, neither this ellipse nor the sharp square 2,000 across this was
-/// first laid round (`Once` at span ½ with an `=`, kept short at budgets
-/// from 5,000 to 8,000) is kept short at the origin at any budget from
-/// 1,000 to 40,000: a budget that affords an arc's floor row there
-/// affords the rest of its search.
+/// time, neither an ellipse 2,000 × 1,200 nor the sharp square 2,000
+/// across this was first laid round (`Once` at span ½ with an `=`, kept
+/// short at budgets from 5,000 to 8,000) is kept short at the origin at
+/// any budget from 1,000 to 40,000: a budget that affords an arc's floor
+/// row there affords the rest of its search.
 ///
 /// Control: with a stopped search's kept copies not reported, red. (No
 /// `do_*` twin: it sets a test seam.)
@@ -5794,7 +5879,7 @@ fn test_flow_halves_an_arc_kept_short_is_reported() {
     use crate::flow::place::halves::BUDGET_OVERRIDE;
     use crate::flow::place::SideLoss;
     let text = "To see a World in a Grain of Sand";
-    let size = Vec2::new(2_000.0, 1_200.0);
+    let size = Vec2::new(1_500.0, 600.0);
     let shape = outline(Rect::new(Vec2::splat(1e6) - size * 0.5, size), Shape::Ellipse);
     let layout = RingLayout {
         span: LineSpan::NATURAL,
@@ -5803,7 +5888,7 @@ fn test_flow_halves_an_arc_kept_short_is_reported() {
     };
     let fit = FitMode::Spread;
     let mut frames = Vec::new();
-    for budget in (40_000..60_000).step_by(1_000) {
+    for budget in (20_000..50_000).step_by(1_000) {
         let (_, placed, trace) = with_seam(&BUDGET_OVERRIDE, budget, || {
             frame_with(text, 16.0, &shape, &fit, &layout, true)
         });
@@ -5833,7 +5918,7 @@ fn test_flow_halves_an_arc_kept_short_is_reported() {
         return;
     }
     panic!(
-        "no arc is reported kept short at any budget from 40,000 to 60,000: {:?}",
+        "no arc is reported kept short at any budget from 20,000 to 50,000: {:?}",
         frames
             .iter()
             .map(|f| (f.0, f.1.clone()))
@@ -6039,4 +6124,177 @@ pub fn do_flow_halves_lays_a_frame_as_long_as_placement_lays_as_it_lays_a_smalle
             if answers { "" } else { "not " }
         );
     }
+}
+
+/// Frames whose offset is hard to solve, laid outward: each stands at the
+/// least offset known for it, and there every ink clears the outline, its
+/// two lines are off each other and neither is pressed, no junction falls
+/// short of a break, and no glyph is lost.
+///
+/// Controls, each red in `Layout::nearest` and what it starts from: not
+/// run for a frame an ink of which touches (`closed_in` never set: the
+/// disks round 420 × 201 are 8.1 further out, the macrons 86.9); the
+/// climb begun at 0 (the macrons, 36.5); its step not halved back (the
+/// macrons, 9.5); an offset taken that the inks want more than (an ink
+/// 30.7 into the outline 420 × 201), one that presses a line (80 × 190),
+/// one that leaves a junction short (299 × 195), or one where the lines
+/// touch (236 × 194). And of the rounds before: no bracket round the
+/// answer (`Tried::next`), or the least miss kept on either side of the
+/// outline (`nearer`): 105 × 76, 2.1; the clearance grown afresh at each
+/// offset (`Layout::clear_at`): 122 × 169, 6.2, and two glyphs lost round
+/// 236 × 194. (No `do_*` twin: it reads a test seam.)
+#[test]
+fn test_flow_halves_a_frame_laid_outward_stands_at_the_nearest_offset_known() {
+    let once = || FitMode::Once { filler: None };
+    let fit = || FitMode::Fit { min: 0.5, max: 2.0 };
+    let hs = "HHHHHH HHHHHH HHHHH";
+    let world = "To see a World in a Grain of Sand, And a Heaven in a Wild Flower";
+    // The outline, its corners' radius a percent and an ellipse with none;
+    // the text, its size, fit, span and sides; the most its offset may be,
+    // its glyphs, and how many of its lines are pressed wherever it stands.
+    let frames = [
+        (
+            ([420.0, 201.0], Some(0), "● ● ●", 84.559_68, fit(), 0.0, None),
+            80.5,
+            4,
+            0,
+        ),
+        (
+            ([1100.0, 429.0], Some(57), "¯¯¯¯", 309.0, once(), 1.0, None),
+            -36.54,
+            4,
+            0,
+        ),
+        (
+            (
+                [386.0, 180.0],
+                None,
+                "^^^^^^^^^^",
+                45.5,
+                FitMode::Spread,
+                0.5,
+                None,
+            ),
+            -3.97,
+            10,
+            0,
+        ),
+        (
+            ([98.0, 76.0], Some(0), hs, 40.66, once(), 0.5, Some("❦")),
+            18.52,
+            14,
+            0,
+        ),
+        (
+            ([105.0, 76.0], Some(0), hs, 40.66, once(), 0.5, Some("❦")),
+            20.36,
+            15,
+            0,
+        ),
+        (
+            ([219.0, 267.0], Some(5), world, 72.0, FitMode::Spread, 1.0, None),
+            34.53,
+            26,
+            0,
+        ),
+        (
+            (
+                [185.0, 127.0],
+                Some(14),
+                "\u{201c}\u{201d}",
+                42.0,
+                once(),
+                1.0,
+                None,
+            ),
+            8.36,
+            2,
+            0,
+        ),
+        (
+            (
+                [122.0, 169.0],
+                Some(8),
+                "MANDALA MAKES WALKS",
+                42.855_484,
+                once(),
+                0.0,
+                None,
+            ),
+            20.22,
+            17,
+            0,
+        ),
+        (
+            ([80.0, 190.0], Some(0), "● ● ●", 43.584_46, fit(), 0.0, None),
+            15.34,
+            4,
+            0,
+        ),
+        (
+            ([299.0, 195.0], Some(0), hs, 97.247_246, once(), 0.0, Some("|")),
+            44.41,
+            25,
+            1,
+        ),
+        (
+            (
+                [236.0, 194.0],
+                Some(45),
+                "नमस्ते दुनिया",
+                228.153_14,
+                once(),
+                0.0,
+                None,
+            ),
+            149.05,
+            10,
+            0,
+        ),
+    ];
+    let mut missed = Vec::new();
+    for ((size, radius, text, points, fit, span, sides), most, glyphs, pressed) in frames {
+        let shape = outline(
+            Rect::new(Vec2::ZERO, Vec2::from(size)),
+            radius.map_or(Shape::Ellipse, |r| Shape::Rectangle {
+                radius: Percent::new(r),
+            }),
+        );
+        let layout = RingLayout {
+            span: LineSpan::new(span).expect("a span is from 0 to 1"),
+            sides: sides.map(|s: &str| (s.to_string(), Rgba::opaque(9, 9, 9))),
+            ..RingLayout::whole()
+        };
+        let (run, placed, trace) = frame_with(text, points, &shape, &fit, &layout, true);
+        let offset = trace.offset.expect("a frame on its halves has a band curve");
+        let boxes = inks(&run, &placed);
+        let nearest = boxes
+            .iter()
+            .flatten()
+            .map(|ink| clearance(&shape, *ink))
+            .fold(f32::INFINITY, f32::min);
+        // Of its two lines' inks, the least any is off one of the other's.
+        let line = |k: usize| {
+            let of = trace.lines.get(k).map_or(0..0, |l| l.glyphs.clone());
+            boxes[of].iter().flatten().copied().collect::<Vec<_>>()
+        };
+        let (first, second) = (line(0), line(1));
+        let apart = first
+            .iter()
+            .flat_map(|a| second.iter().map(|b| gap(*a, *b)))
+            .fold(f32::INFINITY, f32::min);
+        let (laid, unheld) = (placed.glyphs.len(), &trace.unheld);
+        if offset > most + REACH_TOLERANCE
+            || nearest < -REACH_TOLERANCE
+            || apart <= INK_TOLERANCE
+            || laid < glyphs
+            || unheld.pressed.len() > pressed
+            || !unheld.junctions.is_empty()
+        {
+            missed.push(format!(
+                "round {size:?}: at {offset}, {nearest} off it, its lines {apart} apart, {laid} glyphs, {unheld:?}"
+            ));
+        }
+    }
+    assert!(missed.is_empty(), "{missed:#?}");
 }

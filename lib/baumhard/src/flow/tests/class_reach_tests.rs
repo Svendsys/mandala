@@ -219,6 +219,7 @@ fn test_flow_halves_an_offset_tried_is_held_to_what_the_inks_can_want() {
         bound,
         1e-2,
         8,
+        true,
         |offset, _: Option<&f32>| {
             tried.push(offset);
             offset

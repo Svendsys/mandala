@@ -337,19 +337,24 @@ const SEED_SHARE: f32 = 0.9;
 /// #304 a reshape at a size shapes nothing and is counted so
 /// ([`resizing_steps`]), and an inking counts each distinct glyph's read
 /// ([`inking_steps`]): the sweep's worst, the quatrain outward round the
-/// 600 × 12 rectangle, `Once` at span ½ with sides, takes 41,814, and the
-/// budget is nine times that.
+/// 600 × 12 rectangle, `Once` at span ½ with sides, took 41,814, and the
+/// budget nine times that; since #400, which lays a cut frame again
+/// without its sides only where they were made room for, the worst is the
+/// quatrain outward round the rounded 10:1 rectangle, `Fit` at its natural
+/// span, its nearer place searched for up to [`CLOSED_IN_STEPS`] and
+/// halved back to, 41,242, and the budget nine times it.
 pub(crate) const TRACK_BUDGET: usize = 400_000;
 
 /// The glyph steps a frame's work may take a glyph of its text, past
 /// [`TRACK_BUDGET`] (ruling R44.2): ten times the most any frame of the
 /// aspect sweep took a glyph, rounded up, while a step counted tracking
 /// alone; five times its 597 once a step counted all of a frame's work
-/// (rulings R46, R47.1); nine times its 335 since #304, which counts a
-/// reshape at a size and an inking as they run. A frame's work grows with its
-/// text, so a fixed count would cut real text past some length — a
-/// 2,000-word frame took more than 400,000 — where this bounds the work
-/// a glyph, and the glyph cap ([`MAX_PLACED_GLYPHS`]) bounds the glyphs.
+/// (rulings R46, R47.1); eight and a half times its 351 since #304,
+/// which counts a reshape at a size and an inking as they run. A frame's
+/// work grows with its text, so a fixed count would cut real text past
+/// some length — a 2,000-word frame took more than 400,000 — where this
+/// bounds the work a glyph, and the glyph cap ([`MAX_PLACED_GLYPHS`])
+/// bounds the glyphs.
 pub(crate) const STEPS_PER_GLYPH: usize = 3_000;
 
 /// A frame's work budget, in glyph steps, for a text of `glyphs`
@@ -748,9 +753,9 @@ const REACH_SLACK: f64 = 1.0 / (1_u64 << 16) as f64;
 /// its center and half size besides (rulings R33.1, B46.1). What a line's
 /// ink box's corners lie off the curve (`InkLay::cluster`: its center set
 /// `rise` below the curve's point, its corners its half size off it), and
-/// what the offset an ink wants of the curve reaches ([`Reach::of`]: its
-/// support along a normal of length one, its half size's, and its rise
-/// along it).
+/// what the offset an ink wants of the curve reaches ([`Reach::of`]: no
+/// further than its box's support along a normal of length one, where it is
+/// past the outline's tangent under its anchor, and its rise along it).
 fn ink_reach(anchor: f32, ink: Ink) -> f64 {
     let l1 = |v: Vec2| f64::from(v.x).abs() + f64::from(v.y).abs();
     let center = (ink.min + ink.max) * 0.5;
@@ -1709,12 +1714,22 @@ struct Tracked {
 }
 
 /// How far an ink set on the frame's band curve reaches along the
-/// outward normal `n` under its anchor (#308, ruling B15.1): toward the
-/// outline and away from it, as the ellipse its box bounds does — the
-/// support of that ellipse, from the anchor its center lies straight
-/// above or below. An ink whose `toward` is the frame's offset touches
-/// the outline's tangent there, as every ink did when each was pushed
-/// off the outline by its own reach.
+/// outward normal under its anchor (#308, ruling B15.1): toward the
+/// outline and away from it.
+///
+/// **Outward**, `toward` is the least offset of the curve at which the
+/// ink's box clears the outline ([`clears_at`], #400, ruling B52.1): the
+/// box the gaps between inks are measured from, and the one a drawn
+/// ring's inks are answered as
+/// ([`Projector::ring_inks`](crate::projection::Projector::ring_inks)).
+/// **Inward**, where a frame's ink band is centered on the outline, both
+/// are the support of the ellipse its box bounds, from the anchor its
+/// center lies straight above or below: which on a side is the box's.
+///
+/// (Until #400 `toward` was that support outward too. Where the normal
+/// leans, a box's corner lies past the ellipse in it, so a letter riding
+/// a corner of a sharp outline reached across it, into the node: an `H`
+/// of a frame laid `Once` round a 90 × 90 square at 27 points by 1.5.)
 #[derive(Copy, Clone, Debug, Default)]
 struct Reach {
     toward: f32,
@@ -1722,16 +1737,86 @@ struct Reach {
 }
 
 impl Reach {
-    /// The reach of an ink whose center is `middle` below its anchor
-    /// (negative above it), its half size `half`, along `normal`.
-    fn of(middle: f32, half: Vec2, normal: Vec2) -> Reach {
+    /// The reach of an ink whose center is `rise` below its anchor
+    /// (negative above it), its half size `half`, along `normal`: of a
+    /// frame laid outward round an outline whose bends have the semi-axes
+    /// `bends` ([`ArcPath::bend_axes`]), or, `None`, of one laid inward.
+    ///
+    /// Cost: O(1).
+    fn of(rise: f32, half: Vec2, normal: Vec2, bends: Option<Vec2>) -> Reach {
         let support = (normal * half).length();
-        let along = middle * normal.y;
+        let along = rise * normal.y;
         Reach {
-            toward: support - along,
+            toward: bends
+                .and_then(|axes| clears_at(rise, half, normal, axes))
+                .unwrap_or(support - along),
             away: support + along,
         }
     }
+}
+
+/// The least offset off a convex outline at which a box of half size
+/// `half` clears it, the box's center `rise` below (negative above) an
+/// anchor that far along the outward `normal` from the outline's point
+/// under it (#400): where that point lies on a bend, which is an ellipse's
+/// arc of semi-axes `axes` ([`ArcPath::bend_axes`]) — a rounded corner's a
+/// circle's, a sharp one's of no size — running on into the outline's
+/// sides past its ends. `None` where the normal is level or plumb, on a
+/// side or at an ellipse's tip, where the box's own half size is the
+/// answer, and where the answer is not a number.
+///
+/// Taken from the bend's center, in the quarter the normal points into,
+/// the box's nearest corner leaves the outline where it leaves the bend,
+/// `|corner / axes| = 1`, or before that where the box has passed the bend
+/// altogether, above it or beside it: with a sharp corner always the
+/// latter. In `f64`, and with the terms in the bend's own size canceled
+/// out by hand, so that a bend however large answers as a small one does.
+///
+/// Cost: O(1).
+fn clears_at(rise: f32, half: Vec2, normal: Vec2, axes: Vec2) -> Option<f32> {
+    if normal.x == 0.0 || normal.y == 0.0 {
+        return None;
+    }
+    let (nx, ny) = (f64::from(normal.x).abs(), f64::from(normal.y).abs());
+    let (a, b) = (f64::from(axes.x), f64::from(axes.y));
+    // The box's nearest corner from its anchor, outward positive.
+    let (vx, vy) = (
+        -f64::from(half.x),
+        f64::from(rise) * f64::from(normal.y.signum()) - f64::from(half.y),
+    );
+    // The bend's point under the anchor, `(a² nx, b² ny) / m`, and how far
+    // the bend reaches past it along each axis.
+    let m = (a * nx).hypot(b * ny);
+    let ((px, py), (past_x, past_y)) = if m > 0.0 {
+        (
+            (a * a * nx / m, b * b * ny / m),
+            (
+                a * (b * ny).powi(2) / (m * (m + a * nx)),
+                b * (a * nx).powi(2) / (m * (m + b * ny)),
+            ),
+        )
+    } else {
+        ((0.0, 0.0), (0.0, 0.0))
+    };
+    // The offset at which the box is past the bend along each axis, and
+    // whether it has then not passed the bend's center along the other.
+    let (beside, above) = ((past_x - vx) / nx, (past_y - vy) / ny);
+    let clears_beside = py + vy + ny * beside <= 0.0;
+    let clears_above = px + vx + nx * above <= 0.0;
+    let at = match (clears_beside, clears_above) {
+        (true, false) => beside,
+        (false, true) => above,
+        (false, false) if a > 0.0 && b > 0.0 => {
+            let (ia, ib) = (1.0 / (a * a), 1.0 / (b * b));
+            let square = m * (nx * nx * ia + ny * ny * ib);
+            let linear = 1.0 + m * (vx * nx * ia + vy * ny * ib);
+            let none = 2.0 * (vx * nx + vy * ny) + m * (vx * vx * ia + vy * vy * ib);
+            -none / (linear + (linear * linear - square * none).max(0.0).sqrt())
+        }
+        _ => beside.min(above),
+    };
+    let at = at as f32;
+    at.is_finite().then_some(at)
 }
 
 /// An ink as a frame line's pairwise rule sets it ([`pair`]).
@@ -1757,8 +1842,6 @@ struct Set {
     /// ([`OffsetPoint::normal`](crate::flow::path::OffsetPoint::normal)):
     /// at a sharp corner, the way from the corner to it.
     normal: Vec2,
-    /// How far it reaches toward and away from the outline (#308).
-    reach: Reach,
 }
 
 /// How the band curve bends on from a set ink (#309): as the form that
@@ -1906,6 +1989,9 @@ struct InkLay<'w> {
     /// Each ink's reach from its anchor, in the order of
     /// [`boxes`](Self::boxes).
     reaches: Vec<Reach>,
+    /// The semi-axes of the outline's bends its inks clear, for a frame
+    /// laid outward ([`bends_cleared`], #400).
+    bends: Option<Vec2>,
     /// Whether it is a model lay (#309, ruling B16.2d): each letter set
     /// where the band curve's form puts it ([`model_set`]), no path
     /// lookup, but where the form ends or the letter would stand too near
@@ -1984,6 +2070,7 @@ impl<'w> InkLay<'w> {
             ratio: 1.0,
             band,
             reaches: Vec::new(),
+            bends: bends_cleared(walk),
             modeled: false,
             formed: (0, 0),
             abandoned: false,
@@ -2010,7 +2097,6 @@ impl<'w> InkLay<'w> {
             center: c,
             moves: on.moves,
             normal: on.normal,
-            reach: Reach::of(rise, half, on.normal),
         }
     }
 
@@ -2215,7 +2301,7 @@ impl<'w> InkLay<'w> {
         }
         self.first.get_or_insert(set);
         self.boxes.push((set.at - half, set.at + half));
-        self.reaches.push(set.reach);
+        self.reaches.push(Reach::of(rise, half, set.normal, self.bends));
         self.earlier.rotate_right(1);
         self.earlier[0] = self.last;
         self.s = set.center + 0.5 * extent(set.moves, size.x, size.y) + (advance - ink.max.x);
@@ -3236,7 +3322,6 @@ fn model_root<'p>(
                         center: s,
                         moves: at.moves,
                         normal: at.normal,
-                        reach: Reach::default(),
                     },
                     None,
                     offset,
@@ -3340,7 +3425,6 @@ fn model_set(
         center,
         moves: on.moves,
         normal: on.normal,
-        reach: Reach::of(rise, half, on.normal),
     })
 }
 
@@ -3434,6 +3518,15 @@ struct Layout<'a> {
     /// it to, along with the lines' own inks. `None` before a fill, or
     /// without sides.
     sides: std::cell::RefCell<Option<SideWant>>,
+    /// Whether a junction has yet been grown for a copy of the side
+    /// ornament ([`Layout::grow`], #400), its words' break met: where none
+    /// has, every clearance is the one the frame grows with no sides, and
+    /// laying it again without them lays the same lines.
+    sides_crowded: Cell<bool>,
+    /// Whether the last solve of the offset ([`Layout::lay_clear`]) closed
+    /// in on it ([`CLOSING_ROUNDS`], #400), and so may stand the frame past
+    /// a nearer offset it stands at too ([`Layout::nearest`]).
+    closed_in: Cell<bool>,
     /// The lines its last few [`track`]s laid ([`TrackMemo`]).
     tracked: std::cell::RefCell<TrackMemo>,
 }
@@ -3839,6 +3932,8 @@ impl<'a> Layout<'a> {
             offset_bound: Cell::new(f32::INFINITY),
             centers: std::cell::RefCell::new(centers.into()),
             sides: std::cell::RefCell::new(None),
+            sides_crowded: Cell::new(false),
+            closed_in: Cell::new(false),
             tracked: std::cell::RefCell::new(TrackMemo::default()),
         }
     }
@@ -3998,6 +4093,7 @@ impl Layout<'_> {
         for (k, clusters) in lines {
             let walk = self.walk(k, run);
             let normal = walk.path.offset_at(self.halves.apexes[k], 0.0).normal;
+            let bends = bends_cleared(&walk);
             reaches.extend(
                 clusters
                     .iter()
@@ -4006,7 +4102,7 @@ impl Layout<'_> {
                         Body::Inked { ink, .. } => {
                             let rise =
                                 0.5 * (ink.min.y + ink.max.y) - band.anchor(&run.glyphs[c.glyphs.start], ink);
-                            Some(Reach::of(rise, (ink.max - ink.min) * 0.5, normal))
+                            Some(Reach::of(rise, (ink.max - ink.min) * 0.5, normal, bends))
                         }
                         Body::Boxed { .. } => None,
                     }),
@@ -4818,7 +4914,6 @@ impl<'s> SideArc<'s> {
                 center: ca,
                 moves: on.moves,
                 normal: on.normal,
-                reach: Reach::default(),
             },
             to,
             floor: side.arc_floor()?.max(held_apart(from, side.extent())),
@@ -5608,10 +5703,10 @@ impl Layout<'_> {
     /// unknown for the frame, at each span its clearance is grown at
     /// ([`Layout::clear_at`]), from the offset the lines' inks would want
     /// at their halves' apexes ([`Layout::estimate`]): at whole as the
-    /// frame at whole solves it, so that a narrower span's clearance is grown on from the very
-    /// clearance the frame at whole holds, and a line at the narrower span
-    /// lies within where it lies at whole, whatever the offset each span's
-    /// lines want.
+    /// frame at whole solves it, so that a narrower span's clearance is
+    /// grown on from the very clearance the frame at whole holds, and a
+    /// line at the narrower span lies within where it lies at whole,
+    /// whatever the offset each span's lines want.
     ///
     /// Cost: [`clear_at`](Self::clear_at)'s, once at whole and, below it,
     /// once more at `span`.
@@ -5628,6 +5723,7 @@ impl Layout<'_> {
             memo: LayMemo::default(),
             backtracks,
         };
+        self.closed_in.set(false);
         // From the offset the lines' inks would want at their halves'
         // apexes, whatever the frame stood at before: what the frame at
         // whole starts from too.
@@ -5647,14 +5743,20 @@ impl Layout<'_> {
     /// stands at, so that the clearance is grown at nearly the offset it
     /// ends at; then, the clearance grown, checked against the lines as
     /// they lie, and the clearance grown again from `seed` at the offset
-    /// they want where they miss it by more than [`OFFSET_TOLERANCE`] —
-    /// the line through the last two misses aimed at none, as
-    /// [`solve_offset`] aims it, and held as it holds it — [`OFFSET_ROUNDS`]
-    /// times at most.
+    /// they want where they miss it by more than [`OFFSET_TOLERANCE`],
+    /// [`OFFSET_ROUNDS`] times at most. Outward, a frame that misses it a
+    /// second time holds the clearance it has grown, and settles its offset
+    /// against that ([`CLOSING_ROUNDS`], #400): a letter that turns a sharp
+    /// corner wants an offset that changes by many times what the curve
+    /// moved by, and a clearance grown afresh at each offset would move it
+    /// by more; what the clearance then lacks is grown on from there. The
+    /// offset it settles at is the least tried that every ink clears the
+    /// outline at ([`nearer`]).
     ///
     /// Cost: a lay of each line at `seed` for each offset tried, one where
-    /// the frame's last offset holds; and a clearance search for each
-    /// offset the lines are checked at, one where it holds.
+    /// the frame's last offset holds; a clearance search for each offset
+    /// the lines are checked at, one where it holds; and, for a frame that
+    /// closes in, a lay of each line for each offset it tries.
     fn clear_at(
         &self,
         run: &ShapedRun,
@@ -5669,24 +5771,14 @@ impl Layout<'_> {
             self.offset.set(f32::from_bits(bits as u32));
             return self.grow(run, lines, side, span, seed, search);
         }
-        let tolerance = self.halves.offset_tolerance();
-        let (settled, _) = solve_offset(
-            self.offset.get(),
-            self.offset_bound.get(),
-            tolerance,
-            OFFSET_ROUNDS,
-            |offset, _: Option<&Vec<Line>>| {
-                self.offset.set(offset);
-                self.lay(run, lines, seed, span, &mut search.memo)
-            },
-            |laid| self.wants(laid),
-            &|| self.spent_all(),
-        );
+        let settled = self.settle(run, lines, seed, span, OFFSET_ROUNDS, search);
         self.offset.set(settled);
+        let tolerance = self.halves.offset_tolerance();
         let mut last: Option<(f32, f32)> = None;
+        let mut from = seed;
         let mut round = 0;
         loop {
-            let cleared = self.grow(run, lines, side, span, seed, search);
+            let cleared = self.grow(run, lines, side, span, from, search);
             round += 1;
             let offset = self.offset.get();
             let miss = self.wants(&cleared.lines) - offset;
@@ -5696,10 +5788,44 @@ impl Layout<'_> {
             {
                 return cleared;
             }
-            let next = next_offset(offset, miss, last, offset + miss, self.offset_bound.get());
+            let next = if self.outward && round >= 2 {
+                from = cleared.clear;
+                self.closed_in.set(true);
+                self.settle(run, lines, from, span, CLOSING_ROUNDS, search)
+            } else {
+                next_offset(offset, miss, last, offset + miss, self.offset_bound.get())
+            };
             last = Some((offset, miss));
             self.offset.set(next);
         }
+    }
+
+    /// The offset the inks of the lines laid at `span` with their
+    /// clearance held at `clear` want ([`solve_offset`]), from the one the
+    /// frame stands at, in `rounds` lays at most.
+    fn settle(
+        &self,
+        run: &ShapedRun,
+        lines: &[Prepared],
+        clear: Clear,
+        span: f32,
+        rounds: usize,
+        search: &mut Search,
+    ) -> f32 {
+        let (settled, _) = solve_offset(
+            self.offset.get(),
+            self.offset_bound.get(),
+            self.halves.offset_tolerance(),
+            rounds,
+            self.outward,
+            |offset, _: Option<&Vec<Line>>| {
+                self.offset.set(offset);
+                self.lay(run, lines, clear, span, &mut search.memo)
+            },
+            |laid| self.wants(laid),
+            &|| self.spent_all(),
+        );
+        settled
     }
 
     /// The lines laid at `span` with each line's clearance grown from
@@ -5804,6 +5930,7 @@ impl Layout<'_> {
                     // the path between the end inks: the arcs from the
                     // junction to each line's end ink, less the inks'
                     // own halves.
+                    self.sides_crowded.set(true);
                     let room = side.map_or(0.0, |(drawn, range)| {
                         SideOrnament::new(self, drawn, range.clone()).room()
                     });
@@ -6991,58 +7118,150 @@ fn offset_from(reaches: &[Reach], outward: bool, side: Option<SideWant>) -> f32 
     }
 }
 
+/// The most offsets a frame is laid at, its clearance held, to close in on
+/// the one its inks want where [`OFFSET_ROUNDS`] may not settle it
+/// ([`Layout::clear_at`], #400): the bracket halves every third lay at
+/// least ([`Tried`]), so this many halve one a thousand points wide to
+/// [`OFFSET_TOLERANCE`].
+const CLOSING_ROUNDS: usize = 52;
+
+/// The offsets a frame's band curve has been tried at ([`solve_offset`]),
+/// as far as the next is aimed by them: the last, and the bracket the
+/// answer lies in — the last offset whose inks wanted more, and the last
+/// whose inks wanted less, once there is one of each.
+///
+/// The next is where the line through the last two misses crosses none
+/// ([`next_offset`]), but the middle of the bracket where that lies
+/// outside it, or where two rounds have not halved it (#400): round a
+/// sharp corner the offset wanted falls by many times what the curve
+/// moved by, and the line alone circles the answer. Where the offset
+/// wanted jumps past the one laid at, no offset is the answer, and the
+/// bracket closes on the jump.
+#[derive(Default)]
+struct Tried {
+    last: Option<(f32, f32)>,
+    /// The offsets that wanted more and less.
+    short: Option<f32>,
+    past: Option<f32>,
+    /// The bracket's width one round ago and two.
+    widths: [Option<f32>; 2],
+}
+
+impl Tried {
+    /// The offset to try after `offset`, which missed by `miss`, held to
+    /// within `bound` of none ([`held_offset`]).
+    fn next(&mut self, (offset, miss): (f32, f32), bound: f32) -> f32 {
+        *(if miss > 0.0 {
+            &mut self.short
+        } else {
+            &mut self.past
+        }) = Some(offset);
+        let aimed = next_offset(offset, miss, self.last, offset + miss, bound);
+        self.last = Some((offset, miss));
+        let (Some(short), Some(past)) = (self.short, self.past) else {
+            return aimed;
+        };
+        let width = (past - short).abs();
+        let slow = self.widths[1].is_some_and(|before| width > 0.5 * before);
+        self.widths = if slow {
+            [Some(0.5 * width), None]
+        } else {
+            [Some(width), self.widths[0]]
+        };
+        let inside = aimed > short.min(past) && aimed < short.max(past);
+        if slow || !inside {
+            short + 0.5 * (past - short)
+        } else {
+            aimed
+        }
+    }
+
+    /// Whether the bracket is no wider than `tolerance`.
+    fn closed(&self, tolerance: f32) -> bool {
+        matches!((self.short, self.past), (Some(short), Some(past)) if (past - short).abs() <= tolerance)
+    }
+}
+
+/// Whether a frame laid at one offset, given with by how much it misses
+/// what its inks want, is kept before one laid at another, neither at it.
+/// `outward`, one whose every ink clears the outline — it wants less than
+/// it has — before one with an ink across it, and of two that clear the
+/// one nearer the outline (#400); otherwise the one that misses by less.
+fn nearer((offset, miss): (f32, f32), (held, missed): (f32, f32), outward: bool) -> bool {
+    match (outward && miss < 0.0, outward && missed < 0.0) {
+        (true, true) => offset < held,
+        (false, false) => miss.abs() < missed.abs(),
+        (clears, _) => clears,
+    }
+}
+
 /// The offset a frame's band curve settles at, and the frame laid there
 /// (#308): where the offset its lay wants ([`offset_from`], by `wants`)
 /// is the offset it was laid at, to `tolerance`. `lay` lays the frame at
 /// an offset, given the lay before when there is one. The first lay is
 /// at `start`, the second at the offset the first wants, and each after
 /// where the line through the last two lays' misses — the offset wanted
-/// less the offset laid at — crosses none (the secant): round a tight
+/// less the offset laid at — crosses none (the secant), within the
+/// bracket the misses set ([`Tried`]): round a tight
 /// bend the ink nearest the outline turns with its line's letters, and
 /// the offset it wants swings past where it was laid by more than the
 /// change, so laying the frame again at what the last wanted would
 /// circle the answer and never reach it. Each offset tried is held to
 /// within `bound` of none ([`held_offset`], rulings B46.2, B46.3), which
 /// no offset the frame's inks want lies past.
-/// [`OFFSET_ROUNDS`] lays at most, fewer with `stop`; the lay whose miss
-/// is the least is kept. A miss that is not a number — no ink — keeps
-/// the lay.
+/// `rounds` lays at most, fewer with `stop` or where the bracket closes on
+/// a jump; the [`nearer`] lay, for a frame laid `outward` or not, is kept.
+/// A miss that is not a number — no ink — keeps the lay.
 ///
 /// Cost: `lay`'s, once for each offset tried.
+#[allow(clippy::too_many_arguments)] // What to solve, how near and how long, and the lay.
 pub(crate) fn solve_offset<T: Clone>(
     start: f32,
     bound: f32,
     tolerance: f32,
     rounds: usize,
+    outward: bool,
     mut lay: impl FnMut(f32, Option<&T>) -> T,
     wants: impl Fn(&T) -> f32,
     stop: &dyn Fn() -> bool,
 ) -> (f32, T) {
     let mut offset = held_offset(start, bound);
     let mut laid = lay(offset, None);
-    let mut best: Option<(f32, f32, T)> = None;
-    let mut before: Option<(f32, f32)> = None;
+    let mut best: Option<((f32, f32), T)> = None;
+    let mut tried = Tried::default();
     for round in 1..=rounds {
         let wanted = wants(&laid);
         if !wanted.is_finite() {
             return (offset, laid);
         }
         let miss = wanted - offset;
-        if best.as_ref().is_none_or(|(_, least, _)| miss.abs() < *least) {
-            best = Some((offset, miss.abs(), laid.clone()));
+        if miss.abs() <= tolerance {
+            return (offset, laid);
         }
-        if miss.abs() <= tolerance || round == rounds || stop() {
+        if best
+            .as_ref()
+            .is_none_or(|(held, _)| nearer((offset, miss), *held, outward))
+        {
+            best = Some(((offset, miss), laid.clone()));
+        }
+        let next = tried.next((offset, miss), bound);
+        if round == rounds || tried.closed(tolerance) || stop() {
             break;
         }
-        let next = next_offset(offset, miss, before, wanted, bound);
-        before = Some((offset, miss));
         offset = next;
         laid = lay(offset, Some(&laid));
     }
     match best {
-        Some((offset, _, laid)) => (offset, laid),
+        Some(((offset, _), laid)) => (offset, laid),
         None => (offset, laid),
     }
+}
+
+/// The semi-axes of the bends of the outline `walk` runs round, which the
+/// inks of a frame laid outward clear ([`Reach::of`]): `None` inward,
+/// where a frame's ink band is centered on the outline. O(1).
+fn bends_cleared(walk: &PathWalk<'_>) -> Option<Vec2> {
+    walk.outward.then(|| walk.path.bend_axes())
 }
 
 /// The walk a line is tracked along on `path`.
@@ -7394,6 +7613,237 @@ impl Layout<'_> {
     }
 }
 
+/// The most offsets a frame is laid at in climbing to the nearest one it
+/// stands at ([`Layout::nearest`], #400), and the share of the way from
+/// the least its inks can want to the offset it stood at that each is past
+/// the last by, at least.
+const CLIMB_ROUNDS: usize = 64;
+
+/// The glyph steps a frame may have taken in all while it is still
+/// searched for a nearer place on no other sign than that its offset was
+/// closed in on ([`Layout::nearest`], #400). Two in three such searches
+/// find none, and the longest texts take the most: past this the frame
+/// keeps the place it has. A place found before it is still halved back to
+/// the nearest beside it: a few lays more.
+pub(crate) const CLOSED_IN_STEPS: usize = 32_000;
+
+/// A frame as it stands on its band curve ([`Layout::nearest`]).
+struct Stand<'a> {
+    lines: &'a [Line],
+    met: [bool; 2],
+    sides: Option<&'a LaidSides>,
+}
+
+impl Stand<'_> {
+    /// The most its lines' inks reach toward the outline, and the most its
+    /// lines' and its side copies' do ([`offset_from`]). Not a number with
+    /// no ink.
+    fn wants(&self) -> (f32, f32) {
+        let reaches: Vec<Reach> = self
+            .lines
+            .iter()
+            .flat_map(|l| l.tracked.reaches.iter().copied())
+            .collect();
+        let copies = self.sides.and_then(|laid| laid.want);
+        (
+            offset_from(&reaches, true, None),
+            offset_from(&reaches, true, copies),
+        )
+    }
+
+    /// How many junctions have no copy, those the curve at `offset` leaves
+    /// a copy across the outline round among them.
+    fn empty(&self, offset: f32) -> usize {
+        self.sides.map_or(0, |laid| {
+            let lost = |j: usize| laid.losses.contains(&(j, SideLoss::Empty));
+            let across = |j: usize| {
+                laid.arcs
+                    .iter()
+                    .any(|(at, _, want)| at[j] && want.toward > offset)
+            };
+            (0..2).filter(|&j| lost(j) || across(j)).count()
+        })
+    }
+
+    /// Whether a line is pressed ([`Line`]).
+    fn pressed(&self) -> bool {
+        self.lines.iter().any(|l| l.pressed)
+    }
+}
+
+impl Layout<'_> {
+    /// The least offset off the outline the inks of `lines` can want,
+    /// outward, wherever on its flats and its tips each lies: the most any
+    /// asks for at the one it asks least at ([`Reach::of`]). Beside the
+    /// outline an ink asks for half its width; above or below it, on the
+    /// side its letter stands clear of the band curve on, for how far it
+    /// reaches past the curve, less than none where it reaches short of it.
+    ///
+    /// Cost: O(clusters).
+    fn least(&self, run: &ShapedRun, lines: &[Prepared]) -> f32 {
+        let band = self.band();
+        let mut wants = Vec::new();
+        for line in lines {
+            let walk = self.walk(line.half, run);
+            wants.extend(
+                line.clusters
+                    .iter()
+                    .filter(|c| inks(c))
+                    .filter_map(|c| match walk.body_of(c) {
+                        Body::Inked { ink, .. } => {
+                            let half = 0.5 * (ink.max - ink.min);
+                            let rise =
+                                0.5 * (ink.min.y + ink.max.y) - band.anchor(&run.glyphs[c.glyphs.start], ink);
+                            Some(half.x.min(half.y - rise.abs()))
+                        }
+                        Body::Boxed { .. } => None,
+                    }),
+            );
+        }
+        self.work.walked(wants.len());
+        wants.into_iter().fold(f32::NEG_INFINITY, f32::max)
+    }
+
+    /// Outward, the frame laid at the nearest offset found at which every
+    /// ink of its lines clears the outline and it keeps its side copies
+    /// round as many junctions as it can (#400; rulings B15.1, R48.3), and
+    /// its offset set to that; `None`, with its offset as it was, where no
+    /// nearer one is found, or none is looked for: where an ink of the
+    /// frame as it stands (`held`) touches the outline, none crosses it,
+    /// and its offset was not closed in on ([`Layout::closed_in`]). None
+    /// that presses a line, or leaves a junction short of a break, that
+    /// `held` does not; nor one whose lay the budget ran out in, which is
+    /// short of what the search did not reach, not all of it counted here
+    /// (an arc's copies stopped short, [`SideLoss::Short`]).
+    ///
+    /// **What it promises.** What a frame wants of its offset is neither
+    /// monotone in the offset it is laid at nor continuous: a hair further
+    /// out, a letter crosses a corner or a side arc takes one more copy,
+    /// every ink moves along, and the frame may want points more, or less.
+    /// So the offsets it stands at may be several ranges with gaps between,
+    /// its nearest ink may touch the outline at none of them, and no search
+    /// short of laying every one finds the least for certain. This climbs
+    /// from the least the inks can want ([`Layout::least`]), below zero
+    /// where they reach short of the band curve, each offset past the last
+    /// by half of what the frame laid there wants more, a [`CLIMB_ROUNDS`]th
+    /// of the way to the offset it stood at the least, to the first it
+    /// stands at; and halves the step back until it is no wider than the
+    /// offset's tolerance. So a frame it finds a place for stands where
+    /// every ink clears and, that tolerance nearer, does not; a range
+    /// narrower than a step may be passed over. A frame it is not run for
+    /// may have a nearer range too: an ink that touches says only that the
+    /// one it stands in begins there.
+    ///
+    /// Where a side arc's copies cross at the offset `held` stands at, the
+    /// climb is for an offset that holds them too, however far; with none
+    /// found, for a nearer one that leaves no more junctions empty.
+    ///
+    /// Cost: two climbs of [`CLIMB_ROUNDS`] lays at most and a halving
+    /// each, a lay a clearance search at whole and at `span` and, its lines
+    /// standing, the side ornament's fill; none for a frame an ink of which
+    /// touches, its offset not closed in on, and one that was climbs no
+    /// further once the frame has taken [`CLOSED_IN_STEPS`]. That, or a spent
+    /// budget, ends it with the frame as it stood, or the nearest found.
+    fn nearest(
+        &self,
+        drawn: &ShapedRun,
+        lines: &[Prepared],
+        sides: Option<&Range<usize>>,
+        span: f32,
+        held: &Stand,
+    ) -> Option<(Cleared, Option<LaidSides>)> {
+        let own = self.offset.get();
+        let tolerance = self.halves.offset_tolerance();
+        let (text, all) = held.wants();
+        let across = all > own + tolerance;
+        let kept = held.sides.map_or(text, |laid| {
+            let within = laid.arcs.iter().map(|(_, _, want)| want.toward);
+            within.filter(|w| *w <= own + tolerance).fold(text, f32::max)
+        });
+        let closed_in = self.closed_in.get() && !across;
+        let nearer = kept < own - tolerance;
+        if !across && !nearer && !closed_in {
+            return None;
+        }
+        let over = || {
+            let only_closed_in = !across && !nearer && self.work.spent.get() >= CLOSED_IN_STEPS;
+            self.spent_all() || only_closed_in
+        };
+        let least = self.least(drawn, lines);
+        let mut search = Search {
+            memo: LayMemo::default(),
+            backtracks: BACKTRACKS,
+        };
+        let mut lay = |offset: f32| {
+            self.offset.set(offset);
+            let side = sides.map(|range| (drawn, range));
+            let mut cleared = self.grow(drawn, lines, side, 1.0, [[0.0; 2]; 2], &mut search);
+            if span < 1.0 {
+                cleared = self.grow(drawn, lines, side, span, cleared.clear, &mut search);
+            }
+            // Its copies are laid round lines that stand: round any other
+            // they say nothing of where these do.
+            let mut stand = Stand {
+                lines: &cleared.lines,
+                met: cleared.met,
+                sides: None,
+            };
+            let stands = stand.wants().0 <= offset + tolerance
+                && (held.pressed() || !stand.pressed())
+                && (0..2).all(|j| stand.met[j] || !held.met[j])
+                && !overlapping(&cleared.lines, &self.work);
+            let laid = sides
+                .filter(|_| stands)
+                .map(|range| self.lay_sides(drawn, range, &cleared.lines));
+            stand.sides = laid.as_ref();
+            let holds = stands && !self.spent_all();
+            let (_, all) = stand.wants();
+            let empty = stand.empty(offset + tolerance);
+            ((cleared, laid), all, holds.then_some(empty))
+        };
+        // The junctions `held` leaves empty whatever its curve; and, on
+        // the curve it stands at, those its copies cross at too.
+        let goals = [
+            across.then(|| (held.empty(f32::INFINITY), self.offset_bound.get())),
+            (nearer || closed_in).then(|| (held.empty(own + tolerance), own - tolerance)),
+        ];
+        for (empty, bound) in goals.into_iter().flatten() {
+            if least > bound {
+                continue;
+            }
+            let (mut short, mut at) = (least, least);
+            let step = ((own - least) / CLIMB_ROUNDS as f32).max(tolerance);
+            for _ in 0..CLIMB_ROUNDS {
+                if !at.is_finite() || over() {
+                    break;
+                }
+                let (laid, wanted, stands) = lay(at);
+                if stands.is_some_and(|e| e <= empty) {
+                    let (mut near, mut found) = (at, laid);
+                    while near - short > tolerance && !self.spent_all() {
+                        let mid = short + 0.5 * (near - short);
+                        let (laid, _, stands) = lay(mid);
+                        if stands.is_some_and(|e| e <= empty) {
+                            (near, found) = (mid, laid);
+                        } else {
+                            short = mid;
+                        }
+                    }
+                    self.offset.set(near);
+                    return Some(found);
+                }
+                if at >= bound {
+                    break;
+                }
+                short = at;
+                at = (at + (0.5 * (wanted - at)).max(step)).min(bound);
+            }
+        }
+        self.offset.set(own);
+        None
+    }
+}
+
 /// A frame's side ornament as laid ([`Layout::lay_sides`]): its glyphs,
 /// the arcs it lost (by junction), and what its copies want of the
 /// frame's offset (#308).
@@ -7411,6 +7861,8 @@ struct LaidSides {
 struct Built {
     /// The offset of the frame's band curve its lines are laid at (#308).
     offset: f32,
+    /// Whether its offset was closed in on ([`Layout::closed_in`]).
+    closed_in: bool,
     /// The most any offset its band curve is laid at may be, either way
     /// ([`Layout::offset_bound`], ruling B46.2).
     bound: f32,
@@ -7920,6 +8372,7 @@ pub(super) fn place_halves(
         let overlap = overlapping(&cleared.lines, &lay.work);
         Some(Built {
             offset: lay.offset.get(),
+            closed_in: lay.closed_in.get(),
             bound,
             centers: lay.centers.borrow().clone(),
             drawn,
@@ -8011,6 +8464,7 @@ pub(super) fn place_halves(
     }
     let Built {
         offset,
+        closed_in,
         bound,
         centers,
         drawn,
@@ -8027,6 +8481,7 @@ pub(super) fn place_halves(
     // (rulings B46.2, B46.3); and none of a later probe's lines, which
     // were laid from another run (#309).
     lay.offset.set(offset);
+    lay.closed_in.set(closed_in);
     lay.offset_bound.set(bound);
     lay.centers.replace(centers);
     #[cfg(test)]
@@ -8134,37 +8589,41 @@ pub(super) fn place_halves(
     // outline too thin for both, lines drawn in touch the more, and the
     // one cut apart keeps the less (#308, review 5801763546: the
     // Ecclesiastes line inward round the 600 × 12 rectangle, 29 glyphs of
-    // its text beside 40-dot sides, 30 without).
+    // its text beside 40-dot sides, 30 without). Where no junction
+    // was grown for a copy, no room was made for the sides, and the frame
+    // without them is the one laid (#400).
     let kept_text = |lines: &[Line]| lines.iter().map(|l| l.tracked.glyphs.len()).sum::<usize>();
     let mut sides_left_out = false;
-    let (overlap, truncated, cut_apart) = if side_of.is_some() && truncated && !lay.spent_all() {
-        let held = lay.sides.replace(None);
-        let sided_offset = lay.offset.get();
-        let zero: Clear = [[0.0; 2]; 2];
-        let bare = fs.unlocked(|| {
-            let cleared = lay.lay_clear(&drawn, &bare_prepared, None, span, zero, BACKTRACKS);
-            let bare_overlap = overlapping(&cleared.lines, &lay.work);
-            resorts(
-                bare_prepared,
-                cleared.lines,
-                cleared.clear,
-                cleared.met,
-                bare_overlap,
-                None,
-            )
-        });
-        if kept_text(&bare.1) > kept_text(&lines) {
-            sides_left_out = true;
-            (prepared, lines, clear, met) = (bare.0, bare.1, bare.2, bare.3);
-            (bare.4, bare.5, bare.6)
+    let (overlap, truncated, cut_apart) =
+        if side_of.is_some() && truncated && lay.sides_crowded.get() && !lay.spent_all() {
+            let held = lay.sides.replace(None);
+            let sided = (lay.offset.get(), lay.closed_in.get());
+            let zero: Clear = [[0.0; 2]; 2];
+            let bare = fs.unlocked(|| {
+                let cleared = lay.lay_clear(&drawn, &bare_prepared, None, span, zero, BACKTRACKS);
+                let bare_overlap = overlapping(&cleared.lines, &lay.work);
+                resorts(
+                    bare_prepared,
+                    cleared.lines,
+                    cleared.clear,
+                    cleared.met,
+                    bare_overlap,
+                    None,
+                )
+            });
+            if kept_text(&bare.1) > kept_text(&lines) {
+                sides_left_out = true;
+                (prepared, lines, clear, met) = (bare.0, bare.1, bare.2, bare.3);
+                (bare.4, bare.5, bare.6)
+            } else {
+                lay.offset.set(sided.0);
+                lay.closed_in.set(sided.1);
+                lay.sides.replace(held);
+                (overlap, truncated, cut_apart)
+            }
         } else {
-            lay.offset.set(sided_offset);
-            lay.sides.replace(held);
             (overlap, truncated, cut_apart)
-        }
-    } else {
-        (overlap, truncated, cut_apart)
-    };
+        };
     let mut unheld = unheld_of(&lines, met, overlap);
 
     // The side ornament round the junctions, and its share of the frame's
@@ -8212,12 +8671,13 @@ pub(super) fn place_halves(
         if (wanted - offset).abs().partial_cmp(&tolerance) != Some(Ordering::Greater) || lay.spent_all() {
             break;
         }
-        let kept = lay.sides.replace(want);
+        let kept = (lay.sides.replace(want), lay.closed_in.get());
         let cleared = fs.unlocked(|| lay.lay_clear(&drawn, &prepared, side_of, span, clear, BACKTRACKS));
         let pressed = lines.iter().any(|l| l.pressed);
         if (!pressed && cleared.lines.iter().any(|l| l.pressed)) || overlapping(&cleared.lines, &lay.work) {
             lay.offset.set(offset);
-            lay.sides.replace(kept);
+            lay.sides.replace(kept.0);
+            lay.closed_in.set(kept.1);
             break;
         }
         (lines, clear, met) = (cleared.lines, cleared.clear, cleared.met);
@@ -8225,6 +8685,32 @@ pub(super) fn place_halves(
         laid_sides = side
             .as_ref()
             .map(|range| fs.unlocked(|| lay.lay_sides(&drawn, range, &lines)));
+    }
+    // Outward, a frame that may stand nearer — its nearest ink off the
+    // outline, or its offset closed in on — or that an arc's copies cross
+    // is laid at the nearest offset found that its every ink clears at
+    // (#400): what it wants changes in jumps, which the rounds above may
+    // stop between or past.
+    #[cfg(test)]
+    let searched =
+        RELAY_ROUNDS_OVERRIDE.with(Cell::get).is_none() && OFFSET_OVERRIDE.with(Cell::get).is_none();
+    #[cfg(not(test))]
+    let searched = true;
+    if outward && !overlap && searched {
+        let of = laid_sides.is_some().then_some(side.as_ref()).flatten();
+        let found = fs.unlocked(|| {
+            let held = Stand {
+                lines: &lines,
+                met,
+                sides: laid_sides.as_ref(),
+            };
+            lay.nearest(&drawn, &prepared, of, span, &held)
+        });
+        if let Some((cleared, laid)) = found {
+            (lines, clear, met) = (cleared.lines, cleared.clear, cleared.met);
+            unheld = unheld_of(&lines, met, overlap);
+            laid_sides = laid;
+        }
     }
 
     let mut text = Vec::new();
@@ -8236,11 +8722,10 @@ pub(super) fn place_halves(
     let mut sides = Vec::new();
     let mut side_arcs = 0;
     if let Some(laid) = laid_sides {
-        let offset = lay.offset.get();
         let mut kept = vec![true; laid.glyphs.len()];
         let mut emptied = [false; 2];
         for (at, glyphs, want) in &laid.arcs {
-            if outward && want.toward > offset + tolerance {
+            if outward && want.toward > lay.offset.get() + tolerance {
                 for k in glyphs.clone() {
                     kept[k] = false;
                 }
