@@ -15,6 +15,9 @@ pub mod builder_tests;
 pub mod bvh_descent_tests;
 pub mod camera_tests;
 pub mod delta_tests;
+/// The maps the browser's memory limit is held to, drawn by the wasm32
+/// probe.
+pub mod drawn_memory;
 pub mod element_tests;
 /// The fuzz properties of authored glyph-layer mutations, which the
 /// `fuzz/` targets call (TEST_CONVENTIONS §T14).

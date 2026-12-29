@@ -6,7 +6,8 @@
 //! committed before the change is tried.
 
 use crate::document::mutation::error::MutationError;
-use crate::document::writer::ChangeSource;
+use crate::document::writer::budget::write_over;
+use crate::document::writer::{Budget, ChangeSource};
 use std::fmt;
 
 /// Why [`Document::apply`](crate::document::ids::Document::apply), a
@@ -47,35 +48,23 @@ pub enum ApplyError {
         /// The highest id a node may carry.
         max: u32,
     },
-    /// The change would leave the document with more elements than this
-    /// target holds ([`MAX_ELEMENTS`](crate::document::format::MAX_ELEMENTS),
-    /// wasm32 only): the same bound a load is held to.
-    TooManyElements {
-        /// How many elements the document would hold.
-        elements: u64,
-        /// The most it may.
-        max: u64,
-    },
-    /// The change would leave the document with more bytes of text than
-    /// this target holds ([`MAX_MAP_BYTES`](crate::document::format::MAX_MAP_BYTES),
-    /// wasm32 only).
+    /// The change would leave the document needing more memory than this
+    /// target allows ([`MAX_MAP_COST`](crate::document::format::MAX_MAP_COST),
+    /// wasm32 only): the same limit a load is held to.
     ///
-    /// **What it bounds is the bytes of the strings the elements hold**,
-    /// not the length of the file a save would write, which
-    /// [`check_savable`](crate::document::format::check_savable) bounds on
-    /// wasm32. The file is longer — its keys, its numbers, its escapes —
-    /// and how much longer depends on where each string sits, so an
-    /// accepted edit near the bound can leave a document `check_savable`
-    /// refuses. Counting the file's length exactly at every edit would
-    /// take a per-node cache of lengths beside the tree (rule 4) or a full
-    /// serialization per edit (rule 5); at a bound of a sixth of 3 GiB of
-    /// text the gap is not reached in practice. Ruled so (R36 on #238,
-    /// recorded on #230); the one exception to "a savable document stays
-    /// savable" (R11).
-    TooMuchText {
-        /// How many bytes of text the document would hold.
-        bytes: u64,
-        /// The most it may.
+    /// The length of the file a save would write is not judged here:
+    /// [`check_savable`](crate::document::format::check_savable) refuses
+    /// one past [`MAX_MAP_BYTES`](crate::document::format::MAX_MAP_BYTES),
+    /// and an accepted edit can in principle reach it. Counting it
+    /// exactly at every edit would take a per-node cache of lengths beside
+    /// the tree (rule 4) or a full serialization per edit (rule 5), and a
+    /// document within this limit is far shorter in practice. Ruled so
+    /// (R36 on #238, recorded on #230); the one exception to "a savable
+    /// document stays savable" (R11).
+    OverBudget {
+        /// What the document would hold.
+        budget: Budget,
+        /// The most memory it may need, in bytes.
         max: u64,
     },
 }
@@ -96,14 +85,11 @@ impl fmt::Display for ApplyError {
                     "no node id is left to issue: every id up to {max} has been used"
                 )
             }
-            ApplyError::TooManyElements { elements, max } => write!(
-                f,
-                "the map would hold {elements} elements; this platform holds at most {max}"
-            ),
-            ApplyError::TooMuchText { bytes, max } => write!(
-                f,
-                "the map would hold {bytes} bytes of text; this platform holds at most {max}"
-            ),
+            ApplyError::OverBudget { budget, max } => {
+                f.write_str("this change would make the map too large for the browser: it would hold ")?;
+                write_over(f, budget, *max)?;
+                f.write_str(" The desktop app has no such limit.")
+            }
         }
     }
 }

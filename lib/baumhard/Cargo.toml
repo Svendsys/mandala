@@ -174,8 +174,8 @@ syn = { workspace = true, features = ["full", "visit"] }
 # same proc-macro2 build as these tests.
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 # The allocator `tests/format_memory.rs` measures a load's peak heap
-# with: it wraps the system allocator and counts, so the test can derive
-# wasm32's `MAX_MAP_BYTES` from how far a map's text expands into its
+# with: it wraps the system allocator and counts, so the test can hold
+# wasm32's `MAX_MAP_BYTES` to how far a file's text expands into its
 # document, and fail when that grows. A counting allocator needs a
 # `GlobalAlloc` impl, which is `unsafe`; baumhard's own source holds none
 # (CONVENTIONS.md), so it comes from here. Test-only: no shipped build

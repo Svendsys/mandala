@@ -57,7 +57,7 @@ use crate::document::element::{
 use crate::document::format::context::EXCERPT_BYTES;
 use crate::document::format::{
     check_savable_by_building, check_savable_under, load, load_from_bytes, save, Limits, LoadError,
-    LoadErrorKind, LIMITS,
+    LoadErrorKind, SaveError, SaveErrorKind, LIMITS, WASM32_BYTES_PER_ELEMENT,
 };
 use crate::document::ids::Document;
 use crate::document::tests::format_support::same_document;
@@ -120,21 +120,40 @@ pub fn derived_holds(doc: &Document) -> Result<(), String> {
 }
 
 /// `check_savable` and the full build it stands in for give the same
-/// answer for `doc` under `limits`' element bound, the same refusal
-/// included. (The byte bound is `check_savable`'s alone, counted after
-/// either check passes, so it is left out of the comparison.)
+/// answer for `doc`, the same refusal included; and under `limits` a
+/// document that needs more than they allow is refused for that, before
+/// either check, and any other is not. (The byte bound is
+/// `check_savable`'s alone, counted after either check passes, so it is
+/// left out of the comparison.)
 pub(crate) fn savable_checks_agree(doc: &Document, limits: Limits) -> Result<(), String> {
-    let elements_only = Limits {
-        bytes: None,
-        ..limits
-    };
-    let quick = check_savable_under(doc, elements_only);
-    let full = check_savable_by_building(doc, limits.elements);
+    let under = |cost: Option<u64>| check_savable_under(doc, Limits { bytes: None, cost });
+    let quick = under(None);
+    let full = check_savable_by_building(doc);
     // Compared as written out: a refusal can carry a `NaN`, which is
     // not equal to itself.
     if format!("{quick:?}") != format!("{full:?}") {
         return Err(format!(
             "check_savable and the full build disagree: {quick:?} against {full:?}"
+        ));
+    }
+    let budget = doc.derived().budget;
+    let expected = match limits.cost.filter(|&max| budget.cost() > max) {
+        Some(max) => Err(SaveError {
+            path: String::new(),
+            node: None,
+            kind: SaveErrorKind::NotLoadable {
+                error: Box::new(LoadError::new(
+                    String::new(),
+                    LoadErrorKind::OverBudget { budget, max },
+                )),
+            },
+        }),
+        None => quick,
+    };
+    let limited = under(limits.cost);
+    if format!("{limited:?}") != format!("{expected:?}") {
+        return Err(format!(
+            "under {limits:?} the check gives {limited:?}, not {expected:?}"
         ));
     }
     Ok(())
@@ -2929,7 +2948,7 @@ pub fn kind_name(kind: &LoadErrorKind) -> String {
 /// order (C.9.14, single fault), and — when it loads — `check_savable`
 /// against the full build on the document with up to two values a
 /// buggy writer could leave, under this target's limits and a small
-/// element bound. Those two steps cost a load and two builds more, so
+/// limit on what it needs. Those two steps cost a load and two builds more, so
 /// that taking them on every input would leave the fuzzer a few
 /// thousand inputs a night to steer with; one choice each keeps an
 /// input replaying the steps it took.
@@ -2961,7 +2980,7 @@ pub struct Generated {
 /// edit **fired** (`0..7` its fault's, [`SECTION_ARM`] for a section's
 /// offset, in the order the edits apply — an edit with no arm for its
 /// target's kind changes nothing and is not listed) and the small
-/// element bound (`0..64`) it read, reduced as the step reduces it.
+/// limit (`0..64` elements' worth) it read, reduced as the step reduces it.
 /// Carried so that the seed corpus can pin a seed to reading the edits
 /// it read: a change to the order the step draws its choices in reads
 /// other edits from the same bytes.
@@ -2969,7 +2988,8 @@ pub struct Generated {
 pub struct TamperRead {
     /// The arm each edit that changed the document fired.
     pub faults: Vec<u32>,
-    /// The small element bound the tampered document is checked under.
+    /// The small limit the tampered document is checked under, in
+    /// elements' worth of memory.
     pub small: u32,
 }
 
@@ -3126,7 +3146,7 @@ pub fn check_generated(
 ///
 /// They are drawn up front, in the order [`tampered_documents_agree`]
 /// reads them — how many edits, then each edit's target, other node and
-/// fault, then the small element bound — and reduced against the loaded
+/// fault, then the small limit — and reduced against the loaded
 /// document's ids only when they are applied. That keeps them where they
 /// were in the input before the background existed: the background
 /// ([`draw_background`]) is drawn after them, but must be part of the
@@ -3136,7 +3156,7 @@ pub fn check_generated(
 struct Tamper {
     /// Each edit's raw target, other-node and fault choices.
     edits: Vec<[u32; 3]>,
-    /// The raw choice of the small element bound.
+    /// The raw choice of the small limit.
     small: u32,
 }
 
@@ -3156,7 +3176,7 @@ impl Tamper {
 /// node with one id, a fresh id, a position or opacity out of bounds, a
 /// size in the wrong unit, a link to itself or to no node — each drawn
 /// from `tamper`; then `check_savable` must agree with the full build,
-/// under this target's limits and under an element bound small enough
+/// under this target's limits and under a limit small enough
 /// to be reached, and a document it passes must round-trip.
 ///
 /// Each raw choice is reduced as `Choices` reduces one — modulo the
@@ -3245,7 +3265,7 @@ fn tampered_documents_agree(tamper: &Tamper, doc: Document) -> Result<Vec<u32>, 
     savable_checks_agree(&tampered, LIMITS)?;
     let small = Limits {
         bytes: None,
-        elements: Some(u64::from(tamper.small % 64)),
+        cost: Some(u64::from(tamper.small % 64) * WASM32_BYTES_PER_ELEMENT),
     };
     savable_checks_agree(&tampered, small)?;
     if check_savable_under(&tampered, LIMITS).is_ok() {

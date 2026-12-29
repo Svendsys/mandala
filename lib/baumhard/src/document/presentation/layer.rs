@@ -340,9 +340,8 @@ impl Document {
     /// for a name this map lacks, a value its field does not take, a
     /// body that is not its layer's, a loop that takes no time;
     /// [`PresentError::Refused`] for what the document refuses — the
-    /// words are the writer's, and on wasm32 they include the platform's
-    /// bounds ([`ApplyError::TooManyElements`],
-    /// [`ApplyError::TooMuchText`]).
+    /// words are the writer's, and on wasm32 they include the limit on
+    /// what a map needs ([`ApplyError::OverBudget`]).
     ///
     /// Cost: the layer's reach, out and back, and per node the
     /// resolution of its elements and one application; a refusal takes

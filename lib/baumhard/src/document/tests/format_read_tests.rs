@@ -322,7 +322,8 @@ fn test_every_element_of_a_loaded_map_has_had_its_row_checked() {
 fn test_a_load_reserves_one_arena_slot_per_node_before_it_builds() {
     let empty = load(r#"{"format":1,"name":"m","nodes":[]}"#).expect("an empty map loads");
     let header = empty.tree().arena().live_count();
-    let text = crate::document::tests::format_memory_shapes::element_text("tops", 1_000);
+    let nodes: Vec<String> = (1..=1_000).map(|id| node_of(id, "")).collect();
+    let text = map_with("", &nodes.join(","));
     let doc = load(&text).expect("1,000 top-level nodes load");
     let arena = doc.tree().arena();
     assert_eq!(

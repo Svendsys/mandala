@@ -14,16 +14,17 @@ use crate::document::element::{
     RingData, RingStyle, SectionData, SpanData, TextStyle, ThemeData, ThemeVariant,
 };
 use crate::document::format::{
-    check_savable, check_savable_by_building, check_savable_holding, check_savable_holding_under,
-    check_savable_under, load, load_under, save, Limits, LoadErrorKind, OneNode, SaveError, SaveErrorKind,
+    check_savable, check_savable_answering, check_savable_by_building, check_savable_holding,
+    check_savable_under, load, load_under, save, Limits, LoadError, LoadErrorKind, OneNode, SaveError,
+    SaveErrorKind, WASM32_BYTES_PER_ELEMENT, WASM32_MAX_MAP_BYTES, WASM32_MEMORY_BUDGET,
 };
 use crate::document::ids::{Definitions, EditDef, VerbDef};
 use crate::document::tests::format_memory_shapes::elements_of;
 use crate::document::tests::format_support::{same_document, written};
-use crate::document::tests::format_text::{map_of, map_of_two, map_with, node_of};
+use crate::document::tests::format_text::{map_of_two, map_with, node_of};
 use crate::document::tests::test_support::{node_data, path_data, DocumentBuilder};
 use crate::document::values::{ColorRef, FontSize, LinkKind, PlainColor, Rgba, VarId, VerbId};
-use crate::document::writer::Derived;
+use crate::document::writer::{Budget, Derived};
 use crate::font::fonts::AppFont;
 
 /// The error `save` gives for the document `builder` makes; `check_savable`
@@ -44,7 +45,7 @@ fn refused(builder: DocumentBuilder) -> SaveError {
     );
     // And what it refuses with, when it names the refusal itself, is
     // exactly the full build's.
-    assert_eq!(check_savable_by_building(&doc, None), Err(error.clone()));
+    assert_eq!(check_savable_by_building(&doc), Err(error.clone()));
     error
 }
 
@@ -622,54 +623,110 @@ fn test_check_savable_holds_one_node_not_a_second_document() {
     }
 }
 
-#[test]
-fn test_a_map_past_the_element_bound_is_refused_at_the_element_past_it() {
-    // MAX_ELEMENTS is `None` on every target the suite runs on, so the
-    // refusal the browser depends on is driven with a bound of its own.
-    let bound = |elements: u64| Limits {
+/// `MAX_MAP_COST` as `max`: it is `None` on every target the suite runs
+/// on, so the refusals the browser depends on are driven with a limit of
+/// a test's own.
+fn cost_limit(max: u64) -> Limits {
+    Limits {
         bytes: None,
-        elements: Some(elements),
-    };
-    // The root, the theme, the defaults, node 1, its section and its
-    // span: the span is the sixth element.
-    let json = map_of(r#","sections":[{"spans":[{"text":"x"}]}]"#);
-    let doc = load(&json).expect("the map loads");
-    assert_eq!(elements_of(&doc), 6);
-    assert!(
-        load_under(&json, bound(6)).is_ok(),
-        "a map at the bound is within it"
-    );
-    let error = load_under(&json, bound(5)).expect_err("one element past the bound");
-    assert_eq!(
-        (error.path.as_str(), &error.kind),
+        cost: Some(max),
+    }
+}
+
+/// **A map that needs more than the limit is refused with what the whole
+/// of it needs**, however early the load passed the limit, and one that
+/// meets it exactly loads. A document past it cannot be saved where it
+/// holds, with the same refusal: the file would not load there.
+///
+/// Controls, each seen red: the refusal of the first build passed on as
+/// it is (a part of the map's elements and text); the limit judged with
+/// `>=`.
+#[test]
+fn test_a_map_past_the_limit_is_refused_with_what_the_whole_of_it_needs() {
+    let maps = [
         (
-            "nodes[0].sections[0].spans[0]",
-            &LoadErrorKind::TooManyElements { max: 5 }
-        )
+            "two nodes",
+            map_of_two(r#","sections":[{"spans":[{"text":"some words"}]}]"#, ""),
+        ),
+        (
+            "definitions",
+            map_with(
+                r#","verbs":[{"id":"a","name":"A", "steps": []},{"id":"b","name":"B", "steps": []}]"#,
+                &node_of(1, ""),
+            ),
+        ),
+    ];
+    for (name, json) in &maps {
+        let doc = load(json).expect("the map loads");
+        let budget = doc.derived().budget;
+        assert_eq!(budget.elements, elements_of(&doc) as u64, "{name}");
+        let needs = budget.cost();
+        assert!(
+            load_under(json, cost_limit(needs)).is_ok(),
+            "{name}: a map at the limit is within it"
+        );
+        assert_eq!(check_savable_under(&doc, cost_limit(needs)), Ok(()));
+        // At the last element's cost, at the header's, and at nothing.
+        for max in [needs - 1, 2 * WASM32_BYTES_PER_ELEMENT, 0] {
+            let refusal = LoadErrorKind::OverBudget { budget, max };
+            let error = load_under(json, cost_limit(max)).expect_err("past the limit");
+            assert_eq!((error.path.as_str(), &error.kind), ("", &refusal), "{name}");
+            let unsaved = check_savable_under(&doc, cost_limit(max)).expect_err("past the limit");
+            assert_eq!(unsaved.path, "", "{name}");
+            assert!(
+                matches!(&unsaved.kind, SaveErrorKind::NotLoadable { error } if error.kind == refusal),
+                "{name}: {unsaved:?}"
+            );
+        }
+    }
+}
+
+/// The refusal is read by a person: how large the map is, what the
+/// browser allows, and what opens it.
+#[test]
+fn test_a_map_past_the_limit_is_refused_in_plain_words() {
+    let budget = Budget {
+        elements: 262_145,
+        text: 1_500_000,
+    };
+    let error = LoadError::new(
+        String::new(),
+        LoadErrorKind::OverBudget {
+            budget,
+            max: WASM32_MEMORY_BUDGET,
+        },
     );
-    // A definition counts as an element does, at its list.
-    let json = map_with(
-        r#","verbs":[{"id":"a","name":"A", "steps": []},{"id":"b","name":"B", "steps": []}]"#,
-        &node_of(1, ""),
-    );
-    let defined = load(&json).expect("the map loads");
-    assert_eq!(elements_of(&defined), 6);
-    // Counted after the root and the theme, before the defaults.
-    assert!(load_under(&json, bound(6)).is_ok());
-    let error = load_under(&json, bound(3)).expect_err("the verbs are past the bound");
     assert_eq!(
-        (error.path.as_str(), &error.kind),
-        ("verbs", &LoadErrorKind::TooManyElements { max: 3 })
+        error.to_string(),
+        "this map is too large for the browser: it holds 262,145 elements (nodes, labels, links \
+         and so on) and 2 MB of text, which needs about 2,621 MB of memory. The browser allows \
+         2,048 MB. The desktop app opens it."
     );
-    // And a document the bound refuses cannot be saved where it holds,
-    // at the same path: the file would not load there.
-    let refusal = check_savable_under(&doc, bound(5)).expect_err("past the bound");
-    assert_eq!(refusal.path, "nodes[0].sections[0].spans[0]");
+    let error = LoadError::new(
+        String::new(),
+        LoadErrorKind::TooLarge {
+            bytes: WASM32_MAX_MAP_BYTES + 1,
+            max: WASM32_MAX_MAP_BYTES,
+        },
+    );
+    assert_eq!(
+        error.to_string(),
+        "this map's file is too large for the browser: it is 342 MB, and the browser reads at \
+         most 341 MB. The desktop app opens it."
+    );
+}
+
+/// A map past the limit that is also broken is refused for what is
+/// broken: the desktop app would not open it either.
+#[test]
+fn test_a_broken_map_past_the_limit_is_refused_for_what_is_broken() {
+    let json = map_of_two("", r#","no_such_key":1"#);
+    let broken = load(&json).expect_err("the second node is broken");
     assert!(
-        matches!(&refusal.kind, SaveErrorKind::NotLoadable { error } if error.kind == LoadErrorKind::TooManyElements { max: 5 }),
-        "{refusal:?}"
+        matches!(broken.kind, LoadErrorKind::UnknownKey { .. }),
+        "{broken:?}"
     );
-    assert_eq!(check_savable_under(&doc, bound(6)), Ok(()));
+    assert_eq!(load_under(&json, cost_limit(0)).err(), Some(broken));
 }
 
 #[test]
@@ -678,7 +735,7 @@ fn test_a_document_whose_file_is_past_the_byte_bound_cannot_be_saved_where_it_ho
     let length = save(&doc).expect("it saves").len() as u64;
     let bound = |bytes: u64| Limits {
         bytes: Some(bytes),
-        elements: None,
+        cost: None,
     };
     assert_eq!(check_savable_under(&doc, bound(length)), Ok(()));
     let refusal = check_savable_under(&doc, bound(length - 1)).expect_err("one byte past the bound");
@@ -730,11 +787,7 @@ fn test_the_one_node_check_never_passes_what_the_full_build_refuses() {
             .expect("the map row is fine");
         assert_eq!(doc.ident_count(), if name == "short" { 1 } else { 2 });
         // An id refusal is the full build's to name.
-        assert_eq!(
-            check_savable_holding_under(&doc, None).1,
-            OneNode::Unsure,
-            "{name}"
-        );
+        assert_eq!(check_savable_answering(&doc).1, OneNode::Unsure, "{name}");
         let (result, held) = check_savable_holding(&doc);
         assert_eq!(
             held, None,
@@ -748,33 +801,6 @@ fn test_the_one_node_check_never_passes_what_the_full_build_refuses() {
             "{name}: {refusal:?}"
         );
     }
-}
-
-#[test]
-fn test_a_bound_refusal_is_named_by_the_one_node_check_without_a_second_document() {
-    // Past the element bound, a document grown by edits — the refusal a
-    // legitimate document can reach — is refused by the one-node check
-    // itself: the full build, which would hold a second copy of the
-    // document, is not run. Its refusal is the full build's, word for
-    // word.
-    let doc = load(&map_of(r#","sections":[{"spans":[{"text":"x"}]}]"#)).expect("the map loads");
-    let (result, answer) = check_savable_holding_under(&doc, Some(5));
-    let refusal = match answer {
-        OneNode::Refused(refusal) => refusal,
-        other => panic!("the one-node check did not name the bound refusal itself: {other:?}"),
-    };
-    assert_eq!(refusal.path, "nodes[0].sections[0].spans[0]");
-    assert!(
-        matches!(&refusal.kind, SaveErrorKind::NotLoadable { error } if error.kind == LoadErrorKind::TooManyElements { max: 5 }),
-        "{refusal:?}"
-    );
-    assert_eq!(result, Err(refusal.clone()));
-    assert_eq!(check_savable_by_building(&doc, Some(5)), Err(refusal));
-    // Control: within the bound it passes.
-    assert!(matches!(
-        check_savable_holding_under(&doc, Some(6)).1,
-        OneNode::Passed(_)
-    ));
 }
 
 #[test]

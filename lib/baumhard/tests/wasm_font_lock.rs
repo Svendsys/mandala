@@ -42,6 +42,13 @@
 //! counted by a walk that recurses, which must exhaust the engine's
 //! stack.
 //!
+//! **It holds the browser's memory limit to what maps need there**
+//! (ruling B20.1 on #320): it draws the costliest maps that a count
+//! bounds (`gfx_structs::tests::drawn_memory`), reads the module's own
+//! memory, and judges `WASM32_BYTES_PER_ELEMENT` and
+//! `WASM32_BYTES_PER_STRING_BYTE` by it, and the bound on a file's length
+//! by the costliest files (`document::tests::format_memory_shapes`).
+//!
 //! **What it needs.** The `wasm32-unknown-unknown` target and `node`.
 //! Without either, the test prints a note and passes, the same
 //! conditional-locally, unconditional-in-CI arrangement as `test.sh`'s
@@ -105,7 +112,8 @@
 //! not a hang. It cannot wait on its own parent: cargo releases the
 //! build lock before it runs a test binary.
 
-use baumhard::document::tests::format_memory_shapes::{check_pins, derive, Measured};
+use baumhard::document::tests::format_memory_shapes::{check_text, cost_per_byte, Measured};
+use baumhard::gfx_structs::tests::drawn_memory::{check_drawn, Drawn};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -280,7 +288,11 @@ fn test_font_lock_helpers_run_on_wasm32() {
     // baumhard both. The module's debug info is most of its size on
     // disk, and nothing reads it: the test judges the module by what
     // it prints and by its panic messages, and a wasm trap has no
-    // host stack for a line table to symbolize. The root's patches
+    // host stack for a line table to symbolize. What baumhard is built
+    // with is optimized, because the probe shapes megabytes of text for
+    // the memory limit; baumhard is not, because the deep walks prove
+    // that depth costs no call stack in a debug build, and an optimizer
+    // can turn a recursion into a loop. The root's patches
     // (`root_patches`) are repeated for the same reason as its profile.
     let manifest = format!(
         "[package]\n\
@@ -300,7 +312,13 @@ fn test_font_lock_helpers_run_on_wasm32() {
          \n\
          {patches}\
          [profile.dev]\n\
-         debug = false\n",
+         debug = false\n\
+         \n\
+         [profile.dev.package.\"*\"]\n\
+         opt-level = 1\n\
+         \n\
+         [profile.dev.package.baumhard]\n\
+         opt-level = 0\n",
         baumhard = root.join("lib/baumhard").display().to_string(),
         patches = root_patches(&root),
     );
@@ -359,20 +377,24 @@ fn test_font_lock_helpers_run_on_wasm32() {
         String::from_utf8_lossy(&run.stderr)
     );
 
-    // wasm32's memory limits are pinned to what the maps cost here, by
-    // the module's own memory: every map is within the model (each
-    // scenario checked that), and the pins are what the maps cost,
-    // rounded up.
+    // The browser's memory limit is held to what the maps cost here, by
+    // the module's own memory: the file's length to what a load needs
+    // per byte, the elements and strings to what a drawn map needs.
     let measured: Vec<Measured> = report.lines().filter_map(Measured::parse).collect();
-    for m in &measured {
+    println!("wasm32: {:.2} bytes per byte of a file", cost_per_byte(&measured));
+    let drawn: Vec<Drawn> = report.lines().filter_map(Drawn::parse).collect();
+    for m in &drawn {
         println!(
-            "{}: {} bytes read, {} written, {} elements, peaks {} loading and {} saving",
-            m.shape, m.text_in, m.text_out, m.elements, m.load, m.both
+            "wasm32: {}: {} elements and {} bytes of strings need {} bytes drawn, {:.0} per element, {:.0} per byte",
+            m.shape,
+            m.elements,
+            m.text,
+            m.peak,
+            m.peak as f64 / m.elements as f64,
+            m.peak as f64 / m.text.max(1) as f64
         );
     }
-    let (per_byte, per_element) = derive(&measured);
-    println!("wasm32: {per_byte:.2} bytes per byte of text, {per_element:.1} bytes per element beyond it");
-    if let Err(why) = check_pins(&measured) {
+    if let Err(why) = check_text(&measured).and(check_drawn(&drawn)) {
         panic!("{why}\n{report}");
     }
 }

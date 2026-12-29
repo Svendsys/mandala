@@ -155,7 +155,7 @@ fn test_bytes_that_are_not_text_are_refused_not_trusted() {
         &[0xFF; 64],
         Limits {
             bytes: Some(8),
-            elements: None,
+            cost: None,
         },
     )
     .unwrap_err();
