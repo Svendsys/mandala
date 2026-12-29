@@ -2191,6 +2191,11 @@ pub(crate) mod memo {
                 return hit;
             }
             let out = place();
+            // A placement the fuzz harness's ceiling cut short is not the
+            // input's: no later check may be given it.
+            if crate::flow::FRAME_CUT.with(std::cell::Cell::get) {
+                return out;
+            }
             shared::PLACED.with(|m| m.borrow_mut().insert(name, (input.clone(), out.clone())));
             return out;
         }

@@ -15,8 +15,8 @@ use crate::flow::LINE_HEIGHT_FACTOR;
 use crate::projection::tests::maps::{load_map, node};
 use crate::projection::tests::projection_fuzz::{
     check_projects, count_lays_afresh, frame_steps, projection_counts, repeat_glyphs,
-    rings_within_their_work, under_ceiling, widest_advance, within_bound, EXTENT, MAX_UNITS,
-    MAX_UNTANGLE_SAMPLES, MOST_RING_GLYPHS, MOST_RING_LINE_HEIGHT, RING_LAYS_A_CHECK, RING_PUSH,
+    rings_within_their_work, under_ceiling, widest_advance, within_bound, EXTENT, FRAME_STEPS_A_LAY,
+    MAX_UNITS, MAX_UNTANGLE_SAMPLES, MOST_RING_GLYPHS, MOST_RING_LINE_HEIGHT, RING_LAYS_A_CHECK, RING_PUSH,
     RING_SETUP_STEPS, RING_STEPS_A_GLYPH,
 };
 use crate::projection::tests::support::Projected;
@@ -527,8 +527,8 @@ fn rings_within_the_extent(p: &Projected, reached: &mut Reached) -> Result<(), S
 /// ruling B47.2), and lays each ring within the work the bound read for it
 /// — a `Repeat` ring no more glyphs than its bound and no more steps than
 /// `RING_STEPS_A_GLYPH` a glyph of it and `RING_SETUP_STEPS`, a frame laid
-/// by halves no more than `frame_steps` ([`rings_within_their_work`], which
-/// every check of a fuzz run makes too; ruling B47.3). The grid of the
+/// by halves no more than `FRAME_STEPS_A_LAY` ([`rings_within_their_work`],
+/// which every check of a fuzz run makes too; ruling B47.3). The grid of the
 /// densest rings is held to the same where it is projected
 /// (`test_every_repeat_ring_the_bound_admits_fits_the_share`). The
 /// review's probes are among the cases, each outside, so each is held to
@@ -1104,9 +1104,10 @@ fn seven_scripts_with_sides() -> serde_json::Value {
 /// share in one lay, which the old bound admitted it for, and takes more
 /// in ten: the bound holds it outside. Each of the densest frames the
 /// bound admits ([`densest_admitted_frames`]), projected, takes no more
-/// than [`frame_steps`] read for it (`LAST_FRAME`), as every check of a
-/// fuzz run holds it ([`rings_within_their_work`]), and ten of its lays
-/// fit the share. The seven scripts with a side ornament
+/// than [`frame_steps`] reckons for it (`LAST_FRAME`) — the rates still
+/// hold these two, though not every frame — and ten of its lays fit the
+/// share, as every check of a fuzz run holds of every frame it
+/// lays ([`rings_within_their_work`]). The seven scripts with a side ornament
 /// ([`seven_scripts_with_sides`]) are excluded, the cost of the bound
 /// reading a line in one face (#387): with no face that maps all of a
 /// text, it cannot tell where a cluster none draws whole would fall, and a
@@ -1118,8 +1119,8 @@ fn seven_scripts_with_sides() -> serde_json::Value {
 /// harnesses give it, the same; with a quarter of
 /// `FRAME_STEPS_A_SIDE_GLYPH`, the 40 letters with a `✦` past their bound;
 /// with a third of `FRAME_STEPS_A_GLYPH`, the 151 letters past theirs;
-/// with a quarter of [`frame_steps`] allowed in the check's own property,
-/// the 151 letters, 22,872 steps a lay of 9,296 allowed.
+/// with a quarter of `FRAME_STEPS_A_LAY` allowed in the check's own
+/// property, the 151 letters, 20,853 steps a lay of 11,609 allowed.
 #[test]
 fn test_every_text_frame_the_bound_admits_fits_the_share() {
     use crate::flow::LAST_FRAME;
@@ -1552,28 +1553,126 @@ fn test_a_map_whose_untangling_reaches_the_ceiling_is_abandoned_and_counted() {
 fn test_the_untangle_ceiling_is_unset_but_for_a_check() {
     // A test that does not set the harness's ceiling untangles in full:
     // unset on a fresh thread, unset and unmarked again once a check is
-    // done — one cut short, and one that panics. The failing inputs are
-    // the ceiling left set after a check, and the ceiling and the mark
-    // cleared only when a check returns.
+    // done — one cut short, and one that panics — and so a frame's
+    // ceiling (#400). The failing inputs are either ceiling left set after
+    // a check, and a ceiling and its mark cleared only when a check
+    // returns.
+    use crate::flow::{FRAME_CEILING, FRAME_CUT};
     use crate::projection::geometry::{UNTANGLE_CEILING, UNTANGLE_CUT};
     let clear = || {
         (
-            UNTANGLE_CEILING.with(std::cell::Cell::get),
-            UNTANGLE_CUT.with(std::cell::Cell::get),
+            (
+                UNTANGLE_CEILING.with(std::cell::Cell::get),
+                UNTANGLE_CUT.with(std::cell::Cell::get),
+            ),
+            (
+                FRAME_CEILING.with(std::cell::Cell::get),
+                FRAME_CUT.with(std::cell::Cell::get),
+            ),
         )
     };
-    assert_eq!(clear(), (None, false), "unset on a fresh thread");
+    let unset = ((None, false), (None, false));
+    assert_eq!(clear(), unset, "unset on a fresh thread");
     let (_, cut, _) = checked(&seed_copies(2));
     assert!(cut, "precondition: the check was cut short");
-    assert_eq!(clear(), (None, false), "unset after a check cut short");
+    assert_eq!(clear(), unset, "unset after a check cut short");
     let panicked = std::panic::catch_unwind(|| {
         under_ceiling(|| {
             UNTANGLE_CUT.with(|cut| cut.set(true));
+            FRAME_CUT.with(|cut| cut.set(true));
             panic!("a check that panics");
         })
     });
     assert!(panicked.is_err(), "precondition: the check panicked");
-    assert_eq!(clear(), (None, false), "unset after a check that panicked");
+    assert_eq!(clear(), unset, "unset after a check that panicked");
+}
+
+/// A frame laid by halves is held to its share of a check however it was
+/// laid (#400): the rates the bound admits it by reckon neither the lays
+/// of a search for a nearer place nor what a tall rectangle takes, so a
+/// check lays it under a ceiling. 30 letters `once` with a `✦` round an
+/// ellipse 1,000 across, searched for a nearer place, take more than
+/// [`frame_steps`] reckons and less than `FRAME_STEPS_A_LAY`: the check
+/// projects them in full. 150 letters `once` round a rounded rectangle 30 ×
+/// 700 take more than the share where nothing stops them; a check stops
+/// them past it, by no more than the engine's own bound on what a frame
+/// does past its budget (`overshoot_steps`), and is abandoned and counted
+/// as cut short — and so is a second check of the same map, which is not
+/// given the placement the first cut short.
+///
+/// Controls, each run and seen red: no ceiling set, or none read as the
+/// frame works (68,861 steps fail the check's own property); a cut not
+/// marked; a cut placement kept for the next check (the second is
+/// projected); [`frame_steps`] allowed a lay (the 30 letters fail it); and
+/// half the ceiling (the 30 letters are cut short).
+#[test]
+fn test_a_frame_past_its_share_of_a_check_is_cut_short_and_counted() {
+    use crate::flow::LAST_FRAME;
+    let letters = |n| text_of("MANDALA mindmap glyph ring text ", n);
+    let spent = || LAST_FRAME.with(std::cell::Cell::take).expect("a frame is laid").1;
+    let reckoned = |doc: &crate::document::ids::Document| {
+        let tree = doc.tree();
+        let ring = tree
+            .descendants()
+            .find(|&id| matches!(tree.arena()[id].get(), DocElement::Ring(_)))
+            .expect("a ring");
+        frame_steps(tree, ring.parent(tree.arena()).expect("a frame"), ring).expect("laid by halves")
+    };
+
+    let searched = load_map(framed_text(1000.0, json!("once"), 0.5, &letters(30), Some("✦")));
+    let (projected, cut, _) = checked(&searched);
+    let (took, reckons) = (spent(), reckoned(&searched));
+    eprintln!("30 letters searched: {took} steps a lay, {reckons} reckoned");
+    assert!(projected && !cut, "30 letters: projected {projected}, cut {cut}");
+    assert!(
+        reckons < took && took <= FRAME_STEPS_A_LAY,
+        "30 letters: {took} steps a lay, {reckons} reckoned"
+    );
+
+    let tall = load_map(one_node(json!({
+        "position": [0.0, 0.0],
+        "min_size": [30.0, 700.0],
+        "shape": {"rectangle": {"radius": 5}},
+        "sections": [{"spans": [{"text": "abc"}]}],
+        "frame": {"inset": 0.0, "gap": 0.0, "rings": [
+            {"fit": "once", "size": 0.5, "spans": [{"text": letters(150)}]},
+        ]},
+    })));
+    assert!(
+        within_bound(&tall),
+        "precondition: the bound admits the tall frame"
+    );
+    drop(Projected::new(tall.clone()));
+    let took = spent();
+    eprintln!(
+        "150 letters round 30 × 700: {took} steps a lay, {} reckoned",
+        reckoned(&tall)
+    );
+    assert!(
+        took > FRAME_STEPS_A_LAY,
+        "precondition: {took} steps where nothing stops it"
+    );
+    // What the engine may take past a budget, its tables being built within
+    // the share.
+    let past = crate::flow::tests::support::with_fonts(|fs| {
+        let run = crate::flow::tests::halves_tests::spans_run(&[(letters(150), 8.0)], fs);
+        crate::flow::overshoot_steps(&run, None, false, 0, 0)
+    });
+    for check in ["first", "second"] {
+        let (projected, cut, _) = checked(&tall);
+        assert!(
+            !projected && cut,
+            "the {check} check: projected {projected}, cut {cut}"
+        );
+        if check == "first" {
+            let took = spent();
+            eprintln!("the {check} check: {took} steps, at most {past} past the share");
+            assert!(
+                FRAME_STEPS_A_LAY < took && took <= FRAME_STEPS_A_LAY + past,
+                "the {check} check: {took} steps, {FRAME_STEPS_A_LAY} its share and at most {past} past it"
+            );
+        }
+    }
 }
 
 #[test]

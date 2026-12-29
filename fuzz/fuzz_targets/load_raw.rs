@@ -25,7 +25,7 @@ fuzz_target!(|bytes: &[u8]| {
         let (projected, skipped, cut) = baumhard::projection::tests::projection_fuzz::projection_counts();
         let left = baumhard::projection::tests::projection_fuzz::projection_left();
         eprintln!(
-            "projection: {projected} loaded maps projected, {skipped} outside the bound and skipped, {cut} cut short untangling and skipped, {left} taken out of the bound by the check's edit and skipped"
+            "projection: {projected} loaded maps projected, {skipped} outside the bound and skipped, {cut} cut short at a ceiling (untangling, or a text frame's lay) and skipped, {left} taken out of the bound by the check's edit and skipped"
         );
     }
 });

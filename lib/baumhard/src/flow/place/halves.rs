@@ -372,6 +372,23 @@ pub(crate) fn frame_budget(glyphs: usize) -> usize {
     floor.max(STEPS_PER_GLYPH.saturating_mul(glyphs.min(MAX_PLACED_GLYPHS)))
 }
 
+#[cfg(any(test, fuzzing))]
+thread_local! {
+    /// The fuzz harness's ceiling on the glyph steps one frame laid on
+    /// this thread may take: `None`, as it is unless a harness sets it,
+    /// for no ceiling but the frame's budget. A frame that takes more has
+    /// its budget ended there ([`Work::take`]) and [`FRAME_CUT`] set: so
+    /// it stops as a frame whose budget is spent stops, at most
+    /// [`overshoot_steps`] further, whichever of its searches it was in.
+    /// Test and fuzz builds only, as `geometry::UNTANGLE_CEILING`: a
+    /// shipped build has no ceiling and reads none.
+    pub(crate) static FRAME_CEILING: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// Whether [`FRAME_CEILING`] has cut a frame short on this thread
+    /// since it was last cleared: what was laid out then is not what the
+    /// map lays out. Test and fuzz builds only.
+    pub(crate) static FRAME_CUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 // What a frame's work is counted as, in glyph steps (rulings R46.1,
 // R47.3). Each weight is the most one unit of that work took under the
 // ASan fuzz build, divided by 16 µs — about the most a glyph step of
@@ -3620,6 +3637,22 @@ impl Work {
             PAST_BUDGET.with(|most| most.set(most.get().saturating_add(past)));
         }
         self.spent.set(self.spent.get().saturating_add(steps));
+        #[cfg(any(test, fuzzing))]
+        self.within_ceiling();
+    }
+
+    /// End the budget of a frame that has taken more than the fuzz
+    /// harness's [`FRAME_CEILING`], and mark it ([`FRAME_CUT`]). Test and
+    /// fuzz builds only. O(1).
+    #[cfg(any(test, fuzzing))]
+    fn within_ceiling(&self) {
+        if FRAME_CEILING
+            .with(Cell::get)
+            .is_some_and(|most| self.spent.get() > most)
+        {
+            self.budget.set(0);
+            FRAME_CUT.with(|cut| cut.set(true));
+        }
     }
 
     /// Count shaping `run` (ruling R46.1).
@@ -3740,6 +3773,8 @@ impl Work {
         self.glyphs.set(glyphs);
         self.budget.set(frame_budget(glyphs));
         self.reserve.set(untouched_steps(glyphs, self.classes.get()));
+        #[cfg(any(test, fuzzing))]
+        self.within_ceiling();
     }
 
     /// Hold back [`untouched`]'s share for a text whose inks can take

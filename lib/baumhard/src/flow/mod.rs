@@ -81,6 +81,9 @@ pub(crate) use place::directional::LAST_RESHAPE;
 /// A run with every glyph's ink measured, text too: what a text ring's
 /// paths stop at (#296).
 pub(crate) use place::halves::inked;
+/// What a frame may take past its budget, and past a harness's ceiling.
+#[cfg(test)]
+pub(crate) use place::halves::overshoot_steps;
 /// The last frame laid by halves on this thread, its text's glyphs and its
 /// work, a test counter: what the projection harness's bound holds a text
 /// frame's work to (ruling B47.3).
@@ -90,6 +93,9 @@ pub(crate) use place::halves::LAST_FRAME;
 /// a lay that paid none (#387).
 #[cfg(test)]
 pub(crate) use place::halves::SHAPE_NOTDEF_STEPS;
+/// The projection harness's ceiling on a frame's work, and its mark (#400).
+#[cfg(any(test, fuzzing))]
+pub(crate) use place::halves::{FRAME_CEILING, FRAME_CUT};
 /// What a connector's or a line link's body may take, its one reshape
 /// included: what the projection harness holds each body to (#387).
 #[cfg(any(test, fuzzing))]
