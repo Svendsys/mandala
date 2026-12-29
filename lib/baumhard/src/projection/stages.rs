@@ -24,8 +24,8 @@ use crate::engine::tree::Tree;
 use crate::flow::inked as inked_run;
 use crate::flow::{
     chain_point, offset as offset_outline, offset_keeping_corners, outline, pattern_gap, place_at_point,
-    place_on_closed, place_on_open, place_pitched, shape_box, shape_run, Curve, FlowSpan, PathEnd,
-    PlacedGlyph, PlacedRun, Rect, RingLayout, ShapedRun,
+    place_on_closed, place_on_open, place_pitched, place_ring_clear, placed_inks, shape_box, shape_run,
+    Curve, FlowSpan, PathEnd, PlacedGlyph, PlacedRun, Rect, RingLayout, ShapedRun,
 };
 use crate::font::fonts::FontSystemLease;
 use crate::gfx_structs::run::{GlyphOverrides, GlyphRunData, RunShape};
@@ -808,7 +808,8 @@ impl Projector {
     /// inside it as they were placed, by its frame's and its own layout,
     /// in its node's opacity and zoom window. A ring of a frame that is
     /// not drawn draws nothing. Marks the ring just outside it when its
-    /// extent (its line height and those inside it) changed. O(its run),
+    /// extent (its line height, what it was pushed out by to clear its
+    /// outline, and those inside it) changed. O(its run),
     /// reading one ring inside it, never all of them.
     fn ring_place(
         &mut self,
@@ -858,7 +859,7 @@ impl Projector {
         };
         let input = state.flow.flow.as_ref().map(|f| f.shaped.clone());
         let prev = state.flow.placed.clone();
-        let was_inked = state.inked.clone();
+        let mut was_inked = state.inked.clone();
         self.deps.record(Dependent::new(id, Stage::Place), &reads);
         let placed = match (frame.visible, input, text) {
             (true, Some(input), Some(text)) => {
@@ -870,8 +871,18 @@ impl Projector {
                 } else {
                     offset_outline(&node_outline, grown)
                 };
+                // A `repeat` ring is laid clear of its outline by its
+                // inks (ruling B52.2), so a text's are read before it is.
+                let clear = matches!(ring.fit, FitMode::Repeat) && !layout.directional.is_set();
+                let inked = clear.then(|| ring_inked(&input, true, was_inked.take(), fonts));
                 let params = (&path, frame.start, frame.direction, &ring.fit, &layout, &text);
                 let (replaced, placed, last_pass) = memo::placed(&input, &params, || {
+                    if let Some(inked) = &inked {
+                        let (start, direction) = (frame.start, frame.direction);
+                        return place_ring_clear(
+                            &input, inked, &path, start, direction, &layout, &text, fonts,
+                        );
+                    }
                     place_on_closed(
                         &input,
                         &path,
@@ -884,6 +895,7 @@ impl Projector {
                         fonts,
                     )
                 });
+                was_inked = inked.map(|inked| (input.clone(), inked)).or(was_inked);
                 // A filler or a side ornament, shaped as it is placed.
                 if last_pass {
                     self.deps
@@ -893,22 +905,16 @@ impl Projector {
             }
             _ => None,
         };
-        let line_height = placed.as_ref().map_or(0.0, |p| p.run.line_height);
-        let extent = (inner.0 + line_height, inner.1 + 1);
-        // Its inks, what its node's paths stop at (#296): an ornament's
-        // run as shaped carries them from its shaping, whatever `None`s
-        // it holds — glyphs that draw nothing (#333); any other run — a
-        // text ring's, which carries none, or one placement returned —
-        // is inked once a shaping.
-        let inked = placed.as_ref().map(|p| {
-            if Arc::ptr_eq(&p.run, &p.input) && !p.run.glyphs.iter().any(|g| g.letter) {
-                return p.run.clone();
-            }
-            match was_inked {
-                Some((from, inked)) if Arc::ptr_eq(&from, &p.run) => inked,
-                _ => Arc::new(inked_run(&p.run, fonts.fonts())),
-            }
-        });
+        // What it takes: its line height, and how far outside its outline
+        // it was laid.
+        let thickness = placed
+            .as_ref()
+            .map_or(0.0, |p| p.run.line_height + p.placed.pushed);
+        let extent = (inner.0 + thickness, inner.1 + 1);
+        // Its inks, what its node's paths stop at (#296).
+        let inked = placed
+            .as_ref()
+            .map(|p| ring_inked(&p.run, Arc::ptr_eq(&p.run, &p.input), was_inked, fonts));
         let inks: Vec<Rect> = match (&placed, &inked) {
             (Some(p), Some(run)) => placed_inks(run, &p.placed).collect(),
             _ => Vec::new(),
@@ -2055,20 +2061,24 @@ pub(crate) fn own_opacity(opacity: f32) -> f32 {
     }
 }
 
-/// The canvas box of each glyph of `placed` that draws, by `run`'s
-/// metrics, inked ([`inked_run`]): its ink. A space draws nothing, nor a
-/// glyph with no ink, which the rasterizer draws nothing for (#333).
-/// O(its glyphs).
-fn placed_inks<'a>(run: &'a ShapedRun, placed: &'a PlacedRun) -> impl Iterator<Item = Rect> + 'a {
-    let baseline = run.baseline();
-    placed.glyphs.iter().filter_map(move |g| {
-        let metrics = run.glyphs.get(g.glyph as usize)?;
-        let ink = metrics.ink.filter(|_| !metrics.blank)?;
-        Some(Rect::new(
-            g.pos + Vec2::new(0.0, baseline) + ink.min,
-            ink.max - ink.min,
-        ))
-    })
+/// A ring's `run` with its inks: an ornament's run `as_shaped` carries
+/// them from its shaping, whatever `None`s it holds — glyphs that draw
+/// nothing (#333); any other run — a text ring's, which carries none, or
+/// one placement returned — is inked once a shaping, `was` holding the
+/// last run inked and its inks.
+fn ring_inked(
+    run: &Arc<ShapedRun>,
+    as_shaped: bool,
+    was: Option<(Arc<ShapedRun>, Arc<ShapedRun>)>,
+    fonts: &mut FontSystemLease,
+) -> Arc<ShapedRun> {
+    if as_shaped && !run.glyphs.iter().any(|g| g.letter) {
+        return run.clone();
+    }
+    match was {
+        Some((from, inked)) if Arc::ptr_eq(&from, run) => inked,
+        _ => Arc::new(inked_run(run, fonts.fonts())),
+    }
 }
 
 /// The canvas box the hide stage tries the placed glyph `g` of a path's
@@ -2098,7 +2108,8 @@ pub(crate) fn glyph_ink(run: &ShapedRun, g: &PlacedGlyph) -> Option<Rect> {
 type CapSpans = (NodeId, Vec<NodeId>, Vec<(String, ResolvedText)>);
 
 /// `flow::ring_offset` over a ring's inner extent: `inset`, the summed line
-/// heights of the rings inside it, and a `gap` after each of them. The
+/// heights of the rings inside it with what each was pushed out by, and a
+/// `gap` after each of them. The
 /// same arithmetic in the same order — the sum is a prefix kept ring by
 /// ring from the innermost — so the offset is the one the slice form
 /// gives.

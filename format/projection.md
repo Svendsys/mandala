@@ -51,7 +51,9 @@ lines are aligned by `align`; unset is `left`.
 **The outline** is the node's rectangle shaped by its `shape`
 ([schema](./schema.md#shape)). A frame's ring *k* runs around the outline
 grown by `inset`, the line heights the rings inside it were placed at,
-and `k × gap`, its glyphs set outside it.
+what a `repeat` ring among them was
+[moved out by](./schema.md#readable-path-text) to clear its outline, and
+`k × gap`, its glyphs set outside it.
 
 **A ring's size** is relative: `size × min(width, height)` of the node's
 drawn rectangle, in points, held to the shapeable range (0.5 pt to

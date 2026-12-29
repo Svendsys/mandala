@@ -1751,34 +1751,32 @@ pub(crate) fn rings_within_their_work(p: &Projected, most: usize) -> Result<usiz
     Ok(most)
 }
 
-/// Whether every text frame of `p` round a sharp or rounded rectangle
-/// keeps its inks off the outline each ring runs round (#400, ruling
-/// B52.1; `format/schema.md`, "A frame's text sits on one curve"): the box
-/// of every ink the projector answers of the ring
+/// Whether every text frame of `p` round a sharp or rounded rectangle, and
+/// every `repeat` ring round any outline, keeps its inks off the outline
+/// each ring runs round (#400, rulings B52.1 and B52.2;
+/// `format/schema.md`, "A frame's text sits on one curve"): the box of
+/// every ink the projector answers of the ring
 /// ([`Projector::ring_inks`](crate::projection::Projector::ring_inks))
-/// against the node's plain rectangle (`clearance`), no nearer than its
+/// against the node's plain outline (`clearance`), no nearer than its
 /// frame's inset and the rings and gaps inside it set it off, to a
 /// hundredth of a point and the float steps its place takes. `Ok` with the
 /// inks held.
 ///
-/// A `repeat` ring, directional ones among them, is not held: its
-/// ornaments are pushed off the outline by the ellipse in their box, not
-/// the box (design §6.4). Nor is a frame round an ellipse, which the
-/// aspect sweep holds (`band_residual`).
+/// A directional ring is not held: its corner glyph's box covers the
+/// corner it is drawn round (#324). Nor is a frame round an ellipse, which
+/// the aspect sweep holds (`band_residual`).
 ///
 /// Cost: O(1) an ink.
 pub(crate) fn rings_clear_their_outlines(p: &Projected) -> Result<usize, String> {
     use crate::document::element::DocKind;
     use crate::flow::tests::halves_tests::{clearance, REACH_TOLERANCE};
-    use crate::flow::Outline;
+    use crate::flow::{offset, Outline, RingLayout};
     use crate::projection::state::UnitBody;
     use crate::projection::tests::maps::kids;
     let mut held = 0;
     for (id, node) in &p.projector.nodes {
-        if !matches!(node.outline, Outline::RoundedRect { .. }) {
-            continue;
-        }
-        // The line heights of the rings inside this one, and how many: in
+        // What the rings inside this one take — each its line height and
+        // what it was pushed out by, as it is placed — and how many: in
         // the document's order, which `node.units`, a ring inserted since
         // at its end, need not hold.
         let mut inside = (0.0_f32, 0_u32);
@@ -1789,18 +1787,31 @@ pub(crate) fn rings_clear_their_outlines(p: &Projected) -> Result<usize, String>
             let Some(UnitBody::Ring(state)) = p.projector.units.get(&ring).map(|unit| &unit.body) else {
                 continue;
             };
-            let (heights, inner) = inside;
-            inside = state.extent.unwrap_or(inside);
+            let (taken, inner) = inside;
+            let thickness = state
+                .flow
+                .placed
+                .as_ref()
+                .map_or(0.0, |p| p.run.line_height + p.placed.pushed);
+            inside = (taken + thickness, inner + 1);
             let Some(resolved) = &state.resolved else {
                 continue;
             };
-            if matches!(resolved.ring.fit, FitMode::Repeat) {
+            let repeats = matches!(resolved.ring.fit, FitMode::Repeat);
+            let held_here = if repeats {
+                !RingLayout::of(&resolved.ring).directional.is_set()
+            } else {
+                matches!(node.outline, Outline::RoundedRect { .. })
+            };
+            if !held_here {
                 continue;
             }
-            let set_off = resolved.frame.inset + heights + inner as f32 * resolved.frame.gap;
+            let set_off = resolved.frame.inset + taken + inner as f32 * resolved.frame.gap;
+            // An ellipse grows by its radii, not by the distance off it.
+            let path = offset(&node.outline, set_off);
             for ink in p.projector.ring_inks(ring) {
                 let far = ink.origin.abs().max(ink.max().abs()).max_element() + set_off;
-                let off = clearance(&node.outline, (ink.origin, ink.max())) - set_off;
+                let off = clearance(&path, (ink.origin, ink.max()));
                 if off < -(REACH_TOLERANCE + CLEAR_STEPS * f32::EPSILON * far) {
                     return Err(format!(
                         "ring {ring:?}: an ink at {ink:?} is {} into the outline {set_off} off {:?} (#400)",

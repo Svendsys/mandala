@@ -495,13 +495,17 @@ fn test_projection_ring_inks_are_a_text_rings_drawn_letters() {
 /// them: the connector whose end gap is measured to the nearest of them is
 /// laid again all the same (the review of #326). Node 1 above node 2, so
 /// the connector leaves 1's bottom side, along which the respacing slides
-/// its dots.
+/// its dots. The ring is directional: its inks clear the outline where
+/// they are set, where a plain `repeat` ring is pushed out by what its
+/// inks want at their new places (ruling B52.2), and its box with it.
 #[test]
 fn test_projection_a_respaced_ring_lays_its_connector_again() {
     use crate::document::mutation::ops::{DocMutation, LayoutOp, RingOp};
     use crate::document::tests::writer_support::{request, single};
+    let mut above = with(dotted(160.0, 60.0), json!({"sections": [text_section("one")]}));
+    above["frame"]["rings"][0]["vertical"] = json!("·");
     let mut p = Projected::new(load_map(json!({"nodes": [
-        node(1, None, with(dotted(160.0, 60.0), json!({"sections": [text_section("one")]}))),
+        node(1, None, above),
         node(2, Some(1), with(dotted(160.0, 60.0), json!({
             "position": [0.0, 240.0],
             "sections": [text_section("two")],

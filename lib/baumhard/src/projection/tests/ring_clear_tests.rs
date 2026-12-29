@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! A text frame laid outward keeps its every ink off the outline it runs
-//! round (#400, ruling B52.1; `format/schema.md`, "A frame's text sits on
-//! one curve"), read of the projector as a drawn map holds it: the boxes
+//! A frame laid outward keeps its every ink off the outline it runs round:
+//! a text frame by its band curve (#400, ruling B52.1; `format/schema.md`,
+//! "A frame's text sits on one curve"), a `repeat` ring by the one distance
+//! it is pushed out by (ruling B52.2, "A
+//! `repeat` ring stands clear of its outline" there). Read of the projector as a drawn map holds it: the boxes
 //! [`Projector::ring_inks`](crate::projection::Projector::ring_inks)
 //! answers, and one frame's outlines as the rasterizer is given them,
 //! against the plain rectangles of the node and its sections.
 //!
-//! A `repeat` ring is not held here: its ornaments are pushed off the
-//! outline by the ellipse their box bounds, and its letters by their
-//! line's box (design §6.4, §6.2), so an ink's corner may cross at a
-//! sharp corner. A directional ring's marks clear; its corner glyph's box
-//! covers the corner it is drawn round.
+//! A directional ring is not held here: its marks clear, but its corner
+//! glyph's box covers the corner it is drawn round.
 
 use cosmic_text::{CacheKey, CacheKeyFlags, Command};
 use glam::Vec2;
@@ -20,9 +19,12 @@ use serde_json::{json, Value};
 use super::maps::{ident, kids, load_map, node, text_section};
 use super::projection_fuzz::rings_clear_their_outlines;
 use super::support::Projected;
+use crate::arena::NodeId;
 use crate::document::element::DocKind;
+use crate::document::mutation::ops::{DocMutation, LayoutOp, NodeOp, RingOp};
+use crate::document::tests::writer_support::{request, single};
 use crate::flow::tests::halves_tests::{clearance, REACH_TOLERANCE};
-use crate::flow::{Outline, Rect};
+use crate::flow::{offset, Outline, Rect};
 use crate::font::SwashCache;
 use crate::projection::state::UnitBody;
 
@@ -253,6 +255,135 @@ fn test_projection_a_text_frame_whose_offset_jumps_stands_as_near_as_its_inks_cl
     assert!(
         missed.is_empty(),
         "none in its node, and none further off it, nor with fewer inks, than held to: {missed:#?}"
+    );
+}
+
+/// `repeat` rings of ornaments and of letters round nodes of three shapes,
+/// two to a frame, at `inset` and `gap` none and some: every ink box of
+/// every ring stands off the outline its ring runs round, the outer ring's
+/// off the inner ring's as pushed; and the nearest ink of nearly every
+/// first ring that is pushed lies on its node's outline, so it is pushed
+/// no further than it needs.
+///
+/// Controls, each red: no ring pushed out (`least_clear` answering its
+/// first lay), and a ring's push left out of its extent.
+#[test]
+fn test_projection_a_repeat_ring_stands_clear_of_its_outline() {
+    for (inset, gap) in [(0.0, 0.0), (6.0, 3.0)] {
+        let mut nodes = Vec::new();
+        let mut id = 0;
+        for text in ["─", "✦ ", "● ", "═·", "MANDALA ", "Jail (gQ) ", "WWWWWWWW"] {
+            for (size, scale) in [([90.0, 90.0], 0.3), ([260.0, 60.0], 0.2), ([400.0, 300.0], 0.1)] {
+                for shape in [
+                    json!({"rectangle": {"radius": 0}}),
+                    json!({"rectangle": {"radius": 25}}),
+                    json!("ellipse"),
+                ] {
+                    let ring = json!({"size": scale, "fit": "repeat", "spans": [{"text": text}]});
+                    id += 1;
+                    nodes.push(node(
+                        id,
+                        None,
+                        json!({
+                            "position": [3000.0 * f64::from(id % 8), 3000.0 * f64::from(id / 8)],
+                            "min_size": size, "shape": shape, "sections": [{"spans": []}],
+                            "frame": {"inset": inset, "gap": gap, "rings": [ring, ring]},
+                        }),
+                    ));
+                }
+            }
+        }
+        let count = id;
+        let p = Projected::new(load_map(json!({ "nodes": nodes })));
+        let held = rings_clear_their_outlines(&p).unwrap_or_else(|why| panic!("inset {inset}: {why}"));
+        assert!(
+            held > 3_000,
+            "precondition: inset {inset}: the rings are laid ({held} inks)"
+        );
+        let (mut moved, mut off) = (0, Vec::new());
+        for id in 1..=count {
+            let id = ident(&p.doc, id);
+            let ring = kids(&p.doc, kids(&p.doc, id, DocKind::Frame)[0], DocKind::Ring)[0];
+            let outline = offset(&p.projector.nodes[&id].outline, inset);
+            let nearest = p
+                .projector
+                .ring_inks(ring)
+                .iter()
+                .map(|ink| clearance(&outline, (ink.origin, ink.max())))
+                .fold(f32::INFINITY, f32::min);
+            // A ring that clears where it is set, as letters mostly do, is
+            // not pushed. A mark that jumps as its ring moves may leave a
+            // pushed one a step off.
+            let out = pushed(&p, ring);
+            moved += usize::from(out > 0.0);
+            if out > 0.0 && nearest > 0.1 + REACH_TOLERANCE {
+                off.push((id, out, nearest));
+            }
+        }
+        assert!(
+            off.len() * 10 <= moved,
+            "inset {inset}: {} of {moved} rings pushed out float off their outline: {off:?}",
+            off.len()
+        );
+    }
+}
+
+/// What `ring` was pushed out by, as it is placed.
+fn pushed(p: &Projected, ring: NodeId) -> f32 {
+    let Some(UnitBody::Ring(state)) = p.projector.units.get(&ring).map(|unit| &unit.body) else {
+        panic!("{ring:?} is a ring");
+    };
+    state.flow.placed.as_ref().expect("it is placed").placed.pushed
+}
+
+/// A node resized under two `repeat` rings of `─`, and its inner ring
+/// respaced: each ring is laid again at the push it now wants, the outer
+/// one past the inner one's, and the layers kept up to date equal a full
+/// projection.
+///
+/// Control: the ring outside marked only when a line height changed, not a
+/// push (`ring_place`'s `changed`), red once the inner ring is respaced:
+/// the outer one stays where the old push set it.
+#[test]
+fn test_projection_a_resized_node_pushes_its_repeat_rings_again() {
+    let ring = json!({"size": 0.2, "fit": "repeat", "spans": [{"text": "─"}]});
+    let mut p = Projected::new(load_map(json!({"nodes": [node(1, None, json!({
+        "min_size": [160.0, 100.0], "sections": [{"spans": []}],
+        "frame": {"inset": 0.0, "gap": 2.0, "rings": [ring, ring]},
+    }))]})));
+    let id = ident(&p.doc, 1);
+    let rings = kids(&p.doc, kids(&p.doc, id, DocKind::Frame)[0], DocKind::Ring);
+    let mut before: Vec<f32> = rings.iter().map(|ring| pushed(&p, *ring)).collect();
+    assert!(
+        before[0] > 0.5,
+        "precondition: the first ring is pushed: {before:?}"
+    );
+    for size in [
+        Vec2::new(231.0, 100.0),
+        Vec2::new(90.0, 170.0),
+        Vec2::new(320.0, 240.0),
+    ] {
+        let resize = single(DocKind::Node, DocMutation::Node(NodeOp::SetMinSize(Some(size))));
+        p.apply(request(resize, vec![id], "resize"))
+            .expect("the resize applies");
+        p.check().unwrap_or_else(|why| panic!("{size}: {why}"));
+        rings_clear_their_outlines(&p).unwrap_or_else(|why| panic!("{size}: {why}"));
+        let now: Vec<f32> = rings.iter().map(|ring| pushed(&p, *ring)).collect();
+        assert_ne!(now[0], before[0], "precondition: {size}: the push changes");
+        before = now;
+    }
+    let respace = single(
+        DocKind::Ring,
+        DocMutation::Ring(RingOp::Layout(LayoutOp::SetSpacing(Some(9.0)))),
+    );
+    p.apply(request(respace, vec![rings[0]], "respace"))
+        .expect("the respacing applies");
+    p.check().unwrap_or_else(|why| panic!("respaced: {why}"));
+    rings_clear_their_outlines(&p).unwrap_or_else(|why| panic!("respaced: {why}"));
+    assert_ne!(
+        pushed(&p, rings[0]),
+        before[0],
+        "precondition: respaced: the push changes"
     );
 }
 

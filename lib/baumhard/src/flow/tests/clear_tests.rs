@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! A `repeat` ring laid clear of its outline (#400, ruling B52.2;
+//! design §6.4): the search for the least push, the measure it reads, and
+//! the rings it lays. Read of a drawn map: `ring_clear_tests` of the
+//! projection.
+
+use glam::Vec2;
+
+use super::halves_tests::{clearance, REACH_TOLERANCE};
+use super::support::{real_run, style, with_fonts};
+use crate::document::values::{Direction, Edge, FitMode, Percent, Shape, StartPoint};
+use crate::flow::place::clear::{least_clear, short_of, sure_push, CLOSE, LAYS};
+use crate::flow::{
+    inked, offset, outline, place_on_closed, place_ring_clear, placed_inks, Outline, PlacedRun, Rect,
+    RingLayout, ShapedRun,
+};
+
+/// The outlines rings are laid round: sharp, rounded, a pill and an
+/// ellipse, of the sizes a node is.
+fn outlines() -> Vec<Outline> {
+    let sizes = [(90.0, 90.0), (260.0, 60.0), (100.0, 180.0), (317.0, 211.0)];
+    let shapes = [0, 25, 100]
+        .map(|radius| Shape::Rectangle {
+            radius: Percent::new(radius),
+        })
+        .into_iter()
+        .chain([Shape::Ellipse]);
+    shapes
+        .flat_map(|shape| {
+            sizes.map(|(w, h)| outline(Rect::new(Vec2::new(40.0, -30.0), Vec2::new(w, h)), shape))
+        })
+        .collect()
+}
+
+const TOP: StartPoint = StartPoint {
+    edge: Edge::Top,
+    at: 0.0,
+};
+
+/// How near the nearest ink of `placed` stands to `path` (negative: how
+/// far it reaches in), by the outline's plain geometry ([`clearance`]).
+fn nearest(run: &ShapedRun, placed: &PlacedRun, path: &Outline) -> f32 {
+    placed_inks(run, placed)
+        .map(|ink| clearance(path, (ink.origin, ink.max())))
+        .fold(f32::INFINITY, f32::min)
+}
+
+#[test]
+fn test_flow_clear_a_repeat_ring_clears_its_outline() {
+    do_flow_clear_a_repeat_ring_clears_its_outline();
+}
+
+/// Rings of ornaments and of letters round every one of [`outlines`]:
+/// every ink's box clears the outline, by the outline's plain geometry;
+/// the push is the least about it — a ring pushed at all has an ink within
+/// [`CLOSE`] of the outline, or crosses it laid that much nearer in — and
+/// most ornaments' are pushed, most letters' not.
+///
+/// Controls, each red: the ring laid once, where it was to run, as until
+/// B52.2 (`least_clear`'s `LAYS` 1 and `sure` 0); the first push that
+/// clears kept (a `STEPS` loop ended at `clear`).
+pub fn do_flow_clear_a_repeat_ring_clears_its_outline() {
+    let mut pushed = [0; 2];
+    let texts = ["─", "● ", "◆", "¤ · ", "HELLO ", "jail (qg) "];
+    for (k, text) in texts.into_iter().enumerate() {
+        let letters = usize::from(k >= 4);
+        for points in [10.8, 27.0] {
+            let flow = style(points);
+            for path in &outlines() {
+                let what = format!("{text:?} at {points} round {path:?}");
+                with_fonts(|fs| {
+                    let run = real_run(text, &flow, fs);
+                    let inks = inked(&run, fs.fonts());
+                    let whole = RingLayout::whole();
+                    let way = Direction::Clockwise;
+                    let (_, placed) = place_ring_clear(&run, &inks, path, TOP, way, &whole, &flow, fs);
+                    let off = nearest(&inks, &placed, path);
+                    assert!(!placed.glyphs.is_empty() && !placed.truncated, "{what}: laid");
+                    assert!(off >= -REACH_TOLERANCE, "{what}: an ink {} into it", -off);
+                    if placed.pushed == 0.0 {
+                        return;
+                    }
+                    pushed[letters] += 1;
+                    if off <= CLOSE + REACH_TOLERANCE {
+                        return;
+                    }
+                    let nearer = offset(path, placed.pushed - CLOSE);
+                    let fit = &FitMode::Repeat;
+                    let (_, crosses) = place_on_closed(&run, &nearer, TOP, way, fit, &whole, true, &flow, fs);
+                    assert!(
+                        nearest(&inks, &crosses, path) < 0.0,
+                        "{what}: pushed {}, {off} off it, and clear nearer in",
+                        placed.pushed
+                    );
+                });
+            }
+        }
+    }
+    let each = 2 * outlines().len();
+    assert!(
+        pushed[0] > 2 * each && pushed[1] < each,
+        "ornaments' rings pushed: {}, letters': {}",
+        pushed[0],
+        pushed[1]
+    );
+}
+
+/// The search ends, whatever its lays answer: after at most [`LAYS`] and
+/// one more, and with a lay that clears wherever the sure push does. Lays
+/// that need a fixed push, at every size; lays whose need jumps with the
+/// push, as a ring's marks do; lays that never clear, that clear only at
+/// the sure push, that answer no number, and that are cut short, which are
+/// laid once more and no oftener.
+///
+/// Controls, each red: no lay at `sure` after the search; a cut lay
+/// searched on.
+#[test]
+fn test_flow_clear_the_search_for_the_least_push_ends() {
+    const SURE: f32 = 100.0;
+    let search = |lay: &dyn Fn(f32) -> (f32, bool)| {
+        let mut lays = 0;
+        let ended = least_clear(SURE, |pushed| {
+            lays += 1;
+            let (short, cut) = lay(pushed);
+            ((pushed, short), short, cut)
+        });
+        assert!(lays <= LAYS + 1, "{lays} lays");
+        (ended, lays)
+    };
+    for need in [0.02, 0.3, 1.0, 7.77, 60.0] {
+        let ((pushed, _), lays) = search(&|pushed| (need - pushed, false));
+        assert!(
+            (pushed - need).abs() <= CLOSE && lays <= 2,
+            "{need}: {pushed} in {lays}"
+        );
+    }
+    assert_eq!(search(&|_| (-3.0, false)), ((0.0, -3.0), 1), "clear at once");
+    assert_eq!(
+        search(&|_| (f32::NEG_INFINITY, false)).0 .0,
+        0.0,
+        "nothing that draws"
+    );
+    // Jumps: at 2.6 the need falls from 5 to nothing, 2 to spare.
+    let ((pushed, _), _) = search(&|p| (if p < 2.6 { 5.0 - p } else { -2.0 }, false));
+    assert!((2.6..=2.6 + CLOSE).contains(&pushed), "a jump: {pushed}");
+    // A need that wavers as the push grows, of many pitches and depths.
+    for pitch in [0.013, 0.11, 0.7, 3.1] {
+        for depth in [0.4, 2.0, 9.0] {
+            let lay = |p: f32| (4.0 - p + depth * (p / pitch).sin(), false);
+            let ((pushed, short), _) = search(&lay);
+            assert!(
+                short <= 0.0101,
+                "pitch {pitch}, depth {depth}: {short} at {pushed}"
+            );
+        }
+    }
+    assert_eq!(search(&|_| (1.0, false)).0 .0, SURE, "never clear");
+    let only = |p: f32| (if p < SURE { 0.02 } else { 0.0 }, false);
+    assert_eq!(search(&only), ((SURE, 0.0), LAYS + 1), "clear at the last");
+    assert_eq!(search(&|_| (f32::NAN, false)).0 .0, 0.0, "not a number");
+    assert_eq!(search(&|p| (4.0 - p, true)), ((SURE, 4.0 - SURE), 2), "cut short");
+}
+
+/// What the search measures an ink by says clear where the outline's plain
+/// geometry does ([`clearance`]): boxes of many sizes set all round every
+/// one of [`outlines`], from inside it to well off it, are short of
+/// clearing it where they reach into it, and not where they stand off it.
+///
+/// Control: the bend read as a point (`bend` `ZERO`), red.
+#[test]
+fn test_flow_clear_an_ink_is_short_where_it_reaches_into_the_outline() {
+    let (mut into, mut off) = (0, 0);
+    for path in outlines() {
+        let (center, reach) = (path.rect().center(), 0.5 * path.rect().size);
+        for step in 0..72 {
+            let way = Vec2::from_angle(step as f32 * std::f32::consts::TAU / 72.0);
+            for size in [(2.0, 2.0), (20.0, 1.5), (1.0, 17.0), (15.0, 12.0)].map(Vec2::from) {
+                for far in 0..24 {
+                    let at = center + way * (reach * (0.9 + 0.04 * far as f32) + far as f32);
+                    let ink = Rect::new(at - 0.5 * size, size);
+                    let stands = clearance(&path, (ink.origin, ink.max()));
+                    let short = short_of(&path, &ink);
+                    if stands.abs() < 0.02 {
+                        continue;
+                    }
+                    assert_eq!(
+                        stands < 0.0,
+                        short > 0.0,
+                        "{ink:?} {stands} off {path:?}: {short}"
+                    );
+                    into += usize::from(stands < 0.0);
+                    off += usize::from(stands > 0.0);
+                }
+            }
+        }
+    }
+    assert!(into > 5_000 && off > 5_000, "{into} in, {off} off");
+}
+
+/// A ring laid at the sure push clears, of ornaments, letters and one word with
+/// no break, round every one of [`outlines`] and round flat ones.
+///
+/// Control: the sure push a tenth of itself, red.
+#[test]
+fn test_flow_clear_a_ring_at_the_sure_push_clears() {
+    let flat = [(400.0, 4.0), (3.0, 90.0)]
+        .map(|(w, h)| outline(Rect::new(Vec2::ZERO, Vec2::new(w, h)), Shape::Ellipse));
+    for text in ["─", "● ", "HELLO ", "jail (qg) ", "WWWWWWWW"] {
+        let flow = style(27.0);
+        for path in outlines().iter().chain(&flat) {
+            with_fonts(|fs| {
+                let run = real_run(text, &flow, fs);
+                let inks = inked(&run, fs.fonts());
+                let far = offset(path, sure_push(&inks, path));
+                let (whole, fit) = (RingLayout::whole(), &FitMode::Repeat);
+                let way = Direction::Clockwise;
+                let (_, placed) = place_on_closed(&run, &far, TOP, way, fit, &whole, true, &flow, fs);
+                let off = nearest(&inks, &placed, path);
+                assert!(off >= 0.0, "{text:?} round {path:?}: {off}");
+            });
+        }
+    }
+}

@@ -304,6 +304,9 @@ pub fn offset_keeping_corners(o: &Outline, d: f32) -> Outline {
 /// How far outside the outline ring *k* runs, where *k* is the length
 /// of `inner_line_heights`, the line heights of the rings inside it,
 /// innermost first: `inset + Σ inner_line_heights + k · gap` (#239 §5).
+/// What a `Repeat` ring among them was pushed out by to clear its outline
+/// ([`PlacedRun::pushed`](crate::flow::PlacedRun::pushed)) counts to its
+/// line height here.
 ///
 /// Ring *k* is placed on `offset(outline, ring_offset(...))`. A ring
 /// rescaled by `Fit` contributes the line height it was placed at — the

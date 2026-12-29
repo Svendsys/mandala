@@ -501,7 +501,10 @@ const SWEEP: [(&str, &[f32]); 5] = [
 /// eight for them. A ring's glyphs are the
 /// fewer of those it placed and those its budget was scaled by, so that
 /// neither an estimate past what it lays nor one short of it hides a
-/// ring's cost. 6.57 times, at this head: `| ·` round an ellipse 10,000
+/// ring's cost. A `─═` ring thousands across may close uneven: its path's
+/// floats are further apart than the gap its thousands of steps spread by
+/// (#367), which no budget mends, so only a ring that is short, unclosed
+/// or cut counts here. 6.57 times, at this head: `| ·` round an ellipse 10,000
 /// across, outward, 456.8 steps a glyph (the review's `✦ ·` there, in its
 /// host's faces, 5.60).
 ///
@@ -534,7 +537,8 @@ fn test_flow_ring_budget_ordinary_rings_close_within_a_fifth_of_their_budget_a_g
                         "{text:?} round a {size} {shape_name}, {}",
                         if outward { "outward" } else { "inward" }
                     );
-                    if laid.loss.is_some() || laid.placed.truncated {
+                    let stopped = laid.loss.filter(|loss| *loss != RingLoss::Uneven);
+                    if stopped.is_some() || laid.placed.truncated {
                         open.push(format!(
                             "{what}: {:?}, truncated {}",
                             laid.loss, laid.placed.truncated

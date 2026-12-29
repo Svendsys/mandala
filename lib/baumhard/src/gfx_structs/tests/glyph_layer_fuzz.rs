@@ -245,6 +245,7 @@ fn path_run(glyphs: usize, choices: &mut Choices<'_>) -> GlyphRunData {
         placed: Arc::new(PlacedRun {
             glyphs: placed,
             truncated: false,
+            pushed: 0.0,
         }),
     };
     let overrides = if choices.one_in(2) {

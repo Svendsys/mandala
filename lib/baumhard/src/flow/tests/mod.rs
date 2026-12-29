@@ -12,6 +12,8 @@ mod budget_tests;
 /// it lies, and what is held back for them (#371).
 #[cfg(test)]
 mod class_reach_tests;
+/// A `repeat` ring laid clear of its outline (#400).
+pub mod clear_tests;
 /// Directional rings (#324).
 pub mod directional_tests;
 /// A sided frame lays its sides far from the origin wherever the

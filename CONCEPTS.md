@@ -1795,8 +1795,8 @@ element.
     reading direction and is placed as walked, each glyph stepped by
     its ink, not a line-high box, and set as far from the last glyph's
     ink as a line would set them, so a ring's gaps are even where its
-    outline runs steep and round its corners (ruling R31). The one
-    exception to
+    outline runs steep and round its corners (ruling R31), marks the
+    font sets touching held touching. The one exception to
     keeping the walk's glyphs:
     with no slack and a zero gap, the end is cut — filler copies or
     repeat clusters first.
@@ -1848,7 +1848,9 @@ element.
   style), `Repeat` (reusing the run's glyph indices; around a closed
   outline, whole copies evenly spaced so the ring closes without a
   seam, rulings R29 and R31, a ring's `spacing` more between every two
-  steps, its work under a frame's budget, #310; along an open path every
+  steps, the whole ring pushed out by the least one distance at which
+  every ink's box clears the outline, ruling B52.2,
+  `flow/place/clear.rs`, its work under a frame's budget, #310; along an open path every
   mode's work is under one too, and a connector's whole-glyph pattern's,
   #313), `Spread` and `Fit`
   (rescaling the run), the last two solved so the last cluster ends at

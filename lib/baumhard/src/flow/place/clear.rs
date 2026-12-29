@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! A `repeat` ring laid clear of its outline (#400, ruling B52.2): pushed
+//! out by one distance the whole way round, the least at which the box of
+//! every ink clears the outline.
+//!
+//! The marks change with the distance — a ring further out is longer,
+//! takes other copies and sets them elsewhere — so the distance is not
+//! solved for but searched ([`least_clear`]): the ring is laid, its inks
+//! are measured against the outline ([`short_of`]), and it is laid again.
+//!
+//! **Cost:** at most [`LAYS`] + 1 lays of the ring, 2 of one whose lay
+//! was cut by its own bound, each a [`place_on_closed`] and one O(1) test
+//! an ink. A ring that clears where it was to run, as most rings of text
+//! do, is laid once.
+
+use glam::Vec2;
+
+use crate::document::resolve::ResolvedText;
+use crate::document::values::{Direction, FitMode, StartPoint};
+use crate::flow::outline::{offset, Outline, Rect};
+use crate::flow::path::direction_of;
+use crate::flow::place::halves::clears_at;
+use crate::flow::place::{place_on_closed, PlacedRun, RingLayout};
+use crate::flow::shape::ShapedRun;
+use crate::font::fonts::FontSystemLease;
+
+/// How far into the outline an ink's box may reach and be clear of it, in
+/// points: what a frame's band curve is solved to as well (#308).
+const CROSSING: f32 = 0.01;
+
+/// How near the least push is found, in points: a ring whose nearest ink
+/// stands this far off the outline, or that crosses it this much nearer
+/// in, is as near as it is laid.
+pub(in crate::flow) const CLOSE: f32 = 0.05;
+
+/// The most pushes tried in search of the least.
+pub(in crate::flow) const LAYS: usize = 12;
+
+/// The lays that step in from the push last found clear by what it had to
+/// spare, before the rest halve the way between a push that crosses and
+/// one that clears: a ring whose marks jump as it moves would step to and
+/// fro.
+const STEPS: usize = 6;
+
+/// The canvas box of each glyph of `placed` that draws, by `run`'s
+/// metrics, inked ([`inked`](crate::flow::inked)): its ink. A space draws
+/// nothing, nor a glyph with no ink, which the rasterizer draws nothing
+/// for (#333). O(its glyphs).
+pub(crate) fn placed_inks<'a>(run: &'a ShapedRun, placed: &'a PlacedRun) -> impl Iterator<Item = Rect> + 'a {
+    let baseline = run.baseline();
+    placed.glyphs.iter().filter_map(move |g| {
+        let metrics = run.glyphs.get(g.glyph as usize)?;
+        let ink = metrics.ink.filter(|_| !metrics.blank)?;
+        Some(Rect::new(
+            g.pos + Vec2::new(0.0, baseline) + ink.min,
+            ink.max - ink.min,
+        ))
+    })
+}
+
+/// `run` laid round `path` as [`place_on_closed`] lays a `repeat` ring
+/// outward, on the path moved outward by the least distance at which every
+/// ink's box clears `path` ([`least_clear`]), which the placement returned
+/// holds as its [`pushed`](PlacedRun::pushed). `inked` is `run` with its
+/// inks. For a ring that is not directional: such a one keeps its
+/// outline's corners, and clears it as it is laid (#324).
+///
+/// Cost: the module's.
+#[allow(clippy::too_many_arguments)] // `place_on_closed`'s, and the inks.
+pub(crate) fn place_ring_clear(
+    run: &ShapedRun,
+    inked: &ShapedRun,
+    path: &Outline,
+    start: StartPoint,
+    direction: Direction,
+    layout: &RingLayout,
+    flow: &ResolvedText,
+    fs: &mut FontSystemLease,
+) -> (Option<ShapedRun>, PlacedRun) {
+    least_clear(sure_push(inked, path), |pushed| {
+        let (replaced, mut placed) = place_on_closed(
+            run,
+            &offset(path, pushed),
+            start,
+            direction,
+            &FitMode::Repeat,
+            layout,
+            true,
+            flow,
+            fs,
+        );
+        placed.pushed = pushed;
+        let short = placed_inks(inked, &placed)
+            .map(|ink| short_of(path, &ink))
+            .fold(f32::NEG_INFINITY, f32::max);
+        let cut = placed.truncated;
+        ((replaced, placed), short, cut)
+    })
+}
+
+/// What `lay` lays at the least push at which it clears. `lay` answers for
+/// a push what it laid, how much further out the worst of it must go to
+/// clear (negative: how much nearer in it could stand), and whether it was
+/// cut short by a bound on its work; `sure` is a push at which anything it
+/// lays clears.
+///
+/// The first push is 0. From one that crosses, the next is further out by
+/// what was short; from one that clears, nearer in by what was to spare,
+/// or, where that is known to cross and after [`STEPS`] lays, halfway to
+/// the furthest that crosses. It ends at a push that clears with no more
+/// than [`CLOSE`] to spare, or that close past one that crosses — where
+/// moving the ring in sets its marks another way, across the outline — or
+/// at 0. What clears need not be one stretch of pushes, so the push found
+/// is the least about it, not the least there is.
+///
+/// **It always ends:** after [`LAYS`] lays with the least push found
+/// clear, and where none was, or a lay that crosses was cut short, with
+/// one at `sure`.
+pub(in crate::flow) fn least_clear<T>(sure: f32, mut lay: impl FnMut(f32) -> (T, f32, bool)) -> T {
+    let mut crossing = 0.0_f32;
+    let mut clear: Option<(f32, T)> = None;
+    let mut pushed = 0.0;
+    for tried in 1..=LAYS {
+        let (laid, short, cut) = lay(pushed);
+        if short > CROSSING {
+            crossing = pushed;
+            if cut {
+                break;
+            }
+            pushed += short;
+        } else {
+            let least = pushed == 0.0 || short >= -CLOSE || cut;
+            clear = Some((pushed, laid));
+            if least {
+                break;
+            }
+            pushed += short;
+        }
+        match &clear {
+            Some((least, _)) if least - crossing <= CLOSE => break,
+            Some((least, _)) if tried >= STEPS || pushed <= crossing || pushed >= *least => {
+                pushed = crossing + 0.5 * (least - crossing);
+            }
+            _ => {}
+        }
+    }
+    match clear {
+        Some((_, laid)) => laid,
+        None => lay(sure).0,
+    }
+}
+
+/// A push at which any ring of `inked` clears `path`, wherever its marks
+/// stand: the furthest a corner of a glyph's ink may lie from the point of
+/// the ring's path its cluster is set over, which is no further from it
+/// than the cluster's box is large. The path moved out by a distance is
+/// that far off a rounded rectangle; off an ellipse, whose radii grow by
+/// it, by as little as `2√(ab) / (a + b)` of it, and so that much more is
+/// taken.
+///
+/// O(the run's glyphs).
+pub(in crate::flow) fn sure_push(inked: &ShapedRun, path: &Outline) -> f32 {
+    let mut line = 0.0_f32;
+    let mut widest = 0.0_f32;
+    let mut furthest = 0.0_f32;
+    for glyph in &inked.glyphs {
+        line = if glyph.grapheme_start { 0.0 } else { line } + glyph.advance.abs();
+        widest = widest.max(line);
+        if let Some(ink) = glyph.ink {
+            let corner = ink.min.abs().max(ink.max.abs());
+            furthest = furthest.max(corner.x.max(corner.y));
+        }
+    }
+    let reach = 2.0 * (widest + furthest + inked.line_height);
+    match path {
+        Outline::RoundedRect { .. } => reach,
+        Outline::Ellipse { rect } => {
+            let (a, b) = (rect.size.x.max(1.0), rect.size.y.max(1.0));
+            reach * (a + b) / (2.0 * a.sqrt() * b.sqrt())
+        }
+    }
+}
+
+/// How much further out `ink` must go to clear `outline`, along the
+/// outline's normal that runs through its center; negative by how much
+/// nearer in it could stand. Measured as a frame's band curve is
+/// ([`clears_at`]): off a side, by the box's half size; at a bend, by
+/// where its corner leaves the bend.
+///
+/// The bend is read as an ellipse's quarter arc about a middle of its own
+/// — a rounded corner's a circle's, a sharp one's of no size, an ellipse
+/// four of them about its center. Of an ellipse the normal taken is the
+/// one at which the center would lie on a larger ellipse of its shape, and
+/// the rest of the way to the center is its rise off that normal, so that
+/// no nearest point is searched for.
+///
+/// Cost: O(1).
+pub(in crate::flow) fn short_of(outline: &Outline, ink: &Rect) -> f32 {
+    let half = ink.size * 0.5;
+    let (rounded, bend) = match outline {
+        Outline::RoundedRect { .. } => (true, Vec2::splat(outline.corner_radius())),
+        Outline::Ellipse { rect } => (false, rect.size * 0.5),
+    };
+    let rect = outline.rect();
+    // How far the ink's center lies past the bend's middle, in the quarter
+    // it lies in: a side's inks lie before it along the side.
+    let past = (ink.center() - rect.center()).abs() - (rect.size * 0.5 - bend);
+    let normal = if !rounded {
+        direction_of(past / bend / bend)
+    } else if past.min_element() > 0.0 {
+        direction_of(past)
+    } else {
+        None
+    };
+    let normal = normal.unwrap_or(if past.x > past.y { Vec2::X } else { Vec2::Y });
+    // The bend's point whose normal it is, and how far out along the normal
+    // the center lies, level with it where the normal is not plumb.
+    let on = bend * (bend * normal).normalize_or_zero();
+    let (out, rise) = if normal.x > 0.0 {
+        let out = (past.x - on.x) / normal.x;
+        (out, past.y - on.y - out * normal.y)
+    } else {
+        (past.y - on.y, 0.0)
+    };
+    clears_at(rise, half, normal, bend) - out
+}

@@ -36,6 +36,7 @@ use baumhard::engine::tests::routing_tests::*;
 use baumhard::engine::tests::sorted_tests::*;
 use baumhard::engine::tests::structure_tests::*;
 use baumhard::engine::tests::walker_tests::*;
+use baumhard::flow::tests::clear_tests::*;
 use baumhard::flow::tests::directional_tests::*;
 use baumhard::flow::tests::fit_tests::*;
 use baumhard::flow::tests::halves_tests::*;
@@ -2604,6 +2605,18 @@ fn criterion_benchmark(c: &mut Criterion) {
     });
     c.bench_function("flow_readable_an_ornament_ring_is_evenly_inked", |b| {
         b.iter(do_flow_readable_an_ornament_ring_is_evenly_inked)
+    });
+    c.bench_function("flow_readable_a_ring_of_touching_marks_is_evenly_inked", |b| {
+        b.iter(do_flow_readable_a_ring_of_touching_marks_is_evenly_inked)
+    });
+    // a repeat ring laid clear of its outline (#400, ruling B52.2) //
+    c.bench_function(
+        "flow_readable_a_spaced_ring_closes_round_a_sharp_box_or_says_it_is_uneven",
+        |b| b.iter(do_flow_readable_a_spaced_ring_closes_round_a_sharp_box_or_says_it_is_uneven),
+    );
+
+    c.bench_function("flow_clear_a_repeat_ring_clears_its_outline", |b| {
+        b.iter(do_flow_clear_a_repeat_ring_clears_its_outline)
     });
     // a text frame in two lines (#291, ruling R27) //
     c.bench_function("flow_lines_balance_a_sentence", |b| {

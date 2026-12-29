@@ -1268,13 +1268,13 @@ fn test_flow_pitched_centers_an_ink_between_two_ends_at_a_gap_past_the_root_of_t
 /// each end, one dot or three spaced 3 × 10¹⁹: one ink, its gap to either
 /// box the same, to a hundred-thousandth.
 ///
-/// An end's gap is measured to its boxes (`signed_gap`), across both axes
+/// An end's gap is measured to its boxes (`gap_between`), across both axes
 /// their corners' distance, and the solve that sets the ink tries it a
 /// whole gap along first: 3 × 10¹⁹ from the box, a distance with no `f32`
 /// square. Measured in `f32` alone that try reads infinite and the solve
 /// has nothing to step by.
 ///
-/// Control: with `signed_gap` measuring in `f32` alone, red ("the ink's
+/// Control: with `gap_between` measuring in `f32` alone, red ("the ink's
 /// gap to either end", 39.6 against 4 × 10¹⁸: it is left at the start).
 pub fn do_flow_pitched_centers_an_ink_between_two_ends_at_a_gap_past_the_root_of_the_largest_f32() {
     let (length, spacing) = (4e18_f32, 3e19_f32);
@@ -1378,7 +1378,7 @@ fn test_flow_pitched_lays_a_gap_past_the_root_of_the_largest_f32_evenly_where_th
 }
 
 /// Where the path bends, an ink is set from the one before it by the gap
-/// between their boxes as measured on the path (`signed_gap`), and that
+/// between their boxes as measured on the path (`gap_between`), and that
 /// gap, across both axes, is their corners' distance: the same square as
 /// the slant's above, one function up (review 5911092160). A pattern
 /// spaced 3 × 10¹⁹ is laid back to two boxes 1.5 × 10²⁰ off the ends of a
@@ -1392,7 +1392,7 @@ fn test_flow_pitched_lays_a_gap_past_the_root_of_the_largest_f32_evenly_where_th
 /// gap put it. (Until #363 the cubic was 10²⁵ across and the pattern held
 /// to a cap along it: a path that long is not laid now.)
 ///
-/// Control: with `signed_gap` measuring in `f32` alone, red on both ("9
+/// Control: with `gap_between` measuring in `f32` alone, red on both ("9
 /// inks, each at a point of its own": 14 along the cubic, and its cap at
 /// 6 points along the two lines).
 pub fn do_flow_pitched_lays_a_gap_past_the_root_of_the_largest_f32_evenly_where_the_path_bends() {

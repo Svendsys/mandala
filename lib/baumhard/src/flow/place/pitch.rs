@@ -892,6 +892,7 @@ pub(crate) fn place_pitched_capped(
         PlacedRun {
             glyphs: glyphs_at(run, &clusters, &marks, &centers),
             truncated: pitched.truncated,
+            pushed: 0.0,
         }
     });
     work.set(placed.glyphs.len());
@@ -1499,7 +1500,7 @@ mod tests {
         }
 
         fn gap(&self, a: &Rect, b: &Rect) -> f32 {
-            let apart = signed_gap(a, b);
+            let apart = gap_between(a, b);
             if apart <= self.most {
                 apart
             } else {

@@ -506,6 +506,7 @@ fn test_the_placement_property_finds_a_position_that_is_not_finite() {
     let placed = |pos: Vec2, glyph: u32| PlacedRun {
         glyphs: vec![PlacedGlyph { glyph, pos }],
         truncated: false,
+        pushed: 0.0,
     };
     assert_eq!(
         check_placement(&run, &placed(Vec2::ONE, 1), false, "p"),
@@ -1804,9 +1805,10 @@ fn test_a_repeat_ring_whose_floats_one_turn_cannot_cross_is_laid_as_the_full_sea
 /// solve the ink of a dot three times. In each, the dot's ink circles the
 /// rectangle within its owed distance of the dot's before, every stride
 /// moving it and none far enough, so each of `INK_TURNS` turns takes the
-/// gap at its center, its guess and every one of `INK_STRIDES` strides,
-/// three reads a point — 12 × (2 + 64) × 3 = 2,376 reads a solve, every
-/// turn and stride `CLUSTER_READS` counts.
+/// gap at its center and every one of `INK_STRIDES` strides, and the first
+/// and the last their guess, three reads a point —
+/// (2 × (2 + 64) + 10 × (1 + 64)) × 3 = 2,346 reads a solve, every turn and
+/// stride `CLUSTER_READS` counts.
 ///
 /// Precondition: the ring's walks solve an ink. Control: a search stopped
 /// at its first stride that leaves the ink's `x` where it was, which a
@@ -1832,9 +1834,11 @@ fn test_a_repeat_ring_whose_strides_move_its_ink_takes_every_stride() {
         placed.glyphs.len(),
         solved.solves
     );
-    // `INK_TURNS` turns, each a point for its gap, one for its guess and
-    // one for each of `INK_STRIDES` strides, three reads a point.
-    let every_stride = 12 * (2 + 64) * 3;
+    // `INK_TURNS` turns, each a point for its gap and one for each of
+    // `INK_STRIDES` strides, and the first and the last one for its guess
+    // too: those between, which the turn before brought no nearer, look for
+    // the gap itself. Three reads a point.
+    let every_stride = (2 * (2 + 64) + 10 * (1 + 64)) * 3;
     assert_eq!(
         (solved.reads, solved.most),
         (every_stride * solved.solves, every_stride),
@@ -2773,8 +2777,8 @@ fn test_a_fit_whose_bracket_closes_on_its_least_lays_a_round_there() {
 /// B18.1 §10.2 as amended, reviews 5905087617 and 5905947478), each laid
 /// whole with no loss:
 ///
-/// - "━━━━" at 16 pt round an arch 6.2 across, `Fit {0.5, 2}`: cut at its
-///   least alone, and laid whole a little above it, at 8.31 pt;
+/// - "━━━━" at 16 pt round an arch 20 across, `Fit {1.62, 1.67}`: cut at
+///   its least alone, and laid whole a little above it, at 26.6 pt;
 /// - "──────" at 8 pt along a steep line 24 long, `Fit {0.5, 2}`: laid at
 ///   exactly its least, 4 pt, as its least alone lays it;
 /// - "━━━━" at 8 pt along a steep line 2.25 long, `Fit {0.001, 8}`, and
@@ -2796,11 +2800,11 @@ fn test_a_fit_whose_bracket_closes_on_its_least_is_laid_there() {
             16.0,
             Curve::Cubic(
                 Vec2::ZERO,
-                Vec2::new(0.0, 6.2),
-                Vec2::new(6.2, 6.2),
-                Vec2::new(6.2, 0.0),
+                Vec2::new(0.0, 20.0),
+                Vec2::new(20.0, 20.0),
+                Vec2::new(20.0, 0.0),
             ),
-            FitMode::Fit { min: 0.5, max: 2.0 },
+            FitMode::Fit { min: 1.62, max: 1.67 },
         ),
         (
             "──────",
@@ -2829,7 +2833,7 @@ fn test_a_fit_whose_bracket_closes_on_its_least_is_laid_there() {
             "{what}: {placed} of {glyphs}, truncated {truncated}, {ring:?}"
         );
     }
-    let least = FitMode::Fit { min: 0.5, max: 0.5 };
+    let least = FitMode::Fit { min: 1.62, max: 1.62 };
     let (placed, glyphs, _, _, _) = fit_laid("━━━━", 16.0, &cases[0].2, &least);
     assert!(placed < glyphs, "precondition: the arch's least alone cuts it");
     let (_, _, _, _, size) = fit_laid("──────", 8.0, &cases[1].2, &cases[1].3);
@@ -3040,13 +3044,13 @@ fn test_a_fit_laid_at_its_least_is_laid_as_its_least_alone() {
 
 /// A `Fit` whose rounds run out with its text still cut above its window's
 /// least reports its scale not solved, `Uneven` (#313, ruling B18.1 §10.2
-/// as amended, review 5906753939): "━━━━" at 16 pt round the 40-long arch
-/// is cut at every scale from 1.612 to 1.642, so `Fit {1.615, 1.64}` lies
-/// wholly in that island. Given its rounds, its shrink reaches the least
+/// as amended, review 5906753939): "━━━━" at 16 pt round an arch 16 across
+/// is cut at every scale from 1.28 to 1.3, so `Fit {1.28, 1.3}` lies wholly
+/// in an island of scales that cut it. Given its rounds, its shrink reaches the least
 /// and lays it cut there, the window's stop, no loss. Given one round of
 /// its shrink (`FIT_ROUNDS_OVERRIDE`) it runs out cut above the least, and
 /// the bracket bisects up from the least; given two rounds of that
-/// (`BRACKET_ROUNDS_OVERRIDE`), both are cut — 1.6275, then 1.62125 — and
+/// (`BRACKET_ROUNDS_OVERRIDE`), both are cut — 1.29, then 1.285 — and
 /// they run out with no round found to fit: laid cut there, and said so.
 /// No case reaches the report without the seams — none of 40,000 `Fit`s
 /// along random cubics, of 126,000 in the review's grids, of the sweeps
@@ -3064,15 +3068,12 @@ fn test_a_fit_whose_rounds_run_out_cut_reports_its_scale_not_solved() {
     use crate::flow::Curve;
     let curve = Curve::Cubic(
         Vec2::ZERO,
-        Vec2::new(0.0, 20.0),
-        Vec2::new(20.0, 20.0),
-        Vec2::new(20.0, 0.0),
+        Vec2::new(0.0, 16.0),
+        Vec2::new(16.0, 16.0),
+        Vec2::new(16.0, 0.0),
     );
-    let (least, points) = (1.615_f32, 16.0_f32);
-    let fit = FitMode::Fit {
-        min: least,
-        max: 1.64,
-    };
+    let (least, points) = (1.28_f32, 16.0_f32);
+    let fit = FitMode::Fit { min: least, max: 1.3 };
     let (placed, glyphs, _, ring, size) = fit_laid("━━━━", points, &curve, &fit);
     assert!(
         placed < glyphs && ring.is_none() && (size - least * points).abs() < 1e-3,
@@ -4227,6 +4228,7 @@ fn test_the_flow_properties_find_a_ring_past_its_work() {
     let laid = |glyphs: usize, truncated: bool| PlacedRun {
         glyphs: vec![glyph; glyphs],
         truncated,
+        pushed: 0.0,
     };
     let whole = laid(cap, false);
     let mut trace = Trace {
@@ -4471,6 +4473,7 @@ fn test_the_flow_properties_find_an_open_placement_past_its_work() {
     let laid = |glyphs: usize, truncated: bool| PlacedRun {
         glyphs: vec![glyph; glyphs],
         truncated,
+        pushed: 0.0,
     };
     let whole = laid(cap, false);
     let base = Trace {

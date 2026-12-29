@@ -823,6 +823,19 @@ letter gap: a frame's sides never cost its text.
 the top left. They are kept and saved, and a ring set to `repeat` uses
 them.
 
+**A `repeat` ring stands clear of its outline.** The whole ring is moved
+out by one distance, the same all round, until no ink of it enters the
+outline (which is `inset`, `gap` and the rings inside it out from the
+node), each ink taken as the upright box round the marks it makes: so
+no mark or letter of a ring at `inset` `0` enters the node, one at a
+sharp corner included. It is moved no further than that takes, up to a
+small step where the marks fall another way as the ring grows longer.
+Along the sides its marks may so stand a little off the node; the gaps
+between them stay the pattern's own, even all round, corners and the
+seam included. A ring outside it is set that much further out. A
+[directional ring](#directional-ring) keeps the outline's corners and
+is not moved.
+
 **A pattern and a connector read stretch by stretch.** On a `repeat`
 ring and along a connector or a link, glyphs are never rotated, so
 where the path runs leftward (the bottom of a clockwise frame) or
