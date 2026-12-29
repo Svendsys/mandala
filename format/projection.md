@@ -16,7 +16,7 @@ A map is drawn in five glyph layers, bottom to top:
 | frames | one path run per ring of a drawn frame, innermost first |
 | connections | the node's connector — its body, then its caps — then each line link's, in order |
 | labels | the connector's label, then each line link's |
-| portals | for each portal link: end 0's marker and label, then end 1's |
+| portals | for each portal link, and each connector or line link drawn as portals: end 0's marker and label, then end 1's |
 
 There is no fill layer: the map's `background` is the color every frame
 is cleared to, and every other pixel is a glyph's (D12).
@@ -32,6 +32,12 @@ nodes do, so a node's glyphs are under its parent's in each layer.
 - A link is drawn when both its node and the node it leads to are
   drawn; a line link also needs its `visible`. A link to a node that is
   not drawn draws nothing until that node is drawn again.
+- A connector or a line link too long to follow
+  ([schema](./schema.md#far-lines)) is drawn as a portal at each end
+  instead: when its two ends, where it meets its nodes, lie further
+  apart in a straight line than the map's `portal_beyond`, or when its
+  text needs more than 16,384 glyphs to fill its path. A text its path
+  is too short for is cut there, and stays a line.
 - A frame's rings are drawn when the frame's `visible` resolves to true.
 - A cap, a label or a portal end's label is drawn with its path or its
   end.
@@ -161,7 +167,9 @@ node's center leaves the outline, so it faces the other end. Every end
 is moved `offset` along the outline's outward normal there, and its
 marker is set just outside that point. Its label sits beside the
 marker, further out along the same normal by the label's `offset`; a
-portal end's label has no `t`.
+portal end's label has no `t`. The two ends of a line drawn as portals
+are placed the same way, where the map's `defaults.portal_end` puts an
+end that sets nothing of its own, the line's label beside each.
 
 The ends with `border_t` unset at one node are held apart along the
 outline, no two nearer, center to center, than half the larger sides of

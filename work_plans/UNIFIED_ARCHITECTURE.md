@@ -60,6 +60,7 @@ develops it.
 | D33 | **Path text is readable** (owner, #291; rulings R25, R25.1, R26, R27, R28, R31, R32, R33, R33.1, R34). Every path flow reads left to right or top to bottom. The owner, on the README samples: "In the sample images, the words are always backwards at the bottom. It's impossible to read basically. Can we instead try to make the text always straight forward?" Asked whether to keep the old look as an option: "Readable always, no option (Recommended)". **A frame's text is two lines along the outline's diagonal halves** (R27, R32, R33, R33.1, R34): a ring in `once`, `spread` or `fit` is parted into two lines as R27 parts it — the owner: "Couldn't it be formatted smarter like, defining lines for each halve, rather than one line that must be fitted to both" — and `fit` sizes it against the level parts of the outline (R27, R28); each line then follows its half of the outline split on the diagonal, the first from the top-left over the top and down the right side, the second down the left side and along the bottom, glyphs upright, so every steep run reads down — the owner: "It should follow the path of its halve, this should be adjustable in the solution". Each line is tracked evenly by its letters' inks (R31's pairwise rule, R32); `span` sets how far along its half it reaches, from its font's own gap at `natural` to the whole half at `whole`; each junction is a break of two word gaps, and `sides` sets an ornament in it (R33.1). **A pattern and a connector read stretch by stretch** (R25, R25.1, R26): on a `repeat` ring and on every connector, a leftward or upward stretch's glyphs are placed in reverse, so a loop reads like a seal, and a word is never torn across two stretches. It is the only behavior, with no field and no option. | §6.2, §6.4 |
 | D34 | **Connector geometry** (owner, #296, answered on #326). Control points are points the path passes through, at most 8, each an offset from its place along the line between the ends (amends §5.6's "0, 1 or 2 Bézier control points"); a path may instead be `straight`, one segment between its ends' side midpoints, with no control points; at a shared side it keeps the direction it leaves in, and the others fan round it, each path held out as its own neighbors need and never past a quarter of its chord (#326 review); two straight paths that leave a side in exactly one direction cannot be told apart and overlap, a question put to the owner. A connector's `repeat` ornament is whole glyphs with every gap between two inks the same, box to box, whichever way the path runs (amends §6.2/§6.4's box-step walk that cut its last copy). The paths that leave one side of a node fan from its midpoint and keep clear of each other along their whole length, so an insert or a remove there lays that side's paths again, and a drag that keeps their order lays the one dragged (amends the ruling that a connector never reads its parent's row, B7.5 on #241). | §5.6, §6.4, §12.3 |
 | D35 | **Replacing a font also rewrites the definitions that name it** (owner, #392; the one exception to §5.7). `font replace` rewrites an installed family in the map's edits and presentations, and so in what its verbs run, in the same undo step as the elements. The definitions moved from beside the tree into the Map element, so the change goes through the one engine as an op and is journaled and undone like any other. | §5.7, §9 |
+| D36 | **A line too long to follow is drawn as portals** (owner, #316). A connector or line link whose two ends, as laid out, lie further apart than a distance in map units is drawn as a portal at each end instead of its path. The distance is a map-wide default a map can override (`defaults.portal_beyond`, built in 50,000, with no maximum; ruling B19.1). A line whose lay needs more than 16,384 glyphs is drawn the same way, and its lay stops there (ruling B19.1). Only the drawing differs: the model, the file and edits keep the line. | §6.2, §12.1, §12.3 |
 
 ---
 
@@ -648,6 +649,9 @@ line (cosmic-text gives each glyph's advance), then placed:
    (§6.4) is offset with its outline's corners kept
    (`offset_keeping_corners`): a sharp rectangle grows into a sharp
    rectangle, so its corners are where its sides meet.
+   A connector's or a line link's lay sets at most 16,384 glyphs
+   (`MAX_LINE_GLYPHS`): one that needs more stops there and is drawn as
+   portals instead (D36, #316).
 4. **Every stretch reads left to right or top to bottom** (D33, #291).
    This step places a `repeat` ring and every connector; a frame's
    text is two lines instead (step 5). An ornament, with no letter or
@@ -1809,7 +1813,7 @@ glyph layers, and the glyph journals they produce.
 | Frames | one path-flow run per ring | `Borders` (one `GlyphArea` per glyph) |
 | Connections | one path-flow run per connector / line link, plus cap runs | `Connections` (one `GlyphArea` per glyph) |
 | Labels | one box-flow run per label | `ConnectionLabels` |
-| Portals | marker and label runs per portal end | `Portals` |
+| Portals | marker and label runs per portal end, those of a line drawn as portals among them (D36) | `Portals` |
 | Chrome | selection, handles, NodeEdit section frames, a text editor's caret, hover chrome — **view-only**, built from app state, not the document, and kept by the view itself, which writes them in its sync pass from the projector's reads (ruling K1 on #249: the caret follows the editor as the handles follow the selection, so no hook hands the pass's changes to chrome) | `EdgeHandles`, `NodeResizeHandles`, `SectionResizeHandles`, `SectionFrames` |
 
 There is no fill layer (D12): the map's background is not drawn by
@@ -1847,6 +1851,11 @@ Typical chains:
   geometry → its frame rings (placement; `Rel` rings
   re-shape), section placement, its connector, its children's
   connectors, links and portal ends touching it, labels on those.
+- A connector's or line link's ends → whether it is a line or a portal
+  at each end (D36): read from its two ends and from the one lay of its
+  body, which stops at 16,384 glyphs, and never from its form before.
+  A change of form re-places the portal ends at its two nodes and no
+  other line.
 - Theme variant switch → every element that read a variable of the
   theme, the map's background among them when it is a variable — and
   nothing else.

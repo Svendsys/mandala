@@ -647,10 +647,11 @@ A connector or a line link that is too long to follow is drawn as a
 
 Only the drawing differs. In the file, in edits and to a reader of the
 map it stays the line it is, and it is drawn along its path again as
-soon as it is within both limits. The two markers are those of
-[`defaults.portal_end`](#defaults), each facing the other node; the one
-at the source takes the color that the line's text starts with, the one
-at the target the color it ends with. The line's label stands beside
+soon as it is within both limits. The two markers have the
+content, the size and the place that [`defaults.portal_end`](#defaults)
+gives a portal link's, so each faces the other node unless it sets
+`border_t`; the one at the source takes the font and the color that the
+line's text starts with, the one at the target those it ends with. The line's label stands beside
 both. Its caps, its text and its control points have no place on a
 portal and are not drawn. The line keeps its place among the lines on
 its nodes' sides, so no other line moves when this one changes form.
