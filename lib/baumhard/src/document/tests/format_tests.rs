@@ -246,6 +246,7 @@ pub fn do_format_full_fixture_reads_as_written() {
         }
     );
     assert_eq!(defaults.span.size, Some(FontSize::Pt(16.0)));
+    assert_eq!(defaults.portal_beyond, Some(30_000.0));
 
     // Node 1: its own fields.
     let (one, data) = node(&doc, 1);

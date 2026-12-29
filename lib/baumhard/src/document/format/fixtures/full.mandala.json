@@ -122,7 +122,8 @@
       "color": "#cccccc",
       "weight": "normal",
       "italic": false
-    }
+    },
+    "portal_beyond": 30000.0
   },
   "edits": [
     {

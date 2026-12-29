@@ -345,6 +345,7 @@ one field of an element never copies a default into it.
 | `label` | [label defaults](#label-defaults) | no | nothing set | Label defaults. |
 | `portal_end` | [portal-end defaults](#portal-end-defaults) | no | nothing set | Portal-end defaults. |
 | `span` | [text style](#text-style) | no | nothing set | Span defaults (points). |
+| `portal_beyond` | number | no | `50000` | How far apart a connector's or line link's two ends may be, in canvas units and straight from end to end, before it draws as a portal at each end instead of along its path ([Far lines](#far-lines)). A default of the whole map: no path sets its own. |
 
 ### Node defaults
 
@@ -585,7 +586,8 @@ key is unset when absent; the built-in values that then apply are
 
 The line to a node's parent, and the shape of a line link's path keys.
 A connector is always a line (D22): a parent-child relation shown as a
-portal is a connector with `visible: false` plus a portal link.
+portal is a connector with `visible: false` plus a portal link. Only a
+connector too long to follow is drawn as portals ([far lines](#far-lines)).
 
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
@@ -631,6 +633,27 @@ line link only; naming one on a portal link is an error, and so is
 | `cap_end` | [cap](#cap) | no | none | Line only. |
 | `label` | [label](#label) | no | none | Line only. |
 | `ends` | array of exactly two [portal ends](#portal-end) | no | two ends with every field unset | Portal only. The source end (beside the link's node), then the target end. |
+
+#### Far lines
+
+A connector or a line link that is too long to follow is drawn as a
+[portal](#portal-end) at each end, instead of along its path:
+
+- when its two ends, as laid out, lie further apart than
+  [`defaults.portal_beyond`](#defaults), measured straight from the one
+  to the other, or
+- when its text needs more than 16,384 glyphs to fill the path
+  (`MAX_LINE_GLYPHS`).
+
+Only the drawing differs. In the file, in edits and to a reader of the
+map it stays the line it is, and it is drawn along its path again as
+soon as it is within both limits. The two markers are those of
+[`defaults.portal_end`](#defaults), each facing the other node; the one
+at the source takes the color that the line's text starts with, the one
+at the target the color it ends with. The line's label stands beside
+both. Its caps, its text and its control points have no place on a
+portal and are not drawn. The line keeps its place among the lines on
+its nodes' sides, so no other line moves when this one changes form.
 
 ### Cap
 
@@ -1034,6 +1057,7 @@ its path.
 | Font size as a fraction (inside a frame) | above `0`, at most `1` |
 | `opacity`, a label's `t`, `border_t`, a start point's `at`, a numeric `span` | `0` to `1` |
 | `gap`, `inset`, `spacing` (on a frame, a ring, a connector or a link, and in `defaults`) | `0` to 1e9, the canvas bound, as a `min_size` |
+| `defaults.portal_beyond` | `0` or above, finite; no maximum |
 | A [sides](#sides) `content`, and a `once` `filler` | something to draw, at most 256 bytes |
 | A `zoom` bound | above `0`, and `min` not above `max` (the bound the mutations hold an edit to) |
 | `fit` bounds | `0 < min <= max` |
@@ -1127,7 +1151,7 @@ would have had in the file.
 | Counts an index addresses | Palettes, theme variables and variants, verbs, edits, presentations: at most 65,536 each. |
 | A definition's nesting | An edit's `mutator` nests at most 32 levels and has at most 65,536 parts ([`edits.md`](./edits.md#bounds)). Inside `edits` a text nesting deeper than any such definition can is refused as too deep a definition, before the JSON reader's own limit. |
 | Rows | No bound on sections, spans, rings or links per element. |
-| Glyphs one path places | At most 65,536 (`MAX_PLACED_GLYPHS`) for one path's flow: a ring, a frame's two lines with its sides, a connector's or a link's flow. Text, `repeat` copies, `once` fillers and sides all count. A flow that would place more stops there and the placement says it was cut; the map is not refused. |
+| Glyphs one path places | At most 65,536 (`MAX_PLACED_GLYPHS`) for one path's flow: a ring, a frame's two lines with its sides, a connector's or a link's flow. A connector or a line link has a lower limit of its own, 16,384 (`MAX_LINE_GLYPHS`), past which it is drawn as [portals](#far-lines) and nothing is cut. Text, `repeat` copies, `once` fillers and sides all count. A flow that would place more stops there and the placement says it was cut; the map is not refused. |
 | A path's length | At most 2⁶³ canvas units (9,223,372,036,854,775,808, `MAX_PATH_LENGTH`) for one path: a ring's or a frame's outline, as grown past the rings inside it, or a connector's or a link's curves together, a Bézier counted by its control polygon. Up to that length every distance along the path, and between two points of it, is a number the engine's `f32` arithmetic holds. Along a longer path nothing is placed, and the placement says that its path is too long — where it has something to place: a flow with no text, no `once` filler and no directional glyph says nothing; the map is not refused. |
 
 ## Predicates

@@ -111,6 +111,10 @@ pub(crate) const GROUPS: [&str; 9] = [
     "span",
 ];
 
+/// The one default that belongs to no group, as the file names it: how
+/// far apart a path's ends may be before it draws as portals.
+pub(crate) const PORTAL_BEYOND: &str = "portal_beyond";
+
 /// Set text field `field` of `style` to `value`; `relative` reads a
 /// size as a fraction of the node's shorter side. `Ok(false)` for a
 /// field a text style does not have.
@@ -164,7 +168,7 @@ fn flow(doc: &Document, flow: &mut FlowStyle, field: &str, value: &str) -> Resul
     Ok(true)
 }
 
-/// Set `key` (`<group>.<field>`) of `defaults` to `value`, read in its
+/// Set `key` (`<group>.<field>`, or [`PORTAL_BEYOND`]) of `defaults` to `value`, read in its
 /// field's spelling, or `reset` to unset it.
 pub(crate) fn set_default(
     doc: &Document,
@@ -174,10 +178,14 @@ pub(crate) fn set_default(
 ) -> Result<(), String> {
     let unknown = || {
         format!(
-            "defaults: '{key}' is not a default: <group>.<field>, the groups {}",
+            "defaults: '{key}' is not a default: {PORTAL_BEYOND}, or <group>.<field>, the groups {}",
             GROUPS.join(", ")
         )
     };
+    if key == PORTAL_BEYOND {
+        defaults.portal_beyond = or_reset(value, values::number)?;
+        return Ok(());
+    }
     let (group, field) = key.split_once('.').ok_or_else(unknown)?;
     let num = |value: &str| or_reset(value, values::number);
     let known = match group {

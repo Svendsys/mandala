@@ -1107,6 +1107,7 @@ impl<'a> Saver<'a> {
             label,
             portal_end,
             span,
+            portal_beyond: defaults.portal_beyond,
         }))
     }
 

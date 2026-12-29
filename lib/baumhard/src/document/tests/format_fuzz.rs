@@ -617,7 +617,11 @@ fn element_bounds(element: &DocElement) -> Result<(), String> {
             flow_style(&defaults.link)?;
             label_style(&defaults.label)?;
             portal_end_style(&defaults.portal_end)?;
-            text_style(&defaults.span)
+            text_style(&defaults.span)?;
+            match defaults.portal_beyond {
+                Some(distance) => named("portal_beyond", bounds::check_non_negative(distance)),
+                None => Ok(()),
+            }
         }
         DocElement::Node(node) => {
             named("id", bounds::check_node_ident(u64::from(node.ident.0)))?;
@@ -1489,6 +1493,10 @@ fn extent(value: f32) -> bool {
     bounds::check_extent(value).is_ok()
 }
 
+fn non_negative(value: f32) -> bool {
+    bounds::check_non_negative(value).is_ok()
+}
+
 fn points(value: f32) -> bool {
     bounds::check_font_size_pt(value).is_ok()
 }
@@ -1564,7 +1572,7 @@ const ORNAMENT: Bounded = Bounded::Length {
 /// structure's, which `corrupt` drives; the counts of palettes, theme
 /// variables and variants, verbs, edits and presentations are left to
 /// load_raw).
-pub static BOUNDED_FIELDS: [BoundedField; 115] = [
+pub static BOUNDED_FIELDS: [BoundedField; 116] = [
     BoundedField {
         name: "position x",
         needs: Needs::Nothing,
@@ -2491,6 +2499,14 @@ pub static BOUNDED_FIELDS: [BoundedField; 115] = [
         template: r##"{"rings": [{"corners": ["┌", "┐", "#", "└"]}]}"##,
         path: ".frame.rings[0].corners[2]",
         value: ORNAMENT,
+    },
+    BoundedField {
+        name: "defaults portal_beyond",
+        needs: Needs::Defaults,
+        key: "portal_beyond",
+        template: "#",
+        path: ".portal_beyond",
+        value: float([0.0, f32::MAX], non_negative),
     },
 ];
 

@@ -96,6 +96,7 @@ fn strings(element: &DocElement) -> u64 {
                 label,
                 portal_end,
                 span,
+                portal_beyond: _,
             } = &**defaults;
             text_style(&node.text)
                 + text_style(section)

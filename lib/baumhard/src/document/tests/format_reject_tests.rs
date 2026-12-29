@@ -1477,6 +1477,41 @@ fn test_a_number_that_must_not_be_negative_is_refused() {
     assert!(load(&map_of(r#","min_size":[0,0],"frame":{"gap":0,"inset":0}"#)).is_ok());
 }
 
+/// The distance past which a path draws as portals (#316) is any finite
+/// number that is not negative: it has no maximum of its own, so the
+/// largest `f32` loads, and a number past every `f32` is refused rather
+/// than read as an infinity.
+///
+/// Control: with the loader's check taken out, red on the negative one.
+#[test]
+fn test_a_portal_distance_is_any_finite_length() {
+    let map = |distance: &str| map_with(&format!(r#","defaults":{{"portal_beyond":{distance}}}"#), "");
+    let read = |distance: &str| {
+        load(&map(distance))
+            .expect("a finite length loads")
+            .defaults()
+            .portal_beyond
+    };
+    assert_eq!(read("0"), Some(0.0));
+    assert_eq!(read("2500.5"), Some(2500.5));
+    assert_eq!(read("3.4028235e38"), Some(f32::MAX));
+    assert_eq!(load(&map_with("", "")).unwrap().defaults().portal_beyond, None);
+    rejects_bound(
+        &map("-1"),
+        "defaults.portal_beyond",
+        BoundError::Below {
+            value: -1.0,
+            min: 0.0,
+            inclusive: true,
+        },
+    );
+    rejects_bound(
+        &map("1e39"),
+        "defaults.portal_beyond",
+        BoundError::NotFinite(f32::INFINITY),
+    );
+}
+
 /// A frame's `inset` and `gap` and every `spacing` are held to the canvas
 /// bound, as either part of a `min_size` is (#364): the bound itself loads,
 /// and the next `f32` past it is refused, naming the field and the bound —
