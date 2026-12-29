@@ -24,6 +24,7 @@
 //! element — is cheap.
 
 use crate::arena::NodeId;
+use crate::document::ids::Definitions;
 use crate::document::values::{
     Align, Anchor, ColorRef, Direction, FitMode, FontRef, FontSize, LineSpan, LinkKind, LinkTarget,
     PaletteId, PlainColor, Rgba, Shape, Sides, StartPoint, VerbId, Weight, ZoomWindow,
@@ -32,6 +33,7 @@ use crate::engine::element::TreeElement;
 use crate::util::grapheme_chad::split_off_graphemes;
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// What kind of element a [`DocElement`] is: the first half of its
 /// routing key.
@@ -141,8 +143,9 @@ pub struct FlowStyle {
     pub content: Option<String>,
 }
 
-/// The map's own data: its name and its background.
-#[derive(Clone, Debug, PartialEq)]
+/// The map's own data: its name, its background, and the definitions it
+/// carries.
+#[derive(Clone, Debug)]
 pub struct MapData {
     /// The map's name.
     pub name: String,
@@ -154,14 +157,38 @@ pub struct MapData {
     /// the canvas could show — and a theme variable's alpha is not
     /// applied ([`resolve_background`](crate::document::resolve::resolve_background)).
     pub background: PlainColor,
+    /// The edits, presentations and verbs the map defines, read through
+    /// [`Document::definitions`](crate::document::ids::Document::definitions).
+    /// Shared: a clone of this element — a journal's before and after
+    /// images, a copy of the document — holds the same list. One op
+    /// writes them,
+    /// [`MapOp::ReplaceFontFamily`](crate::document::mutation::ops::MapOp::ReplaceFontFamily)
+    /// (design §5.7).
+    pub(in crate::document) definitions: Arc<Definitions>,
 }
 
-/// A map named nothing, on the default background.
+/// By value; the definitions of two elements that share them are equal
+/// without a walk.
+impl PartialEq for MapData {
+    fn eq(&self, other: &Self) -> bool {
+        let MapData {
+            name,
+            background,
+            definitions,
+        } = self;
+        *name == other.name
+            && *background == other.background
+            && (Arc::ptr_eq(definitions, &other.definitions) || *definitions == other.definitions)
+    }
+}
+
+/// A map named nothing, on the default background, that defines nothing.
 impl Default for MapData {
     fn default() -> Self {
         MapData {
             name: String::new(),
             background: PlainColor::Rgba(crate::document::defaults::DEFAULT_BACKGROUND),
+            definitions: Arc::default(),
         }
     }
 }

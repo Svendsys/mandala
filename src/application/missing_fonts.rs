@@ -3,8 +3,9 @@
 //! The missing-font prompt (#329): what the app tells the user when a
 //! map names installed font families this machine lacks, and the two
 //! ways out it offers — install the font, then rescan; or pick a
-//! replacement, which rewrites the map's references to the family as one
-//! undoable edit.
+//! replacement, which rewrites the map's references to the family, those
+//! of the edits and presentations it defines included, as one undoable
+//! edit.
 //!
 //! The report itself is the document's
 //! ([`baumhard::document::fonts::missing_families`]), computed when it is
@@ -191,10 +192,7 @@ pub(crate) fn report_lines(missing: &[MissingFamily]) -> Vec<OutputLine> {
             plural(family.elements, "element", "elements")
         );
         if !family.definitions.is_empty() {
-            line.push_str(&format!(
-                "; also named by {}, which a replacement leaves as it is",
-                family.definitions.join(", ")
-            ));
+            line.push_str(&format!("; also named by {}", family.definitions.join(", ")));
         }
         lines.push(OutputLine::plain(line));
     }
@@ -218,7 +216,8 @@ pub(crate) fn replace_line(missing: &[MissingFamily]) -> Option<String> {
 }
 
 /// Replace every reference `doc`'s map makes to the installed family
-/// `family` with `with`, a family a map can name, as one request through
+/// `family`, in its elements and in the edits and presentations it
+/// defines, with `with`, a family a map can name, as one request through
 /// the writer — one undo entry, whose undo restores them all — declared
 /// by `source`; then set the notice to what is still missing. `Ok(false)`
 /// when the map names `family` nowhere. The one body of the console's
@@ -227,7 +226,8 @@ pub(crate) fn replace_line(missing: &[MissingFamily]) -> Option<String> {
 /// Errors: `family` that is a compiled face's name or no family name, a
 /// `with` that cannot be one, and whatever the writer refuses.
 ///
-/// Cost: one walk of the tree for the steps, the request, and
+/// Cost: one walk of the tree and one of the definitions for the steps,
+/// the request, and
 /// [`missing_families`].
 pub(crate) fn replace(
     doc: &mut MindMapDocument,
@@ -540,6 +540,70 @@ mod tests {
             Some("font replace \"Nope Sans\" ")
         );
         assert_eq!(replace_line(&[]), None, "control: nothing to prompt for");
+    }
+
+    /// **The replacement reaches the edits and presentations a map
+    /// defines** (#392): the report names each that asks for the family
+    /// and claims nothing a replacement leaves; `font replace` rewrites
+    /// the elements and the definitions as one undo entry, so no font is
+    /// missing after it, although one of the two families is named by
+    /// definitions alone; undo brings the notice back and redo clears it.
+    /// Controls: `replace_steps` without its map step turns the answer and
+    /// the saved file red; `touched_names_installed` or `touched_style`
+    /// not answering for a change of the definitions turns the notice
+    /// after the undo or the redo red.
+    #[test]
+    fn test_font_replace_rewrites_the_definitions_in_the_same_edit() {
+        let json = r#"{"format":1,"name":"f",
+          "edits":[{"id":"e","name":"E","reach":"subtree","target":"spans","mutations":[{"span":{"text":{"set_font":"Nope Sans"}}}]}],
+          "presentations":[{"id":"p","name":"P","play":"hold","target":"spans","mutations":[{"span":{"text":{"set_font":"Only Defined"}}}]}],
+          "nodes":[{"id":1,"position":[0.0,0.0],"font":"Nope Sans"}]}"#;
+        let mut doc = MindMapDocument::from_json_str(json, None, 50).expect("the map loads");
+        let missing = on_open(&mut doc, false);
+        let lines: Vec<String> = report_lines(&missing).into_iter().map(|l| l.text).collect();
+        assert_eq!(
+            lines[1..3],
+            [
+                "  \"Nope Sans\" — 1 element; also named by edit `e`",
+                "  \"Only Defined\" — 0 elements; also named by presentation `p`"
+            ]
+        );
+        let before = baumhard::document::format::save(doc.doc()).expect("saves");
+        let depth = doc.doc().history().count();
+        let (answer, _) = line(&mut doc, "font replace \"Nope Sans\" Norse");
+        assert_eq!(
+            answer,
+            Ok(
+                "font replace: \"Nope Sans\" is now Norse; 1 font missing, drawn in Inter Variable: \
+                 \"Only Defined\""
+                    .to_string()
+            )
+        );
+        let (answer, _) = line(&mut doc, "font replace \"Only Defined\" Norse");
+        assert_eq!(
+            answer,
+            Ok("font replace: \"Only Defined\" is now Norse; no font is missing".to_string())
+        );
+        assert_eq!(doc.doc().history().count(), depth + 2, "one undo entry each");
+        let after = baumhard::document::format::save(doc.doc()).expect("saves");
+        assert_eq!(
+            after,
+            before
+                .replace("\"Nope Sans\"", "\"Norse\"")
+                .replace("\"Only Defined\"", "\"Norse\"")
+        );
+        assert_eq!(doc.font_notice(), None);
+        let only = Some("1 font missing, drawn in Inter Variable: \"Only Defined\"");
+        doc.undo();
+        assert_eq!(doc.font_notice(), only, "a definition names it again");
+        doc.redo();
+        assert_eq!(doc.font_notice(), None, "and names it no more");
+        doc.undo();
+        doc.undo();
+        assert_eq!(
+            baumhard::document::format::save(doc.doc()).expect("saves"),
+            before
+        );
     }
 
     /// **`font replace` is the replacement's body on the console**: it

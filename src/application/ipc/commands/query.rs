@@ -287,8 +287,7 @@ pub(super) const FAMILY: Family = Family {
                     ParamType::Array,
                     "The installed families the map names, sorted by name: {family, installed, elements, \
                      definitions}. elements counts the elements, and the defaults' text styles, that name it; \
-                     definitions lists the edits and presentations that do, which a replacement leaves as they \
-                     are.",
+                     definitions lists the edits and presentations that do. A replacement rewrites them all.",
                 ),
                 ResultSpec::new(
                     "missing",

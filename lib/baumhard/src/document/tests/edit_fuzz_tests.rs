@@ -5,6 +5,7 @@
 //! hostile texts read as files, and each property shown to go red.
 
 use crate::document::bounds::{MAX_DEFINITION_DEPTH, MAX_DEFINITION_PARTS};
+use crate::document::edit::parse_edits;
 use crate::document::tests::edit_fuzz::{
     check_edits_built_from_what_plays, check_edits_generated, check_edits_json, generate,
 };
@@ -34,6 +35,25 @@ fn test_generated_edits_hold_every_property() {
         assert!(
             texts.iter().any(|t| t.contains(needle)),
             "the sweep never writes {needle}"
+        );
+    }
+    // And what the font property is about: a family no build ships, in
+    // an edits file that reads — written by an op, asked for by a filter
+    // and by a `repeat_while`. A `"fields"` list ends at its first `]]`.
+    let read: Vec<&String> = texts.iter().filter(|t| parse_edits(t).is_ok()).collect();
+    for (opens, closes, names) in [
+        (r#""set_font":"#, "}", r#""Nope""#),
+        (r#""filter":"#, "]]", r#"{"font":"Nope"}"#),
+        (r#""repeat_while":"#, "]]", r#"{"font":"Nope"}"#),
+    ] {
+        assert!(
+            read.iter().any(|text| {
+                text.split(opens)
+                    .skip(1)
+                    .any(|part| part.split(closes).next().is_some_and(|it| it.contains(names)))
+            }),
+            "no file of the {} the sweep reads has {names} in {opens}",
+            read.len()
         );
     }
     let deepest = texts

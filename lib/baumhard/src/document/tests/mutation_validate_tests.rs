@@ -964,8 +964,8 @@ fn test_document_validate_refuses_the_fallback_font() {
 }
 
 /// `AppFont::Any` names no face: it is refused by `SetFont`, inside an
-/// inserted subtree (named by its path there) and in replaced defaults
-/// (R14.2). A real face, and no face (`None`, which inherits), pass.
+/// inserted subtree (named by its path there), in replaced defaults
+/// (R14.2) and as what a map's definitions are to name (#392). A real face, and no face (`None`, which inherits), pass.
 pub fn do_document_validate_refuses_the_fallback_font() {
     use crate::font::fonts::AppFont;
     let (doc, _) = document();
@@ -984,6 +984,20 @@ pub fn do_document_validate_refuses_the_fallback_font() {
         Ok(())
     );
     assert_eq!(validate(&set_font(None), &doc), Ok(()));
+    let replace = |to: AppFont| {
+        at_root(
+            DocKind::Map,
+            DocMutation::Map(MapOp::ReplaceFontFamily {
+                from: crate::document::values::FamilyName::checked("Nope Sans"),
+                to: to.into(),
+            }),
+        )
+    };
+    assert!(matches!(
+        validate(&replace(AppFont::Any), &doc),
+        Err(MutationError::AnyFont { .. })
+    ));
+    assert_eq!(validate(&replace(AppFont::PublicPixel), &doc), Ok(()));
 
     let section_with = |font| {
         command(

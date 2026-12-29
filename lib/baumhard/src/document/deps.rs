@@ -31,6 +31,7 @@ use crate::document::element::{
     CapData, ConnectorData, DocElement, FrameData, FrameStyle, LabelData, LabelStyle, LinkData, MapData,
     NodeData, PathData, PortalEndData, PortalEndStyle, RingData, SectionData, SpanData,
 };
+use std::sync::Arc;
 
 /// One kind of resolution input a change of an element can touch. The
 /// element-scoped kinds map onto the element's own
@@ -57,6 +58,11 @@ pub enum InputKind {
     Palette,
     /// `Input::Defaults`: the map's defaults changed.
     Defaults,
+    /// The edits and presentations the map defines changed: a font family
+    /// they name was replaced. No resolver reads them, so this marks
+    /// nothing in a projection; it tells a reader of the change feed that
+    /// follows what they name ([`fonts::touched_style`](crate::document::fonts::touched_style)).
+    Definitions,
 }
 
 /// What one change touched.
@@ -125,9 +131,17 @@ fn classify(before: &DocElement, after: &DocElement) -> Touched {
         E::Map(a) => {
             let E::Map(b) = after else { return Touched::ALL };
             // The name is read by no resolver; the background is the
-            // map's one style field.
-            let MapData { name: _, background } = a;
-            style(background != &b.background)
+            // map's one style field. The definitions are compared as the
+            // element shares them: whatever writes them makes its own.
+            let MapData {
+                name: _,
+                background,
+                definitions,
+            } = a;
+            Touched {
+                style: background != &b.background,
+                ..whole(!Arc::ptr_eq(definitions, &b.definitions), InputKind::Definitions)
+            }
         }
         E::Theme(a) => {
             let E::Theme(b) = after else { return Touched::ALL };

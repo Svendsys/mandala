@@ -30,6 +30,7 @@
 //! one that names something the map lacks refuses that run, naming the
 //! edit, the field and the name, and nothing is applied.
 
+mod families;
 pub(crate) mod load;
 pub(in crate::document) mod mentions;
 pub(crate) mod reach;

@@ -34,14 +34,15 @@ use crate::document::element::{
 };
 use crate::document::mutation::inherited::DocInherited;
 use crate::document::values::{
-    Align, Anchor, ColorRef, Direction, FitMode, FontRef, FontSize, LineSpan, LinkKind, LinkTarget,
-    PaletteId, PlainColor, Rgba, Shape, Sides, StartPoint, VarId, VerbId, Weight, ZoomWindow,
+    Align, Anchor, ColorRef, Direction, FamilyName, FitMode, FontRef, FontSize, LineSpan, LinkKind,
+    LinkTarget, PaletteId, PlainColor, Rgba, Shape, Sides, StartPoint, VarId, VerbId, Weight, ZoomWindow,
 };
 use crate::engine::mutation::Mutation;
 use crate::engine::tree::MutatorTree;
 use crate::util::grapheme_chad::{delete_grapheme_range, insert_str_at_grapheme};
 use glam::Vec2;
 use log::{debug, error};
+use std::sync::Arc;
 
 /// A mutator tree over the document: what an edit, a presentation in
 /// document terms, and every composite builder produce.
@@ -375,6 +376,20 @@ pub enum MapOp {
     /// [`DEFAULT_BACKGROUND`](crate::document::defaults::DEFAULT_BACKGROUND)
     /// is how a map goes back to the default.
     SetBackground(PlainColor),
+    /// Write the font family `to` wherever an edit or a presentation the
+    /// map defines names the installed family `from`: the one change of
+    /// the map's [definitions](crate::document::ids::Definitions)
+    /// (§5.7), and what
+    /// [`fonts::replace_steps`](crate::document::fonts::replace_steps)
+    /// adds for them. `to` is a family a file can name; the validator
+    /// refuses the default face. No edit, handler or presentation a file
+    /// writes can hold it.
+    ReplaceFontFamily {
+        /// The installed family to replace.
+        from: FamilyName,
+        /// What to name instead.
+        to: FontRef,
+    },
 }
 
 impl TextOp {
@@ -454,13 +469,21 @@ impl Mutation<DocElement> for DocMutation {
     /// for a payload of another kind and for an index the element lacks.
     ///
     /// Cost: O(1) per op, except the text edits (one grapheme walk over
-    /// the span) and the replacements that clone what they carry.
+    /// the span), the replacements that clone what they carry, and
+    /// `ReplaceFontFamily`: one walk of the map's definitions, and one
+    /// clone of them when one names the family.
     fn apply_to(&self, target: &mut DocElement, inherited: &DocInherited) {
         let kind = target.kind();
         match (self, target) {
             (DocMutation::Map(op), DocElement::Map(map)) => match op {
                 MapOp::SetName(name) => map.name.clone_from(name),
                 MapOp::SetBackground(background) => map.background = *background,
+                MapOp::ReplaceFontFamily { from, to } => match to.family() {
+                    Some(to) if map.definitions.name_family(from) => {
+                        Arc::make_mut(&mut map.definitions).replace_family(from, to);
+                    }
+                    _ => debug!("document mutation: no definition's font family to replace"),
+                },
             },
             (DocMutation::Theme(op), DocElement::Theme(theme)) => match op {
                 ThemeOp::SetActive(active) => {

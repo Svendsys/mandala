@@ -519,6 +519,8 @@ impl Projector {
                     InputKind::Theme => Some(DocInput::Theme),
                     InputKind::Palette => palette_id_of(tree, id).map(DocInput::Palette),
                     InputKind::Defaults => Some(DocInput::Defaults),
+                    // What a map defines is drawn when it runs.
+                    InputKind::Definitions => None,
                 };
                 if let Some(input) = input {
                     self.mark(work, ProjectionInput::Doc(input));

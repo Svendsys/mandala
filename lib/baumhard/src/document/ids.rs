@@ -46,6 +46,8 @@ use crate::document::writer::{Derived, Writer};
 use crate::engine::journal::JournalBuilder;
 use crate::engine::structure::Subtree;
 use crate::engine::tree::Tree;
+use log::error;
+use std::sync::Arc;
 
 /// A node's external identity: unique within its document, never
 /// reused while the document is open. `0` is reserved for "not yet
@@ -62,9 +64,13 @@ pub use crate::document::edit::EditDef;
 pub use crate::document::presentation::PresentationDef;
 pub use crate::document::verb::VerbDef;
 
-/// What a document carries beside its tree: definitions that are
-/// loaded, validated, saved and invoked, but not changed by any V1 code
-/// path (§5.7), so they are not tree elements.
+/// What a map defines: its edits, presentations and verbs, which are
+/// loaded, validated, saved and invoked. They are held by the
+/// [`Map`](DocKind::Map) element, shared, and are not tree elements of
+/// their own: no V1 code path adds, removes or edits one. The one change
+/// is a font family's name inside them
+/// ([`MapOp::ReplaceFontFamily`](crate::document::mutation::ops::MapOp::ReplaceFontFamily),
+/// §5.7).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Definitions {
     /// The edits. An [`EditId`](crate::document::values::EditId) indexes
@@ -78,8 +84,8 @@ pub struct Definitions {
     /// this list.
     pub verbs: Vec<VerbDef>,
     /// Every verb's id, to the `VerbId` it has: built when a document is
-    /// made of these definitions ([`Self::index`]), which nothing changes
-    /// after (§5.7), so a verb named by id is one probe — what a link, a
+    /// made of these definitions ([`Self::index`]). No id and no order
+    /// changes after (§5.7), so a verb named by id is one probe — what a link, a
     /// trigger, the console, IPC and a macro name one by (ruling D3.3
     /// item 2 on #252).
     pub(crate) verb_ids: NameIndex<VerbId>,
@@ -245,8 +251,8 @@ pub(crate) fn idents_named_by(definitions: &Definitions) -> impl Iterator<Item =
 }
 
 /// A map: a `Tree<DocElement>` whose root is the
-/// [`Map`](DocKind::Map), its ident index and counter, the definitions
-/// it carries, what it derives from its tree, its
+/// [`Map`](DocKind::Map), its ident index and counter, what it derives
+/// from its tree, its
 /// [writer state](crate::document::writer) — the history, the revision, the
 /// change feed and the open transaction — and the
 /// [presentations](crate::document::presentation::layer) playing on it,
@@ -259,14 +265,9 @@ pub struct Document {
     pub(in crate::document) tree: Tree<DocElement>,
     pub(in crate::document) ident_index: IdentIndex,
     pub(in crate::document) next_ident: u32,
-    /// Shared, as nothing changes them while the map is open (§5.7): a
-    /// copy of the document shares them, and a start of one of the map's
-    /// own presentations reads its definition where the map keeps it
-    /// ([`Self::start_defined`]).
-    pub(in crate::document) definitions: std::sync::Arc<Definitions>,
     /// The map row's names, indexed when the document is made
     /// ([`MapNames`]); shared with a copy of the document.
-    pub(in crate::document) names: std::sync::Arc<MapNames>,
+    pub(in crate::document) names: Arc<MapNames>,
     pub(in crate::document) derived: Derived,
     pub(in crate::document) writer: Writer,
     pub(in crate::document) presentations: Presentations,
@@ -316,14 +317,12 @@ impl Document {
         }
         let next_ident = first_free_ident(highest, idents_named_by(&definitions));
         let derived = Derived::scan(&tree, &definitions);
-        let mut definitions = definitions;
-        definitions.index();
+        let tree = carrying(tree, definitions);
         Ok(Document {
-            names: std::sync::Arc::new(MapNames::of(&tree)),
+            names: Arc::new(MapNames::of(&tree)),
             tree,
             ident_index,
             next_ident,
-            definitions: std::sync::Arc::new(definitions),
             derived,
             writer: Writer::default(),
             presentations: Presentations::default(),
@@ -349,14 +348,13 @@ impl Document {
         derived: Derived,
     ) -> Result<Self, DocumentError> {
         check_loaded(&tree, &definitions)?;
-        let mut definitions = definitions;
-        definitions.index();
+        let next_ident = first_free_ident(highest, idents_named_by(&definitions));
+        let tree = carrying(tree, definitions);
         Ok(Document {
-            names: std::sync::Arc::new(MapNames::of(&tree)),
+            names: Arc::new(MapNames::of(&tree)),
             tree,
             ident_index,
-            next_ident: first_free_ident(highest, idents_named_by(&definitions)),
-            definitions: std::sync::Arc::new(definitions),
+            next_ident,
             derived,
             writer: Writer::default(),
             presentations: Presentations::default(),
@@ -464,9 +462,19 @@ impl Document {
         palettes(&self.tree)
     }
 
-    /// The definitions the map carries. O(1).
+    /// The definitions the map carries: what its root holds. O(1).
     pub fn definitions(&self) -> &Definitions {
-        &self.definitions
+        self.shared_definitions()
+    }
+
+    /// [`Self::definitions`], to keep while the document changes: a
+    /// start of one of the map's own presentations reads its definition
+    /// where the map keeps it ([`Self::start_defined`]). O(1).
+    pub(in crate::document) fn shared_definitions(&self) -> &Arc<Definitions> {
+        match get(&self.tree, self.tree.root()) {
+            Some(DocElement::Map(map)) => &map.definitions,
+            _ => &EMPTY_DEFINITIONS,
+        }
     }
 
     /// The theme variable named `name`, if the theme has one. One probe
@@ -556,6 +564,28 @@ static EMPTY_THEME: ThemeData = ThemeData {
 /// What [`Document::defaults`] returns if the defaults were missing,
 /// which a document's construction rules out. See [`EMPTY_THEME`].
 static EMPTY_DEFAULTS: std::sync::LazyLock<DefaultsData> = std::sync::LazyLock::new(DefaultsData::default);
+
+/// What [`Document::definitions`] returns if the root were not the map,
+/// which a document's construction rules out. See [`EMPTY_THEME`].
+static EMPTY_DEFINITIONS: std::sync::LazyLock<Arc<Definitions>> = std::sync::LazyLock::new(Arc::default);
+
+/// `tree`, its root holding `definitions`, indexed: the last step of
+/// making a document. The one write of them beside
+/// [`MapOp::ReplaceFontFamily`](crate::document::mutation::ops::MapOp::ReplaceFontFamily).
+/// O(verbs).
+fn carrying(mut tree: Tree<DocElement>, mut definitions: Definitions) -> Tree<DocElement> {
+    definitions.index();
+    let root = tree.root();
+    let carried = tree.update(root, |element| {
+        if let DocElement::Map(map) = element {
+            map.definitions = Arc::new(definitions);
+        }
+    });
+    if let Err(error) = carried {
+        error!("document: the root cannot hold the map's definitions: {error}");
+    }
+    tree
+}
 
 /// The element at `id` in `tree`'s arena, or `None` if the arena does
 /// not hold it. **A removed element is still there**, for the journal

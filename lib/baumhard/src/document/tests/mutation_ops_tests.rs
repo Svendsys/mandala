@@ -19,6 +19,7 @@ use crate::document::element::{
     PortalEndStyle, RingData, RingLayoutStyle, RingStyle, SectionData, SpanData, TextStyle, ThemeData,
     ThemeVariant, Triggers,
 };
+use crate::document::format::load;
 use crate::document::ids::NodeIdent;
 use crate::document::mutation::inherited::{inherited_seed, DocInherited};
 use crate::document::mutation::ops::{
@@ -27,8 +28,9 @@ use crate::document::mutation::ops::{
 };
 use crate::document::tests::test_support::{example, palette_group};
 use crate::document::values::{
-    Align, Anchor, ColorRef, Direction, Edge, FitMode, FontSize, LineSpan, LinkKind, LinkTarget, PaletteId,
-    Percent, PlainColor, Rgba, Shape, Sides, StartPoint, VarId, VerbId, Weight, ZoomWindow,
+    Align, Anchor, ColorRef, Direction, Edge, FamilyName, FitMode, FontRef, FontSize, LineSpan, LinkKind,
+    LinkTarget, PaletteId, Percent, PlainColor, Rgba, Shape, Sides, StartPoint, VarId, VerbId, Weight,
+    ZoomWindow,
 };
 use crate::engine::mutation::Mutation;
 use crate::font::fonts::AppFont;
@@ -975,6 +977,7 @@ pub fn do_document_map_theme_palette_and_defaults_ops_write_their_field() {
     let map = DocElement::Map(MapData {
         name: "old".to_string(),
         background: PlainColor::Rgba(Rgba::opaque(1, 2, 3)),
+        ..MapData::default()
     });
     case(
         "SetName",
@@ -1000,6 +1003,24 @@ pub fn do_document_map_theme_palette_and_defaults_ops_write_their_field() {
             },
         );
     }
+
+    let defining = |font: &str| {
+        let json = format!(
+            r#"{{"format":1,"name":"m","edits":[{{"id":"e","name":"E","reach":"subtree","target":"spans","mutations":[{{"span":{{"text":{{"set_font":"{font}"}}}}}}]}}]}}"#
+        );
+        let doc = load(&json).expect("the map loads");
+        doc.get(doc.root()).expect("the map").clone()
+    };
+    case(
+        "ReplaceFontFamily",
+        &defining("Nope Sans"),
+        DocMutation::Map(MapOp::ReplaceFontFamily {
+            from: FamilyName::checked("Nope Sans"),
+            to: FontRef::Compiled(AppFont::PublicPixel),
+        }),
+        &s,
+        |e| *e = defining("Public Pixel"),
+    );
 
     let theme = rich_theme();
     case(

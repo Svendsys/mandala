@@ -211,6 +211,7 @@ impl<'d> Validator<'d> {
         match mutation {
             DocMutation::Map(MapOp::SetName(_)) => Ok(()),
             DocMutation::Map(MapOp::SetBackground(background)) => self.background(background),
+            DocMutation::Map(MapOp::ReplaceFontFamily { from: _, to }) => self.font(Some(to)),
             DocMutation::Theme(op) => self.theme(op),
             DocMutation::Palette(PaletteOp::SetGroup { index, group }) => {
                 // The group must exist in some palette; a palette the
