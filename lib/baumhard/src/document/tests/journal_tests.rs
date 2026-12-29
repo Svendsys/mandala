@@ -471,6 +471,7 @@ pub fn do_document_interpolation_follows_the_listed_fields() {
         DocElement::Map(crate::document::element::MapData {
             name: "m".to_string(),
             background,
+            ..Default::default()
         })
     };
     let black = map(PlainColor::Rgba(Rgba::opaque(0, 0, 0)));

@@ -1113,6 +1113,64 @@ fn test_a_presentation_from_the_console_is_drawn_reported_and_never_in_the_docum
     assert_eq!(drawn_and_saved(init, 2), (home, saved_home));
 }
 
+/// **A font replaced while an animated edit that sets it runs** (#392):
+/// the edit is finished first, as its own entry, and the replacement then
+/// rewrites what it wrote and the edit itself, so the family is gone from
+/// the map and from what the edit does next; from the console and as the
+/// Action IPC sends. Undo brings back first the family, then the map
+/// before the edit. Controls: `finish_animation` not called in
+/// `dispatch_compatible` turns the Action's pass red, and not called in
+/// the console's `exec` the line's: the replacement is built before the
+/// edit lands, and the name stays on the node.
+#[test]
+fn test_a_font_replaced_during_an_animated_edit_is_gone_from_the_map_and_the_edit() {
+    let dir = TempDir::new("replace_during_an_edit");
+    let path = dir.join("map.mandala.json");
+    std::fs::write(
+        &path,
+        r#"{"format":1,"name":"f",
+          "edits":[{"id":"set","name":"Set","reach":"self","target":"node",
+            "mutations":[{"node":{"text":{"set_font":"Nope Sans"}}}],"animate":{"ms":400}}],
+          "nodes":[{"id":1,"position":[0.0,0.0],"sections":[{"spans":[{"text":"a"}]}]}]}"#,
+    )
+    .expect("writes");
+    let Some(mut app) = headless_app(path.to_str().expect("a UTF-8 path")) else {
+        return;
+    };
+    let init = &mut app.init;
+    init.input_context().drain_frame(Beat::Loop);
+    let before = document_mut(init).save_json().expect("saves");
+    for by_action in [false, true] {
+        let ran = console(init, "edit apply set 1");
+        assert_eq!(ran["ok"], true, "{ran}");
+        result(init, json!({"id": 1, "cmd": "clock.step", "ms": 96}));
+        let running = result(init, json!({"id": 1, "cmd": "query.animations"}));
+        assert_eq!(running["moving"], true, "precondition: the edit runs");
+        let replaced = if by_action {
+            let action = json!({"ReplaceFontFamily": {"family": "Nope Sans", "with": "Norse"}});
+            ipc(init, json!({"id": 1, "cmd": "act.action", "action": action}))
+        } else {
+            console(init, "font replace \"Nope Sans\" Norse")
+        };
+        assert_eq!(replaced["ok"], true, "{replaced}");
+        let saved = document_mut(init).save_json().expect("saves");
+        assert_eq!(
+            (
+                saved.matches("Nope Sans").count(),
+                saved.matches("\"Norse\"").count()
+            ),
+            (0, 2),
+            "by action: {by_action}: {saved}"
+        );
+        assert_eq!(document(init).doc().history().count(), 2, "an entry each");
+        document_mut(init).undo();
+        let undone = document_mut(init).save_json().expect("saves");
+        assert_eq!(undone.matches("Nope Sans").count(), 2, "{undone}");
+        document_mut(init).undo();
+        assert_eq!(document_mut(init).save_json().expect("saves"), before);
+    }
+}
+
 /// **`animations_complete` waits for an animated edit, and never for a
 /// loop that nobody stops**, and the app says which keeps it;
 /// `query.animations` reports the edit's timing while it runs. A loop

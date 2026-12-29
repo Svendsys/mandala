@@ -1549,7 +1549,7 @@ names is missing.
 | result field | type | meaning |
 |---|---|---|
 | `families` | array | Every family the font system holds, sorted by name: `{"name", "source"}`, `source` `"compiled"` or `"installed"`. On native it includes the host's installed families; asking for it pays for the host's font scan if nothing has yet. |
-| `named` | array | The installed families the map names, sorted by name: `{"family", "installed", "elements", "definitions"}`. `elements` counts the elements whose own text style names it, each of the defaults' text styles counted as one; `definitions` lists the map's edits and presentations that name it (`"edit \`id\`"`, `"presentation \`id\`"`), which a replacement leaves as they are (design §5.7). |
+| `named` | array | The installed families the map names, sorted by name: `{"family", "installed", "elements", "definitions"}`. `elements` counts the elements whose own text style names it, each of the defaults' text styles counted as one; `definitions` lists the map's edits and presentations that name it (`"edit \`id\`"`, `"presentation \`id\`"`), which a replacement rewrites with the rest. |
 | `missing` | array | The names in `named` this machine lacks: their text is drawn in `stand_in`. |
 | `stand_in` | string | The face a missing family's text is drawn in: `"Inter Variable"`, the default face, at the span's own weight and slant. |
 
@@ -1563,11 +1563,11 @@ names is missing.
 
 The two ways out are Actions, through [`act.action`](#actaction):
 `{"ReplaceFontFamily": {"family": "<installed family>", "with": "<font>"}}`
-rewrites every reference the map's tree makes to the family — each
-element that names it in its own style, and the defaults — to `with`,
-as one undo entry, on both targets; `RescanFonts` reads the host's
-installed fonts again, once one has been installed or removed, and
-redraws what that changes (native only: the browser answers it
+rewrites every reference the map makes to the family — each element
+that names it in its own style, the defaults, and the edits and
+presentations the map defines — to `with`, as one undo entry, on both
+targets; `RescanFonts` reads the host's installed fonts again, once one
+has been installed or removed, and redraws what that changes (native only: the browser answers it
 `unsupported`). Opening a map with a missing family on native also opens
 the console with the missing-font prompt, so `query.mode`'s `key_owner`
 reads `console` until it is closed (`ConsoleClose`, twice: the first

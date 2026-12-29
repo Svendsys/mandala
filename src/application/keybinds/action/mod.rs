@@ -690,9 +690,10 @@ pub enum Action {
     #[action(context = Document, wasm = Compatible)]
     SetFontFamily(String),
     /// Rewrite every reference the map makes to the installed font
-    /// family `family` — every element's text style and the defaults' —
-    /// to `with`, a family a map may name, as one undoable edit: the
-    /// missing-font prompt's replacement (#329, `font replace`).
+    /// family `family` — every element's text style, the defaults', and
+    /// the edits and presentations the map defines — to `with`, a family
+    /// a map may name, as one undoable edit: the missing-font prompt's
+    /// replacement (#329, `font replace`).
     #[action(context = Document, wasm = Compatible)]
     ReplaceFontFamily { family: String, with: String },
     /// Read the host's installed fonts again, once the user has installed

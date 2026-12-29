@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 /// Every minimized input a fuzz target found, by the symptom it had.
 /// Each is replayed through every property here; its own test below
 /// pins the symptom. The fuzz targets read these files as seeds.
-const FINDINGS: [(&str, &[u8]); 12] = [
+const FINDINGS: [(&str, &[u8]); 13] = [
     (
         "c1_control_saved_raw",
         include_bytes!("fuzz_findings/c1_control_saved_raw.mandala.json"),
@@ -99,6 +99,15 @@ const FINDINGS: [(&str, &[u8]); 12] = [
     (
         "a_payload_variant_written_as_a_string",
         include_bytes!("fuzz_findings/a_payload_variant_written_as_a_string.mandala.json"),
+    ),
+    // The edits_structured target on #392, minimized: a number past the
+    // largest `f32` in an edit read as an infinity, which the saver wrote
+    // as `null`, so the saved map no longer loaded.
+    // `format_reject_tests::test_a_number_past_f32_is_refused_wherever_it_is`
+    // pins the refusal.
+    (
+        "a_number_past_f32_in_an_edit",
+        include_bytes!("fuzz_findings/a_number_past_f32_in_an_edit.mandala.json"),
     ),
 ];
 

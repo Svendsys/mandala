@@ -159,10 +159,10 @@ that machine has the family.
   changed.
   *Pick a replacement*: `font replace "<family>" <font>` (the
   `ReplaceFontFamily` Action, which IPC's `act.action` reaches on both
-  targets) rewrites every reference the map's tree makes to the family —
-  each element that names it in its own style, and the defaults — to the
-  replacement, a compiled family or another installed one, as **one
-  undoable edit**.
+  targets) rewrites every reference the map makes to the family — each
+  element that names it in its own style, the defaults, and the edits and
+  presentations the map defines — to the replacement, a compiled family
+  or another installed one, as **one undoable edit**.
 - **An installed font file must not be written over while the app runs.**
   The app maps font files into memory, as cosmic-text does, rather than
   copying them: the files of the installed fonts it draws in for as long as
@@ -176,10 +176,17 @@ that machine has the family.
   whole for whoever has it open. Package managers install that way, and
   `mv new.ttf installed.ttf` does within one file system. Uninstalling a
   font is safe too.
-- **The edits and presentations a map defines** are not rewritten by a
-  replacement: a map's definitions do not change while it is open
-  (design §5.7). The report lists the ones that name a missing family,
-  and one that runs sets that family again, drawn in the stand-in.
+- **The edits and presentations a map defines** are rewritten by a
+  replacement, in the same undoable edit, wherever they name the family:
+  in what they write (`set_font`) and in what they look for (a filter's
+  `font`, a mutator's `repeat_while`), so an edit still finds the
+  elements it found. The report lists the ones that name a missing
+  family. A verb names no font of its own; the edits and presentations
+  it runs are the rewritten ones. This is the one change made to a map's
+  definitions while it is open (design §5.7). A presentation that is
+  playing plays on as it was started, in the stand-in, until it ends;
+  started again after that, it is the rewritten one. An animated edit
+  still running is finished first, and then rewritten with the rest.
 - **Saving never drops or rewrites a family the user has not replaced**:
   an installed family is written back by the name it was read with,
   missing or not.

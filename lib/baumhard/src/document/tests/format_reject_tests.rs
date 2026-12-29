@@ -6,7 +6,7 @@
 //! else; none of these maps is a document.
 
 use crate::document::bounds::{self, BoundError};
-use crate::document::format::{load, load_under, Limits, LoadErrorKind};
+use crate::document::format::{load, load_under, save, Limits, LoadErrorKind};
 use crate::document::tests::format_text::{map_of, map_of_two, map_with, node_of, rejection, THEME};
 
 /// The load of `json` fails with this path and this kind.
@@ -162,6 +162,46 @@ fn test_a_number_the_reader_cannot_hold_is_refused() {
     // disguise; the reader refuses it.
     let error = rejection(&map_of(r#","opacity":1e999"#));
     assert!(matches!(error.kind, LoadErrorKind::Syntax { .. }), "{error:?}");
+}
+
+/// A number JSON holds and an `f32` does not would be read as an
+/// infinity: refused in an element and in an edit alike, at its path. An
+/// edit's was once kept, saved as `null`, and the map then did not load
+/// (found by the edits_structured fuzz target on #392).
+#[test]
+fn test_a_number_past_f32_is_refused_wherever_it_is() {
+    let edit = |mutation: &str| {
+        map_with(
+            &format!(
+                r#","edits":[{{"id":"e","name":"E","reach":"self","target":"node","mutations":[{mutation}]}}]"#
+            ),
+            "",
+        )
+    };
+    let past = [("1e39", f32::INFINITY), ("-1e39", f32::NEG_INFINITY)];
+    for (number, read) in past {
+        let error = BoundError::NotFinite(read);
+        rejects_bound(
+            &edit(&format!(r#"{{"node":{{"set_position":[0,{number}]}}}}"#)),
+            "edits[0].mutations[0].node.set_position[1]",
+            error,
+        );
+        rejects_bound(
+            &edit(&format!(r#"{{"span":{{"text":{{"set_size":{number}}}}}}}"#)),
+            "edits[0].mutations[0].span.text.set_size",
+            error,
+        );
+        rejects_bound(
+            &map_of(&format!(r#","opacity":{number}"#)),
+            "nodes[0].opacity",
+            error,
+        );
+    }
+    // The largest `f32` is one: read, and saved to what reads the same.
+    let largest = edit(&format!(r#"{{"node":{{"nudge":[{:?},0.0]}}}}"#, f32::MAX));
+    let doc = load(&largest).expect("the largest f32 is finite");
+    let saved = save(&doc).expect("it saves");
+    assert_eq!(load(&saved).expect("and loads").definitions(), doc.definitions());
 }
 
 #[test]

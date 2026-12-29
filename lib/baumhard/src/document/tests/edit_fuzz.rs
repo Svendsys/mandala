@@ -19,7 +19,12 @@
 //!   from the map itself and run with presentations playing on every
 //!   kind of element, it leaves the history, image for image, and the
 //!   saved bytes it leaves with none, as do its undo and its redo
-//!   ([`presentation_fuzz::check_edit_under`]).
+//!   ([`presentation_fuzz::check_edit_under`]);
+//! - **a font replacement reaches the definitions** (#392): in a map
+//!   that defines the edits, replacing each installed family it names
+//!   writes the new name wherever a `font` or a `set_font` spelled the
+//!   old one, and nothing else, as one history entry
+//!   (`check_font_replacement`).
 //!
 //! The fuzz targets (`fuzz/fuzz_targets/edits_*.rs`) are thin wrappers
 //! over [`check_edits_json`] and [`check_edits_structured`]; the sweep in
@@ -29,6 +34,7 @@ use crate::arena::NodeId;
 use crate::document::bounds::MAX_ANIMATE_MS;
 use crate::document::edit::parse_edits;
 use crate::document::element::{DocElement, DocKind};
+use crate::document::fonts::{installed_families, replace_steps};
 use crate::document::format::{load, save, LoadErrorKind};
 use crate::document::ids::Document;
 use crate::document::tests::presentation_fuzz;
@@ -145,7 +151,7 @@ fn check_in_a_map(file: &str, nodes_first: bool) -> Result<(), String> {
         format!(r#"{{"format":1,"name":"t","edits":{list},{nodes}}}"#)
     };
     match (parse_edits(file), load(&map)) {
-        (Ok(_), Ok(_)) => Ok(()),
+        (Ok(_), Ok(map)) => check_font_replacement(map),
         (Err(a), Err(b)) if a.kind == b.kind && a.path == b.path => Ok(()),
         (file_read, map_read) => Err(format!(
             "an edits file and a map read the same edits apart: {:?} and {:?}\n{map}",
@@ -153,6 +159,85 @@ fn check_in_a_map(file: &str, nodes_first: bool) -> Result<(), String> {
             map_read.err()
         )),
     }
+}
+
+/// Replacing the installed families `doc` names, held to the text the map
+/// saves to: each family in turn is replaced as `font replace` replaces
+/// it, by a compiled face and by an installed family, and the map must
+/// then save to the text it saved to before with that family's name
+/// changed at every `font` and `set_font` and nothing else ([`renamed`]),
+/// read back to a map that says the same, and no longer list the family;
+/// the replacement is one history entry, whose undo and redo save to the
+/// two texts to the byte.
+pub(crate) fn check_font_replacement(mut doc: Document) -> Result<(), String> {
+    let saved = |doc: &Document| save(doc).map_err(|error| format!("the map saves: {error}"));
+    let read = |text: &str| -> Result<serde_json::Value, String> {
+        serde_json::from_str(text).map_err(|error| format!("a save is JSON: {error}"))
+    };
+    for named in installed_families(&doc) {
+        let from = &named.family;
+        for to in ["Public Pixel", "Fuzzed Replacement"] {
+            let before = saved(&doc)?;
+            let entries = doc.history().count();
+            let face = crate::document::format::font(to).map_err(|fault| format!("{to}: {fault:?}"))?;
+            let steps =
+                replace_steps(&doc, from, &face).map_err(|error| format!("{from} to {to}: {error}"))?;
+            doc.apply(EditRequest::new(steps, "font replace"), ChangeSource::Action)
+                .map_err(|error| format!("{from} to {to} was refused: {error}"))?;
+            let after = saved(&doc)?;
+            let expected = renamed(read(&before)?, from.as_str(), to);
+            if read(&after)? != expected {
+                return Err(format!(
+                    "{from} to {to} left other text than the new name at every font:\n{after}\nfrom\n{before}"
+                ));
+            }
+            let again = load(&after).map_err(|error| format!("{from} to {to} does not load: {error}"))?;
+            if saved(&again)? != after || again.definitions() != doc.definitions() {
+                return Err(format!("{from} to {to} loads back as another map:\n{after}"));
+            }
+            if installed_families(&doc).iter().any(|left| left.family == *from) {
+                return Err(format!(
+                    "{from} is still named after its replacement by {to}:\n{after}"
+                ));
+            }
+            if doc.history().count() != entries + 1 {
+                return Err(format!("{from} to {to} is not one history entry"));
+            }
+            doc.undo().ok_or("the replacement undoes")?;
+            if saved(&doc)? != before {
+                return Err(format!("undoing {from} to {to} left another map"));
+            }
+            doc.redo().ok_or("the replacement redoes")?;
+            if saved(&doc)? != after {
+                return Err(format!("redoing {from} to {to} left another map"));
+            }
+            doc.undo().ok_or("the replacement undoes again")?;
+        }
+    }
+    Ok(())
+}
+
+/// `value`, a saved map, with `to` for `from` at every key that names a
+/// font: `font` and `set_font`. Read off the file, not off the types the
+/// replacement walks. Iterative.
+fn renamed(mut value: serde_json::Value, from: &str, to: &str) -> serde_json::Value {
+    let mut open = vec![&mut value];
+    while let Some(value) = open.pop() {
+        match value {
+            serde_json::Value::Array(items) => open.extend(items),
+            serde_json::Value::Object(fields) => {
+                for (key, value) in fields {
+                    if matches!(key.as_str(), "font" | "set_font") && value.as_str() == Some(from) {
+                        *value = to.into();
+                    } else {
+                        open.push(value);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    value
 }
 
 /// Run `request` as an animated edit on `doc`: begin, stage, write each
@@ -282,16 +367,17 @@ fn check_text(text: &str, generated: bool, progress: &[f32], from_the_map: bool)
 /// Reaches, as the file spells them.
 const REACHES: [&str; 6] = ["self", "children", "descendants", "subtree", "parent", "siblings"];
 
-/// Targets, as the file spells them.
-pub(crate) const TARGETS: [&str; 8] = [
-    "node",
-    "sections",
-    "spans",
-    "frame",
-    "rings",
-    "connector",
-    "links",
-    "labels",
+/// Targets, as the file spells them, each with how a mutation its
+/// elements take begins.
+pub(crate) const TARGETS: [(&str, &str); 8] = [
+    ("node", r#"{"node""#),
+    ("sections", r#"{"section""#),
+    ("spans", r#"{"span""#),
+    ("frame", r#"{"frame""#),
+    ("rings", r#"{"ring""#),
+    ("connector", r#"{"path""#),
+    ("links", r#"{"path""#),
+    ("labels", r#"{"label""#),
 ];
 
 /// Kinds a mutator node can be keyed on.
@@ -308,9 +394,9 @@ const KINDS: [&str; 9] = [
 ];
 
 /// One mutation of each element, some at their bounds and past them.
-pub(crate) const MUTATIONS: [&str; 24] = [
+pub(crate) const MUTATIONS: [&str; 27] = [
     r#"{"node":{"nudge":[50.0,0.0]}}"#,
-    r#"{"node":{"set_position":[1e39,0.0]}}"#,
+    r#"{"node":{"set_position":[1e30,0.0]}}"#,
     r#"{"node":{"set_shape":{"rectangle":{"radius":250}}}}"#,
     r#"{"node":{"set_palette":"mono"}}"#,
     r#"{"node":{"set_click":"glow"}}"#,
@@ -331,18 +417,22 @@ pub(crate) const MUTATIONS: [&str; 24] = [
     r#"{"path":{"move_control_point":{"index":7,"to":[1.0,1.0]}}}"#,
     r#"{"path":{"set_color":"palette(frame)"}}"#,
     r#"{"cap":{"set_font":"Novem"}}"#,
+    r#"{"span":{"text":{"set_font":"Nope"}}}"#,
+    r#"{"node":{"text":{"set_font":"Nope"}}}"#,
+    r#"{"label":{"text":{"set_font":"Nope"}}}"#,
     r#"{"label":{"set_t":2.0}}"#,
     r#"{"portal_end":{"set_border_t":0.5}}"#,
 ];
 
 /// Filter fields.
-pub(crate) const FIELDS: [&str; 8] = [
+pub(crate) const FIELDS: [&str; 9] = [
     r#"[{"kind":"span"},{"Equals":false}]"#,
     r#"[{"font_size":{"pt":12.0}},{"GreaterThan":false}]"#,
     r#"[{"color":"var(accent)"},{"Equals":true}]"#,
     r#"[{"palette":"rainbow"},{"Exists":false}]"#,
     r#"[{"on_click":"reveal"},{"Equals":false}]"#,
     r#"[{"font":"Nope"},{"Equals":false}]"#,
+    r#"[{"font":"Nope"},{"Equals":true}]"#,
     r#"[{"fit":"repeat"},{"Equals":false}]"#,
     r#"[{"channel":1},{"LessThan":true}]"#,
 ];
@@ -356,27 +446,42 @@ pub fn generate(choices: &mut Choices<'_>) -> String {
 
 /// One edit.
 fn edit(choices: &mut Choices<'_>, i: u32) -> String {
-    let mut out = format!(
-        r#"{{"id":"e{i}","name":"E","reach":"{}","target":"{}""#,
-        choices.pick(&REACHES),
-        choices.pick(&TARGETS)
-    );
+    let reach = choices.pick(&REACHES);
+    let (target, takes) = *choices.pick(&TARGETS);
+    let mut out = format!(r#"{{"id":"e{i}","name":"E","reach":"{reach}","target":"{target}""#);
     if choices.one_in(3) {
         let fields: Vec<&str> = (0..choices.below(3)).map(|_| *choices.pick(&FIELDS)).collect();
         out.push_str(&format!(r#","filter":{{"fields":[{}]}}"#, fields.join(",")));
     }
-    match choices.below(4) {
+    match choices.below(8) {
         0 => {}
-        1 => {
-            let mutations: Vec<&str> = (0..choices.below(4)).map(|_| *choices.pick(&MUTATIONS)).collect();
+        1..=3 => {
+            // Half the lists hold only mutations the target takes, so that
+            // a sweep runs them; the others are mostly refused.
+            let fitting: Vec<&str> = match choices.one_in(2) {
+                true => MUTATIONS
+                    .iter()
+                    .copied()
+                    .filter(|m| m.starts_with(takes))
+                    .collect(),
+                false => MUTATIONS.to_vec(),
+            };
+            let mutations: Vec<&str> = (0..choices.below(4)).map(|_| *choices.pick(&fitting)).collect();
             out.push_str(&format!(r#","mutations":[{}]"#, mutations.join(",")));
         }
-        2 => {
+        4..=6 => {
             // Past the definition bound (32) and past the JSON reader's
             // own limit (about 42 levels of mutator), where only the
-            // depth scan answers.
-            let depth = 1 + choices.below(45);
-            out.push_str(&format!(r#","mutator":{}"#, mutator(choices, depth)));
+            // depth scan answers. Half are short: a long one is nearly
+            // always refused for one of its levels.
+            let depth = 1 + match choices.one_in(2) {
+                true => choices.below(2),
+                false => choices.below(45),
+            };
+            out.push_str(&format!(
+                r#","mutator":{}"#,
+                mutator(choices, target.trim_end_matches('s'), depth)
+            ));
         }
         _ => out.push_str(&format!(
             r#","handler":"{}""#,
@@ -402,11 +507,17 @@ fn edit(choices: &mut Choices<'_>, i: u32) -> String {
 }
 
 /// A mutator `depth` levels deep along one branch, with a sibling or two
-/// on the way. Iterative: the levels are built inside out.
-fn mutator(choices: &mut Choices<'_>, depth: u32) -> String {
+/// on the way. Its root is mostly `root`, the kind the edit's target is:
+/// any other is refused. Iterative: the levels are
+/// built inside out.
+fn mutator(choices: &mut Choices<'_>, root: &str, depth: u32) -> String {
     let mut inner: Option<String> = None;
-    for _ in 0..depth {
-        let kind = choices.pick(&KINDS);
+    for level in 1..=depth {
+        let fits = level == depth && !choices.one_in(4);
+        let kind = match fits {
+            true => root,
+            false => *choices.pick(&KINDS),
+        };
         let channel = choices.below(3);
         let mut children: Vec<String> = inner.take().into_iter().collect();
         if choices.one_in(4) {
@@ -416,7 +527,7 @@ fn mutator(choices: &mut Choices<'_>, depth: u32) -> String {
             ));
         }
         let children = format!(r#","children":[{}]"#, children.join(","));
-        inner = Some(match choices.below(3) {
+        inner = Some(match choices.below(4) {
             0 => format!(r#"{{"void":{{"kind":"{kind}","channel":{channel}{children}}}}}"#),
             1 => format!(
                 r#"{{"macro":{{"kind":"{kind}","channel":{channel},"mutations":[{}]{children}}}}}"#,
@@ -427,6 +538,7 @@ fn mutator(choices: &mut Choices<'_>, depth: u32) -> String {
                 choices.pick(&[
                     r#""repeat_while_always_true""#,
                     r#"{"repeat_while":{"fields":[[{"kind":"node"},{"Equals":false}]]}}"#,
+                    r#"{"repeat_while":{"fields":[[{"font":"Nope"},{"Equals":false}]]}}"#,
                 ])
             ),
         });

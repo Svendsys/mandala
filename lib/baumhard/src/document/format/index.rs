@@ -27,6 +27,7 @@
 //! only once `format` has said this build reads the file: a newer
 //! file's keys may legitimately be unknown here.
 
+use crate::document::bounds::BoundError;
 use crate::document::format::context::{offset_at, offset_in, position_at, within};
 use crate::document::format::error::{
     render_parse_path, LoadError, LoadErrorKind, NodeContext, Seg, TextPosition,
@@ -563,6 +564,11 @@ fn refusal(
     }
     if let Some(key) = quoted("duplicate field `") {
         return at(path, LoadErrorKind::DuplicateKey { key });
+    }
+    // The one bound the reader itself holds: a number past `f32`.
+    let past = [f32::INFINITY, f32::NEG_INFINITY].map(BoundError::NotFinite);
+    if let Some(error) = past.into_iter().find(|error| error.to_string() == message) {
+        return at(path, LoadErrorKind::Bound { error });
     }
     at(path, LoadErrorKind::Invalid { message })
 }

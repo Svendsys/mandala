@@ -64,6 +64,13 @@ fn test_generated_presentations_hold_every_property() {
     }
     let (read, refused): (Vec<&String>, Vec<&String>) =
         texts.iter().partition(|text| parse_presentations(text).is_ok());
+    // What the font property is about, in files that read.
+    for needle in [r#""set_font":"Nope""#, r#"[{"font":"Nope"}"#] {
+        assert!(
+            read.iter().any(|t| t.contains(needle)),
+            "no file the sweep reads has {needle}"
+        );
+    }
     assert!(
         read.len() >= 40 && refused.len() >= 40,
         "{} read, {} refused",

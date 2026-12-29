@@ -64,7 +64,14 @@ pub fn text_bytes(element: &DocElement) -> u64 {
 /// style names, which [`text_style`] counts.
 fn strings(element: &DocElement) -> u64 {
     match element {
-        DocElement::Map(MapData { name, .. }) => len(name),
+        // The definitions are counted as elements by the loader, and their
+        // text is not counted: a font family's name is all that changes in
+        // them.
+        DocElement::Map(MapData {
+            name,
+            background: _,
+            definitions: _,
+        }) => len(name),
         DocElement::Theme(ThemeData {
             variables,
             variants,

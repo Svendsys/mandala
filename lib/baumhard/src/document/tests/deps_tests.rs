@@ -350,6 +350,8 @@ fn inputs_of(tree: &Tree<DocElement>, id: NodeId, kinds: &[InputKind]) -> Vec<In
             InputKind::ParentRow => tree.arena().at(id).parent().map(Input::Row),
             InputKind::Theme => Some(Input::Theme),
             InputKind::Defaults => Some(Input::Defaults),
+            // No resolver reads what a map defines.
+            InputKind::Definitions => None,
             InputKind::Palette => {
                 let n = tree
                     .root()
