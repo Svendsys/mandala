@@ -310,6 +310,11 @@ pub fn generated(c: &mut Choices) -> Document {
     if c.one_in(2) {
         map["defaults"] = json!({"connector": {"content": "─"}});
     }
+    if c.one_in(4) {
+        // Inside the generated positions, so some lines draw as portals
+        // (#316) and a move takes one across.
+        map["defaults"]["portal_beyond"] = json!(200 + 200 * c.below(5));
+    }
     load_map(map)
 }
 
@@ -446,6 +451,7 @@ pub fn edit_named(
             defaults.label.t = Some(0.75);
             defaults.section.color = Some(ColorRef::Var(VarId(0)));
             defaults.frame.fit = Some(FitMode::Repeat);
+            defaults.portal_beyond = [None, Some(0.0), Some(400.0), Some(1.0e6)][c.below(4) as usize];
             single(
                 K::Defaults,
                 DocMutation::Defaults(DefaultsOp::Replace(Box::new(defaults))),

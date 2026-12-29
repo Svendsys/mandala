@@ -28,7 +28,7 @@
 use crate::arena::NodeId;
 use crate::document::bounds::{
     check_canvas_coord, check_channel, check_control_points, check_extent, check_fit, check_font_size_pt,
-    check_ornament, check_rel_size, check_unit_interval, check_zoom_window, BoundError,
+    check_non_negative, check_ornament, check_rel_size, check_unit_interval, check_zoom_window, BoundError,
 };
 use crate::document::element::{
     DefaultsData, DocElement, DocKind, FlowStyle, FrameStyle, LabelStyle, NodeStyle, PaletteGroup, PathData,
@@ -678,7 +678,10 @@ impl<'d> Validator<'d> {
         self.flow(&defaults.link)?;
         self.label_style(&defaults.label)?;
         self.portal_end_style(&defaults.portal_end)?;
-        self.text_style(&defaults.span, Unit::of_tier(DocKind::Span))
+        self.text_style(&defaults.span, Unit::of_tier(DocKind::Span))?;
+        defaults.portal_beyond.map_or(Ok(()), |v| {
+            self.bound("defaults.portal_beyond", check_non_negative(v))
+        })
     }
 
     /// A name an author chose, held to the rule a file's names are

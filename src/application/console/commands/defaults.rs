@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! `defaults <group>.<field>=<value> …` — the map's defaults, on the one
+//! `defaults <group>.<field>=<value> … portal_beyond=<value>` — the map's defaults, on the one
 //! writer (V1-C5, #246; design §5.4): the defaults element is replaced
 //! whole (`DefaultsOp::Replace`) with the named fields changed and every
 //! other field as it was, so one line is one request and one undo entry.
@@ -95,11 +95,19 @@ group!(PORTAL_END, PORTAL_END_NAMES, "portal_end": [
     "content" => "the marker drawn when it has none",
 ]);
 
+/// The default of no group.
+const MAP_WIDE: &[Key] = &[Key::new(
+    map::PORTAL_BEYOND,
+    "how far apart a path's ends may be before it draws as portals",
+    free("value"),
+)];
+const MAP_WIDE_NAMES: &[&str] = &[map::PORTAL_BEYOND];
+
 pub static GRAMMAR: Grammar = Grammar {
     label: "defaults",
     subverb_sets: &[],
     key_sets: &[
-        NODE, SECTION, FRAME, RING, CONNECTOR, LINK, LABEL, PORTAL_END, SPAN,
+        NODE, SECTION, FRAME, RING, CONNECTOR, LINK, LABEL, PORTAL_END, SPAN, MAP_WIDE,
     ],
     bare: Some(Bare::new(
         "defaults",
@@ -113,6 +121,7 @@ pub static GRAMMAR: Grammar = Grammar {
             Form::opt(LABEL_NAMES),
             Form::opt(PORTAL_END_NAMES),
             Form::opt(SPAN_NAMES),
+            Form::opt(MAP_WIDE_NAMES),
         ],
     )),
 };
@@ -188,7 +197,10 @@ mod tests {
             assert_ne!(defaults, base, "{} changes the defaults", key.name);
             map::set_default(doc.doc(), &mut defaults, key.name, "reset").unwrap();
             assert_eq!(defaults, base, "{} resets", key.name);
-            let group = key.name.split('.').next().unwrap();
+            let Some((group, _)) = key.name.split_once('.') else {
+                assert_eq!(key.name, map::PORTAL_BEYOND, "the one default of no group");
+                continue;
+            };
             if !groups.contains(&group) {
                 groups.push(group);
             }

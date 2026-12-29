@@ -402,6 +402,7 @@ impl Builder {
                 Some(text) => self.key("span", |b| b.text_defaults(text, DocKind::Span))?,
                 None => TextStyle::default(),
             },
+            portal_beyond: self.opt_number("portal_beyond", dto.portal_beyond, bounds::check_non_negative)?,
         })
     }
 

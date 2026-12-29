@@ -1919,7 +1919,8 @@ the layers to learn what the document is, and nothing flows back.
   discards once it has read them.
 - **Units and stages.** A unit is an element that draws runs of its own
   — a section, a ring, a connector or line link (body, caps, label), a
-  portal link (each end's marker and label). A node carries its facts
+  portal link (each end's marker and label). A line too long to follow
+  is drawn as a portal link is; see below. A node carries its facts
   down (`Stage::Carry`: its palette binding, effective opacity and zoom
   window, from its parent's — never climbed for, ruling R16) and
   measures itself (`Stage::Geometry`: its drawn rectangle from its
@@ -1966,6 +1967,20 @@ the layers to learn what the document is, and nothing flows back.
   its ends are held again whenever a side there is fanned, or a fan at
   a path's other end changes the path. Portal ends never move a path,
   so a drag that sets an end's `border_t` moves no connector.
+- **Far lines** (#316, `Projector::line_place`). A connector or a line
+  link whose ends lie further apart than `defaults.portal_beyond`
+  (`PORTAL_BEYOND`, 50,000 units) or whose body needs more than
+  `MAX_LINE_GLYPHS` (16,384) is drawn as a portal at each end, by the
+  same `PortalState` a portal link has, kept in its `LineState::far`.
+  The first is read from its ends before anything is laid; the second is
+  what its one lay reports when it stops there (`Trace::capped`), so
+  nothing is counted ahead of it or laid twice. Both are read from the
+  line as it is and never from how it was drawn before, so an edit and a
+  full projection agree, and a drag across a limit changes the form
+  once. A far line keeps its place in its sides' junctions, so the lines
+  beside it do not move, and its ends join those of its nodes, held after
+  every line is laid. The document holds the same line either way:
+  `Projector::portal_marks` is where its ends are, for the view.
 - **Nodes hide the paths behind them** (#332, `projection/behind.rs`). A
   node's contents take priority over every path that does not end at
   it. Once every path is laid (`Stage::Hide`, its own phase), a glyph of

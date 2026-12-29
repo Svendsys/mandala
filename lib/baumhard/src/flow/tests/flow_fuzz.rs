@@ -3688,7 +3688,7 @@ pub(crate) const GRAIN_SPACINGS: f64 = 4.0;
 /// `structured_frame_far_out_its_floats_cannot_part`), while an open path,
 /// laid in distance along it and rounded only at the end, stacks them.
 /// Neither is a placement this oracle can hold; what is drawn there is the
-/// whole-map bound's question (#316).
+/// question of the floats so far out (#414).
 ///
 /// `reach` is how far from the origin the placement's path lies, in either
 /// coordinate; its glyphs, their inks and a frame's push off its outline

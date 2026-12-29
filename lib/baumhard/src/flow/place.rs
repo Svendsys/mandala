@@ -197,6 +197,11 @@ pub(crate) const LEVEL_ROUNDS: usize = 4;
 /// [`PlacedRun::truncated`].
 pub const MAX_PLACED_GLYPHS: usize = 1 << 16;
 
+/// The most glyphs a connector's or a line link's body is laid with
+/// (#316): a line whose body needs more is drawn as a portal at each end,
+/// and its lay stops here. The longest line of a shipped map takes 7,329.
+pub const MAX_LINE_GLYPHS: usize = 1 << 14;
+
 /// The most glyphs a walk lays but a ring's, which has a cap of its own
 /// ([`RingWork::cap`]): [`MAX_PLACED_GLYPHS`] — in a test, the frame's
 /// cap seam's (`halves::CAP_OVERRIDE`), so that a short text reaches it.
@@ -727,6 +732,10 @@ impl Travel {
 /// walk's positions before any stretch was reversed, and the stretches.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Trace {
+    /// Only what the lay reports of itself is asked for — its work and
+    /// [`ring`](Self::ring) — and not its glyphs, which are not copied:
+    /// what a line's lay is judged by in every build (#316).
+    pub(crate) loss_only: bool,
     /// The placement as walked: the same glyphs, in the same order, as
     /// the result, at the positions step 1 gave them.
     pub(crate) walked: Vec<PlacedGlyph>,
@@ -826,6 +835,10 @@ pub(crate) struct Trace {
     /// only this and its paths' tables, in `tables` and `spent`, are
     /// filled.
     pub(crate) ring: Option<RingLoss>,
+    /// For a placement along an open path, whether it needs more glyphs
+    /// than its cap lets it lay ([`RingWork::capped`], #316): what draws a
+    /// line as portals.
+    pub(crate) capped: bool,
 }
 
 /// What a text frame's last resorts — a `Fit` frame's shrink, then the
@@ -2392,6 +2405,9 @@ impl PathWalk<'_> {
                 return Laid::Overran;
             }
             if out.glyphs.len() + cluster.glyphs.len() > self.work.map_or_else(placed_cap, RingWork::cap) {
+                if let Some(work) = self.work {
+                    work.reach_cap();
+                }
                 return Laid::Capped;
             }
             let corner = match (body, center) {
@@ -3323,10 +3339,11 @@ pub(crate) fn place_on_open_traced(
 
 /// [`place_on_open_traced`], laying at most `cap` glyphs, and its budget
 /// scaled by no more ([`MAX_PLACED_GLYPHS`] at most; #313, as ruling
-/// B17.2a has a ring's): what the flow fuzzers lay an open path's
-/// placement with, so that its work fits what an input may take whatever
-/// its text and its path. A placement its cap stops is short
-/// ([`RingLoss::Short`]).
+/// B17.2a has a ring's): what a connector and a line link are laid with,
+/// at most [`MAX_LINE_GLYPHS`] (#316), and what the flow fuzzers lay an
+/// open path's placement with, so that its work fits what an input may
+/// take whatever its text and its path. A placement its cap stops is
+/// short ([`RingLoss::Short`]).
 #[allow(clippy::too_many_arguments)] // `place_on_open_traced`'s, and the cap.
 pub(crate) fn place_on_open_capped(
     run: &ShapedRun,
@@ -3397,7 +3414,7 @@ fn open_spacing(spacing: f32) -> f32 {
 
 /// The most glyph steps a placement of `run` along the open path of
 /// `curve`, in `fit` with `spacing` and `flow`'s style, at most
-/// [`MAX_PLACED_GLYPHS`] glyphs, may take (#387): its budget, scaled as
+/// [`MAX_LINE_GLYPHS`] glyphs, may take (#387): its budget, scaled as
 /// [`place`] scales it ([`scaled_by`]; a `Once` with a filler, which
 /// scales by its copies too, at its cap), and what may run past it
 /// (`ring::ring_work_steps`): its setup and its path's table, the one
@@ -3420,7 +3437,7 @@ pub(crate) fn open_work_steps(
     fs: &mut FontSystem,
 ) -> usize {
     let arc = open_path(run, curve, fit, flow);
-    let cap = placed_cap();
+    let cap = placed_cap().min(MAX_LINE_GLYPHS);
     // A `Once` with a filler shaped once: its filled run's widest cluster,
     // and its shaping's own steps, which `path_reshape_steps` reads too.
     let (glyphs, copy, reshape) = match fit {
@@ -3800,8 +3817,8 @@ fn place(
     let before_again = work.spent(path);
     work.lay_again();
     let mut trace = trace;
-    let placed =
-        fs.unlocked(|| walk(walked.run.as_ref().unwrap_or(run)).readable(walked, trace.as_deref_mut()));
+    let glyphs_read = trace.as_deref_mut().filter(|trace| !trace.loss_only);
+    let placed = fs.unlocked(|| walk(walked.run.as_ref().unwrap_or(run)).readable(walked, glyphs_read));
     work.placed(placed.1.glyphs.len());
     let spent = work.spent(path);
     #[cfg(any(test, fuzzing))]
@@ -3818,6 +3835,7 @@ fn place(
         trace.budget = budget;
         trace.glyphs = glyphs;
         trace.ring = work.loss();
+        trace.capped = work.capped();
         trace.reshaped = work.most_reshaped();
     }
     // All the placement takes past its budget (ruling R50.4): what is held

@@ -375,13 +375,16 @@ impl Projector {
     pub fn label_pos(&self, label: NodeId) -> Option<Vec2> {
         let host = *self.label_hosts.get(&label)?;
         match &self.units.get(&host)?.body {
-            UnitBody::Line(line) if line.drawn && line.label.id == Some(label) => line.label.center,
-            UnitBody::Portal(portal) if portal.drawn => portal
+            UnitBody::Line(line) if line.drawn && line.far.is_none() => {
+                line.label.center.filter(|_| line.label.id == Some(label))
+            }
+            body => body
+                .portal()
+                .filter(|portal| portal.drawn)?
                 .end
                 .iter()
                 .find(|end| end.label.id == Some(label))
                 .and_then(|end| end.label.center),
-            _ => None,
         }
     }
 
@@ -475,6 +478,17 @@ impl Projector {
     /// table of its curves and a nearest-point search.
     pub fn label_place_at(&self, path: NodeId, point: Vec2) -> Option<(f32, f32)> {
         Some(geometry::label_at(self.curve(path)?, point))
+    }
+
+    /// Where the two portal markers of `path` center, at its start and at
+    /// its end: of a drawn portal link, and of a connector or line link too
+    /// long to draw as one, which is drawn as portals (#316) and so has no
+    /// [`Projector::curve`]. `None` for any other element, and until both
+    /// are placed. O(1).
+    pub fn portal_marks(&self, path: NodeId) -> Option<[Vec2; 2]> {
+        let portal = self.units.get(&path)?.body.portal()?;
+        let [start, end] = &portal.end;
+        portal.drawn.then_some([start.center?, end.center?])
     }
 
     /// The drawn portal link the portal end `end` belongs to, and which

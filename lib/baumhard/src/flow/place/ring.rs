@@ -446,6 +446,8 @@ pub(crate) struct RingWork {
     run_on: Cell<usize>,
     /// How the budget left the ring, the worst so far.
     loss: Cell<Option<RingLoss>>,
+    /// Whether a walk stopped at its cap ([`reach_cap`](Self::reach_cap)).
+    at_cap: Cell<bool>,
     /// Whether phase 2 has begun ([`lay_again`](Self::lay_again)).
     again: Cell<bool>,
     /// How far past what its budget left after the hold the ring was
@@ -498,6 +500,7 @@ impl RingWork {
             reserve: Cell::new(0),
             run_on: Cell::new(steps_of(run_on_reads(0.0, length, line_height))),
             loss: Cell::new(None),
+            at_cap: Cell::new(false),
             again: Cell::new(false),
             #[cfg(test)]
             crossed: Cell::new(None),
@@ -508,6 +511,19 @@ impl RingWork {
             #[cfg(test)]
             was_closed: Cell::new(false),
         }
+    }
+
+    /// Note that a walk stopped at the cap, with more glyphs to lay.
+    pub(crate) fn reach_cap(&self) {
+        self.at_cap.set(true);
+    }
+
+    /// Whether it needs more glyphs than its cap lets it lay (#316): a
+    /// walk stopped there, or its budget stopped one short whose glyphs,
+    /// as its budget counted them, are its cap's or more. One whose budget
+    /// stopped it with fewer to lay is not: it draws as far as it got.
+    pub(crate) fn capped(&self) -> bool {
+        self.at_cap.get() || self.loss() == Some(RingLoss::Short) && self.glyphs.get() >= self.cap
     }
 
     /// The most glyphs the ring lays (ruling B17.2a): its walks stop

@@ -15,7 +15,8 @@
 //! text, fonts, weights, flags, ids, links, a color given by a theme
 //! variable or a palette, and every enum, with what it carries — a
 //! shape and its corner radius, a fit mode and its range, a frame's
-//! start point, a frame's or ring's `sides` — and a zoom window. A field
+//! start point, a frame's or ring's `sides` — a zoom window, and the
+//! distance past which the map draws a path as portals. A field
 //! interpolates only when both sides hold a value of the same form;
 //! otherwise it snaps, so a field that appears or disappears switches
 //! rather than inventing a value. (B1 blended fit ranges, corner radii,

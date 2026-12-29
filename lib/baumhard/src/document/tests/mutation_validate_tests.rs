@@ -220,6 +220,25 @@ pub fn do_document_validate_refuses_every_literal_out_of_bounds() {
         validate(&at_root(DocKind::Defaults, replace(&defaults)), &doc),
         Ok(())
     );
+    for (distance, refused) in [
+        (-1.0, true),
+        (f32::INFINITY, true),
+        (f32::NAN, true),
+        (0.0, false),
+        (f32::MAX, false),
+    ] {
+        defaults.portal_beyond = Some(distance);
+        let validated = validate(&at_root(DocKind::Defaults, replace(&defaults)), &doc);
+        if refused {
+            assert_eq!(
+                bound_field(validated),
+                ("defaults.portal_beyond", vec![]),
+                "{distance}"
+            );
+        } else {
+            assert_eq!(validated, Ok(()), "{distance}");
+        }
+    }
 
     // So is every element of an inserted subtree, named by its path in it.
     let mut child = node_data(0);

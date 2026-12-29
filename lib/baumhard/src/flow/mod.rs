@@ -133,8 +133,11 @@ pub(crate) use place::MOST_RING_SEARCH;
 pub(crate) use place::{halves::BUDGET_OVERRIDE, path_reshape_steps};
 pub use place::{
     pattern_gap, place_at_point, place_on_closed, place_on_open, place_pitched, PathEnd, PlacedGlyph,
-    PlacedRun, RingLayout, MAX_PLACED_GLYPHS,
+    PlacedRun, RingLayout, MAX_LINE_GLYPHS, MAX_PLACED_GLYPHS,
 };
+/// A placement along an open path held to a cap, and whether it stopped
+/// there: what a connector and a line link are laid with (#316).
+pub(crate) use place::{pitch::place_pitched_capped, place_on_open_capped, Trace};
 /// Whether shaping hands a character to cosmic-text as a space, a run
 /// being one line: what the projection harness's bound reads a ring's
 /// line breaks as (#387).

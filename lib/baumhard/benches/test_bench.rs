@@ -1804,6 +1804,9 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("document_resolve_portal_end_content_and_position", |b| {
         b.iter(do_document_resolve_portal_end_content_and_position)
     });
+    c.bench_function("document_resolve_far_line_chain", |b| {
+        b.iter(do_document_resolve_far_line_chain)
+    });
     c.bench_function("document_resolve_frame_ring_path_and_label", |b| {
         b.iter(do_document_resolve_frame_ring_path_and_label)
     });

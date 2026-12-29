@@ -266,6 +266,16 @@ pub(crate) struct LineState {
     pub(crate) drawn: bool,
     /// Its fit, spacing and text style.
     pub(crate) resolved: Option<(crate::document::resolve::ResolvedPath, ResolvedText)>,
+    /// How far apart its ends may be, and what it draws at each end past
+    /// that (#316).
+    pub(crate) far_style: Option<crate::document::resolve::ResolvedFarLine>,
+    /// Whether its ends are farther apart than that, as its geometry
+    /// stage found them.
+    pub(crate) apart: bool,
+    /// Its two portal ends, while it is drawn as portals (#316): too far
+    /// apart, or its body too many glyphs. Its curves are then empty, and
+    /// its first four slots want nothing.
+    pub(crate) far: Option<Box<PortalState>>,
     /// Its body, its start cap and its end cap.
     pub(crate) flows: [PathFlow; 3],
     /// Its label.
@@ -356,7 +366,7 @@ pub(crate) struct EndState {
     pub(crate) center: Option<Vec2>,
 }
 
-/// What a portal link keeps.
+/// What a portal link keeps, or a line drawn as portals (#316).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PortalState {
     /// The node it starts at and the node it leads to.
@@ -427,11 +437,46 @@ impl UnitBody {
         match self {
             UnitBody::Section(section) => boxed(&section.flow),
             UnitBody::Ring(ring) => run(&ring.flow),
-            UnitBody::Line(line) => line.flows.iter().any(run) || boxed(&line.label.flow),
+            UnitBody::Line(line) => {
+                line.flows.iter().any(run)
+                    || boxed(&line.label.flow)
+                    || line
+                        .far
+                        .as_ref()
+                        .is_some_and(|far| far.end.iter().any(|end| run(&end.marker)))
+            }
             UnitBody::Portal(portal) => portal
                 .end
                 .iter()
                 .any(|end| run(&end.marker) || boxed(&end.label.flow)),
+        }
+    }
+
+    /// The portal ends the unit draws: a portal link's, or those of a
+    /// line drawn as portals (#316). O(1).
+    pub(crate) fn portal(&self) -> Option<&PortalState> {
+        match self {
+            UnitBody::Portal(portal) => Some(portal),
+            UnitBody::Line(line) => line.far.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// [`Self::portal`], to change.
+    pub(crate) fn portal_mut(&mut self) -> Option<&mut PortalState> {
+        match self {
+            UnitBody::Portal(portal) => Some(portal),
+            UnitBody::Line(line) => line.far.as_deref_mut(),
+            _ => None,
+        }
+    }
+
+    /// The first of the slots its portal ends are written to: a line's
+    /// come after its own four. O(1).
+    pub(crate) fn portal_slot(&self) -> usize {
+        match self {
+            UnitBody::Line(_) => LINE_SLOTS.len(),
+            _ => 0,
         }
     }
 
@@ -450,6 +495,10 @@ impl UnitBody {
                     flow.flow = None;
                 }
                 line.label.flow = None;
+                for end in line.far.iter_mut().flat_map(|far| &mut far.end) {
+                    end.marker.flow = None;
+                    end.label.flow = None;
+                }
             }
             UnitBody::Portal(portal) => {
                 for end in &mut portal.end {
@@ -461,7 +510,8 @@ impl UnitBody {
     }
 }
 
-/// The layers of a line's slots, in slot order.
+/// The layers of a line's slots, in slot order. While it is drawn as
+/// portals, [`PORTAL_SLOTS`] come after them (#316).
 pub(crate) const LINE_SLOTS: [Layer; 4] = [
     Layer::Connections,
     Layer::Connections,
@@ -574,5 +624,19 @@ impl ProjectedUnit {
         self.retired
             .extend(old.into_iter().filter(|slot| slot.glyph.is_some()));
         self.body = body;
+    }
+
+    /// Take the slots of a line's portal ends: empty, after its own.
+    /// O(1).
+    pub(crate) fn add_portal_slots(&mut self) {
+        self.slots
+            .extend(PORTAL_SLOTS.iter().map(|&layer| RunSlot::new(layer)));
+    }
+
+    /// Give those slots up again, those that hold an element retired for
+    /// the next write to remove. O(1).
+    pub(crate) fn drop_portal_slots(&mut self) {
+        let gone = self.slots.drain(LINE_SLOTS.len()..);
+        self.retired.extend(gone.filter(|slot| slot.glyph.is_some()));
     }
 }

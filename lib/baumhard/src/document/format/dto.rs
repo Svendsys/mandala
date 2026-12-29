@@ -689,6 +689,13 @@ pub(crate) struct DefaultsDto<'a> {
         deserialize_with = "present"
     )]
     pub span: Option<TextDefaultsDto<'a>>,
+    /// How far apart a path's ends may be before it draws as portals.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub portal_beyond: Option<f32>,
 }
 
 /// A span: text with one style.

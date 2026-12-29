@@ -1806,7 +1806,7 @@ pub(crate) fn count_lays_afresh() {
 /// that runs past its own bound passes beside a body of the same map
 /// whose bound is larger. Holding each lay to its own bound, rings' and
 /// bodies' alike, is #397's; the map's bodies together held to the
-/// timeout is #316's.
+/// timeout by the glyph limit of each (`flow::MAX_LINE_GLYPHS`, #316).
 ///
 /// O(its rings and their texts, and its lines' bodies, each predicted).
 #[cfg(any(test, fuzzing))]
@@ -1932,6 +1932,34 @@ pub(crate) fn rings_clear_their_outlines(p: &Projected) -> Result<usize, String>
     Ok(held)
 }
 
+/// Whether every connector and line link of `p` is held to what a line may
+/// be drawn with (#316): a body of at most `flow::MAX_LINE_GLYPHS`, and
+/// one drawn as portals, or too far apart to be laid, with nothing laid
+/// along a path. O(its lines).
+fn lines_within_their_limits(p: &Projected) -> Result<(), String> {
+    use crate::flow::MAX_LINE_GLYPHS;
+    use crate::projection::state::UnitBody;
+    for (&id, unit) in &p.projector.units {
+        let UnitBody::Line(line) = &unit.body else {
+            continue;
+        };
+        let glyphs = |k: usize| line.flows[k].placed.as_ref().map_or(0, |p| p.placed.glyphs.len());
+        if glyphs(0) > MAX_LINE_GLYPHS {
+            let laid = glyphs(0);
+            return Err(format!(
+                "{id:?} is drawn with {laid} glyphs, past the {MAX_LINE_GLYPHS} a line may have"
+            ));
+        }
+        let along = !line.path.is_empty() || (0..3).any(|k| glyphs(k) > 0);
+        if (line.apart || line.far.is_some()) && along {
+            return Err(format!(
+                "{id:?} is too long to draw as a line, and is laid as one"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// How many float steps of an ink's place [`rings_clear_their_outlines`]
 /// allows it past the outline: the sums that place it and read it back.
 const CLEAR_STEPS: f32 = 16.0;
@@ -1941,11 +1969,13 @@ const CLEAR_STEPS: f32 = 16.0;
 /// read as the projector holds it — its input as shaped, its resolved fit,
 /// spacing and style, and its curves as its stage built and placed them,
 /// whose tables it builds again as the placement does — the largest of
+/// them. One whose lay stopped at its glyph limit is drawn as portals and
+/// keeps no curves (#316), so they are built again as its stage built
 /// them. A body laid as whole glyphs (`stages::laid_pitched`, the stage's
 /// own test) is not laid along its path, and counts nothing; nor does one
-/// not yet placed, which has no curves. One that is not drawn is counted
-/// all the same: its place stage lays it (`stages::line_place` reads no
-/// `drawn`). `None` where none is laid along its path.
+/// not yet attached, or one too far apart to be laid at all. One that is
+/// not drawn is counted all the same: its place stage lays it
+/// (`stages::line_place` reads no `drawn`). `None` where none is laid along its path.
 /// O(its lines' bodies), each a prediction of its reshape: a shaping for
 /// a `Once` with a filler.
 #[cfg(any(test, fuzzing))]
@@ -1954,19 +1984,25 @@ pub(crate) fn line_body_steps(p: &Projected) -> Option<usize> {
     crate::font::fonts::init();
     let mut lease = FontSystemLease::new("the projection's work bound");
     let mut most: Option<usize> = None;
-    for unit in p.projector.units.values() {
+    for (&id, unit) in &p.projector.units {
         let UnitBody::Line(line) = &unit.body else {
             continue;
         };
         let (Some((resolved, style)), Some(body)) = (&line.resolved, line.flows[0].flow.as_ref()) else {
             continue;
         };
-        if line.path.is_empty() || crate::projection::stages::laid_pitched(&body.shaped, resolved) {
+        if line.apart || crate::projection::stages::laid_pitched(&body.shaped, resolved) {
             continue;
         }
+        let path = p.doc.tree().get(id).and_then(|n| n.get().as_path());
+        let (Some(path), [Some(start), Some(end)]) = (path, &line.attach) else {
+            continue;
+        };
+        let (via, straight) = (&path.control_points, path.straight);
+        let curves = crate::projection::stages::line_curves(start, end, line.fans, via, straight);
         let steps = crate::flow::open_work_steps(
             &body.shaped,
-            &line.path,
+            &curves,
             &resolved.fit,
             resolved.spacing,
             style,
@@ -2019,6 +2055,7 @@ fn check_within_ceiling(doc: &Document) -> Result<(), String> {
     #[cfg(any(test, fuzzing))]
     rings_within_their_work(&p, crate::flow::MOST_RING_LAY.with(Cell::get))?;
     rings_clear_their_outlines(&p)?;
+    lines_within_their_limits(&p)?;
     for layer in Layer::ALL {
         let tree = p.layers.tree(layer);
         let mut groups = 0;
@@ -2090,7 +2127,8 @@ fn updated(p: &mut Projected) -> Result<bool, String> {
 
 /// Take `p` through `steps` edits — the edit [`EDITS`] names at `turn`,
 /// advancing it, its targets and values drawn from `c`, applied and, one
-/// in three, undone and redone — transaction stages, and batches: two to
+/// in three and each link's switch of kind, undone and redone —
+/// transaction stages, and batches: two to
 /// five edits and undos applied before one update is fed every record
 /// they made, as a frame feeds them (the review of #317). The oracle is
 /// checked after every update; each edit applied is counted in
@@ -2189,7 +2227,11 @@ pub fn sweep(
         if !updated(p).map_err(|e| at(name, e))? {
             return Ok(());
         }
-        if c.one_in(3) {
+        // A link's switch of kind always: only its undo marks a path that
+        // is still the other kind (the review of #419), and one edit in
+        // three of one in eighty rarely met it on a link that holds what
+        // the switch takes.
+        if name == "compose::set_link_kind" || c.one_in(3) {
             p.doc.undo();
             if !updated(p).map_err(|e| at(&format!("undo of {name}"), e))? {
                 return Ok(());
