@@ -1099,13 +1099,27 @@ fn test_flow_readable_a_ring_of_touching_marks_is_evenly_inked() {
 /// patterns round sharp, rounded and elliptical outlines wide, tall and
 /// even, each way round, on the outline and pushed off it.
 ///
+/// Rings of letters, whose steps their boxes set, close too: none says that
+/// it is uneven.
+///
 /// Controls, each red: marks owed no gap left where their steps set them,
-/// as until B52.2 (7.6 between the least and the most of `─` round the
-/// sharp 71 × 333); and the parts of closing such a ring, each taken out —
-/// see `close_ring` and `PathWalk::ink_gap_at`.
+/// as until B52.2 (188 uneven); a seam closed by the gap alone
+/// (`close_by_pins` not run, 30); a gap solved only by the distance between
+/// the inks' centers (101); and the side of the solve's bracket that
+/// overshoots not tried for the seam (4, of letters).
 pub fn do_flow_readable_a_ring_of_touching_marks_is_evenly_inked() {
     let top = start(Edge::Top, 0.0);
     let mut uneven = Vec::new();
+    for text in ["HELLO ", "jail (qg) ", "WAVE AFTER WAVE "] {
+        for (w, h) in [(260.0, 140.0), (97.0, 61.0), (180.0, 180.0), (71.0, 333.0)] {
+            for shape in [rounded(w, h, 0), rounded(w, h, 25), ellipse(w, h)] {
+                let ring = around(text, &shape, top, Direction::Clockwise, &FitMode::Repeat, true);
+                if ring.trace.ring.is_some() {
+                    uneven.push(format!("{text:?} round {shape:?}: {:?}", ring.trace.ring));
+                }
+            }
+        }
+    }
     for pattern in ["─", "═", "│", "─═", "═ ", "◆·", "+=##=+"] {
         for (w, h) in [(260.0, 140.0), (97.0, 61.0), (180.0, 180.0), (71.0, 333.0)] {
             for shape in [rounded(w, h, 0), rounded(w, h, 25), ellipse(w, h)] {
@@ -1139,11 +1153,12 @@ fn test_flow_readable_a_spaced_ring_closes_round_a_sharp_box_or_says_it_is_uneve
 /// closes with a seam as wide as its other gaps, from an ordinary node to
 /// 3,000 across (#367): an ink that leaves a sharp corner behind moves
 /// many times as far as the gap does, or jumps, and no one gap closes the
-/// ring. Where its floats cannot lay it evenly, 10¹² across, it says that
-/// it is uneven.
+/// ring. Where its floats cannot lay it evenly, from some 10⁵ across, it
+/// says that it is uneven.
 ///
 /// Controls, each red: the seam closed by the gap alone (`close_by_pins`
-/// not run), and the uneven seam not reported.
+/// not run), and the uneven seam not reported (3.6 between the gaps of one
+/// 100,000 across).
 pub fn do_flow_readable_a_spaced_ring_closes_round_a_sharp_box_or_says_it_is_uneven() {
     let ring = |w: f32, h: f32, direction| {
         let layout = RingLayout {
@@ -1166,7 +1181,7 @@ pub fn do_flow_readable_a_spaced_ring_closes_round_a_sharp_box_or_says_it_is_une
         }
     }
     assert!(uneven.is_empty(), "uneven: {uneven:#?}");
-    for w in [1e9, 1e12, 1e15] {
+    for w in [6e3, 1.1e4, 3e4, 1e5, 3e5, 1e9, 1e12, 1e15] {
         let ring = ring(w, w, Direction::Clockwise);
         let (least, most) = spread_of(gaps_by_mark(&ring).into_values().flatten());
         assert!(

@@ -10,7 +10,9 @@ use glam::Vec2;
 use super::halves_tests::{clearance, REACH_TOLERANCE};
 use super::support::{real_run, style, with_fonts};
 use crate::document::values::{Direction, Edge, FitMode, Percent, Shape, StartPoint};
-use crate::flow::place::clear::{least_clear, short_of, sure_push, CLOSE, LAYS};
+use crate::flow::place::clear::CLOSE;
+#[cfg(test)]
+use crate::flow::place::clear::{least_clear, short_of, sure_push, LAYS};
 use crate::flow::{
     inked, offset, outline, place_on_closed, place_ring_clear, placed_inks, Outline, PlacedRun, Rect,
     RingLayout, ShapedRun,
@@ -51,16 +53,16 @@ fn test_flow_clear_a_repeat_ring_clears_its_outline() {
     do_flow_clear_a_repeat_ring_clears_its_outline();
 }
 
-/// Rings of ornaments and of letters round every one of [`outlines`]:
+/// Rings of ornaments and of letters round every one of `outlines`:
 /// every ink's box clears the outline, by the outline's plain geometry;
 /// the push is the least about it — a ring pushed at all has an ink within
-/// twice [`CLOSE`] of the outline, or crosses it laid that much nearer in,
-/// twice for a search ended by [`LAYS`] — and most ornaments' are pushed,
+/// twice `CLOSE` of the outline, or crosses it laid that much nearer in,
+/// twice for a search ended by `LAYS` — and most ornaments' are pushed,
 /// most letters' not.
 ///
-/// Controls, each red: the ring laid once, where it was to run, as until
-/// B52.2 (`least_clear`'s `LAYS` 1 and `sure` 0); the first push that
-/// clears kept (a `STEPS` loop ended at `clear`).
+/// Controls, each red: the first lay kept, where the ring was to run, as
+/// until B52.2 (an ink of `─` 0.20 into a sharp 90 × 90); the first push
+/// that clears kept (0.51 off a sharp 260 × 60, and clear nearer in).
 pub fn do_flow_clear_a_repeat_ring_clears_its_outline() {
     let mut pushed = [0; 2];
     let texts = ["─", "● ", "◆", "¤ · ", "HELLO ", "jail (qg) "];
@@ -207,7 +209,8 @@ fn test_flow_clear_an_ink_is_short_where_it_reaches_into_the_outline() {
 /// A ring laid at the sure push clears, of ornaments, letters and one word with
 /// no break, round every one of [`outlines`] and round flat ones.
 ///
-/// Control: the sure push a tenth of itself, red.
+/// Control: the sure push a fiftieth of itself, red: an ink of `● ` 0.39
+/// into a sharp 317 × 211.
 #[test]
 fn test_flow_clear_a_ring_at_the_sure_push_clears() {
     let flat = [(400.0, 4.0), (3.0, 90.0)]

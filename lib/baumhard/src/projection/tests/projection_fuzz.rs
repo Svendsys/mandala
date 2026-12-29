@@ -239,7 +239,9 @@ use crate::document::writer::transaction::TransactionKind;
 use crate::document::writer::ChangeSource;
 use crate::engine::interpolate::Snap;
 use crate::engine::tree::Tree;
-use crate::flow::tests::flow_fuzz::{INPUT_STEPS, INPUT_WORK_MICROS, MAX_FRAME_GLYPHS};
+#[cfg(any(test, fuzzing))]
+use crate::flow::tests::flow_fuzz::INPUT_WORK_MICROS;
+use crate::flow::tests::flow_fuzz::{INPUT_STEPS, MAX_FRAME_GLYPHS};
 use crate::flow::{Rect, LINE_HEIGHT_FACTOR, MAX_PLACED_GLYPHS};
 use crate::font::fallback::DEFAULT_FACE;
 use crate::font::fonts::{AppFont, FontSystemLease, COMPILED_FONT_ID_MAP, MAX_FONT_SIZE_PT};
@@ -528,7 +530,7 @@ pub(crate) fn drawn_bound(tree: &Tree<DocElement>, node: NodeId) -> Rect {
 }
 
 /// How many times a check has a ring laid at most (ruling B47.3), a
-/// `Repeat` ring's search for its push one of them ([`RING_SEARCH_STEPS`]):
+/// `Repeat` ring's search for its push one of them (`RING_SEARCH_STEPS`):
 /// once in each full projection it makes — its first, and the sweep's comparison — and
 /// for its one edit at most four updates, each followed by the oracle's
 /// full projection: a transaction's two stages, its interpolation and its
@@ -606,7 +608,7 @@ pub const RING_SETUP_STEPS: usize = 8_192;
 /// load_raw <file> -- -runs=1`, the load average some 3), against the 20 s
 /// timeout, `flow_fuzz::FUZZ_TIMEOUT_SECONDS`. A ring that must be pushed
 /// out to clear its outline is laid several times for one of those lays
-/// (#400), and what they take together is [`RING_SEARCH_STEPS`]'s to hold.
+/// (#400), and what they take together is `RING_SEARCH_STEPS`'s to hold.
 pub const MOST_RING_GLYPHS: usize = (INPUT_STEPS / RING_LAYS_A_CHECK - RING_SETUP_STEPS) / RING_STEPS_A_GLYPH;
 
 /// What a glyph step of a ring of ten thousand steps or more costs under
@@ -635,7 +637,7 @@ pub(crate) const RING_SEARCH_STEPS: usize =
 
 /// How far a `Repeat` ring may be pushed out to clear its outline, in its
 /// line height, and the rings outside it with it (#400): a quarter. Stated
-/// from the sweep of [`RING_SEARCH_STEPS`], whose furthest was pushed 0.24
+/// from the sweep of `RING_SEARCH_STEPS`, whose furthest was pushed 0.24
 /// of one. A ring's own push lengthens its path within what
 /// [`RING_STEP_SLACK`] adds.
 pub(crate) const RING_PUSH: f64 = 0.25;

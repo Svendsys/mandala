@@ -504,13 +504,15 @@ const SWEEP: [(&str, &[f32]); 5] = [
 /// ring's cost. A `─═` ring thousands across may close uneven: its path's
 /// floats are further apart than the gap its thousands of steps spread by
 /// (#367), which no budget mends, so only a ring that is short, unclosed
-/// or cut counts here. 6.57 times, at this head: `| ·` round an ellipse 10,000
-/// across, outward, 456.8 steps a glyph (the review's `✦ ·` there, in its
-/// host's faces, 5.60).
+/// or cut counts here. 8.52 times: `| ·` round an ellipse 20,000 across,
+/// outward, 351.9 steps a glyph.
 ///
-/// Control: with the budget scaled by one copy's glyphs, as before, red:
-/// twelve rings of the sweep — `─═` round the ellipses 10,000 to 20,000
-/// across and `· ` round three of its outlines unclosed, as review
+/// Controls: the gap of inks owed to touch solved first by the distance
+/// between their centers (`PathWalk::ink_gap_at`), red: `─═` round the
+/// ellipse 20,000 across, 1,764.6 steps a glyph, 1.70 times. And with the
+/// budget scaled by one copy's glyphs, as before, red: twelve rings of the
+/// sweep — `─═` round the ellipses 10,000 to 20,000 across and `· ` round
+/// three of its outlines unclosed, as review
 /// 5761697746 found, `MANDALA ` round the 100,000 square uneven and round
 /// the 200,000 outlines short.
 #[test]

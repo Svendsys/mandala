@@ -1406,9 +1406,10 @@ impl PathWalk<'_> {
     /// up to [`INK_TURNS`] rounds, each solving for the distance between
     /// the two centers that leaves the gap the last round's centers left,
     /// so the gap converges on `owed`, stopping at the first round whose
-    /// gap is within the tolerance. Where no such distance need exist, the
-    /// inks owed to touch or lap, or where a round brought the gap no more
-    /// than half way nearer, the round looks for the gap itself instead
+    /// gap is within the tolerance. Where the inks are owed to touch or lap
+    /// — that distance need not exist then, and looking for it takes every
+    /// stride there is — or where a round brought the gap no more than half
+    /// way nearer, the round looks for the gap itself instead
     /// ([`ink_gap_bracketed`](Self::ink_gap_bracketed)), and ends the
     /// search if it finds it.
     ///

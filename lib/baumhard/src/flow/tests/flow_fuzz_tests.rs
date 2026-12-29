@@ -1812,9 +1812,9 @@ fn test_a_repeat_ring_whose_floats_one_turn_cannot_cross_is_laid_as_the_full_sea
 ///
 /// Precondition: the ring's walks solve an ink. Control: a search stopped
 /// at its first stride that leaves the ink's `x` where it was, which a
-/// stride up the rectangle's side does, red ("27 path reads for 3 solves
-/// of a glyph's ink, not 7128 ..."); `CLUSTER_READS` without its strides,
-/// red ("2376 path reads for one solve of a glyph's ink, past the 946 a
+/// stride up the rectangle's side does, red ("369 path reads for 3 solves
+/// of a glyph's ink, not 7038 ..."); `CLUSTER_READS` without its strides,
+/// red ("2346 path reads for one solve of a glyph's ink, past the 946 a
 /// cluster may take").
 #[test]
 fn test_a_repeat_ring_whose_strides_move_its_ink_takes_every_stride() {

@@ -3,9 +3,9 @@
 //! A frame laid outward keeps its every ink off the outline it runs round:
 //! a text frame by its band curve (#400, ruling B52.1; `format/schema.md`,
 //! "A frame's text sits on one curve"), a `repeat` ring by the one distance
-//! it is pushed out by (ruling B52.2, "A
-//! `repeat` ring stands clear of its outline" there). Read of the projector as a drawn map holds it: the boxes
-//! [`Projector::ring_inks`](crate::projection::Projector::ring_inks)
+//! it is pushed out by (ruling B52.2, "A `repeat` ring stands clear of its
+//! outline" there). Read of the projector as a drawn map holds it: the
+//! boxes [`Projector::ring_inks`](crate::projection::Projector::ring_inks)
 //! answers, and one frame's outlines as the rasterizer is given them,
 //! against the plain rectangles of the node and its sections.
 //!
@@ -355,7 +355,7 @@ fn test_projection_a_resized_node_pushes_its_repeat_rings_again() {
     let rings = kids(&p.doc, kids(&p.doc, id, DocKind::Frame)[0], DocKind::Ring);
     let mut before: Vec<f32> = rings.iter().map(|ring| pushed(&p, *ring)).collect();
     assert!(
-        before[0] > 0.5,
+        before[0] > 0.25,
         "precondition: the first ring is pushed: {before:?}"
     );
     for size in [
