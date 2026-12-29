@@ -34,8 +34,20 @@ Use /delegate for each issue, and common sense to orchestrate things properly.
 The /delegate skill already contains instructions for following up on each issue. But as overseer you will have many
 balls in the air. So use the best of your abilities to ensure that each issue is brought to completion, with strong QA.
 
+### 5. Look at it as an artist
+Mandala is not a utilitarian diagram tool. The aim is something deeply unique, expressive and artistic, made with good
+taste. The images in the README on `main` show the intended look and feel: glyphs that flow around shapes, with rhythm,
+color and air.
+- **Look at every change that can be seen**, in pictures drawn by the app, beside the README images. Passing tests and
+  even spacing are not enough. Ask what a painter or a typographer would: does it have rhythm, balance and room to
+  breathe, does it say something, is it beautiful?
+- **Never settle for the tidy, generic form.** A border is a pattern flowing all the way around its node, not a box with
+  corner pieces; a connector is a gesture between two nodes, not wiring.
+- **Bring the human ideas, not only fixes.** When something looks dull or awkward, sketch a few alternatives in the app
+  and show them, with your own pick and why.
+- **The human's eye decides.** Before and after pictures come before any merge that changes the look.
 
-### 5. Pass the torch
+### 6. Pass the torch
 Everything said in a long conversation is paid for again on every call, so a large set of issues is overseen by several
 sessions in turn, not by one. Hand over between batches: when the open PRs are merged, no agent is running, no worktree
 holds unpushed work, and nothing waits on an answer from the human. Do not hand over in the middle of a PR, since the
