@@ -46,14 +46,14 @@
 //! the space between two sections' lines ([`outline::MAX_CELLS`]).
 //!
 //! For a ring's ink, on a sharp outline laid outward with `inset 0` and
-//! `gap 0`, this should be rare: every ink of the ring clears the outline
+//! `gap 0`, this is rare: every ink of a frame's text clears the outline
 //! (`format/schema.md`, "A frame's text sits on one curve"), the outline is
-//! the node's rectangle, and that holds every section's box, so ring ink
-//! should not enter one; where it does it is a defect of the projection
-//! (#400). On a rounded rectangle and on an ellipse it can be legitimate, and
-//! the check is needed whatever becomes of #400: the outline cuts inside the
-//! node's rectangle at its corners, so a section's corners can stick out past
-//! it, into the ring.
+//! the node's rectangle, and that holds every section's box. The ink that may
+//! enter one is a `repeat` ring's, at a corner: its ornaments are pushed off
+//! the outline by the ellipse in their box, not the box, and its letters by
+//! their line's (#400). On a rounded rectangle and on an ellipse any ring's
+//! may: the outline cuts inside the node's rectangle at its corners, so a
+//! section's corners can stick out past it, into the ring.
 
 use baumhard::arena::NodeId;
 use baumhard::document::element::DocKind;

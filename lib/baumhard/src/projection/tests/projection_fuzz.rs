@@ -17,12 +17,16 @@
 //!   ([`projection_counts`](crate::projection::tests::projection_fuzz::projection_counts))
 //!   and one the check's own edit takes out of the bound
 //!   ([`projection_left`](crate::projection::tests::projection_fuzz::projection_left)),
-//!   which the targets report.
+//!   which the targets report. Its text frames round rectangles keep
+//!   their inks off the outline
+//!   (`rings_clear_their_outlines`),
+//!   as projected and after the edit.
 //! - [`check_projection_edits`](crate::projection::tests::projection_fuzz::check_projection_edits)
 //!   is the projection_edits target's body: a generated map and a
 //!   sequence of edits drawn from the input — field edits, structural
 //!   edits, a rebinding near the root, theme and palette changes,
-//!   transaction stages, undos and redos — the oracle checked after each.
+//!   transaction stages, undos and redos — the oracle checked after each,
+//!   and its text frames' inks as above.
 //!
 //! **The bound** (ruling B7.3). The engine bounds each placement (R41)
 //! and each frame's work (its budget), never a whole map, so a hostile
@@ -1747,6 +1751,73 @@ pub(crate) fn rings_within_their_work(p: &Projected, most: usize) -> Result<usiz
     Ok(most)
 }
 
+/// Whether every text frame of `p` round a sharp or rounded rectangle
+/// keeps its inks off the outline each ring runs round (#400, ruling
+/// B52.1; `format/schema.md`, "A frame's text sits on one curve"): the box
+/// of every ink the projector answers of the ring
+/// ([`Projector::ring_inks`](crate::projection::Projector::ring_inks))
+/// against the node's plain rectangle (`clearance`), no nearer than its
+/// frame's inset and the rings and gaps inside it set it off, to a
+/// hundredth of a point and the float steps its place takes. `Ok` with the
+/// inks held.
+///
+/// A `repeat` ring, directional ones among them, is not held: its
+/// ornaments are pushed off the outline by the ellipse in their box, not
+/// the box (design §6.4). Nor is a frame round an ellipse, which the
+/// aspect sweep holds (`band_residual`).
+///
+/// Cost: O(1) an ink.
+pub(crate) fn rings_clear_their_outlines(p: &Projected) -> Result<usize, String> {
+    use crate::document::element::DocKind;
+    use crate::flow::tests::halves_tests::{clearance, REACH_TOLERANCE};
+    use crate::flow::Outline;
+    use crate::projection::state::UnitBody;
+    use crate::projection::tests::maps::kids;
+    let mut held = 0;
+    for (id, node) in &p.projector.nodes {
+        if !matches!(node.outline, Outline::RoundedRect { .. }) {
+            continue;
+        }
+        // The line heights of the rings inside this one, and how many: in
+        // the document's order, which `node.units`, a ring inserted since
+        // at its end, need not hold.
+        let mut inside = (0.0_f32, 0_u32);
+        let rings = kids(&p.doc, *id, DocKind::Frame)
+            .into_iter()
+            .flat_map(|frame| kids(&p.doc, frame, DocKind::Ring));
+        for ring in rings {
+            let Some(UnitBody::Ring(state)) = p.projector.units.get(&ring).map(|unit| &unit.body) else {
+                continue;
+            };
+            let (heights, inner) = inside;
+            inside = state.extent.unwrap_or(inside);
+            let Some(resolved) = &state.resolved else {
+                continue;
+            };
+            if matches!(resolved.ring.fit, FitMode::Repeat) {
+                continue;
+            }
+            let set_off = resolved.frame.inset + heights + inner as f32 * resolved.frame.gap;
+            for ink in p.projector.ring_inks(ring) {
+                let far = ink.origin.abs().max(ink.max().abs()).max_element() + set_off;
+                let off = clearance(&node.outline, (ink.origin, ink.max())) - set_off;
+                if off < -(REACH_TOLERANCE + CLEAR_STEPS * f32::EPSILON * far) {
+                    return Err(format!(
+                        "ring {ring:?}: an ink at {ink:?} is {} into the outline {set_off} off {:?} (#400)",
+                        -off, node.outline
+                    ));
+                }
+                held += 1;
+            }
+        }
+    }
+    Ok(held)
+}
+
+/// How many float steps of an ink's place [`rings_clear_their_outlines`]
+/// allows it past the outline: the sums that place it and read it back.
+const CLEAR_STEPS: f32 = 16.0;
+
 /// The most glyph steps any connector's or line link's body in `p` laid
 /// along its open path may take (#387): `flow::open_work_steps` of each,
 /// read as the projector holds it — its input as shaped, its resolved fit,
@@ -1831,6 +1902,7 @@ fn check_within_ceiling(doc: &Document) -> Result<(), String> {
     // B47.3): a fuzz run finds the next ring past it.
     #[cfg(any(test, fuzzing))]
     rings_within_their_work(&p, crate::flow::MOST_RING_LAY.with(Cell::get))?;
+    rings_clear_their_outlines(&p)?;
     for layer in Layer::ALL {
         let tree = p.layers.tree(layer);
         let mut groups = 0;
@@ -1877,6 +1949,7 @@ pub fn check_projection_edits(bytes: &[u8]) -> Result<(), String> {
     let doc = generated(&mut c);
     let steps = 1 + c.below(16) as usize;
     let mut p = Projected::new(doc);
+    rings_clear_their_outlines(&p)?;
     let mut covered = FxHashMap::default();
     let mut turn = c.index(EDITS.len());
     sweep("projection_edits", &mut p, &mut c, steps, &mut turn, &mut covered)
@@ -1894,6 +1967,7 @@ fn updated(p: &mut Projected) -> Result<bool, String> {
     }
     p.sync_and_discard();
     p.check()?;
+    rings_clear_their_outlines(p)?;
     laid_within(p)?;
     Ok(true)
 }

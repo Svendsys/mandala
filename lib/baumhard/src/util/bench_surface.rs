@@ -449,6 +449,11 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
         ),
         (
             "flow/tests/halves_tests.rs",
+            "test_flow_halves_a_frame_laid_outward_stands_at_the_nearest_offset_known",
+            CannotCompileIntoTheLibrary,
+        ),
+        (
+            "flow/tests/halves_tests.rs",
             "test_flow_halves_no_frame_of_the_sweep_loses_text_to_its_sides",
             CannotCompileIntoTheLibrary,
         ),

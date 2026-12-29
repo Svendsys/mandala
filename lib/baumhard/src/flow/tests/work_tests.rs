@@ -314,8 +314,8 @@ const SIDE_LOOKUPS: f64 = 12.0;
 /// round straight sides (`Lines`) and circular arcs (`Arcs`) takes at most
 /// [`LINE_STEP_LOOKUPS`] path lookups, with sides and without — 1.04 and
 /// 1.03, 1.01 and 1.01 — and a side ornament's lays at most
-/// [`SIDE_LOOKUPS`] a side glyph placed round every kind of outline: 7.2
-/// round the sharp rectangles, 2.9 the circles, 10.3 the ellipses and 7.8
+/// [`SIDE_LOOKUPS`] a side glyph placed round every kind of outline: 6.2
+/// round the sharp rectangles, 2.9 the circles, 6.3 the ellipses and 6.9
 /// the rounded rectangles. Each ratio is printed. Round the ellipses and
 /// the rounded rectangles a line's step takes 1.03 and 1.07.
 ///

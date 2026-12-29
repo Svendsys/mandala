@@ -750,13 +750,22 @@ its size. So every letter of a span shares one baseline, and its
 ascenders and descenders hang free of it — on the lower half the
 ascenders point at the outline, on the upper half the descenders. A
 side ornament's copy sits on the curve at the middle of its own ink.
-Outward, the curve lies as near the outline as lets every ink of the
-frame clear it (the outline is `inset` and `gap` out from what it
-frames); inward, the frame's ink is centered on the outline. Where an
-outline is thinner than twice the curve's distance inside it — the
-tips of a long, thin ellipse with a frame laid inward — no curve lies
-that far inside it all round, and there the curve folds over the far
-side.
+Outward, no ink of the frame enters the outline (which is `inset` and
+`gap` out from what it frames), each ink taken as the upright box round
+the marks it makes, letters drawn as one piece sharing one box: so no
+letter of a frame at `inset` `0` enters the node, one that turns a sharp
+corner included. The curve lies as near the outline as that allows, with
+one exception: a small step of the curve can turn a letter across a
+corner, or give a side one ornament more, and move every ink after it,
+so the curves that clear may come in several ranges with gaps between.
+The one laid is then the nearest found, not the nearest there is. It may
+leave even the frame's nearest ink off the outline, and it may jump, by
+some points where the letters or ornaments are large beside the node,
+when the node's size, or the text's, changes by a little. Inward, the
+frame's ink is centered on the outline. Where an outline is thinner than
+twice the curve's distance inside it — the tips of a long, thin ellipse
+with a frame laid inward — no curve lies that far inside it all round,
+and there the curve folds over the far side.
 
 **Each line is evenly tracked.** Between every two neighboring letters
 of a line is one gap, measured between their inks — the marks the
