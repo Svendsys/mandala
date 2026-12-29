@@ -1062,11 +1062,21 @@ pub fn do_flow_readable_an_ornament_ring_is_evenly_inked() {
     }
 }
 
-/// How far each ink of a closed ring is from the next, the last from the
-/// first too, box to box, less than 0 by how much the two lap: by the
-/// glyph of the pattern it is.
-fn gaps_by_mark(ring: &Placed) -> BTreeMap<u32, Vec<f32>> {
-    let gap = |a: (Vec2, Vec2), b: (Vec2, Vec2)| {
+/// How uneven a closed ring of an ornament is, the seam from the last ink
+/// back to the first included, and how much wider the widest beat of it is
+/// than a plain row's (rulings R31, B52.2, B52.5). Of each mark of the
+/// pattern and the one after it:
+///
+/// - two that a plain row sets apart, how much their gap, box to box,
+///   varies round the ring;
+/// - two that touch there, how much the distance between their centers
+///   does — the least of them their beat — but of a pair set further apart
+///   than that, how far its boxes are from only touching as in a row.
+///
+/// The beat's excess is over a row's distance between the two, negative
+/// infinity where no two touch.
+fn unevenness(ring: &Placed) -> (f32, f32) {
+    let box_gap = |a: (Vec2, Vec2), b: (Vec2, Vec2)| {
         let apart = (b.0 - a.1).max(a.0 - b.1);
         if apart.max_element() > 0.0 {
             apart.max(Vec2::ZERO).length()
@@ -1074,15 +1084,47 @@ fn gaps_by_mark(ring: &Placed) -> BTreeMap<u32, Vec<f32>> {
             apart.max_element()
         }
     };
+    let glyphs = &ring.run.glyphs;
+    // What a plain row leaves between glyph `k`'s ink and the next one's.
+    let row_of = |k: usize| {
+        let mut row = glyphs[k].advance - glyphs[k].ink.unwrap().max.x;
+        for next in (1..=glyphs.len()).map(|on| &glyphs[(k + on) % glyphs.len()]) {
+            if let Some(ink) = next.ink {
+                return row + ink.min.x;
+            }
+            row += next.advance;
+        }
+        unreachable!("glyph {k} is inked itself")
+    };
     let inked: Vec<(u32, (Vec2, Vec2))> = (0..ring.placed.glyphs.len())
         .filter_map(|k| ink_box(&ring.run, &ring.placed, k).map(|ink| (ring.placed.glyphs[k].glyph, ink)))
         .collect();
-    let mut gaps: BTreeMap<u32, Vec<f32>> = BTreeMap::new();
-    for (k, here) in inked.iter().enumerate() {
-        let next = inked[(k + 1) % inked.len()];
-        gaps.entry(here.0).or_default().push(gap(here.1, next.1));
+    let mut pairs: BTreeMap<u32, Vec<(f32, f32, f32)>> = BTreeMap::new();
+    for (k, &(glyph, here)) in inked.iter().enumerate() {
+        let next = inked[(k + 1) % inked.len()].1;
+        let apart = ((next.0 + next.1) - (here.0 + here.1)).length() * 0.5;
+        let across = ((here.1 - here.0) + (next.1 - next.0)).x * 0.5;
+        pairs
+            .entry(glyph)
+            .or_default()
+            .push((box_gap(here, next), apart, across));
     }
-    gaps
+    let (mut worst, mut over) = (0.0_f32, f32::NEG_INFINITY);
+    for (glyph, pairs) in pairs {
+        let row = row_of(glyph as usize);
+        if row > 0.01 {
+            let (least, most) = spread_of(pairs.iter().map(|pair| pair.0));
+            worst = worst.max(most - least);
+            continue;
+        }
+        let (beat, _) = spread_of(pairs.iter().map(|pair| pair.1));
+        over = over.max(beat - pairs[0].2 - row);
+        for (gap, apart, across) in pairs {
+            let touching = gap.clamp(row.min(beat - across), row);
+            worst = worst.max((apart - beat).min((gap - touching).abs()));
+        }
+    }
+    (worst, over)
 }
 
 #[test]
@@ -1090,23 +1132,18 @@ fn test_flow_readable_a_ring_of_touching_marks_is_evenly_inked() {
     do_flow_readable_a_ring_of_touching_marks_is_evenly_inked();
 }
 
-/// A ring's inks are one gap apart all the way round, box to box, where
-/// the font sets them touching or lapping over each other too (`─`, `═`),
-/// and where a mark is long beside the corner it goes round, the seam from
-/// the last back to the first included (rulings R31, B52.2): every gap of
-/// the same two marks of the pattern within twice what a spacing is solved
-/// to, two that lap parted by less than 0 by how much they do. Seven
-/// patterns round sharp, rounded and elliptical outlines wide, tall and
-/// even, each way round, on the outline and pushed off it.
+/// A ring's inks run evenly all the way round, the seam from the last back
+/// to the first included, where a mark is long beside the corner it goes
+/// round too ([`unevenness`]; rulings R31, B52.2): two that a plain row
+/// sets apart by one gap, box to box, two that touch in it (`─`, `═`) to
+/// one beat, center to center, and no further apart than in the row, so
+/// that the ring shows no gap along a level side (ruling B52.5). Within
+/// twice what a spacing is solved to. Seven patterns round sharp, rounded
+/// and elliptical outlines wide, tall and even, each way round, on the
+/// outline and pushed off it.
 ///
 /// Rings of letters, whose steps their boxes set, close too: none says that
 /// it is uneven.
-///
-/// Controls, each red: marks owed no gap left where their steps set them,
-/// as until B52.2 (188 uneven); a seam closed by the gap alone
-/// (`close_by_pins` not run, 30); a gap solved only by the distance between
-/// the inks' centers (101); and the side of the solve's bracket that
-/// overshoots not tried for the seam (4, of letters).
 pub fn do_flow_readable_a_ring_of_touching_marks_is_evenly_inked() {
     let top = start(Edge::Top, 0.0);
     let mut uneven = Vec::new();
@@ -1126,15 +1163,12 @@ pub fn do_flow_readable_a_ring_of_touching_marks_is_evenly_inked() {
                 for direction in [Direction::Clockwise, Direction::CounterClockwise] {
                     for outward in [true, false] {
                         let ring = around(pattern, &shape, top, direction, &FitMode::Repeat, outward);
-                        let gaps = gaps_by_mark(&ring);
-                        for (glyph, gaps) in gaps {
-                            let (least, most) = spread_of(gaps);
-                            if most - least > 0.1 {
-                                uneven.push(format!(
-                                    "{pattern:?} round {shape:?} {direction:?}, outward {outward}: \
-                                     mark {glyph} from {least} to {most} from the next"
-                                ));
-                            }
+                        let (off, over) = unevenness(&ring);
+                        if off > 0.1 || over > 0.01 {
+                            uneven.push(format!(
+                                "{pattern:?} round {shape:?} {direction:?}, outward {outward}: \
+                                 uneven by {off}, its beat {over} wider than a row's"
+                            ));
                         }
                     }
                 }
@@ -1187,42 +1221,44 @@ fn test_flow_readable_a_spaced_ring_closes_round_a_sharp_box_or_says_it_is_uneve
 
 /// A ring of `─` spaced at 0.03 of the size of the sharp box it runs round
 /// closes with a seam as wide as its other gaps, from an ordinary node to
-/// 3,000 across (#367): an ink that leaves a sharp corner behind moves
-/// many times as far as the gap does, or jumps, and no one gap closes the
-/// ring. Where its floats cannot lay it evenly, from some 10⁵ across, it
-/// says that it is uneven.
+/// 3,000 across (#367), and so does one of `◆`, whose gap is even: an ink
+/// that leaves a sharp corner behind moves many times as far as the gap
+/// does, or jumps, and no one gap closes the ring. Where its floats cannot
+/// lay it evenly, from some 10⁵ across, it says so.
 ///
 /// Controls, each red: the seam closed by the gap alone (`close_by_pins`
 /// not run), and the uneven seam not reported (3.6 between the gaps of one
 /// 100,000 across).
 pub fn do_flow_readable_a_spaced_ring_closes_round_a_sharp_box_or_says_it_is_uneven() {
-    let ring = |w: f32, h: f32, direction| {
+    let ring = |pattern: &str, w: f32, h: f32, direction| {
         let layout = RingLayout {
             spacing: 0.03 * w,
             ..RingLayout::whole()
         };
         let (shape, way) = (rounded(w, h, 0), (start(Edge::Top, 0.0), direction));
-        around_laid("─", 12.0, &shape, way, &FitMode::Repeat, &layout, true)
+        around_laid(pattern, 12.0, &shape, way, &FitMode::Repeat, &layout, true)
     };
     let mut uneven = Vec::new();
     for w in [90.0, 317.0, 1000.0, 1777.0, 3000.0, 3021.0] {
         for h in [1.0, 0.61, 0.23, 1.9].map(|tall| w * tall) {
             for direction in [Direction::Clockwise, Direction::CounterClockwise] {
-                let ring = ring(w, h, direction);
-                let (least, most) = spread_of(gaps_by_mark(&ring).into_values().flatten());
-                if most - least > 0.1 || ring.trace.ring.is_some() {
-                    uneven.push((w, h, direction, least, most, ring.trace.ring));
+                for pattern in ["─", "═ ", "◆"] {
+                    let ring = ring(pattern, w, h, direction);
+                    let (off, _) = unevenness(&ring);
+                    if off > 0.1 || ring.trace.ring.is_some() {
+                        uneven.push((pattern, w, h, direction, off, ring.trace.ring));
+                    }
                 }
             }
         }
     }
     assert!(uneven.is_empty(), "uneven: {uneven:#?}");
     for w in [6e3, 1.1e4, 3e4, 1e5, 3e5, 1e9, 1e12, 1e15] {
-        let ring = ring(w, w, Direction::Clockwise);
-        let (least, most) = spread_of(gaps_by_mark(&ring).into_values().flatten());
+        let ring = ring("─", w, w, Direction::Clockwise);
+        let (off, _) = unevenness(&ring);
         assert!(
-            most - least <= 1e-3 * least || ring.trace.ring == Some(RingLoss::Uneven),
-            "{w} across: {least} to {most}, and nothing said"
+            off <= 3e-5 * w || ring.trace.ring.is_some(),
+            "{w} across: uneven by {off}, and nothing said"
         );
     }
 }

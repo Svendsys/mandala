@@ -20,8 +20,15 @@
 //!   each step. Each ink is placed where its box lies that far from the
 //!   one before it, so a wide glyph such as `~` steps further along a level
 //!   stretch than down a steep one, and the gaps read even round a bend.
+//!   Two inks that touch in a plain row, as two `─` do, keep a beat instead
+//!   (ruling B52.5): as far from center to center as in the row, whichever
+//!   way the path runs, but never nearer than where they touch
+//!   ([`kept_gap`]). So `─` is a line along a level path and a ladder up a
+//!   steep one.
 //! - **The count is whole.** As many inks as bring every gap nearest its
-//!   natural one, and the difference spread over them all: each gap, the
+//!   natural one — a pattern whose inks touch in a row, and which is asked
+//!   no spacing, none looser than it (`unbroken`), so that a line shows no
+//!   gap — and the difference spread over them all: each gap, the
 //!   ends' too, grows or shrinks by the same amount, the slack. It is
 //!   solved for, so the inks fill the path from end gap to end gap
 //!   (**What the slack is solved to**, below).
@@ -53,7 +60,7 @@
 //!
 //! **What a lay says of itself** (#358). Whatever stopped its solve, the
 //! lay is measured as it lies, each end gap and each gap between two inks,
-//! box to box, and either
+//! as it is kept, and either
 //!
 //! - each end gap is the slack's to [`SLACK_TOLERANCE`] and
 //!   [`END_TOLERANCE`] together, 0.0011 of a point ([`end_within`]) — but
@@ -87,8 +94,8 @@ use crate::flow::path::ArcPath;
 use crate::flow::place::halves::{resolved, BOXES_A_STEP};
 use crate::flow::place::ring::{ring_glyphs, steps_of, RingLoss, RingWork, GLYPHS_A_STEP};
 use crate::flow::place::{
-    cluster_ink, clusters_of, signed_gap, too_long_to_lay, Cluster, PlacedGlyph, PlacedRun, Trace,
-    MAX_PLACED_GLYPHS, MIN_TABLE_SPACING,
+    cluster_ink, clusters_of, corner_distance, kept_gap, signed_gap, too_long_to_lay, Cluster, PlacedGlyph,
+    PlacedRun, Trace, INK_TOLERANCE, MAX_PLACED_GLYPHS, MIN_TABLE_SPACING,
 };
 use crate::flow::shape::{Ink, ShapedRun};
 
@@ -361,6 +368,10 @@ pub(super) struct Mark {
     pub(super) cluster: usize,
     pub(super) ink: Ink,
     pub(super) gap: f32,
+    /// What of the gap is a plain row's, with no spacing, where a lay
+    /// keeps two that touch there to a beat ([`kept_gap`]): infinite where
+    /// it keeps every gap box to box.
+    pub(super) row: f32,
 }
 
 impl Mark {
@@ -398,6 +409,7 @@ pub(super) fn natural_marks(run: &ShapedRun, clusters: &[Cluster], spacing: f32)
                 cluster: k,
                 ink,
                 gap: 0.0,
+                row: f32::INFINITY,
             })
         })
         .collect();
@@ -418,25 +430,38 @@ pub(super) fn natural_marks(run: &ShapedRun, clusters: &[Cluster], spacing: f32)
 }
 
 /// The mean of `marks`' gaps: the gap a lay sets at each of its ends, and
-/// a pattern's own. Their sum over their count, in `f32`; gaps that sum
+/// a pattern's own; two inks a connector's pattern laps ([`Mark::row`])
+/// count as no gap. Their sum over their count, in `f32`; gaps that sum
 /// past the largest `f32` have no `f32` sum, and are summed in `f64`.
 pub(super) fn mean_gap(marks: &[Mark]) -> f32 {
-    let sum = marks.iter().map(|m| m.gap).sum::<f32>();
+    let gaps = || {
+        marks
+            .iter()
+            .map(|m| if m.row.is_finite() { m.gap.max(0.0) } else { m.gap })
+    };
+    let sum = gaps().sum::<f32>();
     if sum.is_finite() {
         sum / marks.len() as f32
     } else {
-        (marks.iter().map(|m| f64::from(m.gap)).sum::<f64>() / marks.len() as f64) as f32
+        (gaps().map(f64::from).sum::<f64>() / marks.len() as f64) as f32
     }
 }
 
-/// [`natural_marks`], every gap at least 0: what a connector's pattern
-/// is laid by.
+/// [`natural_marks`], two that touch in a plain row told by the gap it
+/// leaves them: what a connector's pattern is laid by.
 fn marks_of(run: &ShapedRun, clusters: &[Cluster], spacing: f32) -> Vec<Mark> {
     let mut marks = natural_marks(run, clusters, spacing);
-    for mark in &mut marks {
-        mark.gap = mark.gap.max(0.0);
+    for (mark, plain) in marks.iter_mut().zip(natural_marks(run, clusters, 0.0)) {
+        mark.row = plain.gap;
     }
     marks
+}
+
+/// Whether a lay of `marks` shows no gap where a plain row shows none
+/// (ruling B52.5): two of them touch there, with nothing asked between
+/// them. It is then drawn nearer than a row sets it, never further apart.
+fn unbroken(marks: &[Mark]) -> bool {
+    marks.iter().any(|m| m.row <= INK_TOLERANCE && m.gap <= m.row)
 }
 
 /// A pattern's own gap and size, as [`place_pitched`] lays it: the mean
@@ -813,7 +838,7 @@ pub(crate) fn place_pitched_capped(
     let round: usize = marks.iter().map(|m| clusters[m.cluster].glyphs.len()).sum();
     let pitch_of: f64 = marks
         .iter()
-        .map(|m| f64::from(m.size().min_element()) + f64::from(m.gap))
+        .map(|m| f64::from(m.size().min_element()) + f64::from(m.gap.max(0.0)))
         .sum();
     let estimate = ring_glyphs(round, pitch_of, length, cap);
     let work = RingWork::new(&arc, round, false, run.line_height, estimate, cap);
@@ -853,8 +878,17 @@ pub(crate) fn place_pitched_capped(
     };
     // The least slack: no gap below 0, an end's among them. An end's gap
     // is the pattern's mean ([`pitch`]), which as an `f32` sum over the
-    // count can read a float under the least of equal gaps.
-    let floor = -marks.iter().map(|m| m.gap).fold(mean_gap(&marks), f32::min);
+    // count can read a float under the least of equal gaps. Marks that are
+    // drawn nearer than a row sets them ([`unbroken`]) go at the least one
+    // on another.
+    let floor = if unbroken(&marks) {
+        -marks.iter().map(|m| m.size().x).fold(f32::INFINITY, f32::min)
+    } else {
+        -marks
+            .iter()
+            .map(|m| m.gap.max(0.0))
+            .fold(mean_gap(&marks), f32::min)
+    };
     // The most inks a placement holds: whole clusters, within the cap.
     let widest = marks
         .iter()
@@ -970,9 +1004,10 @@ pub(super) fn glyphs_at(
 /// Lay `marks` along `track` as whole inks, evenly gapped from end to
 /// end ([`place_pitched`]'s rule): mark `k` round the pattern is ink `k`,
 /// each set its natural gap plus the slack from the one before it, box to
-/// box, and both end gaps, measured to `ends`, the mean natural gap plus
-/// the slack; as many as bring the slack nearest 0 at no less than
-/// `floor`, and the slack solved for (see the module docs), a lay whose
+/// box or by its beat ([`kept_gap`]), and both end gaps, measured to
+/// `ends`, the mean natural gap plus the slack; as many as bring the slack
+/// nearest 0 at no less than `floor` — and no more than 0, for marks that
+/// show no gap ([`unbroken`]) — and the slack solved for (see the module docs), a lay whose
 /// slack was not `uneven`. Never more than `cap` inks, a lay held to it
 /// `truncated`.
 ///
@@ -1016,6 +1051,17 @@ pub(super) fn pitch(
     let base = if widest > length { floor } else { 0.0 };
     let gap_of = |k: usize| mark_of(k).gap + base;
     let (end_gap, floor) = (widest + base, floor - base);
+    // The gap a lay at `slack` leaves at each end: drawn nearer, its marks
+    // still do not run into what lies there.
+    let unbroken = unbroken(marks);
+    let end_want = |slack: f32| {
+        let want = end_gap + slack;
+        if unbroken {
+            want.max(0.0)
+        } else {
+            want
+        }
+    };
     // The slack at which every gap is its natural one.
     let natural = 0.0 - base;
     let size_of = |k: usize| mark_of(k).size();
@@ -1050,6 +1096,12 @@ pub(super) fn pitch(
                     (p + (p * p - half.length_squared() + want * want).max(0.0).sqrt()) as f32
                 }
             })
+    };
+    // The gap kept between ink `k`'s box and the next one's, `want` asked.
+    let kept = |k: usize, a: &Rect, b: &Rect, want: f32| {
+        let between = (b.origin + b.size * 0.5 - a.origin - a.size * 0.5).abs();
+        let across = (a.size.x + b.size.x) * 0.5;
+        kept_gap(track.gap(a, b), between, across, want, mark_of(k).row)
     };
     // How far from an ink's center its box's edge lies along `dir`.
     let edge = |k: usize, dir: Vec2| track.reach(size_of(k), dir);
@@ -1129,27 +1181,60 @@ pub(super) fn pitch(
     // and the slack is solved to a thousandth.
     let next_at = |k: usize, s: f64, want: f32| -> f64 {
         let (here, dir) = (ink_box(k, s as f32), track.at(s as f32).1);
-        let guess = s + f64::from(apart_by(size_of(k) + size_of(k + 1), dir, want));
+        let (sizes, row) = (size_of(k) + size_of(k + 1), mark_of(k).row);
+        let guess = s + f64::from(if row > INK_TOLERANCE {
+            apart_by(sizes, dir, want)
+        } else {
+            // A row's distance on, or where they touch as they do in it,
+            // across the axis along which they part first.
+            let (half, d, touching) = (sizes * 0.5, dir.abs(), want.min(row));
+            let across = |h: f32, d: f32| {
+                if d > 1e-6 {
+                    (h + touching) / d
+                } else {
+                    f32::INFINITY
+                }
+            };
+            across(half.x, d.x).min(across(half.y, d.y)).max(half.x + want)
+        });
         // Box to box, where the track runs straight on the guess is the
         // place; a bracketed track's gap is not box to box, and is solved.
         if !track.bracketed() && track.at(guess as f32).1.dot(dir) > 1.0 - 1e-5 {
             return guess;
         }
-        let gap = |t: f32| track.gap(&here, &ink_box(k + 1, t));
-        f64::from(solve(&gap, want, guess as f32)).max(s)
+        let boxes = |t: f32| track.gap(&here, &ink_box(k + 1, t));
+        if row > INK_TOLERANCE {
+            return f64::from(solve(&boxes, want, guess as f32)).max(s);
+        }
+        // The further on of the row's distance and where they touch
+        // ([`kept_gap`]), each solved alone: what is the less of the two
+        // turns a corner where they meet, which a secant steps across.
+        let from = here.origin + here.size * 0.5;
+        let beat = |t: f32| {
+            let next = ink_box(k + 1, t);
+            corner_distance((next.origin + next.size * 0.5 - from).abs()) - sizes.x * 0.5
+        };
+        let apart = solve(&beat, want, guess as f32);
+        let touching = want.min(row);
+        f64::from(if boxes(apart) < touching {
+            solve(&boxes, touching, guess as f32).max(apart)
+        } else {
+            apart
+        })
+        .max(s)
     };
     // `n` inks laid at `slack`, their places into `centers`: the last
     // falling less short of its end gap as the slack grows.
     let lay = |n: usize, slack: f32, mut centers: Vec<f32>| -> Lay {
         centers.clear();
-        let mut s = f64::from(first_at(end_gap + slack));
+        let mut s = f64::from(first_at(end_want(slack)));
         for k in 0..n {
             if k > 0 {
                 s = next_at(k - 1, s, gap_of(k - 1) + slack);
             }
             centers.push(s as f32);
         }
-        let missed = (f64::from(last_at(n - 1, end_gap + slack)) - s) as f32;
+        let missed = (f64::from(last_at(n - 1, end_want(slack))) - s) as f32;
         Lay {
             slack,
             missed,
@@ -1158,9 +1243,9 @@ pub(super) fn pitch(
     };
     // How many inks fit at their natural gaps: each placed until one
     // passes where it would sit as the last.
-    let lasts: Vec<f32> = (0..count).map(|k| last_at(k, end_gap + natural)).collect();
+    let lasts: Vec<f32> = (0..count).map(|k| last_at(k, end_want(natural))).collect();
     let mut fitted = 0;
-    let mut s = f64::from(first_at(end_gap + natural));
+    let mut s = f64::from(first_at(end_want(natural)));
     while fitted < cap && s <= f64::from(lasts[fitted % count]) {
         if !go(fitted + 1) {
             // Stopped before its first ink, it lays none.
@@ -1192,7 +1277,7 @@ pub(super) fn pitch(
     // positions they are read from: the boxes', and those along the track,
     // which round an outline are counted from its start, not the run's.
     let measure = |lay: &Lay| -> (Off, f32) {
-        let (n, want) = (lay.centers.len(), end_gap + lay.slack);
+        let (n, want) = (lay.centers.len(), end_want(lay.slack));
         let first = ink_box(0, lay.centers[0]);
         let mut before = first;
         let mut at = far(&before).max(track.magnitude()).max(want);
@@ -1200,7 +1285,7 @@ pub(super) fn pitch(
         for (k, &s) in lay.centers.iter().enumerate().skip(1) {
             let here = ink_box(k, s);
             let asked = gap_of(k - 1) + lay.slack;
-            between = between.max((track.gap(&before, &here) - asked).abs());
+            between = between.max((kept(k - 1, &before, &here, asked) - asked).abs());
             at = at.max(far(&here));
             before = here;
         }
@@ -1415,7 +1500,7 @@ pub(super) fn pitch(
             (n, solve, slack)
         })
         .collect();
-    let loose = |slack: f32| track.tight() && slack > tolerance;
+    let loose = |slack: f32| (track.tight() || unbroken) && slack > tolerance;
     candidates.sort_by(|a, b| loose(a.2).cmp(&loose(b.2)).then(a.2.abs().total_cmp(&b.2.abs())));
     let mut candidates = candidates.into_iter();
     let (first, second) = (candidates.next()?, candidates.next());
@@ -1531,6 +1616,7 @@ mod tests {
     #[test]
     fn test_flow_pitch_calls_no_lay_uneven_by_less_than_its_floats_say() {
         let mark = Mark {
+            row: f32::INFINITY,
             cluster: 0,
             ink: Ink {
                 min: Vec2::ZERO,
@@ -1715,6 +1801,7 @@ mod tests {
             (4.0, 30.0, 10, false, 3, false),
         ] {
             let mark = Mark {
+                row: f32::INFINITY,
                 cluster: 0,
                 ink: Ink {
                     min: Vec2::ZERO,

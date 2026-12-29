@@ -2777,8 +2777,8 @@ fn test_a_fit_whose_bracket_closes_on_its_least_lays_a_round_there() {
 /// B18.1 §10.2 as amended, reviews 5905087617 and 5905947478), each laid
 /// whole with no loss:
 ///
-/// - "━━━━" at 16 pt round an arch 20 across, `Fit {1.62, 1.67}`: cut at
-///   its least alone, and laid whole a little above it, at 26.6 pt;
+/// - "--------" at 16 pt round an arch 26.6 across, `Fit {1.955, 2.5}`:
+///   cut at its least alone, and laid whole a little above it, at 31.35 pt;
 /// - "──────" at 8 pt along a steep line 24 long, `Fit {0.5, 2}`: laid at
 ///   exactly its least, 4 pt, as its least alone lays it;
 /// - "━━━━" at 8 pt along a steep line 2.25 long, `Fit {0.001, 8}`, and
@@ -2796,15 +2796,15 @@ fn test_a_fit_whose_bracket_closes_on_its_least_is_laid_there() {
     use crate::flow::Curve;
     let cases = [
         (
-            "━━━━",
+            "--------",
             16.0,
             Curve::Cubic(
                 Vec2::ZERO,
-                Vec2::new(0.0, 20.0),
-                Vec2::new(20.0, 20.0),
-                Vec2::new(20.0, 0.0),
+                Vec2::new(0.0, 26.6),
+                Vec2::new(26.6, 26.6),
+                Vec2::new(26.6, 0.0),
             ),
-            FitMode::Fit { min: 1.62, max: 1.67 },
+            FitMode::Fit { min: 1.955, max: 2.5 },
         ),
         (
             "──────",
@@ -2833,8 +2833,11 @@ fn test_a_fit_whose_bracket_closes_on_its_least_is_laid_there() {
             "{what}: {placed} of {glyphs}, truncated {truncated}, {ring:?}"
         );
     }
-    let least = FitMode::Fit { min: 1.62, max: 1.62 };
-    let (placed, glyphs, _, _, _) = fit_laid("━━━━", 16.0, &cases[0].2, &least);
+    let least = FitMode::Fit {
+        min: 1.955,
+        max: 1.955,
+    };
+    let (placed, glyphs, _, _, _) = fit_laid("--------", 16.0, &cases[0].2, &least);
     assert!(placed < glyphs, "precondition: the arch's least alone cuts it");
     let (_, _, _, _, size) = fit_laid("──────", 8.0, &cases[1].2, &cases[1].3);
     assert_eq!(size, 4.0, "the steep line laid at exactly its least");
@@ -2960,7 +2963,7 @@ fn test_a_fit_lays_no_smaller_than_the_shrink_did() {
         }
     }
     assert!(
-        bracketed >= 500,
+        bracketed >= 450,
         "precondition: {bracketed} brackets began from a whole round"
     );
     assert!(
@@ -2969,7 +2972,7 @@ fn test_a_fit_lays_no_smaller_than_the_shrink_did() {
         smaller.len(),
         &smaller[..smaller.len().min(5)]
     );
-    assert!(larger >= 500, "{larger} laid larger than their shrink");
+    assert!(larger >= 450, "{larger} laid larger than their shrink");
 }
 
 /// The invariant the bracket must keep (#313, ruling B18.1 §10.2, review
@@ -3044,13 +3047,12 @@ fn test_a_fit_laid_at_its_least_is_laid_as_its_least_alone() {
 
 /// A `Fit` whose rounds run out with its text still cut above its window's
 /// least reports its scale not solved, `Uneven` (#313, ruling B18.1 §10.2
-/// as amended, review 5906753939): "━━━━" at 16 pt round an arch 16 across
-/// is cut at every scale from 1.28 to 1.3, so `Fit {1.28, 1.3}` lies wholly
-/// in an island of scales that cut it. Given its rounds, its shrink reaches the least
-/// and lays it cut there, the window's stop, no loss. Given one round of
-/// its shrink (`FIT_ROUNDS_OVERRIDE`) it runs out cut above the least, and
-/// the bracket bisects up from the least; given two rounds of that
-/// (`BRACKET_ROUNDS_OVERRIDE`), both are cut — 1.29, then 1.285 — and
+/// as amended, review 5906753939): "--------" at 16 pt round an arch 32.4
+/// across, whose window `{2.38, 2.4038}` holds an island of scales that
+/// cut it. Given its rounds, it is laid whole at 2.3842. Given one round
+/// of its shrink (`FIT_ROUNDS_OVERRIDE`) it runs out cut above the least,
+/// and the bracket bisects up from the least; given two rounds of that
+/// (`BRACKET_ROUNDS_OVERRIDE`), both are cut — 2.3851, then 2.3825 — and
 /// they run out with no round found to fit: laid cut there, and said so.
 /// No case reaches the report without the seams — none of 40,000 `Fit`s
 /// along random cubics, of 126,000 in the review's grids, of the sweeps
@@ -3068,24 +3070,27 @@ fn test_a_fit_whose_rounds_run_out_cut_reports_its_scale_not_solved() {
     use crate::flow::Curve;
     let curve = Curve::Cubic(
         Vec2::ZERO,
-        Vec2::new(0.0, 16.0),
-        Vec2::new(16.0, 16.0),
-        Vec2::new(16.0, 0.0),
+        Vec2::new(0.0, 32.4),
+        Vec2::new(32.4, 32.4),
+        Vec2::new(32.4, 0.0),
     );
-    let (least, points) = (1.28_f32, 16.0_f32);
-    let fit = FitMode::Fit { min: least, max: 1.3 };
-    let (placed, glyphs, _, ring, size) = fit_laid("━━━━", points, &curve, &fit);
+    let (least, points) = (2.38_f32, 16.0_f32);
+    let fit = FitMode::Fit {
+        min: least,
+        max: 2.4038,
+    };
+    let (placed, glyphs, _, ring, size) = fit_laid("--------", points, &curve, &fit);
     assert!(
-        placed < glyphs && ring.is_none() && (size - least * points).abs() < 1e-3,
-        "precondition: given its rounds, cut at its least with no loss: {placed} of {glyphs} at {size} pt, {ring:?}"
+        placed == glyphs && ring.is_none(),
+        "precondition: given its rounds, laid whole: {placed} of {glyphs} at {size} pt, {ring:?}"
     );
     let (placed, glyphs, truncated, ring, size) = with_seam(&FIT_ROUNDS_OVERRIDE, 1, || {
         with_seam(&BRACKET_ROUNDS_OVERRIDE, 2, || {
-            fit_laid("━━━━", points, &curve, &fit)
+            fit_laid("--------", points, &curve, &fit)
         })
     });
     assert!(
-        placed < glyphs && truncated && size > least * points * (1.0 + 1e-3),
+        placed < glyphs && truncated && size > least * points * (1.0 + 5e-4),
         "precondition: its bracket's last round is cut above its least: {placed} of {glyphs} at {size} pt"
     );
     assert_eq!(

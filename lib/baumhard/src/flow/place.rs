@@ -654,6 +654,36 @@ struct Trail {
     /// right bearing, every space's advance and every gap between steps
     /// since.
     owed: f32,
+    /// What of that is the gaps between steps: the rest is what a plain
+    /// row, with nothing between its steps, sets the two inks apart by.
+    spaced: f32,
+}
+
+impl Trail {
+    /// Another gap between two steps.
+    fn space(&mut self, gap: f32) {
+        self.owed += gap;
+        self.spaced += gap;
+    }
+}
+
+/// The gap a ring or an open path keeps between two inks, their centers
+/// `between` apart, their boxes `boxes` apart ([`signed_gap`]) and as wide
+/// together as twice `across`; what it is held to is `owed`. Box to box,
+/// but of two that touch in a plain row — `row`, the gap a row leaves
+/// them, is none — a beat (ruling B52.5): they are as far from center to
+/// center as in a row that sets them `owed` apart, whichever way the path
+/// runs, but never nearer than where their boxes touch as they do in the
+/// row. So a `─` is a line along a level stretch and rungs down an upright
+/// one, and tall marks do not climb over each other. What draws the marks
+/// of a ring nearer than a row does draws both.
+///
+/// Grows as the two move apart.
+fn kept_gap(boxes: f32, between: Vec2, across: f32, owed: f32, row: f32) -> f32 {
+    if row > INK_TOLERANCE {
+        return boxes;
+    }
+    (corner_distance(between) - across).min(boxes + (owed - row).max(0.0))
 }
 
 /// Where a cluster was walked to ([`PathWalk::advance`]).
@@ -1385,9 +1415,10 @@ impl PathWalk<'_> {
             };
         }
         let owed = trail.owed + lead;
+        let row = owed - trail.spaced;
         let center = match trail.last {
-            Some((last, half, from)) if owed > -least_extent(half * 2.0, size) => {
-                self.ink_gap_at((last, half), from, natural, owed, ink)
+            Some((last, half, from)) if row <= INK_TOLERANCE || owed > -least_extent(half * 2.0, size) => {
+                self.ink_gap_at((last, half), from, natural, (owed, row), ink)
             }
             _ => natural,
         };
@@ -1399,6 +1430,7 @@ impl PathWalk<'_> {
         trail.set += 1;
         trail.last = Some((self.ink_at(center, ink), size * 0.5, center));
         trail.owed = advance - ink.max.x;
+        trail.spaced = 0.0;
         Taken {
             s: s + (center - natural),
             step,
@@ -1415,10 +1447,8 @@ impl PathWalk<'_> {
     /// up to [`INK_TURNS`] rounds, each solving for the distance between
     /// the two centers that leaves the gap the last round's centers left,
     /// so the gap converges on `owed`, stopping at the first round whose
-    /// gap is within the tolerance. Where the inks are owed to touch or lap
-    /// — that distance need not exist then, and looking for it takes every
-    /// stride there is — or where a round brought the gap no more than half
-    /// way nearer, the round looks for the gap itself instead
+    /// gap is within the tolerance. Where a round brought the gap no more
+    /// than half way nearer, the round looks for the gap itself instead
     /// ([`ink_gap_bracketed`](Self::ink_gap_bracketed)), and ends the
     /// search if it finds it.
     ///
@@ -1474,7 +1504,14 @@ impl PathWalk<'_> {
     /// turn, a search of [`ink_strides`](Self::ink_strides) alone, its gap
     /// and guess not read — each a path lookup or two where the path runs
     /// straight.
-    fn ink_gap_at(&self, (last, half): (Vec2, Vec2), from: f32, natural: f32, owed: f32, ink: Ink) -> f32 {
+    fn ink_gap_at(
+        &self,
+        (last, half): (Vec2, Vec2),
+        from: f32,
+        natural: f32,
+        (owed, row): (f32, f32),
+        ink: Ink,
+    ) -> f32 {
         #[cfg(test)]
         let reads = self.path.reads();
         #[cfg(test)]
@@ -1484,7 +1521,10 @@ impl PathWalk<'_> {
         let reach = half + (ink.max - ink.min) * 0.5;
         let gap_at = |center: f32| {
             let between = (self.ink_at(center, ink) - last).abs();
-            (between.length(), signed_gap(between - reach))
+            (
+                between.length(),
+                kept_gap(signed_gap(between - reach), between, reach.x, owed, row),
+            )
         };
         // Round a sharp corner the box rule can set an ink behind the last,
         // as far from it as owed: this one lies further on.
@@ -1503,7 +1543,7 @@ impl PathWalk<'_> {
                     if miss <= INK_TOLERANCE {
                         break;
                     }
-                    if turn < INK_TURNS && (owed <= INK_TOLERANCE || miss > 0.5 * before) {
+                    if turn < INK_TURNS && miss > 0.5 * before {
                         match self.ink_gap_bracketed(&|c| gap_at(c).1 - owed, from, center, gap - owed, reach)
                         {
                             Ok(found) => {
@@ -1839,7 +1879,7 @@ impl PathWalk<'_> {
             let taken = self.advance(s, body, &mut trail);
             end = taken.s + taken.step;
             s = end + gap;
-            trail.owed += gap;
+            trail.space(gap);
         }
         (end, trail)
     }
@@ -2355,7 +2395,7 @@ impl PathWalk<'_> {
                 work.set(cluster.glyphs.len());
             }
             s = self.after_gap(end, gap);
-            out.trail.owed += gap;
+            out.trail.space(gap);
         }
         Laid::Fits(s)
     }
@@ -4093,16 +4133,19 @@ pub(crate) fn ring_copies(mut copies: usize, closes: impl Fn(usize) -> bool) -> 
 /// copies, at most `copies`, whose seam — from the last copy's last
 /// cluster back round to the first's first — can be as wide as every
 /// other gap with `gap` or more between steps, and the copies laid with
-/// the gap, at least `gap`, that makes it so. The seam is measured as the
-/// gaps are: between steps along the path, or, for an ornament, between
-/// inks (ruling R31) — the last glyph's ink box as far from the first's
-/// as a line would set them, the gaps between steps included. `None`
+/// the gap, at least `gap`, that makes it so. An ornament two of whose
+/// marks touch in a plain row, and which is asked no gap, shows none
+/// (ruling B52.5): it takes a copy more than that, and the gap under
+/// `gap` that makes the seam so. The seam is measured as the gaps are:
+/// between steps along the path, or, for an ornament, between inks (ruling
+/// R31) — the last glyph's ink as far from the first's as a line would set
+/// them, the gaps between steps included ([`kept_gap`]). `None`
 /// when the copies would pass [`MAX_PLACED_GLYPHS`] or do not lay within
 /// the path, or when the ring's budget is spent before they are laid
 /// (#310; [`RingLoss::Unclosed`]).
 ///
 /// Cost: a solve of at most `2 · SOLVE_ROUNDS` measures of the copies,
-/// a measure more per copy dropped, [`RING_DROPS`] of them and then a
+/// two for the copy more, a measure more per copy dropped, [`RING_DROPS`] of them and then a
 /// bisection of the counts below, two of what the solve leaves, and one
 /// lay of them; and [`close_by_pins`]' where the solve leaves the seam
 /// open.
@@ -4149,15 +4192,17 @@ fn close_ring(
         // Past the first glyph, round the ring again, the seam is as
         // narrow as it gets, and narrower the further on.
         let ahead = first_c + length - last_c;
+        let (row, reach) = (owed - owing.spaced, last_half + first_half);
+        let kept = |between: Vec2| kept_gap(signed_gap(between - reach), between, reach.x, owed, row);
         if ahead <= 0.0 {
-            return owed + least_extent(last_half * 2.0, first_half * 2.0) - ahead;
+            return owed - kept(Vec2::ZERO) - ahead;
         }
         // Owed less than the two can lie over each other by, no gap says
         // how far apart they are set: the path does.
-        if owed <= -least_extent(last_half * 2.0, first_half * 2.0) {
+        if row > INK_TOLERANCE && owed <= -least_extent(last_half * 2.0, first_half * 2.0) {
             return end + g - length;
         }
-        owed - signed_gap((first_at - last).abs() - last_half - first_half)
+        owed - kept((first_at - last).abs())
     };
     let miss = |count: usize, extra: f32| miss_on(walk, count, extra);
     // The most copies whose seam is as wide as the other gaps: a copy
@@ -4175,7 +4220,15 @@ fn close_ring(
         walk.lose(RingLoss::Unclosed);
         None
     };
-    let copies = ring_copies(copies, |count| {
+    // Marks that touch in a row and are asked no gap (ruling B52.5).
+    let unbroken = first_ink.is_some()
+        && gap <= 0.0
+        && pitch::natural_marks(run, clusters, 0.0)
+            .iter()
+            .any(|mark| mark.gap <= INK_TOLERANCE);
+    // Of those a copy more may close than the path was filled with: set by
+    // their centers, the last can reach past the path's end.
+    let copies = ring_copies(copies + usize::from(unbroken), |count| {
         miss(count, 0.0).partial_cmp(&SOLVE_TOLERANCE) != Some(Ordering::Greater)
     });
     if walk.spent() {
@@ -4185,7 +4238,24 @@ fn close_ring(
     if walk.spent() {
         return unclosed();
     }
-    let (extra, past) = if at_zero >= 0.0 {
+    // They show no gap either: where the seam is left wider than the rest,
+    // the ring takes a copy more, its marks a little nearer than a row's,
+    // not further apart.
+    let nearer = (unbroken && at_zero < -SOLVE_TOLERANCE)
+        .then(|| {
+            let steps = ((copies + 1) * clusters.len()) as f32;
+            let copy: f32 = clusters.iter().map(|cluster| cluster.advance).sum();
+            // Twice the share of one copy, which is the most a copy more
+            // draws them by on a level path.
+            (2.0 * copy / steps, miss(copies + 1, 0.0) / steps)
+        })
+        .filter(|&(most, over)| over > 0.0 && miss(copies + 1, -most) < 0.0);
+    let copies = copies + usize::from(nearer.is_some());
+    let (extra, past) = if let Some((most, over)) = nearer {
+        let spread = |extra: f32| miss(copies, extra - most);
+        let (extra, past) = solve_gap_between(spread, length, most - over, &|| walk.spent());
+        (extra - most, past.map(|past| past - most))
+    } else if at_zero >= 0.0 {
         (0.0, None)
     } else {
         let guess = -at_zero / (copies * clusters.len()) as f32;

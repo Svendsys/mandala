@@ -1464,7 +1464,8 @@ fn test_flow_pitched_gaps_an_ink_wider_than_the_root_of_the_largest_f32() {
 /// gap's, and an ink past 1.3 × 10¹⁹ across has no `f32` square either
 /// (review 5911092160). No document makes such an ink — a glyph's is a
 /// few times its font size — so this holds the arithmetic on a fixture:
-/// one ink 4 × 10¹⁹ wide and 2 tall, spaced 6 × 10¹⁹, laid back to two
+/// one ink 4 × 10¹⁹ wide and 2 tall, 6 × 10¹⁹ from the next in a row,
+/// 5 × 10¹⁹ of it their spacing, laid back to two
 /// boxes 3 × 10²⁰ off the ends of a slant 10¹⁸ long. Its inks are apart
 /// across both axes, and every gap from box to box is one gap, to a
 /// thousandth.
@@ -1477,8 +1478,8 @@ fn test_flow_pitched_gaps_an_ink_wider_than_the_root_of_the_largest_f32() {
 /// Control: with the inks' size squared in `f32`, red ("two neighbors
 /// apart across both axes").
 pub fn do_flow_pitched_gaps_an_ink_wider_than_the_root_of_the_largest_f32() {
-    let (wide, spacing, length, off) = (4e19_f32, 6e19_f32, 1e18_f32, 3e20_f32);
-    let mut run = synthetic(&[wide], 12.0);
+    let (wide, spacing, length, off) = (4e19_f32, 5e19_f32, 1e18_f32, 3e20_f32);
+    let mut run = synthetic(&[1.25 * wide], 12.0);
     let glyph = &mut run.glyphs[0];
     glyph.letter = false;
     glyph.ink = Some(Ink {
