@@ -16,6 +16,9 @@ mod dependency_tests;
 /// The oracle's comparison, and its controls.
 #[cfg(test)]
 mod equivalent_tests;
+/// Lines too long to draw as one, drawn as portals (#316).
+#[cfg(test)]
+mod far_line_tests;
 /// Nodes hide the paths behind them (#332).
 #[cfg(test)]
 mod hide_tests;

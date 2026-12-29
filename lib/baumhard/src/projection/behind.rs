@@ -412,6 +412,7 @@ impl Projector {
     /// not drawn has nothing hidden, and leaves the paths' index. Every
     /// path laid again is hidden again, so `id` is noted as one whose
     /// curve the update may have moved ([`Projector::geometry_moved`]).
+    /// A line drawn as portals has nothing to hide (#316).
     ///
     /// Cost: O(its glyphs and its label's, and the regions in each glyph's
     /// cells and its label's).
@@ -424,6 +425,12 @@ impl Projector {
             self.unhide(id);
             return;
         };
+        // Drawn as portals (#316), it has no line for a node to hide, and
+        // its slots are its portal ends' (`portal_place`).
+        if line.far.is_some() {
+            self.unhide(id);
+            return;
+        }
         let gap = gap_and_size(line).0.max(0.0);
         let mut reads = Vec::new();
         let mut boxes = Vec::new();

@@ -108,6 +108,12 @@ pub enum Stage {
     Shape,
     /// A flow's placement.
     Place,
+    /// The placement of the portal ends of a line drawn as a portal at
+    /// each end (#316), once the junctions of the portal ends are fanned:
+    /// a line is judged when it is laid, before them. It records no reads
+    /// of its own: whatever it reads, the line's `Place` or `Geometry`
+    /// reads, and each queues it.
+    Ends,
     /// Which of a connector's or line link's placed glyphs are left out:
     /// those the nodes it does not end at hide (#332), and those within
     /// its gap of its own drawn label (#340). A view decision over its

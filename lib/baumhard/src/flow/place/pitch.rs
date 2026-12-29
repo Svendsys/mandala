@@ -901,6 +901,9 @@ pub(crate) fn place_pitched_capped(
         }
     });
     work.set(placed.glyphs.len());
+    if placed.truncated {
+        work.reach_cap();
+    }
     if stopped.get() || placed.truncated {
         work.lose(RingLoss::Short);
     }
@@ -911,6 +914,7 @@ pub(crate) fn place_pitched_capped(
         trace.budget = budget;
         trace.glyphs = glyphs;
         trace.ring = work.loss();
+        trace.capped = work.capped();
     }
     #[cfg(test)]
     {

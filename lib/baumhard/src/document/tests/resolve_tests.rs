@@ -15,8 +15,8 @@ use crate::document::element::{
     DefaultsData, DocElement, PaletteData, RingLayoutStyle, TextStyle, ThemeData, ThemeVariant,
 };
 use crate::document::resolve::{
-    resolve_frame, resolve_label, resolve_node, resolve_path, resolve_portal_end, resolve_ring, resolve_text,
-    BorderPoint, Content, Input, ResolvedText,
+    resolve_far_line, resolve_frame, resolve_label, resolve_node, resolve_path, resolve_portal_end,
+    resolve_ring, resolve_text, BorderPoint, Content, Input, ResolvedFarLine, ResolvedText,
 };
 use crate::document::tests::test_support::{example, palette_group, DocumentBuilder, Example};
 use crate::document::values::{
@@ -968,6 +968,44 @@ pub fn do_document_resolve_portal_end_content_and_position() {
     );
     assert_eq!(end(&builder, ids.portal_target).border_t, BorderPoint::At(0.75));
     assert_eq!(end(&builder, ids.portal_source).content, Content::Spans);
+}
+
+#[test]
+fn test_document_resolve_far_line_chain() {
+    do_document_resolve_far_line_chain();
+}
+
+/// How a line too long to draw as one is drawn (#316): `Defaults` give the
+/// distance and, by their `portal_end`, the marker's text, size and place,
+/// each alone, over `BUILT_IN`'s.
+pub fn do_document_resolve_far_line_chain() {
+    let (mut builder, _) = example();
+    defaults(&mut builder, |d| *d = Default::default());
+    let mut want = ResolvedFarLine {
+        beyond: 50_000.0,
+        border_t: BorderPoint::Auto,
+        offset: BUILT_IN.portal_end.offset,
+        content: "\u{25C8}".to_string(),
+        size: BUILT_IN.portal_end.text.size,
+    };
+    assert_eq!(resolve_far_line(builder.tree(), &mut ()), want);
+    defaults(&mut builder, |d| d.portal_beyond = Some(300.0));
+    want.beyond = 300.0;
+    assert_eq!(resolve_far_line(builder.tree(), &mut ()), want);
+    defaults(&mut builder, |d| {
+        d.portal_end.border_t = Some(0.25);
+        d.portal_end.offset = Some(7.0);
+        d.portal_end.content = Some("*".to_string());
+        d.portal_end.size = Some(30.0);
+    });
+    want = ResolvedFarLine {
+        beyond: 300.0,
+        border_t: BorderPoint::At(0.25),
+        offset: 7.0,
+        content: "*".to_string(),
+        size: FontSize::Pt(30.0),
+    };
+    assert_eq!(resolve_far_line(builder.tree(), &mut ()), want);
 }
 
 #[test]
