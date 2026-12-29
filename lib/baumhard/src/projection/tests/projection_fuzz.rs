@@ -2011,7 +2011,8 @@ fn updated(p: &mut Projected) -> Result<bool, String> {
 
 /// Take `p` through `steps` edits — the edit [`EDITS`] names at `turn`,
 /// advancing it, its targets and values drawn from `c`, applied and, one
-/// in three, undone and redone — transaction stages, and batches: two to
+/// in three and each link's switch of kind, undone and redone —
+/// transaction stages, and batches: two to
 /// five edits and undos applied before one update is fed every record
 /// they made, as a frame feeds them (the review of #317). The oracle is
 /// checked after every update; each edit applied is counted in
@@ -2110,7 +2111,11 @@ pub fn sweep(
         if !updated(p).map_err(|e| at(name, e))? {
             return Ok(());
         }
-        if c.one_in(3) {
+        // A link's switch of kind always: only its undo marks a path that
+        // is still the other kind (the review of #419), and one edit in
+        // three of one in eighty rarely met it on a link that holds what
+        // the switch takes.
+        if name == "compose::set_link_kind" || c.one_in(3) {
             p.doc.undo();
             if !updated(p).map_err(|e| at(&format!("undo of {name}"), e))? {
                 return Ok(());

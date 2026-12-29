@@ -83,6 +83,19 @@ fn put(p: &mut Projected, id: u32, to: Vec2) {
     p.apply(request(mutation, vec![moved], "move")).unwrap();
 }
 
+/// Apply `req`, undo it and redo it, each held to a full projection.
+fn there_and_back(p: &mut Projected, req: EditRequest) {
+    p.apply(req).unwrap();
+    p.check().unwrap();
+    for undo in [true, false] {
+        let moved = if undo { p.doc.undo() } else { p.doc.redo() };
+        assert!(moved.is_some(), "an edit to go back over");
+        p.sync_and_discard();
+        p.check()
+            .unwrap_or_else(|e| panic!("{}: {e}", if undo { "undone" } else { "redone" }));
+    }
+}
+
 /// The farthest along x, to a unit, that node 2 stands with the line
 /// `path` to it still drawn as one, from where it is one.
 fn longest_line(p: &mut Projected, path: NodeId) -> f32 {
@@ -341,16 +354,59 @@ fn test_far_line_ends_carry_its_color_and_label() {
     p.check().unwrap();
 }
 
-/// A map's distance changed, and a line link made a portal link, a line
-/// again, hidden and shown: each is what a full projection draws, and a
-/// node's own portal end keeps clear of one drawn as portals.
+/// A link made the other kind, undone and redone, is what a full
+/// projection draws at each step, near and far, whatever hangs on it. The
+/// switch takes what the old kind held and the new one has no place for,
+/// so undoing it marks the link's placement while it is still the other
+/// kind; a link with nothing on it does not (the review of #419).
+#[test]
+fn test_link_kind_switched_undone_and_redone_with_what_hangs_on_it() {
+    let text = |t: &str| json!({"spans": [{"text": t}]});
+    let [label, start, end] = [text("far"), text("●"), text("▶")];
+    let line = [
+        json!({}),
+        json!({"label": label}),
+        json!({"cap_start": start}),
+        json!({"cap_end": end}),
+        json!({"label": label, "cap_start": start, "cap_end": end}),
+    ];
+    let portal = [
+        json!([{}, {}]),
+        json!([{"label": label}, {}]),
+        json!([{}, {"label": label}]),
+    ]
+    .map(|ends| json!({"kind": "portal", "ends": ends}));
+    for dressed in line.into_iter().chain(portal) {
+        for beyond in [1_000.0, 5_000.0] {
+            let map = pair(2_000.0, json!({"portal_beyond": beyond}), dressed.clone());
+            let mut p = Projected::new(load_map(map));
+            let path = link(&p);
+            let kind = match dressed.get("kind") {
+                None => LinkKind::Portal,
+                Some(_) => LinkKind::Line,
+            };
+            let steps = compose::set_link_kind(&p.doc, &[path], kind).unwrap();
+            there_and_back(&mut p, EditRequest::new(steps, "kind"));
+            let marked = p.projector.portal_marks(path).is_some();
+            let want = kind == LinkKind::Portal || beyond < 1_900.0;
+            assert_eq!(marked, want, "{dressed} within {beyond}: drawn as it now is");
+        }
+    }
+}
+
+/// A map's distance changed, a line link made a portal link and a line
+/// again, and the node it leads to resized, hidden, shown, folded away
+/// and unfolded, each undone and redone, then deleted: each is what a
+/// full projection draws, and a node's own portal end keeps clear of one
+/// drawn as portals.
 #[test]
 fn test_far_line_through_every_other_edit() {
     let small = json!({"min_size": [100.0, 50.0]});
     let links = json!([{"to": 2, "kind": "line", "label": {"spans": [{"text": "far"}]}}, {"to": 2, "kind": "portal"}]);
     let mut p = Projected::new(load_map(json!({"nodes": [
         node(1, None, merged(small.clone(), json!({"links": links, "sections": [text_section("One")]}))),
-        node(2, None, merged(small, json!({"position": [2_000.0, 30.0]}))),
+        node(3, None, merged(small.clone(), json!({"position": [2_000.0, 300.0]}))),
+        node(2, Some(3), merged(small, json!({"position": [2_000.0, 30.0]}))),
     ]})));
     let path = link(&p);
     assert!(!far(&p, path));
@@ -359,13 +415,8 @@ fn test_far_line_through_every_other_edit() {
         defaults.portal_beyond = beyond;
         let root = kid(&p.doc, p.doc.root(), DocKind::Defaults);
         let mutation = DocMutation::Defaults(DefaultsOp::Replace(Box::new(defaults)));
-        p.apply(request(
-            single(DocKind::Defaults, mutation),
-            vec![root],
-            "distance",
-        ))
-        .unwrap();
-        p.check().unwrap();
+        let step = single(DocKind::Defaults, mutation);
+        there_and_back(p, request(step, vec![root], "distance"));
     };
     set(&mut p, Some(1_000.0));
     assert!(far(&p, path));
@@ -380,10 +431,28 @@ fn test_far_line_through_every_other_edit() {
     assert!(marks[0].distance(marks[1]) > 5.0, "apart: {marks:?}");
     for kind in [LinkKind::Portal, LinkKind::Line] {
         let steps = compose::set_link_kind(&p.doc, &[path], kind).unwrap();
-        p.apply(EditRequest::new(steps, "kind")).unwrap();
-        p.check().unwrap();
+        there_and_back(&mut p, EditRequest::new(steps, "kind"));
     }
     assert!(far(&p, path));
+    // The node it leads to, 2, a child of 3.
+    let before = p.projector.portal_marks(path).unwrap();
+    let grown = NodeOp::SetMinSize(Some(Vec2::new(100.0, 400.0)));
+    for (id, op, drawn) in [
+        (2, grown, true),
+        (2, NodeOp::SetHidden(true), false),
+        (2, NodeOp::SetHidden(false), true),
+        (3, NodeOp::SetFolded(true), false),
+        (3, NodeOp::SetFolded(false), true),
+    ] {
+        let at = vec![ident(&p.doc, id)];
+        there_and_back(
+            &mut p,
+            request(single(DocKind::Node, DocMutation::Node(op)), at, "node"),
+        );
+        assert_eq!(p.projector.portal_marks(path).is_some(), drawn);
+    }
+    let after = p.projector.portal_marks(path).unwrap();
+    assert!(after[1].y > before[1].y, "by the taller node: {after:?}");
     set(&mut p, Some(5_000.0));
     assert!(!far(&p, path));
     set(&mut p, Some(1_000.0));

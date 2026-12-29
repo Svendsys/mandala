@@ -77,7 +77,7 @@ pub(crate) struct PhaseWork {
     /// members came, went or moved, each fanned once.
     fans: FxHashSet<JunctionKey>,
     /// Phase C, once the sides are fanned: connectors and line links to
-    /// lay.
+    /// lay, and portal links whose ends are due.
     lay: Vec<NodeId>,
     /// Phase C, once every line is laid and the portal ends at each node
     /// are held: portal links, and lines drawn as portals (#316), whose
@@ -343,7 +343,8 @@ impl Projector {
             // before any is laid (#296).
             Stage::Geometry if path => PATHS,
             Stage::Geometry => MEASURE,
-            Stage::Place if matches!(body, Some(UnitBody::Portal(_))) => ENDS,
+            // One phase for both kinds of path: a link switches kind in the
+            // paths phase, after what its edit marked was filed here.
             Stage::Place if path => LAY,
             Stage::Ends => ENDS,
             Stage::Hide => HIDE,
@@ -469,7 +470,12 @@ impl Projector {
         }
         work.phase = LAY;
         while let Some(id) = work.lay.pop() {
-            if work.take(Dependent::new(id, Stage::Place)) {
+            if !work.take(Dependent::new(id, Stage::Place)) {
+                continue;
+            }
+            if matches!(self.units.get(&id).map(|u| &u.body), Some(UnitBody::Portal(_))) {
+                self.queue(work, Dependent::new(id, Stage::Ends));
+            } else {
                 self.line_place(tree, id, work, fonts);
                 self.queue(work, Dependent::new(id, Stage::Hide));
             }
@@ -485,8 +491,7 @@ impl Projector {
         }
         work.phase = ENDS;
         while let Some(id) = work.ends.pop() {
-            let placed = work.take(Dependent::new(id, Stage::Place));
-            if work.take(Dependent::new(id, Stage::Ends)) || placed {
+            if work.take(Dependent::new(id, Stage::Ends)) {
                 self.portal_place(tree, id);
                 self.queue(work, Dependent::new(id, Stage::Hide));
             }
@@ -1675,12 +1680,11 @@ impl Projector {
         }
         // A side's change turns a line's curves; a node's portal ends' only
         // where the ends are, a line's drawn as portals among them.
+        let stage = match key.1 {
+            None => Stage::Ends,
+            Some(_) => Stage::Place,
+        };
         for id in changed {
-            let line = matches!(self.units.get(&id).map(|u| &u.body), Some(UnitBody::Line(_)));
-            let stage = match key.1 {
-                None if line => Stage::Ends,
-                _ => Stage::Place,
-            };
             self.queue(work, Dependent::new(id, stage));
         }
         far
