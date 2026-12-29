@@ -396,7 +396,7 @@ const KINDS: [&str; 9] = [
 /// One mutation of each element, some at their bounds and past them.
 pub(crate) const MUTATIONS: [&str; 27] = [
     r#"{"node":{"nudge":[50.0,0.0]}}"#,
-    r#"{"node":{"set_position":[1e39,0.0]}}"#,
+    r#"{"node":{"set_position":[1e30,0.0]}}"#,
     r#"{"node":{"set_shape":{"rectangle":{"radius":250}}}}"#,
     r#"{"node":{"set_palette":"mono"}}"#,
     r#"{"node":{"set_click":"glow"}}"#,

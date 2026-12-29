@@ -2513,6 +2513,38 @@ pub fn read_as_f32(number: &str) -> f32 {
     number.parse::<f64>().map_or(f32::NAN, |value| value as f32)
 }
 
+/// Where `template`, a value written under `key` (or, with no key, the
+/// keys of a link after `to`), holds its `#`, as a path from the object the
+/// value is in: `.fit.fit.max`.
+fn path_of_the_number(key: &str, template: &str) -> String {
+    let members = if key.is_empty() {
+        format!(r#"{{"to": 0{template}}}"#)
+    } else {
+        format!(r#"{{"{key}": {template}}}"#)
+    };
+    let value: serde_json::Value =
+        serde_json::from_str(&members.replace('#', r##""#""##)).expect("a template is JSON");
+    let mut open = vec![(String::new(), &value)];
+    while let Some((path, value)) = open.pop() {
+        match value {
+            serde_json::Value::String(text) if text == "#" => return path,
+            serde_json::Value::Array(items) => {
+                open.extend(
+                    items
+                        .iter()
+                        .enumerate()
+                        .map(|(i, item)| (format!("{path}[{i}]"), item)),
+                );
+            }
+            serde_json::Value::Object(fields) => {
+                open.extend(fields.iter().map(|(key, field)| (format!("{path}.{key}"), field)));
+            }
+            _ => {}
+        }
+    }
+    panic!("a template holds a `#`: {template}")
+}
+
 /// A float for a field bounded by `ends`: one of its ends, the float
 /// just past it or just inside it, or any `f32` at all.
 fn float_near(choices: &mut crate::util::tests::choices::Choices<'_>, ends: [f32; 2]) -> f32 {
@@ -2554,7 +2586,8 @@ fn integer_near(choices: &mut crate::util::tests::choices::Choices<'_>, ends: [u
 /// default, written into `defaults` as a style and its JSON object —
 /// written at a value near its bound or anywhere, and the field:
 /// [`Fault::Content`] at the field's path when the value read is outside
-/// the bound, and [`Fault::None`] when it is inside (the map then loads,
+/// the bound (at the number itself when it is past `f32`, which the
+/// reader refuses before any bound is asked), and [`Fault::None`] when it is inside (the map then loads,
 /// and its saved text must round-trip the value).
 pub fn bounded(
     choices: &mut crate::util::tests::choices::Choices<'_>,
@@ -2575,12 +2608,14 @@ pub fn bounded(
         })
         .collect();
     let field = *choices.pick(&fields);
-    let mut path = field.path;
+    let mut path = field.path.to_string();
+    let past_f32 = |read: f32| (!read.is_finite()).then(|| path_of_the_number(field.key, field.template));
     let (filled, holds) = match field.value {
         Bounded::Float { ends, holds } => {
             let number = json_number(float_near(choices, ends));
-            let holds = holds(read_as_f32(&number));
-            (field.template.replace('#', &number), holds)
+            let read = read_as_f32(&number);
+            path = past_f32(read).unwrap_or(path);
+            (field.template.replace('#', &number), holds(read))
         }
         Bounded::Window {
             ends,
@@ -2591,8 +2626,9 @@ pub fn bounded(
             let number = json_number(float_near(choices, ends));
             let read = read_as_f32(&number);
             if alone(read) {
-                path = window;
+                path = window.to_string();
             }
+            path = past_f32(read).unwrap_or(path);
             (field.template.replace('#', &number), holds(read))
         }
         Bounded::Integer { ends, holds } => {
