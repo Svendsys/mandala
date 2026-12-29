@@ -227,8 +227,7 @@ pub(crate) fn replace_line(missing: &[MissingFamily]) -> Option<String> {
 /// `with` that cannot be one, and whatever the writer refuses.
 ///
 /// Cost: one walk of the tree and one of the definitions for the steps,
-/// the request, and
-/// [`missing_families`].
+/// the request, and [`missing_families`].
 pub(crate) fn replace(
     doc: &mut MindMapDocument,
     family: &str,

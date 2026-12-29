@@ -2587,8 +2587,9 @@ fn integer_near(choices: &mut crate::util::tests::choices::Choices<'_>, ends: [u
 /// written at a value near its bound or anywhere, and the field:
 /// [`Fault::Content`] at the field's path when the value read is outside
 /// the bound (at the number itself when it is past `f32`, which the
-/// reader refuses before any bound is asked), and [`Fault::None`] when it is inside (the map then loads,
-/// and its saved text must round-trip the value).
+/// reader refuses before any bound is asked), and [`Fault::None`] when
+/// it is inside (the map then loads, and its saved text must round-trip
+/// the value).
 pub fn bounded(
     choices: &mut crate::util::tests::choices::Choices<'_>,
     nodes: &mut [NodeSpec],

@@ -236,11 +236,11 @@ pub fn replace_steps(doc: &Document, from: &FamilyName, to: &FontRef) -> Result<
 /// in its own text style as it now is, or they changed the defaults or
 /// the definitions and those name one. What tells a caller that keeps
 /// the missing-font notice whether a change can have added a missing
-/// family, without the walk of [`missing_families`]: a change that writes no installed family
-/// cannot add one. (Whether it took one away the records cannot say — an
-/// element removed is no longer readable — so a caller that knows a
-/// family is missing asks [`missing_families`] again on any change of
-/// style; [`touched_style`].)
+/// family, without the walk of [`missing_families`]: a change that
+/// writes no installed family cannot add one. (Whether it took one away
+/// the records cannot say — an element removed is no longer readable —
+/// so a caller that knows a family is missing asks [`missing_families`]
+/// again on any change of style; [`touched_style`].)
 ///
 /// Cost: one read per element the records touched, as [`Document::own`]
 /// reads it, and one walk of the definitions for a record that changed

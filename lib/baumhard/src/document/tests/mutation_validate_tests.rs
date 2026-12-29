@@ -965,7 +965,8 @@ fn test_document_validate_refuses_the_fallback_font() {
 
 /// `AppFont::Any` names no face: it is refused by `SetFont`, inside an
 /// inserted subtree (named by its path there), in replaced defaults
-/// (R14.2) and as what a map's definitions are to name (#392). A real face, and no face (`None`, which inherits), pass.
+/// (R14.2) and as what a map's definitions are to name (#392). A real
+/// face, and no face (`None`, which inherits), pass.
 pub fn do_document_validate_refuses_the_fallback_font() {
     use crate::font::fonts::AppFont;
     let (doc, _) = document();

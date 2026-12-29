@@ -378,9 +378,8 @@ pub enum MapOp {
     SetBackground(PlainColor),
     /// Write the font family `to` wherever an edit or a presentation the
     /// map defines names the installed family `from`: the one change of
-    /// the map's [definitions](crate::document::ids::Definitions)
-    /// (§5.7), and what
-    /// [`fonts::replace_steps`](crate::document::fonts::replace_steps)
+    /// the map's [definitions](crate::document::ids::Definitions) (§5.7),
+    /// and what [`fonts::replace_steps`](crate::document::fonts::replace_steps)
     /// adds for them. `to` is a family a file can name; the validator
     /// refuses the default face. No edit, handler or presentation a file
     /// writes can hold it.
