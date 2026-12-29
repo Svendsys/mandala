@@ -659,7 +659,7 @@ fn test_a_map_past_the_limit_is_refused_with_what_the_whole_of_it_needs() {
     for (name, json) in &maps {
         let doc = load(json).expect("the map loads");
         let budget = doc.derived().budget;
-        assert_eq!(budget.elements, elements_of(&doc) as u64, "{name}");
+        assert_eq!(budget.elements, elements_of(&doc), "{name}");
         let needs = budget.cost();
         assert!(
             load_under(json, cost_limit(needs)).is_ok(),

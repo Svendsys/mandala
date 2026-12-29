@@ -33,8 +33,8 @@ mod format_flat_tests;
 pub mod format_fuzz;
 #[cfg(test)]
 mod format_fuzz_tests;
-/// The files the browser's bound on a file's length is held to, shared
-/// with the native measurement and the wasm32 probe.
+// The files the browser's bound on a file's length is held to, shared
+// with the native measurement and the wasm32 probe.
 pub mod format_memory_shapes;
 #[cfg(test)]
 mod format_names_tests;

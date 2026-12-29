@@ -417,7 +417,7 @@ const BELOW: usize = DEEP / 4;
 
 /// The writer over a chain of [`DEEP`] nodes, through
 /// `Document::apply`: a link from the other root node to the leaf, then
-/// a subtree [`BELOW`] deep inserted below the leaf — every one of its
+/// a subtree `BELOW` deep inserted below the leaf — every one of its
 /// nodes given an ident, the top first — then the whole chain deleted,
 /// which takes the link into the leaf with it, found through the
 /// incoming-link index, and names every element it removed; each undone

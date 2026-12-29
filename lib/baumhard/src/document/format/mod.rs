@@ -118,7 +118,7 @@ use crate::document::writer::Budget;
 /// One limit on the sum, not one on each part: a map of many bare nodes
 /// and a map of a few long texts may each use all of it. A load is
 /// refused past it with [`OverBudget`](LoadErrorKind::OverBudget), an
-/// edit with [`ApplyError::OverBudget`](crate::document::writer::ApplyError::OverBudget).
+/// edit with [`ApplyError::OverBudget`](crate::document::writer::error::ApplyError::OverBudget).
 /// This is a sanctioned target divergence, registered in `CLAUDE.md`'s
 /// dual-target section.
 #[cfg(not(target_arch = "wasm32"))]

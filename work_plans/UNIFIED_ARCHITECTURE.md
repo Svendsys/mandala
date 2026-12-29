@@ -1467,9 +1467,7 @@ is a moved block of lines. `grep '"parent": 7,'` finds a node's children.
   by the arena's slot count, `ARENA_MAX_ELEMENTS` (4,294,967,294;
   V1-A7 #301; `TooManyElements`). Nothing checks memory during a
   projection: the few shapes that need more than in proportion are
-  #420's, #316's and #414's. The legacy loader
-  (`mindmap/loader.rs`) keeps its own 3 GiB `MAX_MAP_BYTES`, and
-  `MAX_UNKNOWN_KEYS`, until C3 deletes it. Tree depth has no limit. A
+  #420's, #316's and #414's. Tree depth has no limit. A
   count that an index addresses (palettes, theme variables and
   variants, verbs, edits, presentations) is at most 65,536.
 - **Versioning.** `format` is `1`. Any change that a format-1 reader
