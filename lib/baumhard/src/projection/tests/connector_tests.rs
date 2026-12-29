@@ -2514,7 +2514,8 @@ struct EndRead {
     off: f32,
     /// How far along the path from the end its ink's center lies.
     along: f32,
-    /// The end's gap, and the median gap between two inks.
+    /// The end's gap, and the one it is owed: the median gap between two
+    /// inks, or none of a glyph that touches the next in a row.
     gap: f32,
     own: f32,
 }
@@ -2533,7 +2534,13 @@ fn ends_read(p: &Projected, state: &LineState, at_least: usize) -> Option<([EndR
     let (Some((from, to)), [Some(start), Some(end)]) = (state.ends, state.attach) else {
         panic!("a drawn line has its ends");
     };
-    let between = median(own.windows(2).map(|w| gap(&w[0], &w[1])).collect());
+    // A glyph whose ink is as wide as its advance touches the next in a row:
+    // it is laid by a beat, no gap at its ends (ruling B52.5).
+    let between = if own[0].size.x >= body.run.glyphs[0].advance {
+        0.0
+    } else {
+        median(own.windows(2).map(|w| gap(&w[0], &w[1])).collect())
+    };
     let boxes = [from, to].map(|node| {
         let rings = ring_inks(&p.projector, node);
         if rings.is_empty() {
@@ -2691,7 +2698,7 @@ fn test_projection_a_held_connector_starts_at_its_hold() {
         panic!("the connector is a drawn line");
     };
     let hold = state.fans[0].hold;
-    let ([start, end], _) = ends_read(&p, state, 100).expect("a connector of a hundred inks");
+    let ([start, end], _) = ends_read(&p, state, 30).expect("a connector of thirty inks");
     assert!(
         hold > 20.0 && start.gap > start.own + 5.0,
         "precondition: it is held out, further than its gap asks: {hold}, {start:?}"

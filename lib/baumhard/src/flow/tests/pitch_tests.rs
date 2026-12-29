@@ -159,6 +159,93 @@ pub fn do_flow_pitched_keeps_one_ink_gap_in_every_direction() {
 }
 
 #[test]
+fn test_flow_pitched_keeps_marks_that_touch_in_a_row_to_its_beat() {
+    do_flow_pitched_keeps_marks_that_touch_in_a_row_to_its_beat();
+}
+
+/// Marks whose inks touch in a plain row keep its distance from center to
+/// center whichever way the path runs (ruling B52.5), and a pattern asked
+/// no spacing shows no gap a row does not: its beat is never wider. A dash
+/// 6.2 wide and 1 tall on an advance of 6 is so a line across, its inks
+/// touching, and a ladder down, its rungs 5 apart; on the diagonal and
+/// round an arch the beat is the same. A bar 4.2 wide and 12 tall on an
+/// advance of 4 does not climb over the one before it: down, they only
+/// touch, as they do in the row. With a spacing of 3 the beat is 9.
+///
+/// Controls: every gap kept box to box, as other marks' (`Mark::row`
+/// infinite), red (no ladder is laid); a slack above none
+/// taken for a line's (`loose` without `unbroken`), red (the line's beat
+/// 6.04); a beat kept with no regard to where the inks touch, red (bars
+/// 4 apart down).
+pub fn do_flow_pitched_keeps_marks_that_touch_in_a_row_to_its_beat() {
+    let mark = |wide: f32, tall: f32| {
+        let mut run = dot();
+        run.glyphs[0].advance = wide - 0.2;
+        run.glyphs[0].ink = Some(Ink {
+            min: Vec2::new(-0.1, -3.0 - 0.5 * tall),
+            max: Vec2::new(wide - 0.1, -3.0 + 0.5 * tall),
+        });
+        run
+    };
+    let (dash, bar) = (mark(6.2, 1.0), mark(4.2, 12.0));
+    // The least and the most center-to-center distance, and the widest gap
+    // between two inks, below zero where they lie over each other.
+    let read = |run: &ShapedRun, path: &Curve, spacing: f32| {
+        let boxes = inks(run, &place_pitched(run, path, spacing, [NO_END; 2]));
+        assert!(boxes.len() >= 8, "precondition: {} marks", boxes.len());
+        let (mut least, mut most, mut gap) = (f32::INFINITY, 0.0_f32, f32::NEG_INFINITY);
+        for pair in boxes.windows(2) {
+            let beat = pair[0].center().distance(pair[1].center());
+            (least, most) = (least.min(beat), most.max(beat));
+            gap = gap.max(apart(&pair[0], &pair[1]));
+        }
+        (least, most, gap)
+    };
+    let line = |x: f32, y: f32| Curve::Line(Vec2::ZERO, Vec2::new(x, y));
+    let arch = Curve::Cubic(
+        Vec2::ZERO,
+        Vec2::new(0.0, 90.0),
+        Vec2::new(120.0, 90.0),
+        Vec2::new(120.0, 0.0),
+    );
+    for (way, path) in [
+        ("across", line(103.0, 0.0)),
+        ("down", line(0.0, 103.0)),
+        ("diagonal", line(75.0, 75.0)),
+        ("arch", arch),
+    ] {
+        let (least, most, gap) = read(&dash, &path, 0.0);
+        assert!(
+            most - least <= 0.02 && most <= 6.0 + 1e-3 && least >= 5.5,
+            "{way}: beats of {least} to {most}, a row's 6"
+        );
+        match way {
+            "across" => assert!(gap <= 0.0, "a line across: a gap of {gap}"),
+            "down" => assert!(gap >= 4.5, "a ladder down: {gap} between two rungs"),
+            _ => {}
+        }
+        let (least, most, _) = read(&dash, &path, 3.0);
+        assert!(
+            most - least <= 0.02 && (least - 9.0).abs() <= 0.6,
+            "{way}, spaced: beats of {least} to {most}, a row's 6 and 3"
+        );
+    }
+    let (least, most, gap) = read(&bar, &line(0.0, 203.0), 0.0);
+    assert!(
+        least >= 11.0 && most <= 11.8 + 1e-3 && gap <= -0.2 + 1e-3,
+        "bars down: {least} to {most} apart, touching as in a row at 11.8"
+    );
+    let boxes = inks(&bar, &place_pitched(&bar, &arch, 0.0, [NO_END; 2]));
+    for pair in boxes.windows(2) {
+        let gap = apart(&pair[0], &pair[1]);
+        assert!(
+            (-0.7..=-0.2 + 0.02).contains(&gap),
+            "bars round an arch: {gap}, touching as in a row at -0.2"
+        );
+    }
+}
+
+#[test]
 fn test_flow_pitched_measures_each_end_to_the_boxes_beside_it() {
     do_flow_pitched_measures_each_end_to_the_boxes_beside_it();
 }

@@ -109,7 +109,9 @@ node to the node it leads to.
   sets them at on a line plus its `spacing`, the difference spread evenly
   over all of them. The gaps are the same whichever way the path runs,
   so a wide glyph steps further along a level stretch than down a steep
-  one. The gaps at its two ends are among them, each measured from
+  one. Two glyphs whose inks the font sets touching keep
+  [a beat](./schema.md#marks-that-touch) instead: a level path of `─` is
+  a line, a steep one a ladder. The gaps at its two ends are among them, each measured from
   its end glyph's ink to the nearest ink of the node's rings, or to its
   rectangle: the end glyph moves back past the side's midpoint, through
   the rings and never into the rectangle, or on, to keep it. Round a

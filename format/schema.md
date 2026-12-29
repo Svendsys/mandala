@@ -703,7 +703,7 @@ What a text does when it and its path differ in length (D10, §6.4).
 
 | Spelling | Meaning |
 |---|---|
-| `"repeat"` | The text repeated until the path is full. Around a frame, as many whole repetitions as fit, evenly spaced, so the ring closes without a seam. An ornament (text with no letter or digit, such as `"✦ "`) is spaced by its ink, so its gaps look the same where the path runs level, steep, or round a corner; along a connector or a line link it is as many whole glyphs as fit at its own gap, the gaps at its ends included, evenly spaced from node to node ([projection](./projection.md#where)). Text with letters along a connector is repeated from its start, the last repetition cut. |
+| `"repeat"` | The text repeated until the path is full. Around a frame, as many whole repetitions as fit, evenly spaced, so the ring closes without a seam. An ornament (text with no letter or digit, such as `"✦ "`) is spaced by its ink, so its gaps look the same where the path runs level, steep, or round a corner; marks the font sets touching, such as `─`, keep [a beat](#marks-that-touch) instead; along a connector or a line link it is as many whole glyphs as fit at its own gap, the gaps at its ends included, evenly spaced from node to node ([projection](./projection.md#where)). Text with letters along a connector is repeated from its start, the last repetition cut. |
 | `"spread"` | The text once, spaced out to end where the path ends. On a frame's ring, the same as `"once"`: how far each of its two lines reaches is its [span](#span-of-a-line). |
 | `"once"` | The text once; the rest of the path gets nothing. On a frame's ring, its two lines at the declared size, as far as their [span](#span-of-a-line); a line is cut only where its half cannot hold it at the font's own letter gap. |
 | `{ "once": { "filler": "·" } }` | The text once, then the filler repeated. On a frame's ring the filler is its [sides](#sides) when `sides` is unset: what the two lines leave is the breaks between them. So a filler is held to the sides' bounds: it must have something to draw and be at most 256 bytes long. |
@@ -835,6 +835,17 @@ between them stay the pattern's own, even all round, corners and the
 seam included. A ring outside it is set that much further out. A
 [directional ring](#directional-ring) keeps the outline's corners and
 is not moved.
+
+<a id="marks-that-touch"></a>
+**Marks that touch.** Two neighbors whose inks the font sets touching in
+a row, such as `──` or `══`, keep a beat instead of a gap: they lie as
+far from center to center as in that row, plus the `spacing`, whichever
+way the ring or the path runs, and never nearer than where their inks
+just touch. So `─` is a line along a level stretch, a staircase round a
+curve and rungs down a side, and tall marks do not climb over each other.
+With no `spacing` the beat is never wider than the row's, so a line stays
+unbroken along the top and the bottom; to close the ring it is made a
+little narrower, by the same share all round.
 
 **A pattern and a connector read stretch by stretch.** On a `repeat`
 ring and along a connector or a link, glyphs are never rotated, so

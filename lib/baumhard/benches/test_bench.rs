@@ -2370,6 +2370,9 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("flow_pitched_keeps_one_ink_gap_in_every_direction", |b| {
         b.iter(do_flow_pitched_keeps_one_ink_gap_in_every_direction)
     });
+    c.bench_function("flow_pitched_keeps_marks_that_touch_in_a_row_to_its_beat", |b| {
+        b.iter(do_flow_pitched_keeps_marks_that_touch_in_a_row_to_its_beat)
+    });
     c.bench_function("flow_pitched_measures_each_end_to_the_boxes_beside_it", |b| {
         b.iter(do_flow_pitched_measures_each_end_to_the_boxes_beside_it)
     });

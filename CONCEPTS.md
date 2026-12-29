@@ -1732,7 +1732,8 @@ element.
   connector's or a line link's `Repeat` ornament is laid instead as
   whole glyphs evenly gapped from node to node (`place_pitched`, #296):
   as many inks as bring every gap, box to box, nearest the pattern's
-  own, whichever way the path runs, its two end gaps among them, each
+  own, whichever way the path runs (two marks the font sets touching
+  keep a row's beat, as on a ring), its two end gaps among them, each
   measured to the boxes at its end (the frame's inks) or held as far out
   as its junction's fan asks. The placed inks are measured: where an end
   gap is more than 0.0011 of a point off, or a gap between two inks more
@@ -1796,8 +1797,11 @@ element.
     reading direction and is placed as walked, each glyph stepped by
     its ink, not a line-high box, and set as far from the last glyph's
     ink as a line would set them, so a ring's gaps are even where its
-    outline runs steep and round its corners (ruling R31), marks the
-    font sets touching held touching. The one exception to
+    outline runs steep and round its corners (ruling R31). Two marks the
+    font sets touching, as it does `──`, keep a beat instead: as far
+    from center to center as in a row, plus the spacing, all the way
+    round, and never nearer than where their inks just touch (ruling
+    B52.5, `kept_gap`). The one exception to
     keeping the walk's glyphs:
     with no slack and a zero gap, the end is cut — filler copies or
     repeat clusters first.
