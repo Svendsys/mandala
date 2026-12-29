@@ -158,9 +158,10 @@ impl EditDef {
     /// Calls `font` with each font family name this edit writes — a text
     /// op's `set_font`, a filter's `font` field — wherever in it, in the
     /// order [`Self::mentions`] walks: what tells the missing-font report
-    /// which definitions name a family a replacement does not rewrite
-    /// (#329). A family is not a [`Mention`]: any valid name loads, as a
-    /// compiled or an installed family (`format/fonts.md`).
+    /// which definitions name a family (#329), and a replacement whether
+    /// there is one to rewrite (`Definitions::replace_family`). A family
+    /// is not a [`Mention`]: any valid name loads, as a compiled or an
+    /// installed family (`format/fonts.md`).
     ///
     /// Cost: one walk of the definition, one call of `font` per name, and
     /// no allocation.

@@ -1257,7 +1257,8 @@ against the compiled faces alone (`compiled_families`), and the host
 scan waits for the first shaping or the first question of what is
 missing. The app reports a missing family (the status line; on native
 the console prompt), and offers a rescan and a replacement that rewrites
-every reference as one undoable edit
+every reference, those in the map's edits and presentations included,
+as one undoable edit
 (`document::fonts::replace_steps`). A rescan (`rescan_host`; `font
 rescan`, or `rescan_installed` when a map that lacks a family is opened)
 brings the font system to the faces a launch would now load, and lays

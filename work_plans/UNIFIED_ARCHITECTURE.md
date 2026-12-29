@@ -59,6 +59,7 @@ develops it.
 | D32 | **New ids start above every id the map names** (amends §5.2's id rule; owner, #236 Q3 option B, R20). The counter is still not saved. At load it starts one above the highest node id and above every node id a verb or presentation target names, so a verb or presentation can never be silently retargeted to a new node after a reload. The named ids come from one hook, `ids::idents_named_by`, which V1-D1 to V1-D3 (#250–#252) extend when definitions gain targets. | §5.2, §7.2 |
 | D33 | **Path text is readable** (owner, #291; rulings R25, R25.1, R26, R27, R28, R31, R32, R33, R33.1, R34, B52.2). Every path flow reads left to right or top to bottom. The owner, on the README samples: "In the sample images, the words are always backwards at the bottom. It's impossible to read basically. Can we instead try to make the text always straight forward?" Asked whether to keep the old look as an option: "Readable always, no option (Recommended)". **A frame's text is two lines along the outline's diagonal halves** (R27, R32, R33, R33.1, R34): a ring in `once`, `spread` or `fit` is parted into two lines as R27 parts it — the owner: "Couldn't it be formatted smarter like, defining lines for each halve, rather than one line that must be fitted to both" — and `fit` sizes it against the level parts of the outline (R27, R28); each line then follows its half of the outline split on the diagonal, the first from the top-left over the top and down the right side, the second down the left side and along the bottom, glyphs upright, so every steep run reads down — the owner: "It should follow the path of its halve, this should be adjustable in the solution". Each line is tracked evenly by its letters' inks (R31's pairwise rule, R32); `span` sets how far along its half it reaches, from its font's own gap at `natural` to the whole half at `whole`; each junction is a break of two word gaps, and `sides` sets an ornament in it (R33.1). **A pattern and a connector read stretch by stretch** (R25, R25.1, R26): on a `repeat` ring and on every connector, a leftward or upward stretch's glyphs are placed in reverse, so a loop reads like a seal, and a word is never torn across two stretches. It is the only behavior, with no field and no option. | §6.2, §6.4 |
 | D34 | **Connector geometry** (owner, #296, answered on #326). Control points are points the path passes through, at most 8, each an offset from its place along the line between the ends (amends §5.6's "0, 1 or 2 Bézier control points"); a path may instead be `straight`, one segment between its ends' side midpoints, with no control points; at a shared side it keeps the direction it leaves in, and the others fan round it, each path held out as its own neighbors need and never past a quarter of its chord (#326 review); two straight paths that leave a side in exactly one direction cannot be told apart and overlap, a question put to the owner. A connector's `repeat` ornament is whole glyphs with every gap between two inks the same, box to box, whichever way the path runs (amends §6.2/§6.4's box-step walk that cut its last copy). The paths that leave one side of a node fan from its midpoint and keep clear of each other along their whole length, so an insert or a remove there lays that side's paths again, and a drag that keeps their order lays the one dragged (amends the ruling that a connector never reads its parent's row, B7.5 on #241). | §5.6, §6.4, §12.3 |
+| D35 | **Replacing a font also rewrites the definitions that name it** (owner, #392; the one exception to §5.7). `font replace` rewrites an installed family in the map's edits and presentations, and so in what its verbs run, in the same undo step as the elements. The definitions moved from beside the tree into the Map element, so the change goes through the one engine as an op and is journaled and undone like any other. | §5.7, §9 |
 
 ---
 
@@ -575,12 +576,22 @@ V1); this is the shape.
   `content?` (the marker drawn when the end has no spans).
 - **Label:** `t` (position along the path), `offset`, text defaults.
 
-### §5.7 Definitions the document carries but does not mutate in V1
+### §5.7 Definitions: carried by the Map element, changed in one way
 
 Edits, presentations and verbs (§10, §11) are definitions: loaded,
-validated, saved, and invoked, but not changed by any V1 code path —
-there is no in-app authoring for them in V1 (V2 epic). They are held
-by `Document` beside the tree, not as tree elements.
+validated, saved, and invoked. There is no in-app authoring for them in
+V1 (V2 epic). They are not tree elements: the Map element holds them, as
+one shared value read through `Document::definitions`.
+
+One thing changes them in V1 (D35): replacing a font family rewrites the
+family wherever an edit or a presentation names it, with every element
+that does, in the same undo step. It is an op on the Map element
+(`MapOp::ReplaceFontFamily`), journaled and undone as every other op is.
+No definition is added, removed or moved by it, so the indexes that verbs
+and triggers hold stay valid; the definitions are copied only when one
+names the family. A presentation that is playing keeps the body it was
+started with until it ends. No other op writes them, and no map-borne
+edit can: the file has no spelling for an op on the Map element.
 
 ---
 

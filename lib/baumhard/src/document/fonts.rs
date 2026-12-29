@@ -18,18 +18,29 @@
 //! machine has only when the map names one, so a map that names only
 //! compiled families costs no host font scan.
 //!
-//! **What a replacement does not rewrite.** The edits and presentations
-//! a map defines are not changed while it is open (design §5.7), so a
-//! family one of them names is reported ([`NamedFamily::definitions`](crate::document::fonts::NamedFamily::definitions))
-//! and left as it is; running it sets the family again. Whether the
-//! replacement should rewrite them too is the owner's decision on #329.
+//! **What a map names is what it would save.** An element is read as the
+//! map has it, never as a playing presentation shows it
+//! ([`Document::own`](crate::document::ids::Document::own)): a
+//! presentation is no part of the map, so it neither adds a family to
+//! the report nor has its text written by a replacement. The
+//! edits and presentations the map *defines* are part of it: they are
+//! reported ([`NamedFamily::definitions`](crate::document::fonts::NamedFamily::definitions))
+//! and rewritten in the same undo entry, by the map element's own op
+//! ([`MapOp::ReplaceFontFamily`](crate::document::mutation::ops::MapOp::ReplaceFontFamily),
+//! design §5.7, #392). A verb names no family itself: it runs edits and
+//! presentations, which are rewritten where they are defined.
+//!
+//! A presentation that is playing when its definition is rewritten keeps
+//! the body it was started with until it ends; the next start after that
+//! reads the definition as it then stands.
 
 use crate::arena::NodeId;
+use crate::document::deps::InputKind;
 use crate::document::element::{DefaultsData, DocKind, TextStyle};
 use crate::document::ids::{defaults, Document};
 use crate::document::mutation::compose;
 use crate::document::mutation::error::MutationError;
-use crate::document::mutation::ops::{DefaultsOp, DocMutation, TextOp};
+use crate::document::mutation::ops::{DefaultsOp, DocMutation, MapOp, TextOp};
 use crate::document::mutation::step::DocStep;
 use crate::document::values::{FamilyName, FontRef};
 use crate::document::writer::feed::ChangeRecord;
@@ -47,12 +58,13 @@ pub const STAND_IN: &str = DEFAULT_FACE.1;
 pub struct NamedFamily {
     /// The family name.
     pub family: FamilyName,
-    /// How many of the map's elements name it in their own text style,
-    /// each of the defaults' text styles counted as one.
+    /// How many of the map's elements name it in their own text style —
+    /// the map's, not what a presentation shows — each of the defaults'
+    /// text styles counted as one.
     pub elements: usize,
     /// The edits and presentations that name it, as `edit `id`` or
     /// `presentation `id``, in the order the map lists them. A
-    /// replacement does not rewrite them (the module docs).
+    /// replacement rewrites them too.
     pub definitions: Vec<String>,
 }
 
@@ -63,7 +75,8 @@ pub type MissingFamily = NamedFamily;
 /// Every installed family `doc` names, sorted by name: what a map asks of
 /// the machine it is opened on. Reads no font system.
 ///
-/// Cost: one walk of the tree (iterative, no work per depth), one name
+/// Cost: one walk of the tree (iterative, no work per depth), one look
+/// per element at each presentation applied on the document, one name
 /// comparison per element that names an installed family against the
 /// families found so far, and one walk of each definition.
 pub fn installed_families(doc: &Document) -> Vec<NamedFamily> {
@@ -77,7 +90,7 @@ pub fn installed_families(doc: &Document) -> Vec<NamedFamily> {
         }),
     };
     for id in doc.tree().descendants() {
-        let Some(element) = doc.get(id) else { continue };
+        let Some(element) = doc.own(id) else { continue };
         if let Some(family) = element
             .text_style()
             .and_then(|style| style.font.as_ref())
@@ -139,23 +152,25 @@ pub fn missing_families(doc: &Document) -> Vec<MissingFamily> {
     named
 }
 
-/// The steps of the one edit that rewrites every reference `doc`'s tree
-/// makes to the installed family `from` — every element's own text style
-/// and each of the defaults' — to `to`, a compiled face or another
-/// family a map can name. One request of these steps is one undo entry,
+/// The steps of the one edit that rewrites every reference `doc`'s map
+/// makes to the installed family `from` — every element's own text
+/// style, each of the defaults', and the edits and presentations it
+/// defines — to `to`, a compiled face or another family a map can name.
+/// One request of these steps is one undo entry,
 /// and its undo restores every reference.
 ///
 /// The steps are one walk per element kind that names `from` (a
-/// [`compose::set`] of `SetFont(to)` on its elements) and one replace of
-/// the defaults where they name it. The map's edits and presentations
-/// are not among them (the module docs); a kind added here is one more
-/// group of steps.
+/// [`compose::set`] of `SetFont(to)` on its elements), one replace of
+/// the defaults where they name it, and one op on the map element where
+/// a definition does. Built from the map, not from what a presentation
+/// shows on it (the module docs).
 ///
 /// Errors: [`MutationError::AnyFont`] for a `to` no file can name — the
 /// default face. Empty when `from` is named nowhere, or `to` is `from`.
 ///
-/// Cost: one walk of the tree, and one allocation per element that names
-/// `from`.
+/// Cost: one walk of the tree, with one look per element at each
+/// presentation applied on the document, one allocation per element that
+/// names `from`, and one walk of the definitions.
 pub fn replace_steps(doc: &Document, from: &FamilyName, to: &FontRef) -> Result<Vec<DocStep>, MutationError> {
     if !crate::document::place::nameable_font(to) {
         return Err(MutationError::AnyFont {
@@ -168,7 +183,7 @@ pub fn replace_steps(doc: &Document, from: &FamilyName, to: &FontRef) -> Result<
     let names = |style: &TextStyle| style.font.as_ref().and_then(FontRef::installed) == Some(from);
     let mut groups: Vec<(DocKind, Vec<NodeId>)> = Vec::new();
     for id in doc.tree().descendants() {
-        let Some(element) = doc.get(id) else { continue };
+        let Some(element) = doc.own(id) else { continue };
         if !element.text_style().is_some_and(names) {
             continue;
         }
@@ -201,53 +216,73 @@ pub fn replace_steps(doc: &Document, from: &FamilyName, to: &FontRef) -> Result<
             )?);
         }
     }
+    if doc.definitions().name_family(from) {
+        let replace = MapOp::ReplaceFontFamily {
+            from: from.clone(),
+            to: to.clone(),
+        };
+        steps.extend(compose::set(
+            doc,
+            DocKind::Map,
+            vec![DocMutation::Map(replace)],
+            &[doc.root()],
+        )?);
+    }
     Ok(steps)
 }
 
 /// Whether the change `records` describe left an installed family named
 /// where it wrote: an element they put in the tree or changed names one
-/// in its own text style as it now is, or they changed the defaults and
-/// the defaults name one. What tells a caller that keeps the missing-font
-/// notice whether a change can have added a missing family, without the
-/// walk of [`missing_families`]: a change that writes no installed family
-/// cannot add one. (Whether it took one away the records cannot say — an
-/// element removed is no longer readable — so a caller that knows a
-/// family is missing asks [`missing_families`] again on any change of
-/// style; [`touched_style`].)
+/// in its own text style as it now is, or they changed the defaults or
+/// the definitions and those name one. What tells a caller that keeps
+/// the missing-font notice whether a change can have added a missing
+/// family, without the walk of [`missing_families`]: a change that
+/// writes no installed family cannot add one. (Whether it took one away
+/// the records cannot say — an element removed is no longer readable —
+/// so a caller that knows a family is missing asks [`missing_families`]
+/// again on any change of style; [`touched_style`].)
 ///
-/// Cost: one read per element the records touched; no allocation.
+/// Cost: one read per element the records touched, as [`Document::own`]
+/// reads it, and one walk of the definitions for a record that changed
+/// them.
 pub fn touched_names_installed(doc: &Document, records: &[ChangeRecord]) -> bool {
     let names_installed = |style: &TextStyle| style.font.as_ref().and_then(FontRef::installed).is_some();
     records.iter().any(|record| {
-        record.touched.iter().any(|(id, touch)| match touch {
-            Touch::Field | Touch::Inserted | Touch::Moved => doc.get(*id).is_some_and(|element| {
-                if element.kind() == DocKind::Defaults {
-                    defaults_styles(doc.defaults()).any(names_installed)
-                } else {
-                    element.text_style().is_some_and(names_installed)
-                }
-            }),
-            Touch::Removed => false,
-        })
+        let defined = record
+            .inputs
+            .iter()
+            .any(|(_, kind)| *kind == InputKind::Definitions);
+        (defined && doc.definitions().name_installed())
+            || record.touched.iter().any(|(id, touch)| match touch {
+                Touch::Field | Touch::Inserted | Touch::Moved => doc.own(*id).is_some_and(|element| {
+                    if element.kind() == DocKind::Defaults {
+                        defaults_styles(doc.defaults()).any(names_installed)
+                    } else {
+                        element.text_style().is_some_and(names_installed)
+                    }
+                }),
+                Touch::Removed => false,
+            })
     })
 }
 
 /// Whether the change `records` describe can have changed which fonts
-/// the map names at all: one wrote an element's style or the defaults,
-/// or put an element in the tree or took one out. A change of placement,
-/// palette binding, row or theme alone cannot. Cost: one look per element
-/// the records touched; no allocation.
+/// the map names at all: one wrote an element's style, the defaults or
+/// the definitions, or put an element in the tree or took one out. A
+/// change of placement, palette binding, row or theme alone cannot.
+/// Cost: one look per element the records touched; no allocation.
 pub fn touched_style(records: &[ChangeRecord]) -> bool {
-    use crate::document::deps::InputKind;
     records.iter().any(|record| {
         record
             .touched
             .iter()
             .any(|(_, touch)| matches!(touch, Touch::Inserted | Touch::Removed))
-            || record
-                .inputs
-                .iter()
-                .any(|(_, kind)| matches!(kind, InputKind::Style | InputKind::Defaults))
+            || record.inputs.iter().any(|(_, kind)| {
+                matches!(
+                    kind,
+                    InputKind::Style | InputKind::Defaults | InputKind::Definitions
+                )
+            })
     })
 }
 

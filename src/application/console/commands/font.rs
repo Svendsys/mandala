@@ -18,7 +18,8 @@
 //! shows no sample.
 //!
 //! `font replace <family> <font>` rewrites every reference the map makes
-//! to the installed family `<family>` to `<font>`, as one undoable edit
+//! to the installed family `<family>`, in its elements and in the edits
+//! and presentations it defines, to `<font>`, as one undoable edit
 //! (`missing_fonts::replace`, the `ReplaceFontFamily` Action's body);
 //! `font rescan` reads the host's installed fonts again
 //! (`missing_fonts::rescan`), once the user has installed or removed one.

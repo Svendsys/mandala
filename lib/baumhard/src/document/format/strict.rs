@@ -2,7 +2,8 @@
 
 //! [`Objects`]: a deserializer
 //! adapter that holds the whole file to being JSON *objects* where the
-//! schema has objects.
+//! schema has objects, and every number to being finite once read as
+//! the `f32` the schema has.
 //!
 //! serde's derived `Deserialize` for a struct accepts two shapes: the
 //! object a file means, and a *positional array of the field values*
@@ -17,9 +18,16 @@
 //! The adapter has to reach every nested value, so it wraps what serde
 //! hands out at each step — the sequence, the map and the enum accessors
 //! and the seeds they take — and is otherwise a pass-through. It changes
-//! one thing: `Strict` is the visitor a struct's `deserialize_struct`
-//! (or a struct variant) is given, and it refuses `visit_seq`.
+//! two things. `Strict` is the visitor a struct's `deserialize_struct`
+//! (or a struct variant) is given, and it refuses `visit_seq`. `Finite`
+//! is the visitor a `deserialize_f32` is given, and it refuses a number
+//! past the largest `f32`: `1e39` is JSON and an `f64`, and serde would
+//! narrow it to an infinity, which the saver can only write as `null`,
+//! so the saved map would not load. Here, and not beside the bounds of
+//! each value, because an edit's operands have no bound at load: they
+//! are checked where they are applied.
 
+use crate::document::bounds::BoundError;
 use serde::de::{
     self, DeserializeSeed, Deserializer, EnumAccess, Expected, MapAccess, SeqAccess, Unexpected,
     VariantAccess, Visitor,
@@ -56,7 +64,6 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for Objects<D> {
         deserialize_u32,
         deserialize_u64,
         deserialize_u128,
-        deserialize_f32,
         deserialize_f64,
         deserialize_char,
         deserialize_str,
@@ -70,6 +77,10 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for Objects<D> {
         deserialize_identifier,
         deserialize_ignored_any,
     );
+
+    fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, D::Error> {
+        self.0.deserialize_f32(Finite(visitor))
+    }
 
     fn deserialize_unit_struct<V: Visitor<'de>>(
         self,
@@ -200,6 +211,31 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for Through<V> {
 
     fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<V::Value, A::Error> {
         self.0.visit_enum(ThroughEnum(data))
+    }
+}
+
+/// A visitor of an `f32`: an integer or a number `V` holds as a finite
+/// one, and nothing else. The refusal is the bound error's own words,
+/// which the loader reads back as one
+/// ([`parse_extent`](crate::document::format::index::parse_extent)).
+struct Finite<V>(V);
+
+impl<'de, V: Visitor<'de>> Visitor<'de> for Finite<V> {
+    type Value = V::Value;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.expecting(f)
+    }
+
+    forward_scalars!(visit_i64(i64), visit_u64(u64));
+
+    fn visit_f64<E: de::Error>(self, value: f64) -> Result<V::Value, E> {
+        let read = value as f32;
+        if read.is_finite() {
+            self.0.visit_f64(value)
+        } else {
+            Err(E::custom(BoundError::NotFinite(read)))
+        }
     }
 }
 

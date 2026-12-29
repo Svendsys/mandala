@@ -30,8 +30,8 @@ type NameAndValue<'a, T> = (&'a str, &'a T);
 impl Builder {
     /// The map's header: check `format`, then read what nodes resolve
     /// against — the theme, the palettes, the definitions, the defaults —
-    /// into the map's row. Returns the definitions, which the document
-    /// holds beside the tree.
+    /// into the map's row. Returns the definitions, which go
+    /// into that row once the document is made.
     pub(super) fn map(&mut self, dto: &MapHeaderDto) -> LoadResult<Definitions> {
         if dto.format != FORMAT {
             return Err(self.error_at(

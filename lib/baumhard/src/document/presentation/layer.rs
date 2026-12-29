@@ -645,7 +645,7 @@ impl Document {
         nodes: &[NodeId],
         now_ms: f64,
     ) -> Option<Result<Vec<InstanceId>, PresentError>> {
-        let definitions = Arc::clone(&self.definitions);
+        let definitions = Arc::clone(self.shared_definitions());
         let def = definitions.presentations.get(usize::from(id.0))?;
         Some(self.start_presentation(def, nodes, now_ms))
     }
@@ -657,7 +657,7 @@ impl Document {
     ///
     /// Cost: [`Self::stop_presentation`]'s.
     pub fn stop_defined(&mut self, id: PresentationId, nodes: &[NodeId], now_ms: f64) -> usize {
-        let definitions = Arc::clone(&self.definitions);
+        let definitions = Arc::clone(self.shared_definitions());
         match definitions.presentations.get(usize::from(id.0)) {
             Some(def) => self.stop_presentation(def.id.as_str(), nodes, now_ms),
             None => 0,
@@ -954,7 +954,6 @@ impl Document {
             tree: self.tree.clone(),
             ident_index: self.ident_index.clone(),
             next_ident: self.next_ident,
-            definitions: self.definitions.clone(),
             names: self.names.clone(),
             derived: self.derived.clone(),
             writer: Writer::default(),

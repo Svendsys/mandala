@@ -2406,10 +2406,11 @@ hidden_items!();
                     link: Some(LinkTarget::Url(TEXT.to_string())),
                     ..SpanData::default()
                 })],
-                "MapData.name" => vec![DocElement::Map(MapData {
-                    name: TEXT.to_string(),
-                    ..MapData::default()
-                })],
+                "MapData.name" => {
+                    let mut map = MapData::default();
+                    map.name = TEXT.to_string();
+                    vec![DocElement::Map(map)]
+                }
                 "PaletteData.name" => vec![DocElement::Palette(PaletteData {
                     name: crate::document::keyed::name(TEXT),
                     groups: Vec::new(),

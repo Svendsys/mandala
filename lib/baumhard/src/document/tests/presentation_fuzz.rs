@@ -31,7 +31,10 @@
 //!   comes back on time** (#408): with every node it plays on deleted, no
 //!   frame is owed and none draws, the one that ends next ends at the
 //!   reading the document names, and an undo shows each one that is left
-//!   where the same instances stand with nothing deleted.
+//!   where the same instances stand with nothing deleted;
+//! - **a font replacement reaches the definitions** (#392): in a map
+//!   that defines the presentations, as the authored-edit targets hold
+//!   it of edits (`edit_fuzz::check_font_replacement`).
 //!
 //! A glyph-layer body is not held to the run-mutation properties here:
 //! they hold for every run mutation, whatever spells it, and the
@@ -159,7 +162,7 @@ fn check_in_a_map(file: &str, nodes_first: bool) -> Result<(), String> {
         format!(r#"{{"format":1,"name":"t","presentations":{list},{nodes}}}"#)
     };
     match (parse_presentations(file), load(&map)) {
-        (Ok(_), Ok(_)) => Ok(()),
+        (Ok(_), Ok(map)) => edit_fuzz::check_font_replacement(map),
         (Err(a), Err(b)) if a.kind == b.kind && a.path == b.path => Ok(()),
         (file_read, map_read) => Err(format!(
             "a presentations file and a map read the same presentations apart: {:?} and {:?}\n{map}",
@@ -620,6 +623,7 @@ pub(crate) const PLAYABLE: [(&str, &[&str]); 8] = [
             r#"{"section":{"nudge":[5.0,9.0]}}"#,
             r#"{"section":{"set_align":"center"}}"#,
             r##"{"section":{"text":{"set_color":"#654321"}}}"##,
+            r#"{"section":{"text":{"set_font":"Nope"}}}"#,
         ],
     ),
     (
@@ -710,7 +714,7 @@ fn presentation(choices: &mut Choices<'_>, i: u32) -> String {
     } else {
         *choices.pick(&PLAYABLE)
     };
-    debug_assert!(TARGETS.contains(&target));
+    debug_assert!(TARGETS.iter().any(|(name, _)| *name == target));
     out.push_str(&format!(r#","target":"{target}""#));
     if choices.one_in(8) {
         let fields: Vec<&str> = (0..choices.below(3)).map(|_| *choices.pick(&FIELDS)).collect();
