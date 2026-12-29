@@ -51,7 +51,7 @@ use crate::document::values::{
     ColorRef, FitMode, FontRef, FontSize, Percent, PlainColor, Rgba, Shape, StartPoint, VarId, VerbId,
     Weight, ZoomWindow,
 };
-use crate::document::writer::Derived;
+use crate::document::writer::{Budget, Derived};
 use crate::engine::tree::{Placement, Tree};
 use glam::Vec2;
 
@@ -177,11 +177,11 @@ pub(super) struct Builder {
     /// judged under a node, as it is in the document.
     pub stand_in: Option<NodeId>,
     /// How many elements have been appended, the root included, and
-    /// definitions read: what [`Self::max_elements`] bounds.
+    /// definitions read.
     pub elements: u64,
-    /// The most elements this target builds
-    /// ([`MAX_ELEMENTS`](super::MAX_ELEMENTS)), or `None` for no bound.
-    pub max_elements: Option<u64>,
+    /// The most memory the map may need
+    /// ([`MAX_MAP_COST`](super::MAX_MAP_COST)), or `None` for no limit.
+    pub max_cost: Option<u64>,
     /// How many elements are in the tree now, and the most there have
     /// been: the memory a [`Keep::OneNode`] check holds, which a test
     /// bounds.
@@ -193,7 +193,7 @@ pub(super) struct Builder {
 impl Builder {
     /// Phase 3: a builder holding the map's root and everything its
     /// nodes resolve against, built from the header. O(header).
-    pub(super) fn begin(header: &MapHeaderDto, keep: Keep, max_elements: Option<u64>) -> LoadResult<Builder> {
+    pub(super) fn begin(header: &MapHeaderDto, keep: Keep, max_cost: Option<u64>) -> LoadResult<Builder> {
         let root = DocElement::Map(MapData {
             name: header.name.clone(),
             ..MapData::default()
@@ -218,10 +218,12 @@ impl Builder {
             keep,
             stand_in: None,
             elements: 1,
-            max_elements,
+            max_cost,
             live: 1,
             live_peak: 1,
         };
+        // The root's own name may already be past the limit.
+        builder.count(0)?;
         builder.definitions = builder.map(header)?;
         Ok(builder)
     }
@@ -244,8 +246,9 @@ impl Builder {
             .collect();
         // The loader's own count is the budget's: every element appended,
         // the root included, and every definition read.
+        let budget = self.budget();
         let mut derived = self.derived;
-        derived.budget.elements = self.elements;
+        derived.budget = budget;
         Document::from_loaded(self.tree, self.definitions, index, self.highest, derived)
             .map(|document| (document, checked))
             .map_err(|error| {
@@ -474,13 +477,11 @@ impl Builder {
     /// and so does the node build, which checks a node's row when the
     /// node leaves the chain rather than here.
     ///
-    /// Every element is counted here, and the one past
-    /// [`Self::max_elements`] is refused with
-    /// [`TooManyElements`](LoadErrorKind::TooManyElements) before it is
-    /// appended.
+    /// Every element is counted here ([`Self::count`]), and one past
+    /// what this target holds is refused before it is appended.
     pub(super) fn add(&mut self, parent: NodeId, element: DocElement) -> LoadResult<NodeId> {
-        self.count(1)?;
         self.derived.appended(&element);
+        self.count(1)?;
         let id = self
             .tree
             .insert_child(parent, element, Placement::Last)
@@ -494,18 +495,33 @@ impl Builder {
         Ok(id)
     }
 
-    /// Count `more` elements, or definitions, against
-    /// [`Self::max_elements`] and the arena's capacity
-    /// ([`ARENA_MAX_ELEMENTS`](super::ARENA_MAX_ELEMENTS)): past either
-    /// is [`TooManyElements`](LoadErrorKind::TooManyElements) at the
-    /// current path, before anything is built.
+    /// What the map read so far holds: every element appended, the root
+    /// included, every definition read, and the bytes of the strings.
+    pub(super) fn budget(&self) -> Budget {
+        Budget {
+            elements: self.elements,
+            text: self.derived.budget.text,
+        }
+    }
+
+    /// Count `more` elements, or definitions, before anything is built
+    /// of them: past the arena's capacity
+    /// ([`ARENA_MAX_ELEMENTS`](super::ARENA_MAX_ELEMENTS)) is
+    /// [`TooManyElements`](LoadErrorKind::TooManyElements), and a map
+    /// that with them, and the strings read so far, needs more than
+    /// [`Self::max_cost`] is [`OverBudget`](LoadErrorKind::OverBudget),
+    /// both at the current path.
     pub(super) fn count(&mut self, more: usize) -> LoadResult<()> {
         self.elements = self
             .elements
             .saturating_add(u64::try_from(more).unwrap_or(u64::MAX));
-        let max = super::element_bound(self.max_elements);
+        let max = super::ARENA_MAX_ELEMENTS;
         if self.elements > max {
             return Err(self.error(LoadErrorKind::TooManyElements { max }));
+        }
+        let budget = self.budget();
+        if let Some(max) = self.max_cost.filter(|&max| budget.cost() > max) {
+            return Err(self.error(LoadErrorKind::OverBudget { budget, max }));
         }
         Ok(())
     }
@@ -801,7 +817,7 @@ pub(super) fn sorted_names<T>(entries: &[(String, T)]) -> Vec<&(String, T)> {
     sorted
 }
 
-/// The arena's capacity as a load's element bound (V1-A7, #301). Inline
+/// The arena's capacity as a load's bound on elements (V1-A7, #301). Inline
 /// because it drives [`Builder::count`], which the format's tests trees
 /// cannot reach, at a count no map in a test could be built to.
 #[cfg(test)]
@@ -810,11 +826,11 @@ mod arena_bound_tests {
     use crate::document::format::dto::MapHeaderDto;
     use crate::document::format::error::LoadErrorKind;
     use crate::document::format::{
-        begin_build, element_bound, index, load, node_reservation, Limits, ARENA_MAX_ELEMENTS, LIMITS,
-        MIN_NODE_TEXT,
+        begin_build, index, load, node_reservation, Limits, ARENA_MAX_ELEMENTS, LIMITS, MIN_NODE_TEXT,
+        WASM32_BYTES_PER_ELEMENT,
     };
 
-    /// With no target bound — native's — the arena's capacity is the
+    /// With no limit on what a map needs — native's — the arena's capacity is the
     /// bound: the element that fills the arena is counted, and the one
     /// past it is refused with `TooManyElements` naming the capacity,
     /// where the arena itself would panic.
@@ -846,15 +862,6 @@ mod arena_bound_tests {
                 max: ARENA_MAX_ELEMENTS
             }
         );
-    }
-
-    /// The bound is the lower of the target's and the arena's.
-    #[test]
-    fn test_the_element_bound_is_the_lower_of_the_targets_and_the_arenas() {
-        assert_eq!(ARENA_MAX_ELEMENTS, u64::from(u32::MAX) - 1);
-        assert_eq!(element_bound(None), ARENA_MAX_ELEMENTS);
-        assert_eq!(element_bound(Some(10)), 10);
-        assert_eq!(element_bound(Some(u64::MAX)), ARENA_MAX_ELEMENTS);
     }
 
     /// A map of one `node`.
@@ -913,12 +920,12 @@ mod arena_bound_tests {
         assert_eq!(node_reservation(1_000_000, text.len(), LIMITS), cap);
         let bounded = Limits {
             bytes: None,
-            elements: Some(10),
+            cost: Some(10 * WASM32_BYTES_PER_ELEMENT),
         };
         assert_eq!(
             node_reservation(1_000_000, text.len(), bounded),
             10,
-            "the element bound caps the room too"
+            "the limit on what a map needs caps the room too"
         );
     }
 }

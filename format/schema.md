@@ -40,7 +40,7 @@ The app reads and writes this format, and no other, since V1-C3
 | Encoding | UTF-8. Bytes that are not UTF-8 are a `Syntax` error naming the byte offset. |
 | Byte-order mark | **Refused** (`ByteOrderMark`). Save as UTF-8 without a BOM: RFC 8259 §8.1 forbids a writer to add one, and accepting it would be a second spelling of the start of the file. |
 | Line endings | Any JSON whitespace is accepted, CR LF included. The saver writes LF only. |
-| Size | Checked against `MAX_MAP_BYTES` before anything else; the elements a map becomes are counted against `MAX_ELEMENTS` as they are built ([Limits](#limits)). |
+| Size | The length of the text is checked against `MAX_MAP_BYTES` before anything else, and what the map needs against `MAX_MAP_COST` as its elements are built: limits of the browser alone ([Limits](#limits)). |
 | One value | The text is one JSON object. Anything after it but whitespace is a `Syntax` error. |
 | Duplicate keys | Refused in every object, name-keyed ones included. |
 | Key order | **Never significant to the loader.** A file run through `jq -S` loads as the same map. The saver writes the order the tables below list. |
@@ -1168,11 +1168,12 @@ would have had in the file.
 
 | Limit | Value |
 |---|---|
-| The text | Unbounded on native. On wasm32 the text is refused above `MAX_MAP_BYTES`, 268,435,456 bytes, before it is parsed (`TooLarge`). |
-| Elements | On native, at most 4,294,967,294 (`u32::MAX - 1`, the arena's slot count). On wasm32 a map may become at most `MAX_ELEMENTS`, 3,145,728 elements. Each verb, edit and presentation counts as one; the one past either bound is refused, before it is built, at its path (`TooManyElements`). |
-| Why those two | On wasm32 memory is the only limit, and a map costs memory by its text and by its elements: its peak while it loads and is saved is at most `text × 6 + elements × 512` bytes, measured on the densest maps the format allows, by the browser's own allocator. Each limit takes half of a 3 GiB budget, so a map under both never traps the page. A document that would be refused there cannot be saved there. |
+| The map, in a browser | What a map needs in memory, `elements × 8,192 + string bytes × 400`, is at most 2 GiB (`MAX_MAP_COST`): one limit on the sum, so 262,144 elements with no text, 5,368,709 bytes of text with hardly an element, or any mix between. Every part of a map is an element (a node, its connector, a section, a span, a frame, a ring, a link, a cap, a label), and each verb, edit and presentation counts as one. A map past it is refused with both counts (`OverBudget`), and the desktop app opens it. A change that would take a map past it is refused the same way, and so is a save. |
+| The map, on the desktop | No limit but the machine's memory. The tree's arena has 4,294,967,294 slots (`u32::MAX - 1`), and the element past them is refused at its path (`TooManyElements`). |
+| Why that sum | In a browser memory is the only limit, 4 GiB in all. 8,192 bytes an element and 400 a byte of text cover what densely filled maps need while they are loaded, projected and copied by the renderer, measured by the browser's own allocator. A few unusual shapes need more than in proportion to their size, and may not open though the sum allows them: hundreds of linked nodes on one point, very long lines, many long connectors on one node, many `repeat` rings on each node. The other 2 GiB is for the edit history, the frames and the browser. |
+| The length of the text | What a map needs is known only once it is read. So in a browser a text over 357,913,941 bytes (`MAX_MAP_BYTES`), which the same 2 GiB could not even read, is refused before it is parsed (`TooLarge`). |
 | The tree's depth | **None.** Every walk is iterative. |
-| The number of nodes | None beyond the ids there are and, on wasm32, the element bound above. |
+| The number of nodes | None beyond the ids there are and, in a browser, the limit above. |
 | A node's JSON nesting | At most 9 levels below the node object, by the schema: a portal end's label's span's link target is the deepest. The JSON reader allows 128, and reads each node on its own, so a valid file never comes near it; a text that does is refused, never a crash. |
 | Counts an index addresses | Palettes, theme variables and variants, verbs, edits, presentations: at most 65,536 each. |
 | A definition's nesting | An edit's `mutator` nests at most 32 levels and has at most 65,536 parts ([`edits.md`](./edits.md#bounds)). Inside `edits` a text nesting deeper than any such definition can is refused as too deep a definition, before the JSON reader's own limit. |
