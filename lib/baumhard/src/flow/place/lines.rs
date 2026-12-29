@@ -211,6 +211,7 @@ impl Lines<'_> {
             level: true,
             ornament: false,
             baseline: self.run.baseline(),
+            pins: &[],
         }
     }
 
@@ -615,6 +616,7 @@ fn lay_lines(
     let placed = PlacedRun {
         glyphs: out.glyphs,
         truncated,
+        pushed: 0.0,
     };
     if used_filler || (placed_run.is_some() && filler.is_none()) {
         (placed_run, placed)

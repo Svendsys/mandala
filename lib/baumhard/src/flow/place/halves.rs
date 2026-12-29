@@ -372,6 +372,23 @@ pub(crate) fn frame_budget(glyphs: usize) -> usize {
     floor.max(STEPS_PER_GLYPH.saturating_mul(glyphs.min(MAX_PLACED_GLYPHS)))
 }
 
+#[cfg(any(test, fuzzing))]
+thread_local! {
+    /// The fuzz harness's ceiling on the glyph steps one frame laid on
+    /// this thread may take: `None`, as it is unless a harness sets it,
+    /// for no ceiling but the frame's budget. A frame that takes more has
+    /// its budget ended there ([`Work::take`]) and [`FRAME_CUT`] set: so
+    /// it stops as a frame whose budget is spent stops, at most
+    /// [`overshoot_steps`] further, whichever of its searches it was in.
+    /// Test and fuzz builds only, as `geometry::UNTANGLE_CEILING`: a
+    /// shipped build has no ceiling and reads none.
+    pub(crate) static FRAME_CEILING: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// Whether [`FRAME_CEILING`] has cut a frame short on this thread
+    /// since it was last cleared: what was laid out then is not what the
+    /// map lays out. Test and fuzz builds only.
+    pub(crate) static FRAME_CUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 // What a frame's work is counted as, in glyph steps (rulings R46.1,
 // R47.3). Each weight is the most one unit of that work took under the
 // ASan fuzz build, divided by 16 µs — about the most a glyph step of
@@ -1747,9 +1764,7 @@ impl Reach {
         let support = (normal * half).length();
         let along = rise * normal.y;
         Reach {
-            toward: bends
-                .and_then(|axes| clears_at(rise, half, normal, axes))
-                .unwrap_or(support - along),
+            toward: bends.map_or(support - along, |axes| clears_at(rise, half, normal, axes)),
             away: support + along,
         }
     }
@@ -1761,9 +1776,12 @@ impl Reach {
 /// under it (#400): where that point lies on a bend, which is an ellipse's
 /// arc of semi-axes `axes` ([`ArcPath::bend_axes`]) — a rounded corner's a
 /// circle's, a sharp one's of no size — running on into the outline's
-/// sides past its ends. `None` where the normal is level or plumb, on a
-/// side or at an ellipse's tip, where the box's own half size is the
-/// answer, and where the answer is not a number.
+/// sides past its ends. Where the normal is level or plumb, on a side or
+/// at an ellipse's tip, it is the box's own half size, less its rise.
+///
+/// What a frame's band curve is offset by ([`Reach`]) and a `repeat`
+/// ring is pushed out by (`clear::short_of`): the one measure of an ink
+/// off its outline.
 ///
 /// Taken from the bend's center, in the quarter the normal points into,
 /// the box's nearest corner leaves the outline where it leaves the bend,
@@ -1773,9 +1791,10 @@ impl Reach {
 /// out by hand, so that a bend however large answers as a small one does.
 ///
 /// Cost: O(1).
-fn clears_at(rise: f32, half: Vec2, normal: Vec2, axes: Vec2) -> Option<f32> {
+pub(super) fn clears_at(rise: f32, half: Vec2, normal: Vec2, axes: Vec2) -> f32 {
+    let own = (normal * half).length() - rise * normal.y;
     if normal.x == 0.0 || normal.y == 0.0 {
-        return None;
+        return own;
     }
     let (nx, ny) = (f64::from(normal.x).abs(), f64::from(normal.y).abs());
     let (a, b) = (f64::from(axes.x), f64::from(axes.y));
@@ -1816,7 +1835,12 @@ fn clears_at(rise: f32, half: Vec2, normal: Vec2, axes: Vec2) -> Option<f32> {
         _ => beside.min(above),
     };
     let at = at as f32;
-    at.is_finite().then_some(at)
+    // Not a number: the support of the ellipse the box bounds.
+    if at.is_finite() {
+        at
+    } else {
+        own
+    }
 }
 
 /// An ink as a frame line's pairwise rule sets it ([`pair`]).
@@ -3613,6 +3637,22 @@ impl Work {
             PAST_BUDGET.with(|most| most.set(most.get().saturating_add(past)));
         }
         self.spent.set(self.spent.get().saturating_add(steps));
+        #[cfg(any(test, fuzzing))]
+        self.within_ceiling();
+    }
+
+    /// End the budget of a frame that has taken more than the fuzz
+    /// harness's [`FRAME_CEILING`], and mark it ([`FRAME_CUT`]). Test and
+    /// fuzz builds only. O(1).
+    #[cfg(any(test, fuzzing))]
+    fn within_ceiling(&self) {
+        if FRAME_CEILING
+            .with(Cell::get)
+            .is_some_and(|most| self.spent.get() > most)
+        {
+            self.budget.set(0);
+            FRAME_CUT.with(|cut| cut.set(true));
+        }
     }
 
     /// Count shaping `run` (ruling R46.1).
@@ -3733,6 +3773,8 @@ impl Work {
         self.glyphs.set(glyphs);
         self.budget.set(frame_budget(glyphs));
         self.reserve.set(untouched_steps(glyphs, self.classes.get()));
+        #[cfg(any(test, fuzzing))]
+        self.within_ceiling();
     }
 
     /// Hold back [`untouched`]'s share for a text whose inks can take
@@ -7276,6 +7318,7 @@ fn line_walk<'p>(path: &'p ArcPath, run: &ShapedRun, outward: bool) -> PathWalk<
         level: false,
         ornament: true,
         baseline: run.baseline(),
+        pins: &[],
     }
 }
 
@@ -8154,6 +8197,7 @@ pub(super) fn place_halves(
             PlacedRun {
                 glyphs: Vec::new(),
                 truncated: false,
+                pushed: 0.0,
             },
         )
     };
@@ -8786,7 +8830,11 @@ pub(super) fn place_halves(
     let changed = (sized && fitted.is_some()) || side.is_some() || scale != 1.0;
     let mut glyphs = text;
     glyphs.extend(sides);
-    let placed = PlacedRun { glyphs, truncated };
+    let placed = PlacedRun {
+        glyphs,
+        truncated,
+        pushed: 0.0,
+    };
     (changed.then(|| uninked(drawn)), placed)
 }
 
@@ -8861,6 +8909,7 @@ pub(crate) fn pair_seam(
         level: false,
         ornament: true,
         baseline: 0.0,
+        pins: &[],
     };
     let band = Band {
         offset,

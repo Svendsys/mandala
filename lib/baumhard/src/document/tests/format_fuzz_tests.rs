@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 /// Every minimized input a fuzz target found, by the symptom it had.
 /// Each is replayed through every property here; its own test below
 /// pins the symptom. The fuzz targets read these files as seeds.
-const FINDINGS: [(&str, &[u8]); 13] = [
+const FINDINGS: [(&str, &[u8]); 14] = [
     (
         "c1_control_saved_raw",
         include_bytes!("fuzz_findings/c1_control_saved_raw.mandala.json"),
@@ -108,6 +108,13 @@ const FINDINGS: [(&str, &[u8]); 13] = [
     (
         "a_number_past_f32_in_an_edit",
         include_bytes!("fuzz_findings/a_number_past_f32_in_an_edit.mandala.json"),
+    ),
+    // CI's load_raw job on #417: a frame of 58 commas searched for a place
+    // nearer its outline (#400), its lay past what the loader check's
+    // measured rates reckoned for it.
+    (
+        "a_frame_searched_for_a_nearer_place",
+        include_bytes!("fuzz_findings/a_frame_searched_for_a_nearer_place.mandala.json"),
     ),
 ];
 

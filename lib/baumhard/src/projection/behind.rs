@@ -504,6 +504,7 @@ impl Projector {
             let placed = PlacedRun {
                 glyphs: shown,
                 truncated: placed.truncated,
+                pushed: 0.0,
             };
             let placed = match before[k].as_ref().map(|r| r.shaped()) {
                 Some(RunShape::Path { placed: was, .. }) if **was == placed => was.clone(),

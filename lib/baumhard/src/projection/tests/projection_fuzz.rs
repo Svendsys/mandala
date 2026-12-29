@@ -81,7 +81,10 @@
 //! `RING_STEPS_A_GLYPH` a glyph and `RING_SETUP_STEPS`, stated from sweeps
 //! of the rings the bound admits — laid `RING_LAYS_A_CHECK` times, once in
 //! each projection the check makes, fits the input's share,
-//! `flow_fuzz::INPUT_STEPS`. The flow harnesses hold their rings to
+//! `flow_fuzz::INPUT_STEPS`. Such a ring is laid again at each push tried
+//! to clear its outline (#400), eleven times at most, and what those lays
+//! take together is held to a share of its own, `RING_SEARCH_STEPS`. The
+//! flow harnesses hold their rings to
 //! `MAX_RING_GLYPHS` for the same reason (B17.2b). A ring's glyphs are
 //! bounded as its outline's perimeter at its reach over the least step one
 //! of them takes along it: a copy of its text shaped as the ring shapes it,
@@ -89,15 +92,25 @@
 //! step placement can give it at any direction (`least_steps`; ruling
 //! B47.4) — a dash, stepped by its ink, takes a hair where the path runs
 //! steep — and its `spacing`, with `RING_STEP_SLACK` more for where a ring
-//! turns. A ring of text laid by halves — any other fit — is held the
-//! same way, to the steps one lay of it may take, `FRAME_STEPS_A_LAY`: its
+//! turns. A ring of text laid by halves — any other fit — is admitted the
+//! same way, where a lay of it is reckoned within `FRAME_STEPS_A_LAY`: its
 //! text's characters and the glyphs its side ornament may lay
 //! (`side_glyphs`), at `FRAME_STEPS_A_GLYPH` and `FRAME_STEPS_A_SIDE_GLYPH`,
 //! and `FRAME_SETUP_STEPS` (`frame_steps`). The flow harnesses lay such a
 //! frame once an input and give it the whole share; a check here lays it
 //! up to ten times. The rates are measured, and an input no sweep tried can
-//! break them: the check holds each ring the fuzzer lays to them
+//! break them. The check holds each `Repeat` ring the fuzzer lays to them
 //! (`rings_within_their_work`), so a fuzz run finds the next one.
+//!
+//! **A text frame's ceiling** (#400). A frame's rates only sort frames: a
+//! frame lays its lines as many times as its searches take — for a curve
+//! its inks clear, a nearer place, a smaller size — which cannot be told
+//! before it is laid, and CI's load_raw job on #417 laid one of 58 commas
+//! 20,011 steps where the rates gave 19,328. So the check measures it, as
+//! it measures the untangling below: it sets `halves::FRAME_CEILING` to
+//! `FRAME_STEPS_A_LAY`, and a frame that takes more in one lay is stopped
+//! as one whose budget is spent, and marks the check, which is abandoned
+//! and counted as cut short.
 //!
 //! **The shaper's `.notdef` passes are not measured** (#387). A lay that
 //! shapes text again — a frame's reshape of a text that holds a tab, its
@@ -236,6 +249,8 @@ use crate::document::writer::transaction::TransactionKind;
 use crate::document::writer::ChangeSource;
 use crate::engine::interpolate::Snap;
 use crate::engine::tree::Tree;
+#[cfg(any(test, fuzzing))]
+use crate::flow::tests::flow_fuzz::INPUT_WORK_MICROS;
 use crate::flow::tests::flow_fuzz::{INPUT_STEPS, MAX_FRAME_GLYPHS};
 use crate::flow::{Rect, LINE_HEIGHT_FACTOR, MAX_PLACED_GLYPHS};
 use crate::font::fallback::DEFAULT_FACE;
@@ -317,9 +332,7 @@ fn left_the_bound(p: &Projected) -> bool {
         // The lays that follow are of the map as changed: their most is
         // counted afresh ([`laid_within`]).
         #[cfg(any(test, fuzzing))]
-        crate::flow::MOST_RING_LAY.with(|most| most.set(0));
-        #[cfg(any(test, fuzzing))]
-        crate::flow::MOST_OPEN_LAY.with(|most| most.set(0));
+        count_lays_afresh();
         #[cfg(test)]
         LAID_AFTER.with(|laid| laid.set(Some(0)));
         return false;
@@ -346,9 +359,10 @@ fn laid_within(p: &Projected) -> Result<usize, String> {
 
 /// How many loaded maps [`check_projects`] has projected, how many it
 /// skipped as outside the bound, and how many it abandoned when their
-/// untangling reached [`MAX_UNTANGLE_SAMPLES`], on this thread: what a
-/// fuzz run reports (ruling B7.3), and, since a test runs on a thread of
-/// its own, exactly what a test's own sweep made.
+/// untangling reached [`MAX_UNTANGLE_SAMPLES`] or a lay of their frame
+/// passed [`FRAME_STEPS_A_LAY`], on this thread: what a fuzz run reports
+/// (ruling B7.3), and, since a test runs on a thread of its own, exactly
+/// what a test's own sweep made.
 pub fn projection_counts() -> (usize, usize, usize) {
     (
         PROJECTED.with(Cell::get),
@@ -459,7 +473,8 @@ fn lays_glyphs(tree: &Tree<DocElement>, ring: NodeId) -> bool {
 /// node's outline by for it (`stages::clearance`), its frame's `inset` and
 /// a `gap` for each ring inside it, as resolved, and the line heights of
 /// the rings inside it — each [`MOST_RING_LINE_HEIGHT`] at most where it
-/// may lay a glyph ([`lays_glyphs`]), and none where it may not. No ring of
+/// may lay a glyph ([`lays_glyphs`]), with [`RING_PUSH`] of it more for how
+/// far it may be pushed out, and none where it may not. No ring of
 /// the frame lies further out than its outermost. `0` for a frame of no
 /// rings. O(its rings).
 pub(crate) fn outline_reach(tree: &Tree<DocElement>, frame: NodeId) -> f64 {
@@ -474,7 +489,7 @@ pub(crate) fn outline_reach(tree: &Tree<DocElement>, frame: NodeId) -> f64 {
     let laying = inside.iter().filter(|&&ring| lays_glyphs(tree, ring)).count();
     let resolved = resolve_frame(tree, frame, &mut ());
     f64::from(resolved.inset)
-        + laying as f64 * f64::from(MOST_RING_LINE_HEIGHT)
+        + laying as f64 * (1.0 + RING_PUSH) * f64::from(MOST_RING_LINE_HEIGHT)
         + inside.len() as f64 * f64::from(resolved.gap)
 }
 
@@ -525,8 +540,9 @@ pub(crate) fn drawn_bound(tree: &Tree<DocElement>, node: NodeId) -> Rect {
     geometry::drawn_rect(data.position, data.min_size, corners)
 }
 
-/// How many times a check lays a ring at most (ruling B47.3): once in each
-/// full projection it makes — its first, and the sweep's comparison — and
+/// How many times a check has a ring laid at most (ruling B47.3), a
+/// `Repeat` ring's search for its push one of them (`RING_SEARCH_STEPS`):
+/// once in each full projection it makes — its first, and the sweep's comparison — and
 /// for its one edit at most four updates, each followed by the oracle's
 /// full projection: a transaction's two stages, its interpolation and its
 /// commit (`sweep`). A fuzz build shares no placement between them. Each
@@ -601,8 +617,44 @@ pub const RING_SETUP_STEPS: usize = 8_192;
 /// `😀`, an emoji of the same width, in place of `🌸`, and the same glyphs
 /// and steps, it ran its input in 0.73 s under ASan (`cargo fuzz run
 /// load_raw <file> -- -runs=1`, the load average some 3), against the 20 s
-/// timeout, `flow_fuzz::FUZZ_TIMEOUT_SECONDS`.
+/// timeout, `flow_fuzz::FUZZ_TIMEOUT_SECONDS`. A ring that must be pushed
+/// out to clear its outline is laid several times for one of those lays
+/// (#400), and what they take together is `RING_SEARCH_STEPS`'s to hold.
 pub const MOST_RING_GLYPHS: usize = (INPUT_STEPS / RING_LAYS_A_CHECK - RING_SETUP_STEPS) / RING_STEPS_A_GLYPH;
+
+/// What a glyph step of a ring of ten thousand steps or more costs under
+/// the ASan fuzz build, in nanoseconds: the most measured of such
+/// placements, 8.9 µs. [`ASAN_STEP_NANOS`](crate::flow::tests::flow_fuzz::ASAN_STEP_NANOS),
+/// which has the measurement, is of a small one's first, cold run.
+#[cfg(any(test, fuzzing))]
+const RING_STEP_NANOS: u64 = 8_900;
+
+/// The most glyph steps a `Repeat` ring's lays in search of its push
+/// (`flow::place_ring_clear`: at most eleven, most rings' one or two) may
+/// take together in one projection (#400), 168,539: what laid
+/// [`RING_LAYS_A_CHECK`] times takes no longer than an input's share of the
+/// timeout, at [`RING_STEP_NANOS`] a step. Not bounded before the ring is
+/// laid: eleven lays each at the most of [`RING_STEPS_A_GLYPH`] would run
+/// past it, and no ring does that. Of 2,223 rings the bound admits — 39
+/// texts, ornaments, letters, emoji and code points no face draws, at 0.05
+/// and 0.25 of their node, spaced 0, 0.25 and 1, round an ellipse, a sharp
+/// and a rounded rectangle from 10 to 1,000 across — the most any took was
+/// 101,894 steps, in four lays: `🌸·` at a quarter of a sharp rectangle
+/// 1,000 across, 78 glyphs. Of 4,032 more, to 2,500 by 1,500 and some
+/// too short for one copy of their text, the most any of up to 99 glyphs
+/// took was 156,318: `🌸·` six times over at 40 points, round an ellipse
+/// 1,000 by 300. The check holds every ring the fuzzer lays to it
+/// (`rings_within_their_work`), so a fuzz run finds the next one.
+#[cfg(any(test, fuzzing))]
+pub(crate) const RING_SEARCH_STEPS: usize =
+    (INPUT_WORK_MICROS * 1_000 / RING_STEP_NANOS) as usize / RING_LAYS_A_CHECK;
+
+/// How far a `Repeat` ring may be pushed out to clear its outline, in its
+/// line height, and the rings outside it with it (#400): a quarter. Stated
+/// from the sweep of `RING_SEARCH_STEPS`, whose furthest was pushed 0.24
+/// of one. A ring's own push lengthens its path within what
+/// [`RING_STEP_SLACK`] adds.
+pub(crate) const RING_PUSH: f64 = 0.25;
 
 /// The most glyphs `ring` may lay, laid `Repeat` (ruling B47.3), bounded
 /// before it is laid: the perimeter its outline can have, over the least
@@ -829,49 +881,64 @@ fn repeat_rings_fit(tree: &Tree<DocElement>, frame: NodeId) -> bool {
         })
 }
 
-/// The most glyph steps a frame laid by halves — a ring of text of any fit
-/// but `Repeat` — takes for each character of its text, past
-/// [`FRAME_SETUP_STEPS`] and its side ornament's (ruling B47.3, on the
-/// review of #378). Stated from measurement, as [`RING_STEPS_A_GLYPH`] is:
-/// the engine bounds a frame's work by its budget, 400,000 steps at the
-/// least (R44.2), which the flow harnesses give one lay of an input's share
-/// and a check here lays up to [`RING_LAYS_A_CHECK`] times. A sweep of
-/// 1,080 frames — 1 to 151 characters of Latin, of seven scripts and of
-/// code points no face holds; `spread`, `fit` and `once`; no ornament, `✦`,
-/// a 60-character one and a 256-character one; round ellipses 1 to 8,000
-/// across from a twentieth of their size to the least — took at most 192 a
-/// character with 320 a side glyph and 8,192 (`latin spread`, a `✦`, 100
-/// across: 1,730 short of it).
+/// The glyph steps a frame laid by halves — a ring of text of any fit but
+/// `Repeat` — is reckoned to take for each character of its text, past
+/// [`FRAME_SETUP_STEPS`] and its side ornament's, where the bound decides
+/// whether to admit it (ruling B47.3, on the review of #378). Stated from
+/// measurement, as [`RING_STEPS_A_GLYPH`] is: the engine bounds a frame's
+/// work by its budget, 400,000 steps at the least (R44.2), which the flow
+/// harnesses give one lay of an input's share and a check here lays up to
+/// [`RING_LAYS_A_CHECK`] times. A sweep of 1,080 frames — 1 to 151
+/// characters of Latin, of seven scripts and of code points no face holds;
+/// `spread`, `fit` and `once`; no ornament, `✦`, a 60-character one and a
+/// 256-character one; round ellipses 1 to 8,000 across from a twentieth of
+/// their size to the least — took at most 192 a character with 320 a side
+/// glyph and 8,192 (`latin spread`, a `✦`, 100 across: 1,730 short of it).
 /// `test_every_text_frame_the_bound_admits_fits_the_share` holds the
 /// densest admitted frames to it.
+///
+/// It is no ceiling on what a frame takes. The sweep laid ellipses alone,
+/// before a frame was laid again for a place nearer its outline (#400), in
+/// two climbs of 64 lays at most, each halved back from; and 150 letters
+/// `once` round a rounded rectangle 30 × 700, not searched at all, took
+/// 68,861 steps where this reckons 36,992. A rate that held every such
+/// frame would admit hardly any. So it sorts frames, and what a lay takes
+/// is held by the ceiling a check lays it under, [`FRAME_STEPS_A_LAY`].
 pub const FRAME_STEPS_A_GLYPH: usize = 192;
 
-/// The most glyph steps a frame laid by halves takes for each glyph its
-/// side ornament may lay (`side_glyphs`), past its text's: from the same
-/// sweep, whose ornaments took at most 292 a glyph of their bound.
+/// The glyph steps a frame laid by halves is reckoned to take for each
+/// glyph its side ornament may lay (`side_glyphs`), past its text's: from
+/// the same sweep, whose ornaments took at most 292 a glyph of their bound.
 pub const FRAME_STEPS_A_SIDE_GLYPH: usize = 320;
 
-/// The most glyph steps a frame laid by halves takes past its glyphs'
-/// steps: from the same sweep, as [`RING_SETUP_STEPS`].
+/// The glyph steps a frame laid by halves is reckoned to take past its
+/// glyphs' steps: from the same sweep, as [`RING_SETUP_STEPS`].
 pub const FRAME_SETUP_STEPS: usize = 8_192;
 
 /// The most glyph steps one lay of a frame laid by halves may take inside
 /// the bound (ruling B47.3): the input's share, `flow_fuzz::INPUT_STEPS`,
-/// over the [`RING_LAYS_A_CHECK`] times a check lays it, 46,439. The flow
-/// harnesses give one frame the whole share, since they lay it once; a
-/// frame admitted by that one lay's share took 18.4 s of a check under ASan
-/// in three lays — 80 letters `fit` with a 60-character ornament round an
-/// ellipse 1,000 across, 185,336 steps a lay (184,557 since #382) — where
-/// ten would have taken a minute. Under ASan (`cargo fuzz run load_raw
-/// <file> -- -runs=1`, the load average some 2.5), the densest frame this
-/// admits by its steps, 151 letters `spread` round an ellipse 1,000 across,
-/// 22,872 steps a lay, ran its input in 0.50 s. The slowest it admitted,
-/// 151 characters of seven scripts `once` with a `✦` round one 100 across,
-/// 21,702 steps a lay, ran in 3.1 s in three lays, some 10 s in ten, under
-/// the 20 s timeout: most of its time is shaping its text in the faces its
-/// scripts fall back to, which a full projection does again and no step
-/// counts. It is excluded since #387: no one face draws its seven scripts,
-/// so its side shapings may pay `.notdef` passes the bound cannot count
+/// over the [`RING_LAYS_A_CHECK`] times a check lays it, 46,439. The bound
+/// admits a frame `frame_steps` reckons within it, and a check lays the
+/// frame under it as a ceiling (`under_ceiling`): the engine counts all
+/// a frame's work in one place, every lay of every search it makes among
+/// it, and a frame that takes more is stopped there as one whose budget is
+/// spent, and its check abandoned. So no lay a check finishes took more,
+/// whatever the frame searched for, and one it abandons took at most
+/// `halves::overshoot_steps` more. The flow harnesses give one frame the
+/// whole share, since they lay it once; a frame admitted by that one lay's
+/// share took 18.4 s of a check under ASan in three lays — 80 letters
+/// `fit` with a 60-character ornament round an ellipse 1,000 across,
+/// 185,336 steps a lay (184,557 since #382) — where ten would have taken a
+/// minute. Under ASan (`cargo fuzz run load_raw <file> -- -runs=1`, the
+/// load average some 2.5), the densest frame this admits by its steps, 151
+/// letters `spread` round an ellipse 1,000 across, 22,872 steps a lay, ran
+/// its input in 0.50 s. The slowest it admitted, 151 characters of seven
+/// scripts `once` with a `✦` round one 100 across, 21,702 steps a lay, ran
+/// in 3.1 s in three lays, some 10 s in ten, under the 20 s timeout: most
+/// of its time is shaping its text in the faces its scripts fall back to,
+/// which a full projection does again and no step counts. It is excluded
+/// since #387: no one face draws its seven scripts, so its side shapings
+/// may pay `.notdef` passes the bound cannot count
 /// (`frame_may_shape_notdef`). That shaping is what a check's projections
 /// cost for every flow, a section's and a path's too, and this bound does
 /// not hold it.
@@ -902,10 +969,11 @@ fn side_glyphs(sides: &str, font: &FontRef, size: f64, perimeter: f64) -> usize 
     ((copies.ceil() as usize + 2) * chars).min(MAX_PLACED_GLYPHS)
 }
 
-/// The most glyph steps one lay of `ring`, a ring of `frame` laid by
-/// halves — any fit but `Repeat` — may take (ruling B47.3): its text's
-/// glyphs, a glyph a character, at [`FRAME_STEPS_A_GLYPH`], its side
-/// ornament's ([`side_glyphs`]) at [`FRAME_STEPS_A_SIDE_GLYPH`], and
+/// The glyph steps one lay of `ring`, a ring of `frame` laid by halves —
+/// any fit but `Repeat` — is reckoned to take, by which the bound admits
+/// it (ruling B47.3; what a lay takes is held by [`FRAME_STEPS_A_LAY`]):
+/// its text's glyphs, a glyph a character, at [`FRAME_STEPS_A_GLYPH`], its
+/// side ornament's ([`side_glyphs`]) at [`FRAME_STEPS_A_SIDE_GLYPH`], and
 /// [`FRAME_SETUP_STEPS`]. The ornament's least size is its ring's at
 /// `min_size` (D5), times a `Fit`'s least scale where that is less than
 /// one. `None` for a `Repeat` ring ([`repeat_glyphs`] bounds those) and a
@@ -1601,8 +1669,9 @@ fn face_advances(data: &[u8], index: u32) -> Option<FaceAdvances> {
 
 /// The projection properties of a map the loader accepted (see the module
 /// docs): `Ok` when they hold, when the map is outside the bound, when its
-/// untangling reaches [`MAX_UNTANGLE_SAMPLES`], or when the check's own
-/// edit takes it out of the bound — each skipped, and counted apart.
+/// untangling reaches [`MAX_UNTANGLE_SAMPLES`] or a lay of its frame
+/// passes [`FRAME_STEPS_A_LAY`], or when the check's own edit takes it out
+/// of the bound — each skipped, and counted apart.
 pub fn check_projects(doc: &Document) -> Result<(), String> {
     if !within_bound(doc) {
         SKIPPED.with(|n| n.set(n.get() + 1));
@@ -1657,36 +1726,63 @@ fn held<R>(check: impl FnOnce() -> R) -> (R, bool) {
     (checked, GONE.with(Cell::get))
 }
 
-/// `check` under the untangling ceiling, [`MAX_UNTANGLE_SAMPLES`], and
-/// whether the ceiling cut it short. The ceiling and the mark are clear
-/// again however `check` ends, by return or by panic. Test and fuzz
-/// builds only. O(`check`).
+/// `check` under the untangling ceiling, [`MAX_UNTANGLE_SAMPLES`], and a
+/// frame's, [`FRAME_STEPS_A_LAY`] a lay, and whether either cut it short
+/// ([`cut_short`]). The ceilings and their marks are clear again however
+/// `check` ends, by return or by panic. Test and fuzz builds only.
+/// O(`check`).
 #[cfg(any(test, fuzzing))]
 pub(crate) fn under_ceiling<R>(check: impl FnOnce() -> R) -> (R, bool) {
+    use crate::flow::{FRAME_CEILING, FRAME_CUT};
     use crate::projection::geometry::{UNTANGLE_CEILING, UNTANGLE_CUT};
-    /// Clears the ceiling and the mark when it goes.
+    /// Clears the ceilings and their marks when it goes.
     struct Clear;
     impl Drop for Clear {
         fn drop(&mut self) {
             UNTANGLE_CEILING.with(|ceiling| ceiling.set(None));
             UNTANGLE_CUT.with(|cut| cut.set(false));
+            FRAME_CEILING.with(|ceiling| ceiling.set(None));
+            FRAME_CUT.with(|cut| cut.set(false));
         }
     }
     let _clear = Clear;
     UNTANGLE_CEILING.with(|ceiling| ceiling.set(Some(MAX_UNTANGLE_SAMPLES)));
     UNTANGLE_CUT.with(|cut| cut.set(false));
+    FRAME_CEILING.with(|ceiling| ceiling.set(Some(FRAME_STEPS_A_LAY)));
+    FRAME_CUT.with(|cut| cut.set(false));
     let checked = check();
-    (checked, UNTANGLE_CUT.with(Cell::get))
+    (checked, cut_short())
+}
+
+/// Whether a ceiling [`under_ceiling`] sets has cut this thread's check
+/// short: its untangling, or a lay of a frame. Test and fuzz builds only.
+/// O(1).
+#[cfg(any(test, fuzzing))]
+fn cut_short() -> bool {
+    crate::projection::geometry::UNTANGLE_CUT.with(Cell::get) || crate::flow::FRAME_CUT.with(Cell::get)
+}
+
+/// Clears what this thread's lays have counted, for a projection whose
+/// lays are to be held ([`rings_within_their_work`]): the most steps of a
+/// lay round a closed path, of a `repeat` ring's lays in search of its
+/// push, and of a lay along an open path. O(1).
+#[cfg(any(test, fuzzing))]
+pub(crate) fn count_lays_afresh() {
+    crate::flow::MOST_RING_LAY.with(|most| most.set(0));
+    crate::flow::MOST_RING_SEARCH.with(|most| most.set(0));
+    crate::flow::MOST_OPEN_LAY.with(|most| most.set(0));
 }
 
 /// The work bound's end-to-end property (ruling B47.3), read from the
 /// projection `p` of a map inside the bound, whose rings' placements took
 /// at most `most` glyph steps each (`flow::MOST_RING_LAY`, cleared before
-/// it): every `Repeat` ring lays no more glyphs than [`repeat_glyphs`]
-/// read for it, and no ring's lay took more steps than the most the bound
+/// it, [`count_lays_afresh`]): every `Repeat` ring lays no more glyphs than
+/// [`repeat_glyphs`] read for it, and no ring's lay took more steps than the most the bound
 /// allows any ring of the map — [`RING_STEPS_A_GLYPH`] a glyph of a
-/// `Repeat` ring's bound and [`RING_SETUP_STEPS`], [`frame_steps`] for a
-/// ring laid by halves, and the larger setup for a ring of no text. The
+/// `Repeat` ring's bound and [`RING_SETUP_STEPS`], [`FRAME_STEPS_A_LAY`]
+/// for a ring laid by halves, and the larger setup for a ring of no text.
+/// In a check no frame's lay can fail that: one that takes more is cut
+/// short there, and the check abandoned ([`under_ceiling`]). The
 /// map holds one ring of text at most, so the most of its lays is that
 /// ring's, or a ring's of no text. The steps and the rates are stated
 /// from measurement, which an input no sweep tried can break: this is
@@ -1695,6 +1791,9 @@ pub(crate) fn under_ceiling<R>(check: impl FnOnce() -> R) -> (R, bool) {
 /// of a map still inside the bound (`laid_within`). `Ok(most)`, the steps
 /// it held. A placement the test build shares from an earlier projection
 /// (`stages::memo`) is not laid again, and counts nothing.
+///
+/// And no `repeat` ring's lays in search of its push took more steps
+/// together than [`RING_SEARCH_STEPS`] (`flow::MOST_RING_SEARCH`, #400).
 ///
 /// And every connector's and line link's body laid along its open path,
 /// as the projection laid them since `flow::MOST_OPEN_LAY` was last
@@ -1721,6 +1820,12 @@ pub(crate) fn rings_within_their_work(p: &Projected, most: usize) -> Result<usiz
             ));
         }
     }
+    let search = crate::flow::MOST_RING_SEARCH.with(Cell::get);
+    if search > RING_SEARCH_STEPS {
+        return Err(format!(
+            "a ring's lays in search of its push took {search} glyph steps, past {RING_SEARCH_STEPS} (#400)"
+        ));
+    }
     use crate::projection::state::UnitBody;
     let tree = p.doc.tree();
     let mut allowed = RING_SETUP_STEPS.max(FRAME_SETUP_STEPS);
@@ -1737,9 +1842,11 @@ pub(crate) fn rings_within_their_work(p: &Projected, most: usize) -> Result<usiz
                 return Err(format!("ring {id:?} laid {placed} glyphs, its bound {bound}"));
             }
         }
-        if let Some(steps) = ring_steps(tree, frame, id) {
-            allowed = allowed.max(steps);
-        }
+        let steps = match frame_glyphs(tree, frame, id) {
+            Some(_) => Some(FRAME_STEPS_A_LAY),
+            None => ring_steps(tree, frame, id),
+        };
+        allowed = allowed.max(steps.unwrap_or(0));
     }
     if most > allowed {
         return Err(format!(
@@ -1751,34 +1858,32 @@ pub(crate) fn rings_within_their_work(p: &Projected, most: usize) -> Result<usiz
     Ok(most)
 }
 
-/// Whether every text frame of `p` round a sharp or rounded rectangle
-/// keeps its inks off the outline each ring runs round (#400, ruling
-/// B52.1; `format/schema.md`, "A frame's text sits on one curve"): the box
-/// of every ink the projector answers of the ring
+/// Whether every text frame of `p` round a sharp or rounded rectangle, and
+/// every `repeat` ring round any outline, keeps its inks off the outline
+/// each ring runs round (#400, rulings B52.1 and B52.2;
+/// `format/schema.md`, "A frame's text sits on one curve"): the box of
+/// every ink the projector answers of the ring
 /// ([`Projector::ring_inks`](crate::projection::Projector::ring_inks))
-/// against the node's plain rectangle (`clearance`), no nearer than its
+/// against the node's plain outline (`clearance`), no nearer than its
 /// frame's inset and the rings and gaps inside it set it off, to a
 /// hundredth of a point and the float steps its place takes. `Ok` with the
 /// inks held.
 ///
-/// A `repeat` ring, directional ones among them, is not held: its
-/// ornaments are pushed off the outline by the ellipse in their box, not
-/// the box (design §6.4). Nor is a frame round an ellipse, which the
-/// aspect sweep holds (`band_residual`).
+/// A directional ring is not held: its corner glyph's box covers the
+/// corner it is drawn round (#324). Nor is a frame round an ellipse, which
+/// the aspect sweep holds (`band_residual`).
 ///
 /// Cost: O(1) an ink.
 pub(crate) fn rings_clear_their_outlines(p: &Projected) -> Result<usize, String> {
     use crate::document::element::DocKind;
     use crate::flow::tests::halves_tests::{clearance, REACH_TOLERANCE};
-    use crate::flow::Outline;
+    use crate::flow::{offset, Outline, RingLayout};
     use crate::projection::state::UnitBody;
     use crate::projection::tests::maps::kids;
     let mut held = 0;
     for (id, node) in &p.projector.nodes {
-        if !matches!(node.outline, Outline::RoundedRect { .. }) {
-            continue;
-        }
-        // The line heights of the rings inside this one, and how many: in
+        // What the rings inside this one take — each its line height and
+        // what it was pushed out by, as it is placed — and how many: in
         // the document's order, which `node.units`, a ring inserted since
         // at its end, need not hold.
         let mut inside = (0.0_f32, 0_u32);
@@ -1789,18 +1894,31 @@ pub(crate) fn rings_clear_their_outlines(p: &Projected) -> Result<usize, String>
             let Some(UnitBody::Ring(state)) = p.projector.units.get(&ring).map(|unit| &unit.body) else {
                 continue;
             };
-            let (heights, inner) = inside;
-            inside = state.extent.unwrap_or(inside);
+            let (taken, inner) = inside;
+            let thickness = state
+                .flow
+                .placed
+                .as_ref()
+                .map_or(0.0, |p| p.run.line_height + p.placed.pushed);
+            inside = (taken + thickness, inner + 1);
             let Some(resolved) = &state.resolved else {
                 continue;
             };
-            if matches!(resolved.ring.fit, FitMode::Repeat) {
+            let repeats = matches!(resolved.ring.fit, FitMode::Repeat);
+            let held_here = if repeats {
+                !RingLayout::of(&resolved.ring).directional.is_set()
+            } else {
+                matches!(node.outline, Outline::RoundedRect { .. })
+            };
+            if !held_here {
                 continue;
             }
-            let set_off = resolved.frame.inset + heights + inner as f32 * resolved.frame.gap;
+            let set_off = resolved.frame.inset + taken + inner as f32 * resolved.frame.gap;
+            // An ellipse grows by its radii, not by the distance off it.
+            let path = offset(&node.outline, set_off);
             for ink in p.projector.ring_inks(ring) {
                 let far = ink.origin.abs().max(ink.max().abs()).max_element() + set_off;
-                let off = clearance(&node.outline, (ink.origin, ink.max())) - set_off;
+                let off = clearance(&path, (ink.origin, ink.max()));
                 if off < -(REACH_TOLERANCE + CLEAR_STEPS * f32::EPSILON * far) {
                     return Err(format!(
                         "ring {ring:?}: an ink at {ink:?} is {} into the outline {set_off} off {:?} (#400)",
@@ -1914,7 +2032,7 @@ pub(crate) fn ring_steps(tree: &Tree<DocElement>, frame: NodeId, ring: NodeId) -
     }
 }
 
-/// [`check_projects`] once the map is inside the bound, under the ceiling
+/// [`check_projects`] once the map is inside the bound, under the ceilings
 /// it sets: abandoned, with `Ok`, as soon as its first projection is cut
 /// short.
 fn check_within_ceiling(doc: &Document) -> Result<(), String> {
@@ -1923,15 +2041,13 @@ fn check_within_ceiling(doc: &Document) -> Result<(), String> {
     // oracle's full projections do (`stages::memo`): every property here
     // compares by value. A fuzz build shapes every flow.
     #[cfg(any(test, fuzzing))]
-    crate::flow::MOST_RING_LAY.with(|most| most.set(0));
-    #[cfg(any(test, fuzzing))]
-    crate::flow::MOST_OPEN_LAY.with(|most| most.set(0));
+    count_lays_afresh();
     #[cfg(test)]
     let mut p = Projected::new_shared(doc.clone());
     #[cfg(not(test))]
     let mut p = Projected::new(doc.clone());
     #[cfg(any(test, fuzzing))]
-    if crate::projection::geometry::UNTANGLE_CUT.with(Cell::get) {
+    if cut_short() {
         return Ok(());
     }
     // What the bound read of each ring holds of how it was laid (ruling

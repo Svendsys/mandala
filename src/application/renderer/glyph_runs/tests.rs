@@ -122,6 +122,7 @@ fn path_run(run: ShapedRun, placed: Vec<PlacedGlyph>, origin: Vec2) -> GlyphRunD
             placed: Arc::new(PlacedRun {
                 glyphs: placed,
                 truncated: false,
+                pushed: 0.0,
             }),
         },
         origin,

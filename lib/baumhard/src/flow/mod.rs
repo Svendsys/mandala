@@ -60,6 +60,7 @@ pub(crate) use path::ArcPath;
 /// measured on, its table's and the projection's samples' (#313, #356).
 pub(crate) use path::Local;
 pub use path::{MAX_PATH_LENGTH, MAX_TABLE_SAMPLES};
+pub(crate) use place::clear::{place_ring_clear, placed_inks};
 /// The glyph steps a directional ring's one reshape charges, before its
 /// lay reads its budget: what the projection harness's bound counts for
 /// such a ring (#387).
@@ -80,6 +81,9 @@ pub(crate) use place::directional::LAST_RESHAPE;
 /// A run with every glyph's ink measured, text too: what a text ring's
 /// paths stop at (#296).
 pub(crate) use place::halves::inked;
+/// What a frame may take past its budget, and past a harness's ceiling.
+#[cfg(test)]
+pub(crate) use place::halves::overshoot_steps;
 /// The last frame laid by halves on this thread, its text's glyphs and its
 /// work, a test counter: what the projection harness's bound holds a text
 /// frame's work to (ruling B47.3).
@@ -89,6 +93,9 @@ pub(crate) use place::halves::LAST_FRAME;
 /// a lay that paid none (#387).
 #[cfg(test)]
 pub(crate) use place::halves::SHAPE_NOTDEF_STEPS;
+/// The projection harness's ceiling on a frame's work, and its mark (#400).
+#[cfg(any(test, fuzzing))]
+pub(crate) use place::halves::{FRAME_CEILING, FRAME_CUT};
 /// What a connector's or a line link's body may take, its one reshape
 /// included: what the projection harness holds each body to (#387).
 #[cfg(any(test, fuzzing))]
@@ -113,6 +120,12 @@ pub(crate) use place::MOST_OPEN_LAY;
 /// holds each ring's work to (ruling B47.3).
 #[cfg(any(test, fuzzing))]
 pub(crate) use place::MOST_RING_LAY;
+/// The most glyph steps the lays of one `repeat` ring in search of its
+/// push have taken together on this thread since it was cleared, a test
+/// and fuzz counter: what the projection harness holds each such ring's
+/// work to (#400).
+#[cfg(any(test, fuzzing))]
+pub(crate) use place::MOST_RING_SEARCH;
 /// The one reshape a placement along an open path may run past its
 /// budget, and the frame budget's test seam, which the projection's test
 /// of a connector's body reads (#387).

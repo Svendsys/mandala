@@ -159,6 +159,93 @@ pub fn do_flow_pitched_keeps_one_ink_gap_in_every_direction() {
 }
 
 #[test]
+fn test_flow_pitched_keeps_marks_that_touch_in_a_row_to_its_beat() {
+    do_flow_pitched_keeps_marks_that_touch_in_a_row_to_its_beat();
+}
+
+/// Marks whose inks touch in a plain row keep its distance from center to
+/// center whichever way the path runs (ruling B52.5), and a pattern asked
+/// no spacing shows no gap a row does not: its beat is never wider. A dash
+/// 6.2 wide and 1 tall on an advance of 6 is so a line across, its inks
+/// touching, and a ladder down, its rungs 5 apart; on the diagonal and
+/// round an arch the beat is the same. A bar 4.2 wide and 12 tall on an
+/// advance of 4 does not climb over the one before it: down, they only
+/// touch, as they do in the row. With a spacing of 3 the beat is 9.
+///
+/// Controls: every gap kept box to box, as other marks' (`Mark::row`
+/// infinite), red (no ladder is laid); a slack above none
+/// taken for a line's (`loose` without `unbroken`), red (the line's beat
+/// 6.04); a beat kept with no regard to where the inks touch, red (bars
+/// 4 apart down).
+pub fn do_flow_pitched_keeps_marks_that_touch_in_a_row_to_its_beat() {
+    let mark = |wide: f32, tall: f32| {
+        let mut run = dot();
+        run.glyphs[0].advance = wide - 0.2;
+        run.glyphs[0].ink = Some(Ink {
+            min: Vec2::new(-0.1, -3.0 - 0.5 * tall),
+            max: Vec2::new(wide - 0.1, -3.0 + 0.5 * tall),
+        });
+        run
+    };
+    let (dash, bar) = (mark(6.2, 1.0), mark(4.2, 12.0));
+    // The least and the most center-to-center distance, and the widest gap
+    // between two inks, below zero where they lie over each other.
+    let read = |run: &ShapedRun, path: &Curve, spacing: f32| {
+        let boxes = inks(run, &place_pitched(run, path, spacing, [NO_END; 2]));
+        assert!(boxes.len() >= 8, "precondition: {} marks", boxes.len());
+        let (mut least, mut most, mut gap) = (f32::INFINITY, 0.0_f32, f32::NEG_INFINITY);
+        for pair in boxes.windows(2) {
+            let beat = pair[0].center().distance(pair[1].center());
+            (least, most) = (least.min(beat), most.max(beat));
+            gap = gap.max(apart(&pair[0], &pair[1]));
+        }
+        (least, most, gap)
+    };
+    let line = |x: f32, y: f32| Curve::Line(Vec2::ZERO, Vec2::new(x, y));
+    let arch = Curve::Cubic(
+        Vec2::ZERO,
+        Vec2::new(0.0, 90.0),
+        Vec2::new(120.0, 90.0),
+        Vec2::new(120.0, 0.0),
+    );
+    for (way, path) in [
+        ("across", line(103.0, 0.0)),
+        ("down", line(0.0, 103.0)),
+        ("diagonal", line(75.0, 75.0)),
+        ("arch", arch),
+    ] {
+        let (least, most, gap) = read(&dash, &path, 0.0);
+        assert!(
+            most - least <= 0.02 && most <= 6.0 + 1e-3 && least >= 5.5,
+            "{way}: beats of {least} to {most}, a row's 6"
+        );
+        match way {
+            "across" => assert!(gap <= 0.0, "a line across: a gap of {gap}"),
+            "down" => assert!(gap >= 4.5, "a ladder down: {gap} between two rungs"),
+            _ => {}
+        }
+        let (least, most, _) = read(&dash, &path, 3.0);
+        assert!(
+            most - least <= 0.02 && (least - 9.0).abs() <= 0.6,
+            "{way}, spaced: beats of {least} to {most}, a row's 6 and 3"
+        );
+    }
+    let (least, most, gap) = read(&bar, &line(0.0, 203.0), 0.0);
+    assert!(
+        least >= 11.0 && most <= 11.8 + 1e-3 && gap <= -0.2 + 1e-3,
+        "bars down: {least} to {most} apart, touching as in a row at 11.8"
+    );
+    let boxes = inks(&bar, &place_pitched(&bar, &arch, 0.0, [NO_END; 2]));
+    for pair in boxes.windows(2) {
+        let gap = apart(&pair[0], &pair[1]);
+        assert!(
+            (-0.7..=-0.2 + 0.02).contains(&gap),
+            "bars round an arch: {gap}, touching as in a row at -0.2"
+        );
+    }
+}
+
+#[test]
 fn test_flow_pitched_measures_each_end_to_the_boxes_beside_it() {
     do_flow_pitched_measures_each_end_to_the_boxes_beside_it();
 }
@@ -1268,13 +1355,13 @@ fn test_flow_pitched_centers_an_ink_between_two_ends_at_a_gap_past_the_root_of_t
 /// each end, one dot or three spaced 3 × 10¹⁹: one ink, its gap to either
 /// box the same, to a hundred-thousandth.
 ///
-/// An end's gap is measured to its boxes (`signed_gap`), across both axes
+/// An end's gap is measured to its boxes (`gap_between`), across both axes
 /// their corners' distance, and the solve that sets the ink tries it a
 /// whole gap along first: 3 × 10¹⁹ from the box, a distance with no `f32`
 /// square. Measured in `f32` alone that try reads infinite and the solve
 /// has nothing to step by.
 ///
-/// Control: with `signed_gap` measuring in `f32` alone, red ("the ink's
+/// Control: with `gap_between` measuring in `f32` alone, red ("the ink's
 /// gap to either end", 39.6 against 4 × 10¹⁸: it is left at the start).
 pub fn do_flow_pitched_centers_an_ink_between_two_ends_at_a_gap_past_the_root_of_the_largest_f32() {
     let (length, spacing) = (4e18_f32, 3e19_f32);
@@ -1378,7 +1465,7 @@ fn test_flow_pitched_lays_a_gap_past_the_root_of_the_largest_f32_evenly_where_th
 }
 
 /// Where the path bends, an ink is set from the one before it by the gap
-/// between their boxes as measured on the path (`signed_gap`), and that
+/// between their boxes as measured on the path (`gap_between`), and that
 /// gap, across both axes, is their corners' distance: the same square as
 /// the slant's above, one function up (review 5911092160). A pattern
 /// spaced 3 × 10¹⁹ is laid back to two boxes 1.5 × 10²⁰ off the ends of a
@@ -1392,7 +1479,7 @@ fn test_flow_pitched_lays_a_gap_past_the_root_of_the_largest_f32_evenly_where_th
 /// gap put it. (Until #363 the cubic was 10²⁵ across and the pattern held
 /// to a cap along it: a path that long is not laid now.)
 ///
-/// Control: with `signed_gap` measuring in `f32` alone, red on both ("9
+/// Control: with `gap_between` measuring in `f32` alone, red on both ("9
 /// inks, each at a point of its own": 14 along the cubic, and its cap at
 /// 6 points along the two lines).
 pub fn do_flow_pitched_lays_a_gap_past_the_root_of_the_largest_f32_evenly_where_the_path_bends() {
@@ -1464,7 +1551,8 @@ fn test_flow_pitched_gaps_an_ink_wider_than_the_root_of_the_largest_f32() {
 /// gap's, and an ink past 1.3 × 10¹⁹ across has no `f32` square either
 /// (review 5911092160). No document makes such an ink — a glyph's is a
 /// few times its font size — so this holds the arithmetic on a fixture:
-/// one ink 4 × 10¹⁹ wide and 2 tall, spaced 6 × 10¹⁹, laid back to two
+/// one ink 4 × 10¹⁹ wide and 2 tall, 6 × 10¹⁹ from the next in a row,
+/// 5 × 10¹⁹ of it their spacing, laid back to two
 /// boxes 3 × 10²⁰ off the ends of a slant 10¹⁸ long. Its inks are apart
 /// across both axes, and every gap from box to box is one gap, to a
 /// thousandth.
@@ -1477,8 +1565,8 @@ fn test_flow_pitched_gaps_an_ink_wider_than_the_root_of_the_largest_f32() {
 /// Control: with the inks' size squared in `f32`, red ("two neighbors
 /// apart across both axes").
 pub fn do_flow_pitched_gaps_an_ink_wider_than_the_root_of_the_largest_f32() {
-    let (wide, spacing, length, off) = (4e19_f32, 6e19_f32, 1e18_f32, 3e20_f32);
-    let mut run = synthetic(&[wide], 12.0);
+    let (wide, spacing, length, off) = (4e19_f32, 5e19_f32, 1e18_f32, 3e20_f32);
+    let mut run = synthetic(&[1.25 * wide], 12.0);
     let glyph = &mut run.glyphs[0];
     glyph.letter = false;
     glyph.ink = Some(Ink {

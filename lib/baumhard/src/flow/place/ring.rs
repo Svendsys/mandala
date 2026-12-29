@@ -207,8 +207,8 @@ const STEP_READS: usize = CHORD_ROUNDS + 2;
 /// The bound's strides are reached by a glyph whose every stride moves its
 /// ink and none far enough, which #376 does not touch: a dot round an
 /// outline smaller than the gap it is owed, its ink circling within reach
-/// of the last, takes every stride of every turn and every read of them,
-/// 2,376 (`test_a_repeat_ring_whose_strides_move_its_ink_takes_every_stride`).
+/// of the last, takes every stride of every turn and 2,346 reads
+/// of them (`test_a_repeat_ring_whose_strides_move_its_ink_takes_every_stride`).
 pub(crate) const CLUSTER_READS: usize =
     STEP_READS + INK_TURNS * (2 + INK_STRIDES + INK_ROUNDS) * INK_READS + 2 * INK_READS;
 
@@ -373,7 +373,9 @@ pub(crate) enum RingLoss {
     /// the fitting side of its bracket, its seam wider than its other
     /// gaps, or a stretch tighter than its walk's. Along an open path, a
     /// `fit`'s scale was not solved to the end, and it is laid at the
-    /// scale it reached. A pitched lay — a connector's whole-glyph pattern,
+    /// scale it reached. A closed ring's seam is uneven, too, where no gap
+    /// and no place of an ink makes it as wide as its other gaps
+    /// (`close_ring`, #367). A pitched lay — a connector's whole-glyph pattern,
     /// or a run of a directional ring — is measured as it is laid, and is
     /// uneven where an end gap is more than 0.0011 of a point from what its
     /// slack makes it, or a gap between two inks more than a hundredth, or
