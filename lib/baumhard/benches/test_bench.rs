@@ -1729,6 +1729,9 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("document_inspect_text_fields_across_kinds", |b| {
         b.iter(do_document_inspect_text_fields_across_kinds)
     });
+    c.bench_function("document_inspect_a_paths_switches", |b| {
+        b.iter(do_document_inspect_a_paths_switches)
+    });
     c.bench_function("document_field_json_spelling", |b| {
         b.iter(do_document_field_json_spelling)
     });

@@ -1567,7 +1567,7 @@ fn test_a_new_labels_editor_reports_its_commit_alone() {
                     Ok(SingleLineTarget::NewLabel { .. })
                 )
             })
-            .expect("a line link with no label");
+            .expect("a link with no label");
         let mut session =
             LineSession::open(&mut stage.doc, SingleLineTarget::NewLabel { host }, false).expect("opens");
         assert!(session.created_label());

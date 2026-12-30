@@ -397,11 +397,10 @@ kinds and predicate fields — are the in-memory types' own.
 **Kinds.** A document mutator's `"kind"` is one of, in sibling order:
 `"map"`, `"theme"`, `"palette"`, `"defaults"`, `"section"`, `"span"`,
 `"frame"`, `"ring"`, `"connector"`, `"cap_start"`, `"cap_end"`,
-`"label"`, `"link"`, `"portal_end"`, `"node"`. Unlike the glyph trees'
+`"label"`, `"link"`, `"node"`. Unlike the glyph trees'
 `null`, the kind routes: a mutator for `"section"` channel 0 never
 lands on `"node"` channel 0. A node, a section and a ring store their
-channel; a portal end's channel is its end (0 the source, 1 the
-target); every other kind is on channel 0. The root of a document is
+channel; every other kind is on channel 0. The root of a document is
 its `"map"`, so a mutator applied from the root has a `"map"` root.
 
 **Predicate fields** (`DocField`) are written `{"<field>": <value>}`
@@ -423,21 +422,20 @@ in `snake_case`, beside the same comparators as above:
 | `offset_x`, `offset_y` | number | section |
 | `align` | `"left"`, `"center"`, `"right"` | section |
 | `font` | a font family name, as a map's `font` key spells it: a compiled family, or an installed one | node, section, span, frame, ring, cap, label |
-| `font_size` | `{"pt": n}` or `{"rel": n}` | those, plus connector, link and portal end (points) |
-| `color` | a color | those, plus connector, link and portal end |
+| `font_size` | `{"pt": n}` or `{"rel": n}` | those, plus connector and link (points) |
+| `color` | a color | those, plus connector and link |
 | `weight` | 100–900 | node, section, span, frame, ring, cap, label |
 | `italic` | boolean | node, section, span, frame, ring, cap, label |
 | `visible` | boolean | frame, connector, link |
+| `far` | boolean | connector, link |
 | `start_edge` | `"top"`, `"right"`, `"bottom"`, `"left"` | frame |
 | `start_at`, `gap`, `inset` | number | frame |
 | `direction` | `"clockwise"`, `"counter_clockwise"` | frame |
 | `fit` | `"repeat"`, `"spread"`, `{"once": {"filler": …}}`, `{"fit": {"min": n, "max": n}}` | frame, ring, connector, link |
 | `spacing` | number | frame, ring, connector, link |
 | `anchor_from`, `anchor_to` | `"auto"`, `"top"`, `"right"`, `"bottom"`, `"left"` | connector, link |
-| `link_kind` | `"line"`, `"portal"` | link |
 | `label_t` | number | label |
-| `offset` | number | label, portal end |
-| `border_t` | number | portal end |
+| `offset` | number | label |
 
 A color is `{"rgba": [r, g, b, a]}`, `{"var": <variable index>}` or
 `{"palette": "frame" | "text" | "title"}`.

@@ -355,6 +355,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             | FieldDto::Weight(_)
             | FieldDto::Italic(_)
             | FieldDto::Visible(_)
+            | FieldDto::Far(_)
             | FieldDto::StartEdge(_)
             | FieldDto::StartAt(_)
             | FieldDto::Direction(_)

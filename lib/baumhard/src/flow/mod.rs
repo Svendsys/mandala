@@ -96,7 +96,7 @@ pub(crate) use place::halves::SHAPE_NOTDEF_STEPS;
 /// The projection harness's ceiling on a frame's work, and its mark (#400).
 #[cfg(any(test, fuzzing))]
 pub(crate) use place::halves::{FRAME_CEILING, FRAME_CUT};
-/// What a connector's or a line link's body may take, its one reshape
+/// What a connector's or a link's body may take, its one reshape
 /// included: what the projection harness holds each body to (#387).
 #[cfg(any(test, fuzzing))]
 pub(crate) use place::open_work_steps;
@@ -111,7 +111,7 @@ pub(crate) use place::pitch::LAST_PITCHED;
 #[cfg(test)]
 pub(crate) use place::LAST_RING;
 /// The most steps a placement along an open path took: what the
-/// projection harness holds each connector's and line link's body to
+/// projection harness holds each connector's and link's body to
 /// (#387).
 #[cfg(any(test, fuzzing))]
 pub(crate) use place::MOST_OPEN_LAY;
@@ -136,7 +136,7 @@ pub use place::{
     PlacedRun, RingLayout, MAX_LINE_GLYPHS, MAX_PLACED_GLYPHS,
 };
 /// A placement along an open path held to a cap, and whether it stopped
-/// there: what a connector and a line link are laid with (#316).
+/// there: what a connector and a link are laid with (#316).
 pub(crate) use place::{
     pitch::{place_pitched_capped, place_trail, TrailEnd, TrailLay},
     place_on_open_capped, Trace,

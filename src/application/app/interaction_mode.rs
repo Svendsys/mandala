@@ -36,7 +36,7 @@ pub enum InteractionMode {
         sources: Vec<NodeId>,
     },
     /// Choosing the node `sources` link to: the next left click on a
-    /// node gives each a line link to it, one on empty canvas leaves the
+    /// node gives each a link to it, one on empty canvas leaves the
     /// mode (`Action::ConnectToTarget`). The hovered target is tinted.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Connect {

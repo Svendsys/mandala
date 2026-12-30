@@ -340,7 +340,7 @@ fn test_a_sections_handles_follow_its_node() {
 }
 
 /// **`Projector::through_points` is where the drawn path passes**: for
-/// the line link from node 3 to node 2, with one control point, its
+/// the link from node 3 to node 2, with one control point, its
 /// start and its end are the drawn chain's, and its middle point is the
 /// chord's middle moved by the control point (D34) — the end of one of
 /// the drawn curves, and where the path set shows control point 0's
@@ -355,7 +355,7 @@ fn test_through_points_are_where_the_drawn_path_passes() {
     let (n2, n3) = (node(&doc, 2), node(&doc, 3));
     let link = children_of_kind(doc.doc(), n3, DocKind::Link)
         .next()
-        .expect("a line link");
+        .expect("a link");
     let points = view.projector().through_points(link).expect("drawn");
     let curves = view.projector().curve(link).expect("drawn").to_vec();
     assert_eq!(points.len(), 3);

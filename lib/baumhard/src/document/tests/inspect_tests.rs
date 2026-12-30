@@ -236,6 +236,34 @@ pub fn do_document_inspect_text_fields_across_kinds() {
 }
 
 #[test]
+fn test_document_inspect_a_paths_switches() {
+    do_document_inspect_a_paths_switches();
+}
+
+/// `Far` reads a connector's and a link's own switch, as it is stored:
+/// one that is off is `false`, not absent; and nothing but a path has it.
+///
+/// Control, seen red: `visible` read for it.
+pub fn do_document_inspect_a_paths_switches() {
+    let (mut builder, ids) = example();
+    builder.edit(ids.b_connector, |e| {
+        if let DocElement::Connector(c) = e {
+            c.path.far = true;
+        }
+    });
+    let tree = builder.tree();
+    let is = |id, far| {
+        tree.arena()[id]
+            .get()
+            .test_field(&DocField::Far(far), &Comparator::equals())
+    };
+    assert_eq!(is(ids.b_connector, true), Some(true));
+    assert_eq!(is(ids.line, true), Some(false));
+    assert_eq!(is(ids.line, false), Some(true));
+    assert_eq!(is(ids.ring, false), None, "a ring is no path");
+}
+
+#[test]
 fn test_document_field_json_spelling() {
     do_document_field_json_spelling();
 }

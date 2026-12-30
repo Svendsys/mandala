@@ -207,10 +207,9 @@ the list.)
   `SaveError` with the kind `Io`, at the node being written.
 - **Omitted:** every optional key that is unset (inheriting); `channel`
   `0`, `folded` `false`, `hidden` `false`, `opacity` `1.0`; a section's
-  `offset` `[0, 0]`; a path's `anchors` `["auto", "auto"]` and `visible`
-  `true`; empty arrays; a child node's connector with every field
-  inherited and nothing under it; a portal link's `ends` when both ends
-  are all-inherited with nothing under them; and `defaults`, and any
+  `offset` `[0, 0]`; a path's `anchors` `["auto", "auto"]`, `visible`
+  `true` and `far` `false`; empty arrays; a child node's connector with every field
+  inherited and nothing under it; and `defaults`, and any
   object inside it, that sets nothing.
 - **Never written:** anything derived: fitted sizes, depth, child lists,
   resolved colors.
@@ -632,8 +631,10 @@ soon as none of the three holds. What it draws at each of its nodes:
 
 - **A trail**: the line's own text, a few beats of it (7 at least),
   leaving the node where the line would and as clear of it, then leaning
-  straight toward the other node. Beat by beat it grows smaller, down to
-  a little over half its size, and dimmer. At the source it has the
+  straight toward the other node. With `auto`
+  [anchors](#anchors) it starts wherever on the outline faces that node;
+  an anchor set keeps it on its side. Beat by beat it grows smaller, down
+  to a little over half its size, and dimmer. At the source it has the
   fonts and the colors that the line's text starts with, at the target
   those it ends with.
 - **Words** at the trail's end: the first words of the node the line
@@ -647,14 +648,22 @@ soon as none of the three holds. What it draws at each of its nodes:
   its `offset`.
 
 Far lines hold no place among the lines on a node's side: those drawn
-along their paths lie as if no far line were there, and the trails take
-the room between them. (One that is far for its glyphs alone keeps its
-place.) A trail moves along its side or turns a little
-aside where it, its words or its label would meet another trail or a
-line drawn at the same node. Where the two nodes are too near for all of it, the
-label is left out at the target first, then the words at both, and then
-the two trails grow shorter, evenly: air stays between them, and neither
-turns so far aside that it would reach past its half. All of it goes behind a node in its way, as a line does. The line's caps and
+along their paths lie as if no far line were there, and where one of
+them grows far, its neighbors take the room it leaves and may straighten
+a little. (One that is far for its glyphs alone keeps its place.) A
+trail moves along its node's outline or turns a little aside where it,
+its words or its label would meet another trail or a line drawn at the
+same node, and where its words or its label would meet another node, or
+those of a far line there.
+
+Where the two nodes are too near for all of it, the two trails grow
+shorter first, evenly, to five beats; then the label is left out at the
+target, and then the words at both, and the trails take back the room.
+Two nodes so near that no beat of each fits share one, in the middle
+between them. Air stays between the two trails, and neither turns so far
+aside that it would reach past its half.
+
+All of it goes behind a node in its way, as a line does. The line's caps and
 its control points are not drawn.
 
 ### Cap
@@ -714,7 +723,7 @@ What a text does when it and its path differ in length (D10, §6.4).
 
 | Spelling | Meaning |
 |---|---|
-| `"repeat"` | The text repeated until the path is full. Around a frame, as many whole repetitions as fit, evenly spaced, so the ring closes without a seam. An ornament (text with no letter or digit, such as `"✦ "`) is spaced by its ink, so its gaps look the same where the path runs level, steep, or round a corner; marks the font sets touching, such as `─`, keep [a beat](#marks-that-touch) instead; along a connector or a line link it is as many whole glyphs as fit at its own gap, the gaps at its ends included, evenly spaced from node to node ([projection](./projection.md#where)). Text with letters along a connector is repeated from its start, the last repetition cut. |
+| `"repeat"` | The text repeated until the path is full. Around a frame, as many whole repetitions as fit, evenly spaced, so the ring closes without a seam. An ornament (text with no letter or digit, such as `"✦ "`) is spaced by its ink, so its gaps look the same where the path runs level, steep, or round a corner; marks the font sets touching, such as `─`, keep [a beat](#marks-that-touch) instead; along a connector or a link it is as many whole glyphs as fit at its own gap, the gaps at its ends included, evenly spaced from node to node ([projection](./projection.md#where)). Text with letters along a connector is repeated from its start, the last repetition cut. |
 | `"spread"` | The text once, spaced out to end where the path ends. On a frame's ring, the same as `"once"`: how far each of its two lines reaches is its [span](#span-of-a-line). |
 | `"once"` | The text once; the rest of the path gets nothing. On a frame's ring, its two lines at the declared size, as far as their [span](#span-of-a-line); a line is cut only where its half cannot hold it at the font's own letter gap. |
 | `{ "once": { "filler": "·" } }` | The text once, then the filler repeated. On a frame's ring the filler is its [sides](#sides) when `sides` is unset: what the two lines leave is the breaks between them. So a filler is held to the sides' bounds: it must have something to draw and be at most 256 bytes long. |
@@ -969,7 +978,7 @@ saver writes `{ "content": … }` without a `color` as the bare string.
 
 ### Control points
 
-The points a connector or a line link passes through between its two
+The points a connector or a link passes through between its two
 ends, in order from its start, each `[x, y]` in canvas units: point `k`
 of `n` is that offset from the point `k / (n + 1)` of the way along the
 straight line from the path's start to its end. `[[0, -30], [0, 30]]`
@@ -1165,7 +1174,7 @@ would have had in the file.
 | Counts an index addresses | Palettes, theme variables and variants, verbs, edits, presentations: at most 65,536 each. |
 | A definition's nesting | An edit's `mutator` nests at most 32 levels and has at most 65,536 parts ([`edits.md`](./edits.md#bounds)). Inside `edits` a text nesting deeper than any such definition can is refused as too deep a definition, before the JSON reader's own limit. |
 | Rows | No bound on sections, spans, rings or links per element. |
-| Glyphs one path places | At most 65,536 (`MAX_PLACED_GLYPHS`) for one path's flow: a ring, a frame's two lines with its sides, a connector's or a link's flow. A connector or a line link has a lower limit of its own, 16,384 (`MAX_LINE_GLYPHS`), past which it is drawn [at its two ends alone](#far-lines) and nothing is cut. Text, `repeat` copies, `once` fillers and sides all count. A flow that would place more stops there and the placement says it was cut; the map is not refused. |
+| Glyphs one path places | At most 65,536 (`MAX_PLACED_GLYPHS`) for one path's flow: a ring, a frame's two lines with its sides, a connector's or a link's flow. A connector or a link has a lower limit of its own, 16,384 (`MAX_LINE_GLYPHS`), past which it is drawn [at its two ends alone](#far-lines) and nothing is cut. Text, `repeat` copies, `once` fillers and sides all count. A flow that would place more stops there and the placement says it was cut; the map is not refused. |
 | A path's length | At most 2⁶³ canvas units (9,223,372,036,854,775,808, `MAX_PATH_LENGTH`) for one path: a ring's or a frame's outline, as grown past the rings inside it, or a connector's or a link's curves together, a Bézier counted by its control polygon. Up to that length every distance along the path, and between two points of it, is a number the engine's `f32` arithmetic holds. Along a longer path nothing is placed, and the placement says that its path is too long — where it has something to place: a flow with no text, no `once` filler and no directional glyph says nothing; the map is not refused. |
 
 ## Predicates

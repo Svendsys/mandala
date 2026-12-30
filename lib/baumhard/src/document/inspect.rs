@@ -95,6 +95,9 @@ pub enum DocField {
     Italic(bool),
     /// Whether a frame, connector or link is drawn.
     Visible(bool),
+    /// Whether a connector or link is drawn at its two ends alone,
+    /// however near they are.
+    Far(bool),
     /// The side a frame's text starts on.
     StartEdge(Edge),
     /// How far along that side a frame's text starts.
@@ -308,6 +311,7 @@ impl Inspect for DocElement {
                     .or_else(|| path.map(|p| Some(&p.visible)));
                 unordered(stored(stored_visible), visible, comparator)
             }
+            DocField::Far(far) => unordered(stored(path.map(|p| Some(&p.far))), far, comparator),
             DocField::StartEdge(edge) => unordered(
                 stored(frame.map(|f| f.start.as_ref().map(|s| &s.edge))),
                 edge,

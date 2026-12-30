@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Whole glyphs between two ends (#296, rule 5): a pattern along an open
-//! path — a connector's or a line link's `repeat` ornament — laid as a
+//! path — a connector's or a link's `repeat` ornament — laid as a
 //! whole number of glyphs, its slack spread evenly over every gap,
 //! the two at its ends included.
 //!
@@ -1073,7 +1073,13 @@ pub(crate) fn place_trail(
         Rect::new(track.center(s, size) - size * 0.5, size)
     };
     let reach = track.reach(marks[0].size(), track.start_dir);
-    let limit = (reach - lay.start.back.max(0.0)).max(lay.start.hold);
+    // Its center goes back past the path's start as a line's end ink does.
+    let hold = if lay.start.hold > 0.0 {
+        lay.start.hold
+    } else {
+        f32::NEG_INFINITY
+    };
+    let limit = (reach - lay.start.back.max(0.0)).max(hold);
     let first = lay.first
         + stand_off(
             &track,

@@ -589,8 +589,8 @@ tree, `AppScene`, the camera — plain data, so a test stands one up from
 `CanvasFrame` with no renderer), and one `&mut` method, `hit_test`,
 whose projection lives app-side (`app/ipc_scene.rs`) because the click
 ladder (`compute_click_hit` and its last rung `edge_under_pointer`) is
-private to `app`. A test holds it to a real click at every node, label,
-portal part and connection of the fixture. The family is five
+private to `app`. A test holds it to a real click at every node, label
+and connection of the fixture. The family is five
 commands: the three pinned in `format/ipc.md`'s family map plus
 `scene.visible_set` and `scene.node_geometry`, which the issue listed
 and the map did not — the `query.status` precedent above. The file

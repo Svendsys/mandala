@@ -197,7 +197,7 @@ pub(crate) const LEVEL_ROUNDS: usize = 4;
 /// [`PlacedRun::truncated`].
 pub const MAX_PLACED_GLYPHS: usize = 1 << 16;
 
-/// The most glyphs a connector's or a line link's body is laid with
+/// The most glyphs a connector's or a link's body is laid with
 /// (#316): a line whose body needs more is drawn at its two ends alone (#421),
 /// and its lay stops here. The longest line of a shipped map takes 7,329.
 pub const MAX_LINE_GLYPHS: usize = 1 << 14;
@@ -993,7 +993,7 @@ thread_local! {
     #[cfg(any(test, fuzzing))]
     pub(crate) static MOST_RING_SEARCH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Test and fuzz counter (#387): the most glyph steps one placement
-    /// along an open path — a connector's or a line link's body — has
+    /// along an open path — a connector's or a link's body — has
     /// taken on this thread since it was last cleared, its reshapes
     /// included: what the projection harness holds every body it lays to
     /// (`place::open_work_steps`), in a fuzz build as in a test.
@@ -3299,7 +3299,7 @@ fn lay_on_closed(
     place(run, &arc, true, fit, gap, outward, flow, fs, ring_cap, trace)
 }
 
-/// Place `run` along the open `path` (a connector or a line link) — a
+/// Place `run` along the open `path` (a connector or a link) — a
 /// [`Curve`], or a chain of them — from its source end, as `fit` says,
 /// with `spacing` between clusters (#239 §5, §6).
 ///
@@ -3339,7 +3339,7 @@ pub(crate) fn place_on_open_traced(
 
 /// [`place_on_open_traced`], laying at most `cap` glyphs, and its budget
 /// scaled by no more ([`MAX_PLACED_GLYPHS`] at most; #313, as ruling
-/// B17.2a has a ring's): what a connector and a line link are laid with,
+/// B17.2a has a ring's): what a connector and a link are laid with,
 /// at most [`MAX_LINE_GLYPHS`] (#316), and what the flow fuzzers lay an
 /// open path's placement with, so that its work fits what an input may
 /// take whatever its text and its path. A placement its cap stops is
@@ -3420,7 +3420,7 @@ fn open_spacing(spacing: f32) -> f32 {
 /// (`ring::ring_work_steps`): its setup and its path's table, the one
 /// cluster that finds it spent — its widest, the filler's with one — and
 /// its one reshape ([`path_reshape_steps`]). What the projection harness
-/// holds a connector's or a line link's body to, read by the functions
+/// holds a connector's or a link's body to, read by the functions
 /// its placement reads; the flow harnesses hold theirs to the cap they
 /// lay them at (`ring_work_steps` of it).
 ///

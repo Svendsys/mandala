@@ -8,7 +8,7 @@
 //! sections as boxes, each frame's rings round the node's outline with
 //! the ring's resolved fit, span, sides and spacing (`RingLayout::of`),
 //! and every run drawn at its node's opacity times its ancestors'. Each
-//! connector and line link is the projector's own
+//! connector and link is the projector's own
 //! (`Projector::project_full`, #296): its ends, its curve through its
 //! control points and its glyphs as the app lays them. The rest is a
 //! test's projection, not the app's: it reads what the demo maps hold
@@ -246,7 +246,7 @@ fn opacity_of(doc: &Document, node: NodeId) -> f32 {
 }
 
 /// Project `doc`: every node's sections and frame, then every
-/// connector and line link.
+/// connector and link.
 pub(super) fn project(doc: &Document, fs: &mut FontSystemLease) -> Projected {
     let tree = doc.tree();
     let mut out = Projected {
@@ -357,7 +357,7 @@ pub(super) fn project(doc: &Document, fs: &mut FontSystemLease) -> Projected {
             out.bounds.1.max(grown.origin + grown.size),
         );
     }
-    // Each connector and line link as the projector the app draws with
+    // Each connector and link as the projector the app draws with
     // lays it (`Projector::project_full`): its ends, its curve and its
     // glyphs are the projector's own, moved to where this projection
     // draws the map.

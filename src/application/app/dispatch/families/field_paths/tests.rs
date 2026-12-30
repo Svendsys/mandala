@@ -656,7 +656,9 @@ fn test_empty_content_is_refused_and_none_is_matched_exactly() {
 /// and only there**: the update's `LayerChanges` touch node 2's
 /// connector in the connections layer, and the run they hold now reads
 /// `·` where it read `─`. Control: before the edit the connector's run
-/// reads `─`, so the change is the edit's; and no other path is written.
+/// reads `─`, so the change is the edit's; and no other path is written
+/// but the far line that leaves node 1 beside it, whose trail keeps clear
+/// of the glyphs the connector draws now.
 #[test]
 fn test_path_content_changes_the_drawn_run_on_the_next_projection() {
     let mut doc = fixture();
@@ -689,12 +691,16 @@ fn test_path_content_changes_the_drawn_run_on_the_next_projection() {
         .iter()
         .filter(|(layer, _, _)| *layer == Layer::Connections)
         .collect();
+    let beside = path(&doc, F14);
     assert!(
-        connections.iter().all(|(_, element, _)| *element == connector),
-        "only the connector is written: {connections:?}"
+        connections
+            .iter()
+            .all(|(_, element, _)| [connector, beside].contains(element)),
+        "no other path is written: {connections:?}"
     );
     let texts: Vec<&str> = connections
         .iter()
+        .filter(|(_, element, _)| *element == connector)
         .filter_map(|(_, _, text)| text.as_deref())
         .collect();
     assert!(

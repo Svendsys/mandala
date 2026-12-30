@@ -445,7 +445,7 @@ fn walk_ring<'d>(
     }
 }
 
-/// A connector or line link: its filler and content, its spans, then its
+/// A connector or link: its filler and content, its spans, then its
 /// caps and label.
 fn walk_path<'d>(
     doc: &'d Document,

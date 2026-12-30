@@ -1105,7 +1105,6 @@ fn test_a_presentation_mentions_the_verbs_it_names_and_what_it_can_show() {
     let nothing = Shows::default();
     let reveals = Shows {
         reveals: true,
-        ..Shows::default()
     };
     assert_eq!(
         said(

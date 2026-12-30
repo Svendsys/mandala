@@ -162,7 +162,7 @@ decision, not a drive-by edit.
   never holds GPU handles.
 - **Render document content through the Baumhard tree.** Every
   visual that comes from the document — nodes, sections, frames,
-  connectors, links, labels, portal ends — converges on the glyph
+  connectors, links, labels — converges on the glyph
   layers (`GfxTree`s). There is exactly one pipeline for them: the
   document's change feed, the projector (`lib/baumhard/src/projection/`)
   writing the glyph layers, and the layer renderer applying their
@@ -189,8 +189,7 @@ decision, not a drive-by edit.
   it, so undo and redo are the history's, not a per-feature branch.
   View-only changes are glyph mutators on the layers or the chrome.
 - **Single-parent tree.** The document is a tree: every node has one
-  parent, a node or the map. Relationships across the tree are links
-  (`line` or `portal`).
+  parent, a node or the map. Relationships across the tree are links.
 - **Everything is glyphs.** Text, borders, connections — all positioned
   font glyphs via cosmic-text. No rectangle shaders, no bitmap UI, no
   sprite atlases. A new shader pipeline is project-scale.
@@ -210,7 +209,7 @@ decision, not a drive-by edit.
 
   **Carve-outs that legitimately stay outside the funnel:**
   - **Modal steals.** When console / color-picker / label-edit /
-    portal-text-edit / text-edit modals are open, their handlers
+    text-edit modals are open, their handlers
     consume the event before the funnel runs. Modals own the literal
     `winit::Key` payload (character insertion, IME sequences) which
     `Action` discards.

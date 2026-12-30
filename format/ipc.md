@@ -1609,17 +1609,16 @@ it the same.
 
 **A far line's box has nothing at its center.** A connector or a link
 that says `far`, or is too long to follow, is drawn at its two ends
-alone, a short trail
-and the other node's first words at each
+alone, a short trail and the other node's first words at each
 ([projection](./projection.md#what-is-drawn)), and still has one entry
 in `paths`, and one in `labels` for a label, which is drawn at both
-ends. The box of each is the union of the two ends': tens of thousands
-of units wide at the built-in distance, and empty between them. So do
+ends. The box of each is the union of the two ends', and empty between
+them: at the built-in distance, tens of thousands of units wide. So do
 not click its center or frame a capture by it. Aim beside a node
-instead: each trail leaves one of the two nodes the path joins, on the
-side facing the other. Take the node's box from
-`scene.node_geometry`, and step outward from that side with
-`scene.hit_test` until `click_hit` names the path.
+instead: each trail leaves one of the two nodes the path joins, where
+the node faces the other, or on the side that the path's anchor there
+names. Take the node's box from `scene.node_geometry`, and step outward
+from there with `scene.hit_test` until `click_hit` names the path.
 
 **Displayed text, not stored text.** An element's `text` is every span
 below it, concatenated in document order: what its runs draw.

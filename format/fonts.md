@@ -262,7 +262,7 @@ weight — FreeSerif Bold for bold Devanagari on a Debian desktop — or
 Public Pixel, which holds Hebrew letters.
 
 The two ornament faces hold the ornaments the demo maps draw (sides,
-`repeat` rings), the built-in portal end's `◈`, the box-drawing
+`repeat` rings), the diamond in a diamond `◈`, the box-drawing
 characters of testament's custom sides and of the maps' directional
 rings' corners, and the glyphs of the app's own
 chrome: the console's frame, prompt, cursor, gutter and completion

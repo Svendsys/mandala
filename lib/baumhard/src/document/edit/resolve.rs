@@ -269,6 +269,7 @@ fn field(dto: &FieldDto, names: Names<'_>) -> Resolved<DocField> {
         F::Weight(weight) => DocField::Weight(self::weight(*weight)?.get()),
         F::Italic(value) => DocField::Italic(*value),
         F::Visible(value) => DocField::Visible(*value),
+        F::Far(value) => DocField::Far(*value),
         F::StartEdge(edge) => DocField::StartEdge((*edge).into()),
         F::StartAt(value) => DocField::StartAt(*value),
         F::Direction(direction) => DocField::Direction((*direction).into()),

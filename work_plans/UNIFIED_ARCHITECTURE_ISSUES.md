@@ -30,7 +30,7 @@ which merges that branch into `main`.
 | C3 | #244 | App cut-over; the old model is deleted | Opus | 5 | #236, #241, #243 |
 | C4 | #245 | Structure editing | Opus | 4 | #244 |
 | C5 | #246 | Field editing I: nodes, sections, frames, theme, defaults | Sonnet | 3 | #244 |
-| C6 | #247 | Field editing II: connectors, links, labels, portals | Sonnet | 3 | #244 |
+| C6 | #247 | Field editing II: connectors, links, labels | Sonnet | 3 | #244 |
 | C7 | #248 | Transactions: drags, resizes, chrome, color picker | Opus | 4 | #244 |
 | C8 | #249 | Text editing on spans | Opus | 5 | #244 |
 | D1 | #250 | Edits | Opus | 4 | #244 |

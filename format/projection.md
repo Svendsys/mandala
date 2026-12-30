@@ -14,9 +14,9 @@ A map is drawn in five glyph layers, bottom to top:
 |---|---|
 | sections | one box run per section, in channel order |
 | frames | one path run per ring of a drawn frame, innermost first |
-| connections | the node's connector — its body, then its caps — then each line link's, in order |
-| labels | the connector's label, then each line link's |
-| portals | for each portal link: end 0's marker and label, then end 1's; for each connector or line link too long to follow: the words and the label at end 0, those at end 1, then its trail at each |
+| connections | the node's connector — its body, then its caps — then each link's, in order |
+| labels | the connector's label, then each link's |
+| voices | for each [far line](./schema.md#far-lines): the words and the label at end 0, those at end 1, then its trail at each |
 
 There is no fill layer: the map's `background` is the color every frame
 is cleared to, and every other pixel is a glyph's (D12).
@@ -29,19 +29,19 @@ nodes do, so a node's glyphs are under its parent's in each layer.
 - A node is drawn unless it is `hidden`, or an ancestor is `hidden` or
   `folded` (a folded node itself is drawn; its descendants are not).
 - A connector is drawn when its `visible` is true and its node is drawn.
-- A link is drawn when both its node and the node it leads to are
-  drawn; a line link also needs its `visible`. A link to a node that is
-  not drawn draws nothing until that node is drawn again.
-- A far line, a connector or a line link
+- A link is drawn when its `visible` is true and both its node and the
+  node it leads to are drawn. A link to a node that is not drawn draws
+  nothing until that node is drawn again.
+- A far line, a connector or a link
   ([schema](./schema.md#far-lines)), is drawn at its two ends alone, a
   trail and the other node's first words at each: when it says
   `far: true`, when its two ends, where it meets its nodes, lie further
-  apart in a straight line than the map's `portal_beyond`, or when its
+  apart in a straight line than the map's `far_beyond`, or when its
   text needs more than 16,384 glyphs to fill its path. A text its path
   is too short for is cut there, and stays a line.
 - A frame's rings are drawn when the frame's `visible` resolves to true.
-- A cap, a label or a portal end's label is drawn with its path or its
-  end.
+- A cap or a label is drawn with its path; a far line has no caps, and
+  its label is drawn at both its ends.
 
 ## Where
 
@@ -67,7 +67,7 @@ drawn rectangle, in points, held to the shapeable range (0.5 pt to
 4096 pt). The stored size is never changed by that hold: a relative size
 scaled very small still loads and saves as written.
 
-**A path** (a connector, a line link) runs from its start node to its end
+**A path** (a connector, a link) runs from its start node to its end
 node: a connector from its node's parent to its node, a link from its
 node to the node it leads to.
 
@@ -149,8 +149,8 @@ node to the node it leads to.
   when the node moves off the path. A path's label is hidden whole —
   never cut, nor slid along the path — where the box round its text
   meets the region of a node the path does not end at, drawn wherever
-  the label is; a portal end is never hidden. A path's own label, drawn,
-  wins over its line as a node's text does: the path's glyphs whose
+  the label is. A path's own label, drawn, wins over its line as a
+  node's text does: the path's glyphs whose
   boxes, grown by its gap, meet the box round the label's text are not
   drawn, so the path stops at least one gap short of its label on each
   side and carries on past it. A cap is hidden as the body is: a label
@@ -165,105 +165,62 @@ node to the node it leads to.
 to the left of the direction of travel, so above a path running right —
 its lines centered.
 
-**A portal end** sits on its own node's outline: at `border_t`, a
-fraction of the outline's perimeter from the start of its top side,
-clockwise; unset, where the ray from its node's center toward the other
-node's center leaves the outline, so it faces the other end. Every end
-is moved `offset` along the outline's outward normal there, and its
-marker is set just outside that point and as clear of the marks of the
-node's rings as a line's end is. Its label sits beside the
-marker, further out along the same normal by the label's `offset`; a
-portal end's label has no `t`.
+**A far line** is drawn at each of its two nodes as a voice: a trail,
+the words past it, and the line's label beside it.
 
-A line too long to follow is drawn from where it meets each node: its
-first beat stands where the line's would, and the trail runs from there
-toward the other node. It takes the first of 25 turns, the nearest to
-its own way first and none past 72 degrees, that keeps it, its words and
-its label clear of the node, of the lines that leave it and of the
-trails before it round the node, a text by at least the air between the
-line's own glyphs; where none does, the one that meets the fewest. The
-trails round one node try 4,096 turns between them at most, past the
-first of each: the lines after those, in their order round the node,
-keep to their own way, and what they draw may overlap.
+*Where it starts.* With the anchor there `auto`, at the place on the
+node's outline nearest to the straight way to the other node, so it
+faces that node, on whatever side of its own; with an anchor set, on
+that side, where the line would leave it alone. Its first beat stands as
+clear of the node's rings as a line's end does, and the trail runs from
+there toward the other node.
 
-Its two ends are judged as they lie before they turn, by how far each
-reaches on the way between where the line meets its two nodes. Where
-less than one and a half times the line's size would stay between them,
-the target goes without the label, then both without their words, then
-both trails have fewer beats, as many the one as the other, and where
-not one beat of each leaves that much, the source alone draws. What
-stays past that air is halved between them, and no trail takes a turn
-that would reach further, so the two never meet.
+*What fits.* The two ends of one line are judged as they lie before they
+give way to anything, by how far each reaches on the way between where
+the two start. Where less than one and a half times the line's size
+would stay between them:
 
-The ends with `border_t` unset at one node are held apart along the
-outline, no two nearer, center to center, than half the larger sides of
-their markers' and labels' boxes summed; a run of them that had to move
-is centered where they face. They also keep clear of the connectors and
-line links that leave the node, and of the node's ends with `border_t`
-set. Wherever such a path's body or caps — not its label — come within
-the band the unset ends take, from the outline to as far out as the
-farthest of them reaches and as far in as the most inward, that ink
-walls off the place along the outline nearest it: an end that reaches
-less far keeps clear of ink it would not have met. A set end that
-reaches into that band walls off its own place, as wide as the larger
-side of its boxes. An end facing into a wall goes to the nearer of the
-wall's edges (clockwise on a tie), half its own width past it. A free
-stretch between two walls too short for the ends facing into it passes
-them on, one at a time — its first end counterclockwise or its last
-clockwise — to the nearest stretch with room for the end, either way
-round, clockwise on a tie: a greedy rule, not the least moves overall.
-When neither way has room, the end goes to the stretch it overflows
-least, if that is less than it overflows where it is. The stretches are
-gone round, clockwise, until none passes an end on.
+1. both trails have fewer beats, as many the one as the other, down to
+   five;
+2. then the label is drawn at the source alone;
+3. then both go without their words, and the trails have as many beats
+   again as the room lets them, down to one.
 
-A stretch left overflowing has its ends packed tight, centered on it and
-over both its walls by as much. Since that may reach the ends past a
-wall, all the unset ends are then held apart round the whole outline
-from where they were put, as above: the ends of a stretch that does not
-overflow stay between its walls, and those of one that does give way to
-them. Only where the ends cannot all be apart so do the other stretches'
-walls give way too, by the least in all. So, whenever the unset ends'
-widths fit the perimeter, an unset end may sit on a path or on a set
-end, never on another unset one, and one whose stretch has room for it
-sits on neither, unless the ends would overlap otherwise.
+Where not one beat of each leaves that much, the two share one mark: the
+line's first beat, midway between where the two start, with the line's
+label. What stays past that air is halved between the two ends, and no
+voice gives way to where it would reach further, so the two never meet.
 
-No unset end is left on a path or on a set end while a whole place
-stands free for it, clear of both and of the other unset ends where they
-are. The end with the least way from the place it faces to its nearest
-such place (clockwise on a tie) joins the ends of the stretch that place
-is in, and the stretches pass ends on and are placed again as above;
-each end does so at most once. One left on a wall again after that is
-put at its nearest free place itself, and the others stay where they
-are, until no end has such a place.
+*What it gives way to.* A voice takes the nearest place to its own that
+is clear, of a fixed set: shifted along the outline by up to 8 steps
+either way — a quarter of the way round it at most, or, with its anchor
+set, as far as its side goes — and turned from its way by up to 12 steps
+of 6 degrees either way. Clear is:
 
-"Fits", "clear" and "no nearer" are read to within a hundredth of the
-narrowest unset end's width, and never more than a hundred-thousandth of
-the outline's perimeter, or of the unset ends' widths summed where those
-are longer. So "with room" and "a whole place" are read too; only a
-stretch that an end overflows by less than that is passed over, where
-passing it on would add nearly as much as it spares. Places along an
-outline are given as 32-bit floats, though, and nothing is read closer
-than their rounding allows, some 2.4e-7 of that same length: what is
-summed along the outline — the paths' and set ends' edges, the stretches,
-the ends' widths and places — is summed in 64 bits, and each end's place
-rounded once, when it is held. On an outline more than some 40 000 times
-as long as its narrowest end is wide that rounding is the wider, and past
-some four million times it is wider than the end itself, which may then be
-left on a path or on a set end beside a free place.
+- its trail, its words and its label, of the node itself, of the lines
+  drawn along their paths that leave it, and of the voices placed before
+  it round the node, a text by at least the air between the line's own
+  glyphs;
+- its words and its label, of every other node, rings included, and of
+  the words and the labels of voices at other nodes. Each of those counts
+  where it would be if it gave way to nothing, not where it ends up, so a
+  voice that gives way moves none elsewhere.
 
-An end with `border_t` set is never moved by the others or by the
-paths: it is drawn where its `border_t` says, on a path, on another set
-end, or clear.
+Where no place is clear, it takes the one that meets the least. A trail
+may pass behind another node, and a trail and a text may both cross a
+line that belongs elsewhere. The voices round one node try 4,096 places
+between them at most, past the first of each: those after that, in their
+order round the node, keep to their own way, and what they draw may
+overlap.
 
 ## How
 
 - **Opacity** multiplies down the tree: a node's runs are drawn at its
   own `opacity` times every ancestor's. A connector is its node's; a
-  link — its body, caps, label and both portal ends — is its source
-  node's.
+  link — its body, caps and label, at both its ends when it is far — is
+  its source node's.
 - **Zoom windows** are evaluated when drawing, never by projection:
-  sections and rings render in their node's `zoom`; a connector, a line
-  link and their caps and labels in the path's own `zoom`; a portal
-  link's ends in its source node's.
+  sections and rings render in their node's `zoom`; a connector, a link
+  and their caps and labels in the path's own `zoom`.
 - **Colors** are each glyph's own, resolved by the style chain
   ([schema](./schema.md)); nothing is filled.

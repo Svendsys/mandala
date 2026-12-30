@@ -227,6 +227,8 @@ pub(crate) enum FieldDto {
     Italic(bool),
     /// Whether a frame, connector or link is drawn.
     Visible(bool),
+    /// Whether a connector or link is drawn at its two ends alone.
+    Far(bool),
     /// The side a frame's text starts on.
     StartEdge(EdgeDto),
     /// How far along that side.

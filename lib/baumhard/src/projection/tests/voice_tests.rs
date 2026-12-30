@@ -401,6 +401,7 @@ fn test_voice_two_of_one_line_share_what_is_between_them() {
         // At each step out: how many beats, whether it has its words, its
         // end's label.
         let mut seen: Vec<(usize, bool, bool)> = Vec::new();
+        let mut least = f32::MAX;
         for step in 0..110 {
             let far = 110.0 + 10.0 * step as f32;
             edit(&mut p, 2, NodeOp::SetPosition(way * far));
@@ -425,7 +426,9 @@ fn test_voice_two_of_one_line_share_what_is_between_them() {
             seen.push((count[0], a.words.is_some(), b.label.is_some()));
             let air = facing(&p, path);
             assert!(air >= 30.0 - 0.01, "{way} {far}: air between them, {air}");
+            least = least.min(air);
         }
+        assert!(least < 45.0, "{way}: no more air than is asked for: {least}");
         let words = seen.iter().position(|s| s.1).expect("words in the end");
         let (short, said) = seen.split_at(words);
         assert!(said.iter().all(|s| s.1), "{way}: once said, said: {seen:?}");
@@ -535,19 +538,27 @@ fn first_mark(p: &Projected, path: NodeId) -> (Vec2, usize) {
 
 /// **A far line starts where the line would**: its first mark as far from
 /// its node as the line's own, of a body whose marks touch no less, which
-/// stands off the steeper it runs; with a ring and without.
+/// stands off the steeper it runs; with no ring, with one, and with one
+/// whose inks lie back from where the line starts.
 ///
-/// Control, seen red: a trail's first mark set by its gap alone.
+/// Controls, each seen red: a trail's first mark not stood off a steep
+/// start; one held to where its path starts, whatever lies back from it.
 #[test]
 fn test_voice_starts_where_the_line_does() {
-    let ring = json!({"fit": "repeat", "rings": [{"size": 0.1, "spans": [{"text": "■ "}]}]});
+    let ring = |size: f32, text: &str| json!({"fit": "repeat", "rings": [{"size": size, "spans": [{"text": text}]}]});
+    let frames = [
+        Value::Null,
+        ring(0.1, "■ "),
+        ring(0.6, "■·········"),
+        ring(0.6, "■·····"),
+    ];
     for body in ["─", "═", "—", "■", "·"] {
         for at in [
             Vec2::new(0.0, 900.0),
             Vec2::new(300.0, 900.0),
             Vec2::new(900.0, 0.0),
         ] {
-            for ringed in [false, true] {
+            for frame in &frames {
                 let first = [50_000.0, 300.0].map(|beyond| {
                     // Its side set: with none, a voice faces the other node
                     // from wherever that is, and is bound to no side.
@@ -559,15 +570,15 @@ fn test_voice_starts_where_the_line_does() {
                     let dressed = json!({"size": 20.0, "straight": true, "anchors": side,
                         "spans": [{"text": body}]});
                     let mut map = pair(at, beyond, ["one", "two"], dressed);
-                    if ringed {
-                        map["nodes"][0]["frame"] = ring.clone();
+                    if !frame.is_null() {
+                        map["nodes"][0]["frame"] = frame.clone();
                     }
                     let p = Projected::new(load_map(map));
                     first_mark(&p, link(&p)).0
                 });
                 let off = first[0].distance(first[1]);
                 // The line's own beat gives a little, to fill its way.
-                assert!(off < 1.0, "{body} to {at}, ringed {ringed}: {off}, {first:?}");
+                assert!(off < 1.0, "{body} to {at}, {frame}: {off}, {first:?}");
             }
         }
     }
@@ -652,7 +663,7 @@ fn test_voice_of_a_blank_line_has_its_words() {
 fn test_voice_several_at_one_node_keep_apart() {
     let to = |k: u32| Vec2::from_angle(k as f32 * 0.17 - 0.7) * (2_000.0 + 100.0 * k as f32);
     let mut links: Vec<Value> = (0..11)
-        .map(|k| json!({"to": 10 + k, "size": 16.0, "spacing": 4.0}))
+        .map(|k| json!({"to": 10 + k, "size": 16.0, "spacing": 12.0}))
         .collect();
     links.push(links[4].clone());
     links[2]["label"] = json!({"spans": [{"text": "and"}]});
@@ -682,7 +693,7 @@ fn test_voice_several_at_one_node_keep_apart() {
             let texts = |v: &Voice| v.boxes().split_off(v.beats.len());
             let (a_texts, b_texts) = (texts(a), texts(b));
             let air = nearest(&a_texts, &b.boxes()).min(nearest(&b_texts, &a.boxes()));
-            assert!(air > 6.0, "voices {i} and {j}: air round a text, {air}");
+            assert!(air > 12.0, "voices {i} and {j}: air round a text, {air}");
             // Past the two its side's fan holds clear.
             let past = |v: &Voice| v.beats[2..].iter().map(|b| b.0).collect::<Vec<_>>();
             let air = nearest(&past(a), &past(b));
@@ -721,7 +732,7 @@ fn test_voice_several_at_one_node_keep_apart() {
 /// clear of, as a line does**: its words whole, of its trail what is
 /// behind it alone.
 ///
-/// Controls, each seen red: a far line's runs written as laid.
+/// Control, seen red: a far line's runs written as laid.
 #[test]
 fn test_voice_goes_behind_a_node_in_its_way() {
     let mut map = pair(
@@ -776,7 +787,7 @@ fn test_voice_goes_behind_a_node_in_its_way() {
 /// own way, and look at nothing: twice the lines look at a quarter more
 /// boxes at most.
 ///
-/// Controls, each seen red: the tries not counted down; the voices past
+/// Controls, each seen red: one try in 32 counted down; the voices past
 /// the last try looking round them all the same.
 #[test]
 fn test_voice_a_crowd_is_bounded() {
