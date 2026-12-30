@@ -433,7 +433,7 @@ impl LetterRing<'_> {
     /// Whether the ring's budget is spent but for what laying `lines` to
     /// the end may take ([`PAIRS_HELD`]).
     fn spent(&self, lines: &Lines) -> bool {
-        let [a, b] = [0, 1].map(|k| track_steps(lines.clusters[k].len()));
+        let [a, b] = [0, 1].map(|k| track_steps(track_lays(&lines.clusters[k])));
         let spent = !self
             .lay
             .work
@@ -970,7 +970,8 @@ struct Held {
 
 impl LetterLine<'_> {
     /// Whether the line's budget is spent but for what laying `clusters`
-    /// to the end may take ([`LINES_HELD`]).
+    /// to the end may take ([`LINES_HELD`]), as many as a [`track`] of
+    /// them lays ([`track_lays`]).
     fn spent(&self, clusters: usize) -> bool {
         !self
             .work
@@ -985,9 +986,10 @@ impl LetterLine<'_> {
     fn track(&self, walk: &PathWalk<'_>, clusters: &[Cluster], part: (f32, f32), gap: f32) -> Tracked {
         let reads = walk.path.reads();
         let laid = track(walk, &self.run.glyphs, clusters, part, gap, self.band.clone());
-        self.work.take(clusters.len() + TRACK_CALL_STEPS);
+        let lays = track_lays(clusters);
+        self.work.take(lays + TRACK_CALL_STEPS);
         self.work
-            .track_read((walk.path.reads() - reads).saturating_sub(clusters.len()));
+            .track_read((walk.path.reads() - reads).saturating_sub(lays));
         laid
     }
 
@@ -1295,6 +1297,7 @@ impl LetterLine<'_> {
         let copy = &self.copy;
         let mut held = Held::default();
         let mut glyphs = 0;
+        let mut lays = 0;
         let mut lay = InkLay::new(
             walk,
             &self.run.glyphs,
@@ -1305,8 +1308,9 @@ impl LetterLine<'_> {
         for laid in 0..most {
             let at = (next + laid) % copy.len();
             glyphs += copy[at].glyphs.len();
+            lays += track_lays(&copy[at..=at]);
             self.capped.set(self.capped.get() || glyphs > cap);
-            if glyphs > cap || self.spent(laid) {
+            if glyphs > cap || self.spent(lays) {
                 // What is laid stands at the gap wanted, and ends short.
                 self.lost(RingLoss::Short);
                 let whole = [held.copy, held.word, held.any];
@@ -1503,7 +1507,7 @@ impl LetterLine<'_> {
                 let middle = 0.5 * (stretch.range.start + stretch.range.end);
                 return (self.wanted, self.track(walk, &line, (middle, to), self.wanted));
             }
-            let stop = || self.spent(clusters);
+            let stop = || self.spent(track_lays(&line));
             let left = |laid: &Tracked| {
                 laid.ends
                     .map_or(0.0, |(_, b)| laid.short - along(walk, b.1 - b.0, to))

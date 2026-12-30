@@ -24,6 +24,11 @@
 //! other direction ([`GlyphMetrics::turn`]), and what is laid on a level
 //! stretch is put in the order [`reordered`] gives: the Unicode
 //! Bidirectional Algorithm's own rule for a line (UAX #9, L2).
+//!
+//! **What this costs a frame's budget**: a word laid twice is charged for
+//! both lays (`place_halves`' `track_lays`). Relisting, mirroring and
+//! listing back are a few passes over the run once a placement, whatever
+//! its fitting does, and count, as shaping the run does, to no lay.
 
 use std::sync::Arc;
 
@@ -76,10 +81,10 @@ pub(crate) fn read(run: &ShapedRun) -> Option<ShapedRun> {
 /// `run`, whose glyphs are listed as they are drawn, with those of its
 /// text listed as they are read, each with its
 /// [`turn`](GlyphMetrics::turn). A line past the text's — a filler, a
-/// side ornament — is listed as the path's mirror image lays it: back to
-/// front where it holds a letter, so that it reads as it is written once
-/// mirrored back, and as drawn where it holds none, an ornament's being
-/// mirrored with its path.
+/// side ornament — is listed by the same rule where it holds a letter: it
+/// stands in a text written right to left, one of its own that is written
+/// left to right a word of the other direction there. One that holds none
+/// is listed as drawn, an ornament's being mirrored with its path.
 ///
 /// Cost: O(glyphs · log glyphs), a grapheme walk and a word-boundary walk
 /// of each line's text, and a copy of the run.
@@ -95,8 +100,12 @@ fn relisted(run: &ShapedRun) -> ShapedRun {
             line.glyphs.iter().collect()
         };
         let end = (first + laid.len()).min(run.glyphs.len());
+        // What holds no letter is an ornament's, with no way it is read.
+        let read = at == 0 || run.glyphs[first..end].iter().any(|glyph| glyph.letter);
         // Each cluster as drawn: its glyphs, the byte it starts at, and
-        // how deep it is nested in text of the other direction.
+        // how deep it is nested in text of the other direction: its level
+        // past that of a text written right to left, the first; where the
+        // line's own is written left to right, a level deeper inside one.
         let mut clusters: Vec<Listed> = clusters_of(&run.glyphs, first..end)
             .into_iter()
             .map(|cluster| {
@@ -104,19 +113,17 @@ fn relisted(run: &ShapedRun) -> ShapedRun {
                 let nested = glyphs.iter().map(|g| g.level.number()).min().unwrap_or(1);
                 Listed {
                     start: glyphs.iter().map(|g| g.start).min().unwrap_or(0),
-                    turn: if at == 0 && line.rtl {
-                        nested.saturating_sub(1)
-                    } else {
-                        0
+                    turn: match (read, line.rtl) {
+                        (true, true) => nested.saturating_sub(1),
+                        (true, false) => nested + 1,
+                        (false, _) => 0,
                     },
                     glyphs: cluster.glyphs,
                 }
             })
             .collect();
-        if at == 0 {
+        if read {
             clusters.sort_by_key(|cluster| cluster.start);
-        } else if run.glyphs[first..end].iter().any(|glyph| glyph.letter) {
-            clusters.reverse();
         }
         // Where the text may be parted between two clusters now beside
         // each other: as `shape::glyph_metrics` reads it, where the later

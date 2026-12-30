@@ -276,7 +276,7 @@ fn words(text: &str, run: &ShapedRun, placed: &PlacedRun) -> Vec<Word> {
             words.push(Word {
                 text: word.trim().into(),
                 letters,
-                rightward: word.is_ascii(),
+                rightward: word.chars().any(|c| c.is_ascii_alphanumeric()),
             });
         }
     }
@@ -299,26 +299,38 @@ fn middle_step(word: &Word) -> Vec2 {
     part[part.len() / 2]
 }
 
+/// How `word` is read where it lies, both as a whole and at its middle:
+/// whether level, and whether the right way, the way it is written on a
+/// level stretch and downward on a steep one. `None` between the two,
+/// within some ten degrees, and round a corner, where either is right.
+fn reading(word: &Word) -> Option<(bool, bool)> {
+    let step = middle_step(word);
+    let whole = word.letters[word.letters.len() - 1] - word.letters[0];
+    let way = if word.rightward { 1.0 } else { -1.0 };
+    let level = |step: Vec2| step.x.abs() > 1.5 * step.y.abs();
+    let steep = |step: Vec2| step.y.abs() > 1.5 * step.x.abs();
+    if level(step) && level(whole) {
+        Some((true, step.x * way > 0.0))
+    } else if steep(step) && steep(whole) {
+        Some((false, step.y > 0.0))
+    } else {
+        None
+    }
+}
+
 /// Checks that every word reads: down where it runs steep, else the way
 /// it is written. How many of the words written left to right run level,
 /// and how many steep.
 fn assert_words_read(what: &str, words: &[Word]) -> (usize, usize) {
     let (mut rightward, mut downward) = (0, 0);
     for word in words.iter().filter(|word| word.letters.len() > 1) {
-        let step = middle_step(word);
-        let whole = word.letters[word.letters.len() - 1] - word.letters[0];
-        let way = if word.rightward { 1.0 } else { -1.0 };
-        // Between the two, within some ten degrees, and round a corner,
-        // either is right.
-        let level = |step: Vec2| step.x.abs() > 1.5 * step.y.abs();
-        let steep = |step: Vec2| step.y.abs() > 1.5 * step.x.abs();
-        if level(step) && level(whole) {
-            assert!(step.x * way > 0.0, "{what}: {word:?} is read the wrong way");
-            rightward += usize::from(word.rightward);
-        } else if steep(step) && steep(whole) {
-            assert!(step.y > 0.0, "{what}: {word:?} is read upward");
-            downward += usize::from(word.rightward);
-        }
+        let Some((level, right)) = reading(word) else {
+            continue;
+        };
+        let wrong = if level { "the wrong way" } else { "upward" };
+        assert!(right, "{what}: {word:?} is read {wrong}");
+        rightward += usize::from(word.rightward && level);
+        downward += usize::from(word.rightward && !level);
     }
     (rightward, downward)
 }
@@ -360,15 +372,30 @@ fn two_lines(words: &[Word], shape: Shape, size: Vec2) -> [Vec<(&Word, Vec<f32>)
     lines
 }
 
+/// `along` from its end nearer the line's start on.
+fn sorted_ends(along: &[f32]) -> Vec<f32> {
+    let mut along = along.to_vec();
+    if along.first() > along.last() {
+        along.reverse();
+    }
+    along
+}
+
 /// Checks that a line's words follow one another from its start on, and
 /// each word's letters: but for words written left to right on a level
 /// stretch, whose letters run back, and which stand in their own order
-/// where several stand side by side. That each runs the way it should is
+/// where several stand side by side, or each by itself where one of them
+/// goes round a corner. That each runs the way it should is
 /// [`assert_words_read`]'s to say.
 fn assert_line_reads(what: &str, line: &[(&Word, Vec<f32>)]) {
     let backward = |along: &[f32]| along.first() > along.last();
     // One cut to its first letter runs as the word beside it does.
     let may = |(word, along): &(&Word, Vec<f32>)| backward(along) || word.rightward && along.len() == 1;
+    // One with a step near enough to the steep that a letter may stand so.
+    let bends = |(word, _): &(&Word, Vec<f32>)| {
+        let mut steps = word.letters.windows(2).map(|two| (two[1] - two[0]).abs());
+        steps.any(|step| step.y > 0.5 * step.x)
+    };
     let mut expected: Vec<f32> = Vec::new();
     for group in line.chunk_by(|a, b| may(a) && may(b)) {
         let mut along: Vec<f32> = group.iter().flat_map(|(_, along)| along.clone()).collect();
@@ -378,6 +405,9 @@ fn assert_line_reads(what: &str, line: &[(&Word, Vec<f32>)]) {
                 "{what}: {group:?} runs back"
             );
             along.reverse();
+            if !along.is_sorted() && group.iter().any(bends) {
+                along = group.iter().flat_map(|(_, along)| sorted_ends(along)).collect();
+            }
         }
         expected.extend(along);
     }
@@ -406,8 +436,8 @@ const TEXTS: [&str; 4] = [
 /// and without.
 ///
 /// Controls: with `leftward::read` never relisting a run, red ("read
-/// upward"); with `InkLay::nested` answering `None`, red ("Mandala" is
-/// "read the wrong way"); with it answering that nothing is steep, red
+/// upward"); with `InkLay::nested` turning no word about, red ("Mandala" is
+/// "read the wrong way"); with it taking every word for level, red
 /// ("Mandala" is "read upward").
 #[test]
 fn test_flow_leftward_a_frame_reads_from_the_top_right() {
@@ -542,4 +572,166 @@ fn test_flow_leftward_a_line_reads_leftward_and_down() {
         steep > 10,
         "precondition: {steep} words written rightward run steep"
     );
+}
+
+/// A number and a Latin word in a Hebrew frame read left to right where
+/// they lie level and downward where they are steep, **wherever** a size
+/// puts them: at a text's start, its middle and its end, alone and side by
+/// side, round boxes and ellipses from tall to wide, `once`, `spread` and
+/// `fit`. "Chapter 12" is never chapter 21. And the words follow one
+/// another as they are read.
+///
+/// Control: with a word's way read half a step past its middle, by an
+/// estimate of where its letters come (as at `ac8fc212`), red ("12" round a
+/// tall box is read upward, among some two hundred words); with it read
+/// from the word's first letter alone, red too.
+#[test]
+fn test_flow_leftward_a_number_reads_wherever_it_lies() {
+    let fit = FitMode::Fit { min: 0.2, max: 4.0 };
+    let once = FitMode::Once { filler: None };
+    let mut wrong: Vec<String> = Vec::new();
+    let (mut level, mut steep) = (0, 0);
+    for text in [
+        "פרק 12",
+        "גרסה 3.5",
+        "כנס Rust 2026 בתל אביב",
+        "\u{200F}Mandala היא מפה",
+        "שלום לכל העולם Mandala",
+    ] {
+        let run = with_fonts(|fs| real_run(text, &style(14.0), fs));
+        for (shape, wide, tall) in [RECT, ROUND, Shape::Ellipse].into_iter().flat_map(|shape| {
+            let sizes = (80..=400)
+                .step_by(80)
+                .flat_map(|wide| [50, 120, 190, 295, 330, 400].map(|tall| (wide as f32, tall as f32)));
+            sizes.map(move |(wide, tall)| (shape, wide, tall))
+        }) {
+            for fit in [&once, &FitMode::Spread, &fit] {
+                let what = format!("{text:?} round {shape:?} {wide}x{tall}, {fit:?}");
+                let ring = TestPath::Ring(round(shape, wide, tall), true);
+                let (own, placed, _) = laid(run.clone(), &ring, fit, &RingLayout::whole());
+                let found = words(text, &own, &placed);
+                for word in found.iter().filter(|word| word.letters.len() > 1) {
+                    match reading(word) {
+                        Some((_, false)) => wrong.push(format!("{what}: {word:?}")),
+                        Some((true, _)) => level += usize::from(word.rightward),
+                        Some((false, _)) => steep += usize::from(word.rightward),
+                        None => {}
+                    }
+                }
+                for line in two_lines(&found, shape, Vec2::new(wide, tall)) {
+                    assert_line_reads(&what, &line);
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} words are read the wrong way: {:#?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(3)]
+    );
+    assert!(
+        level > 400 && steep > 400,
+        "precondition: {level} words written rightward lie level, {steep} steep"
+    );
+}
+
+/// The words of `filler`, a filler's or a side ornament's, a placement
+/// draws, copy by copy.
+fn filler_words(filler: &str, run: &ShapedRun, placed: &PlacedRun) -> Vec<Word> {
+    // Each word as placed, by the byte it starts at: its letters by
+    // the bytes they are at, one there already another copy's.
+    let mut found: Vec<(usize, Vec<(usize, Vec2)>)> = Vec::new();
+    for (glyph, ink) in placed.glyphs.iter().zip(inks(run, placed)) {
+        let of = &run.glyphs[glyph.glyph as usize];
+        let (Some(ink), true) = (ink, of.span == FILLER_SPAN) else {
+            continue;
+        };
+        let at = of.bytes.start;
+        let from = filler[..at].rfind(' ').map_or(0, |space| space + 1);
+        let last = found.iter_mut().rev().find(|(start, _)| *start == from);
+        match last.filter(|(_, letters)| letters.iter().all(|&(byte, _)| byte != at)) {
+            Some((_, letters)) => letters.push((at, center(ink))),
+            None => found.push((from, vec![(at, center(ink))])),
+        }
+    }
+    found
+        .into_iter()
+        .map(|(from, mut letters)| {
+            letters.sort_by_key(|&(byte, _)| byte);
+            let word = filler[from..].split(' ').next().unwrap_or_default();
+            Word {
+                text: word.into(),
+                letters: letters.into_iter().map(|(_, at)| at).collect(),
+                rightward: word.is_ascii(),
+            }
+        })
+        .collect()
+}
+
+/// What fills a connector after a Hebrew text reads as the text does: a
+/// Latin word or a number left to right where the connector is level and
+/// downward where it is steep, whichever way it is drawn, a Hebrew one
+/// leftward and downward.
+///
+/// Controls: with `leftward::relisted` listing a filler that holds a
+/// letter back to front, as at `ac8fc212`, red ("abc" along the line down
+/// is read upward); with its clusters' nesting left out, red ("abc" along
+/// the level line is read the wrong way); with the ornament's order in
+/// `SideOrnament::new` left out, red ("abc" over a frame's top is read the
+/// wrong way).
+#[test]
+fn test_flow_leftward_a_filler_reads_along_any_line() {
+    let run = with_fonts(|fs| real_run("שלום", &style(12.0), fs));
+    for filler in ["abc ", "12 ", "ab גד ", "שלום "] {
+        for end in [
+            (0.0, 480.0),
+            (0.0, -480.0),
+            (20.0, 480.0),
+            (480.0, 0.0),
+            (-480.0, 0.0),
+            (-480.0, 20.0),
+        ] {
+            let what = format!("{filler:?} to {end:?}");
+            let line = TestPath::Line(line_through(&[(0.0, 0.0), end]).0);
+            let once = FitMode::Once {
+                filler: Some(filler.into()),
+            };
+            let (run, placed, _) = laid(run.clone(), &line, &once, &RingLayout::whole());
+            let words = filler_words(filler, &run, &placed);
+            assert!(words.len() > 2, "precondition: {what}: {} words", words.len());
+            for word in &words {
+                assert!(
+                    reading(word).is_some_and(|(_, right)| right),
+                    "{what}: {word:?} is read the wrong way"
+                );
+            }
+        }
+    }
+    // Beside a frame's text, over its top: an ornament goes round the
+    // frame, so along the bottom it runs the other way, as beside a text
+    // written left to right.
+    let mut level = 0;
+    for sides in ["abc ", "12 ", "גד "] {
+        for (wide, tall) in [(460.0, 60.0), (300.0, 190.0)] {
+            let layout = RingLayout {
+                sides: Some((sides.into(), Rgba::opaque(255, 0, 0))),
+                ..RingLayout::whole()
+            };
+            let ring = TestPath::Ring(round(RECT, wide, tall), true);
+            let once = FitMode::Once { filler: None };
+            let (run, placed, _) = laid(run.clone(), &ring, &once, &layout);
+            for word in filler_words(sides, &run, &placed) {
+                let over = word.letters.iter().all(|at| at.y < CORNER.y);
+                if let (Some((true, right)), true) = (reading(&word), over && word.letters.len() > 1) {
+                    assert!(
+                        right,
+                        "{sides:?} over {wide}x{tall}: {word:?} is read the wrong way"
+                    );
+                    level += 1;
+                }
+            }
+        }
+    }
+    assert!(level > 6, "precondition: {level} words lie level over a frame");
 }
