@@ -3166,9 +3166,10 @@ A modal color picker drawn as a mandala of glyphs, every one upright.
 Outside in: a **trail** of dots round the foot, from the sun `𓇳` to
 nothing, for the brightness; a ring of 24 **letters**, one to every 15°
 of hue; the **rosette**, eight rings of 24 marks (`✦`, `❦`), whose angle
-is the hue and whose distance from the center is the saturation; and the
-**heart** `☸`, which shows the color, with its hex value under it. The
-marks near the choice swell toward it.
+is the hue and whose distance from the center is the saturation, none
+anywhere on the innermost ring's marks; and the **heart** `☸`, which
+shows the color, with its hex value under it. The marks near the choice
+swell toward it.
 
 One press on the rosette picks hue and saturation together, and a slide
 keeps picking, continuously: the marks show the color, they do not limit

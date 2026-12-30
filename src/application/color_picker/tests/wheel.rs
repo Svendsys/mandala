@@ -7,7 +7,7 @@ use baumhard::flow::Rect;
 use baumhard::font::fonts::{AppFont, FontSystemLease};
 use glam::Vec2;
 
-use super::super::look::{Mark, MARKS};
+use super::super::look::{Mark, Shown, MARKS};
 use super::super::wheel::{
     mark_hue, place, ring_sat, slot_hue, PickerHit, Wheel, Zone, DOTS, HEX_HALF_EM, RINGS, SLOTS,
 };
@@ -69,7 +69,9 @@ fn test_the_rosette_picks_every_hue_and_saturation() {
     for wheel in wheels() {
         for step in 0..200 {
             let hue = step as f32 * 1.79;
-            let sat = 0.01 + 0.98 * ((step * 37) % 200) as f32 / 200.0;
+            let part = ((step * 37) % 200) as f32 / 200.0;
+            // Every other one a saturation close to none.
+            let sat = 0.002 + part * if step % 2 == 0 { 0.98 } else { 0.05 };
             let at = wheel.rosette_point(hue, sat);
             assert_eq!(
                 wheel.hit(at),
@@ -99,6 +101,55 @@ fn test_a_slide_past_its_zone_stays_at_the_zones_edge() {
     let up_left = wheel.center + Vec2::new(-300.0, -200.0);
     assert_eq!(wheel.pick(Zone::Trail, up_right, was).2, 0.0);
     assert_eq!(wheel.pick(Zone::Trail, up_left, was).2, 1.0);
+}
+
+/// A press anywhere on the ink of a gray mark, at rest or at its most
+/// swollen, picks a gray, which a letter then takes to full. Beyond it the
+/// saturation grows from none without a jump, and the marks of the next
+/// ring are no grays anywhere.
+///
+/// Controls: the saturation begun at the gray marks' middles; and begun at
+/// their ink's edge at rest.
+#[test]
+fn test_all_of_a_gray_marks_ink_is_gray() {
+    for wheel in wheels() {
+        let pick = |at| wheel.pick(Zone::Rosette, at, (0.0, 0.5, 0.7));
+        for slot in 0..SLOTS {
+            // A mark is at its largest where it is itself the choice.
+            let largest = |ring| {
+                let hsv = (mark_hue(ring, slot), ring_sat(ring), 0.7);
+                let picker = Shown {
+                    wheel,
+                    ..shown(hsv, GROUNDS[0])
+                };
+                let look = picker.look(Mark::Rosette { ring, slot });
+                (look.center, look.size * 0.5)
+            };
+            let (gray, reach) = largest(0);
+            let (next, next_reach) = largest(1);
+            for step in 0..24 {
+                let toward = Vec2::from_angle(step as f32 * 15.0_f32.to_radians());
+                for part in [0.0, 0.25, 0.5, 0.75, 0.99] {
+                    let at = gray + toward * reach * part;
+                    assert_eq!(wheel.hit(at), PickerHit::Value(Zone::Rosette), "{wheel:?}");
+                    let picked = pick(at);
+                    assert_eq!(picked.1, 0.0, "{part} of the ink of {slot}: {wheel:?}");
+                    let lettered = wheel.pick(Zone::Letters, wheel.letter(8, 0.0), picked);
+                    assert_eq!(lettered.1, 1.0);
+                }
+                assert!(pick(next + toward * next_reach).1 > 0.0, "{wheel:?}");
+            }
+            // Out from the gray mark in twentieths of a pixel.
+            let out = (gray - wheel.center).normalize();
+            let mut was = 0.0;
+            for step in 0..400 {
+                let sat = pick(gray + out * step as f32 * 0.05).1;
+                assert!(sat >= was && sat - was < 0.003, "from {was} to {sat}: {wheel:?}");
+                was = sat;
+            }
+            assert!(was > 0.0);
+        }
+    }
 }
 
 /// A gray has no hue to keep the saturation of: a letter gives it both.

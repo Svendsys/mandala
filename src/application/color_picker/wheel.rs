@@ -42,6 +42,9 @@ const FULL: f32 = 293.0;
 /// The innermost ring's radius, where it is none, on a wheel large enough
 /// for the hex value to have its place inside at [`HEX`].
 const GRAY: f32 = 79.5;
+/// The most a rosette's mark swells to, against its room
+/// ([`Wheel::mark_room`]).
+pub(super) const MARK_LARGEST: f32 = 1.08;
 /// The heart's size.
 const HEART: f32 = 72.0;
 /// The hex value's font size.
@@ -321,10 +324,23 @@ impl Wheel {
         polar(self.center, TRAIL * self.unit, TRAIL_BRIGHT + SUN_DEG)
     }
 
-    /// The radius of the rosette's ring of saturation `sat`, in pixels:
-    /// each ring is larger than the one inside it by one factor.
+    /// The radius of the rosette's ring of saturation `sat`, in pixels. No
+    /// saturation is the innermost ring's. Any other lies beyond that
+    /// ring's ink ([`Self::gray_end`]), and there each ring is larger than
+    /// the one inside it by one factor.
     pub fn ring_radius(&self, sat: f32) -> f32 {
-        self.gray * (FULL * self.unit / self.gray).powf(sat)
+        if sat <= 0.0 {
+            return self.gray;
+        }
+        let gray_end = self.gray_end();
+        gray_end * (FULL * self.unit / gray_end).powf(sat)
+    }
+
+    /// Where the saturation begins, in pixels from the center: the outer
+    /// edge of the innermost ring's marks at their most swollen, so a press
+    /// anywhere on a gray mark picks a gray.
+    fn gray_end(&self) -> f32 {
+        self.gray + self.mark_room(0) * MARK_LARGEST * 0.5
     }
 
     /// The center of the rosette's mark of `ring` and `slot`: where
@@ -380,8 +396,9 @@ impl Wheel {
         let from_center = at - self.center;
         match zone {
             Zone::Rosette => {
-                let out = (from_center.length() / self.gray).max(1.0).ln();
-                let full = (FULL * self.unit / self.gray).ln();
+                let gray_end = self.gray_end();
+                let out = (from_center.length() / gray_end).max(1.0).ln();
+                let full = (FULL * self.unit / gray_end).ln();
                 (degrees(from_center), (out / full).clamp(0.0, 1.0), val)
             }
             Zone::Letters => (degrees(from_center), if sat == 0.0 { 1.0 } else { sat }, val),

@@ -19,7 +19,7 @@
 //! axis (a node draws no fill, D12, so `main`'s default of its fill is its
 //! text). The contextual picker is a transaction (V1-C7,
 //! `app::color_picker_flow::session`): what it shows is staged on the
-//! selection, its ࿕ commits one entry, and Esc leaves the map as it was.
+//! selection, its `☸` commits one entry, and Esc leaves the map as it was.
 //! `color picker on|off` opens and closes the standalone palette, which
 //! holds no transaction.
 

@@ -13,7 +13,7 @@ use baumhard::document::values::Rgba;
 use baumhard::util::color::hsv_to_rgb;
 use glam::Vec2;
 
-use super::wheel::{mark_hue, ring_sat, slot_hue, Wheel, DOTS, RINGS, SLOTS, SLOT_DEG};
+use super::wheel::{mark_hue, ring_sat, slot_hue, Wheel, DOTS, MARK_LARGEST, RINGS, SLOTS, SLOT_DEG};
 
 /// Copies of the heart behind it that rim it where its color is near the
 /// ground's.
@@ -199,7 +199,7 @@ impl Shown {
                 let color = hsv_to_rgb(mark_hue(ring, slot), ring_sat(ring), light);
                 Look {
                     center: self.wheel.mark(ring, slot),
-                    size: self.wheel.mark_room(ring) * (0.58 + 0.5 * near),
+                    size: self.wheel.mark_room(ring) * (MARK_LARGEST - 0.5 * (1.0 - near)),
                     color: self.legible(color, MARK_CONTRAST, self.waking(near)),
                 }
             }
