@@ -72,17 +72,22 @@ const TOP: StartPoint = StartPoint {
 };
 
 /// A path a text is laid along.
-enum Path {
+enum TestPath {
     Ring(Outline, bool),
     Line(Vec<Curve>),
 }
 
 /// `run` laid along `path`: the run it is laid from, and where.
-fn laid(run: ShapedRun, path: &Path, fit: &FitMode, layout: &RingLayout) -> (ShapedRun, PlacedRun, Trace) {
+fn laid(
+    run: ShapedRun,
+    path: &TestPath,
+    fit: &FitMode,
+    layout: &RingLayout,
+) -> (ShapedRun, PlacedRun, Trace) {
     let mut trace = Trace::default();
     let flow = style(16.0);
     let (own, placed) = with_fonts(|fs| match path {
-        Path::Ring(outline, outward) => place_on_closed_traced(
+        TestPath::Ring(outline, outward) => place_on_closed_traced(
             &run,
             outline,
             TOP,
@@ -94,7 +99,7 @@ fn laid(run: ShapedRun, path: &Path, fit: &FitMode, layout: &RingLayout) -> (Sha
             fs,
             Some(&mut trace),
         ),
-        Path::Line(curves) => {
+        TestPath::Line(curves) => {
             place_on_open_traced(&run, curves, fit, layout.spacing, &flow, fs, Some(&mut trace))
         }
     });
@@ -173,7 +178,7 @@ fn test_flow_leftward_is_the_mirror_image_of_left_to_right() {
             for fit in [&once, &FitMode::Spread, &fit, &FitMode::Repeat] {
                 for layout in [RingLayout::whole(), sided(1.0), sided(0.0)] {
                     let what = format!("{shape:?} {wide}x{tall}, outward {outward}, {fit:?}, {layout:?}");
-                    let ring = || Path::Ring(round(shape, wide, tall), outward);
+                    let ring = || TestPath::Ring(round(shape, wide, tall), outward);
                     cases.push((what, ring(), ring(), fit.clone(), layout));
                 }
             }
@@ -191,8 +196,8 @@ fn test_flow_leftward_is_the_mirror_image_of_left_to_right() {
             let what = format!("along {points:?}, {fit:?}");
             cases.push((
                 what,
-                Path::Line(there),
-                Path::Line(back),
+                TestPath::Line(there),
+                TestPath::Line(back),
                 fit.clone(),
                 RingLayout::whole(),
             ));
@@ -215,12 +220,12 @@ fn test_flow_leftward_is_the_mirror_image_of_left_to_right() {
             cut += usize::from(there.truncated);
             sides += usize::from(trace.side_arcs > 0);
             let twice = match path {
-                Path::Ring(outline, _) => outline.rect().origin.x + outline.rect().max().x,
-                Path::Line(_) => 0.0,
+                TestPath::Ring(outline, _) => outline.rect().origin.x + outline.rect().max().x,
+                TestPath::Line(_) => 0.0,
             };
             // Along a line each letter stands by its box, but for repeated
             // ones.
-            let boxes = matches!(path, Path::Line(_)) && !matches!(fit, FitMode::Repeat);
+            let boxes = matches!(path, TestPath::Line(_)) && !matches!(fit, FitMode::Repeat);
             let (there, back) = (drawn(&left, &there, boxes), drawn(&right, &back, boxes));
             assert_eq!(there.len(), back.len(), "{what}: as many inks");
             for (k, ((min, max), ink)) in there.into_iter().zip(back).enumerate() {
@@ -434,7 +439,7 @@ fn test_flow_leftward_a_frame_reads_from_the_top_right() {
             ] {
                 let what = format!("{text:?} round {shape:?} {wide}x{tall}, {fit:?}");
                 let run = with_fonts(|fs| real_run(text, &style(15.0), fs));
-                let ring = Path::Ring(round(shape, wide, tall), true);
+                let ring = TestPath::Ring(round(shape, wide, tall), true);
                 let (run, placed, _) = laid(run, &ring, fit, &layout);
                 let found = words(text, &run, &placed);
                 let (l, s) = assert_words_read(&what, &found);
@@ -507,7 +512,7 @@ fn test_flow_leftward_a_line_reads_leftward_and_down() {
         &[(0.0, 0.0), (170.0, -20.0), (120.0, 170.0), (330.0, 150.0)],
         &[(330.0, 150.0), (230.0, 160.0), (270.0, -60.0), (100.0, -80.0)],
     ] {
-        let line = || Path::Line(line_through(points).0);
+        let line = || TestPath::Line(line_through(points).0);
         for fit in [&once, &FitMode::Spread, &fit] {
             paths.push((format!("along {points:?}, {fit:?}"), line(), fit.clone()));
         }
