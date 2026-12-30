@@ -849,7 +849,40 @@ fn assert_turns(text: &str, points: f32, path: &[Curve]) -> (usize, bool) {
     assert!(!read.trace.capped && !read.placed.truncated, "{what}: laid whole");
     let onward = if text.starts_with('ש') { -1.0 } else { 1.0 };
     let at = places(path, &read.inks);
-    let runs = threads(&at);
+    let copy: Vec<&str> = text.split_whitespace().collect();
+    let space = read.space(text);
+    // A thread of one letter goes no way of its own: the space that parts
+    // it from its neighbors' words tells it from them. (A pattern without
+    // a space is one word, and a thread holds more than a letter of it.)
+    let (mut word, mut letter) = (0, 0);
+    let begins: Vec<bool> = read
+        .inks
+        .iter()
+        .map(|ink| {
+            if letter == copy[word % copy.len()].chars().count() {
+                (word, letter) = (word + 1, 0);
+            }
+            // A mark between two copies does not begin a thread.
+            if copy[word % copy.len()] == "·" && ink.glyph != '·' {
+                word += 1;
+            }
+            letter += 1;
+            letter == 1
+        })
+        .collect();
+    let parted = |&k: &usize| {
+        let (one, other) = (&read.inks[k - 1], &read.inks[k]);
+        begins[k] && space > 0.0 && !other.after_space && gap(one.at, other.at) >= 0.9 * space
+    };
+    let runs: Vec<Range<usize>> = threads(&at)
+        .into_iter()
+        .flat_map(|run| {
+            let mut ends: Vec<usize> = (run.start + 1..run.end).filter(parted).collect();
+            ends.push(run.end);
+            let starts = [run.start].into_iter().chain(ends.clone());
+            starts.zip(ends).map(|(from, to)| from..to).collect::<Vec<_>>()
+        })
+        .collect();
 
     // The path's level parts: from, to, and how far each runs onward.
     let walked = ArcPath::open(path, 1.0);
@@ -901,7 +934,6 @@ fn assert_turns(text: &str, points: f32, path: &[Curve]) -> (usize, bool) {
         }
     }
 
-    let copy: Vec<&str> = text.split_whitespace().collect();
     let mut next = 0;
     for run in &runs {
         // A mark between two copies does not begin a thread.
@@ -916,7 +948,6 @@ fn assert_turns(text: &str, points: f32, path: &[Curve]) -> (usize, bool) {
             next += 1;
         }
     }
-    let space = read.space(text);
     for run in &runs {
         assert_even(what, &read.pairs(run.clone()), points, space);
     }
@@ -930,7 +961,7 @@ fn assert_turns(text: &str, points: f32, path: &[Curve]) -> (usize, bool) {
         let (one, other) = (&read.inks[a], &read.inks[b]);
         let apart = gap(one.at, other.at);
         assert!(
-            apart >= 0.1 * points,
+            apart >= 0.9 * space,
             "{what}: {one:?} and {other:?} meet at a turn, {apart} apart"
         );
         let half = |ink: &Ink| 0.5 * (ink.at.1 - ink.at.0).min_element();

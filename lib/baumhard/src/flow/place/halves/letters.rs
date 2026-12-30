@@ -1088,8 +1088,9 @@ impl LetterLine<'_> {
             for pair in courses.windows(2) {
                 let sign = if pair[0].backward { -1.0 } else { 1.0 };
                 let (mut start, mut most, mut down) = (pair[0].steps.end, 0.0, 0.0);
-                for step in pair[0].steps.end..pair[1].steps.start {
-                    down += sign * off[step];
+                let between = pair[0].steps.end..pair[1].steps.start;
+                for (step, off) in between.clone().zip(&off[between]) {
+                    down += sign * off;
                     if down > most {
                         (start, most) = (step + 1, down);
                     }
@@ -1181,14 +1182,13 @@ impl LetterLine<'_> {
     }
 
     /// The least distance from the turn at `s`, from `least` on, at which
-    /// the inks that end one stretch and begin the next stand clear of
-    /// each other: beside one another by the gap wanted, or one above the
-    /// other by the least two letters are. `least` where the line's two
-    /// arms are nowhere near the turn so far apart.
+    /// the inks that end one stretch and begin the next stand a space
+    /// apart, beside one another or one above the other. `least` where the
+    /// line's two arms are nowhere near the turn so far apart.
     ///
     /// Cost: at most [`CLEARANCES`] pairs of path lookups.
     fn clear(&self, walk: &PathWalk<'_>, s: f32, least: f32) -> f32 {
-        let owed = self.ink + Vec2::new(self.wanted, self.band.stacked);
+        let owed = self.ink + self.space + self.wanted;
         let clears = |&free: &f32| {
             self.work.track_read(4);
             let middle = |way: f32| {
