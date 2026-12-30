@@ -61,7 +61,7 @@ pub(super) fn shape_one_element_into_buffers(
     // Helper to shape one buffer at an offset and yield it. The
     // wrap mode stays at cosmic-text's default `Wrap::WordOrGlyph`
     // — `Word` mode silently dropped supplementary-plane glyphs
-    // (e.g. picker Egyptian hieroglyphs) whose shaped advance
+    // (Egyptian hieroglyphs, say) whose shaped advance
     // exceeded the cell box.
     let mut shape_and_yield = |spans: &[(&str, Attrs)], x_off: f32, y_off: f32, fs: &mut FontSystem| {
         let mut buffer = buffer::create(fs, scale, line_height);

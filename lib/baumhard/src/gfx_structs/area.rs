@@ -50,8 +50,8 @@ pub struct GlyphArea {
     pub regions: ColorFontRegions,
     /// When `true`, the renderer shapes this area's text with
     /// `cosmic_text::Align::Center` so cross-script glyphs whose
-    /// per-glyph advance varies (e.g. the picker's Devanagari /
-    /// Hebrew / Tibetan hue-ring cells) sit centered in their
+    /// per-glyph advance varies (Devanagari beside
+    /// Hebrew, say) sit centered in their
     /// box. Default `false` — text starts at the box's left edge,
     /// matching ordinary mindmap node text.
     #[serde(default)]
@@ -147,8 +147,8 @@ impl GlyphArea {
     /// equality runs through [`ColorFontRegions`], whose element
     /// identity is the [`Range`] alone. So a recolored span leaves
     /// both `==` and `hash` unmoved — which is exactly what a
-    /// color-picker hover produces. Anything folding "would a rebuild of this area
-    /// draw differently?" into one integer must call this instead;
+    /// recolored console row produces. Anything folding "would a rebuild
+    /// of this area draw differently?" into one integer must call this instead;
     /// the overlay dispatchers do, to decide whether the registered
     /// tree is already correct.
     ///

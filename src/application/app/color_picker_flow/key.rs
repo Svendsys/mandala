@@ -375,41 +375,20 @@ mod tests {
     }
 
     /// A picker open in Contextual mode, seeded at a known HSV. Enough
-    /// state for the nudge path — layout / ink offsets are only read by
+    /// state for the nudge path — the wheel itself is laid out only for
     /// the renderer, which this path never touches.
     fn open_contextual_picker(hsv: (f32, f32, f32)) -> ColorPickerState {
-        use crate::application::color_picker::{PickerMode, CROSSHAIR_CENTER_CELL};
-        ColorPickerState::Open(Box::new(OpenPicker {
-            mode: PickerMode::Contextual {
+        use crate::application::color_picker::{PickerMode, PickerTarget};
+        ColorPickerState::Open(Box::new(OpenPicker::new(
+            PickerMode::Contextual {
                 seed_hsv: hsv,
-                target: crate::application::color_picker::PickerTarget {
+                target: PickerTarget {
                     axis: crate::application::keybinds::ColorAxis::Text,
                     selection: crate::application::document::Selection::new(),
                 },
             },
-            hue_deg: hsv.0,
-            sat: hsv.1,
-            val: hsv.2,
-            last_cursor_pos: None,
-            max_cell_advance: 1.0,
-            max_ring_advance: 1.0,
-            measurement_font_size: 16.0,
-            arm_top_ink_offsets: [(0.0, 0.0); CROSSHAIR_CENTER_CELL],
-            arm_bottom_ink_offsets: [(0.0, 0.0); CROSSHAIR_CENTER_CELL],
-            arm_left_ink_offsets: [(0.0, 0.0); CROSSHAIR_CENTER_CELL],
-            arm_right_ink_offsets: [(0.0, 0.0); CROSSHAIR_CENTER_CELL],
-            preview_ink_offset: (0.0, 0.0),
-            layout: None,
-            center_override: None,
-            size_scale: 1.0,
-            gesture: None,
-            hovered_hit: None,
-            hover_preview: None,
-            pending_error_flash: false,
-            last_dynamic_apply: None,
-            staged: None,
-            throttle: crate::application::frame_throttle::MutationFrequencyThrottle::with_default_budget(),
-        }))
+            hsv,
+        )))
     }
 
     /// The nudge actually lands: HSV moves on the picker. This is the

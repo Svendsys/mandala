@@ -10,9 +10,10 @@
 //! map-shaped is registered into a scene, signed or re-projected.
 //!
 //! Each overlay's tree is registered when its modal opens and removed
-//! when it closes, and updated in between by §B2 mutator dispatch
-//! driven by a structural signature: a change that keeps the tree's
-//! shape is applied in place, one that changes it rebuilds the tree.
+//! when it closes, and updated in between by §B2 mutators. The console's
+//! are dispatched by a structural signature: a change that keeps the
+//! tree's shape is applied in place, one that changes it rebuilds the
+//! tree. The wheel's tree keeps its shape as long as it is open.
 
 use std::collections::HashMap;
 
@@ -31,12 +32,16 @@ pub enum OverlayRole {
     /// Inline color wheel. Registered when the picker opens,
     /// removed on commit or cancel. See
     /// `src/application/color_picker/`.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "the browser has no color wheel yet")
+    )]
     ColorPicker,
 }
 
 /// The two arms of the §B2 overlay-tree dispatch, returned by
-/// [`AppScene::overlay_dispatch`] so the console / color-picker rebuild
-/// paths choose between the mutator and full-rebuild arms by one idiom.
+/// [`AppScene::overlay_dispatch`]: how the console's rebuild chooses
+/// between the mutator and the full rebuild.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub enum OverlayDispatch {
     /// Signature matched the registered tree — apply the mutator.
@@ -48,7 +53,7 @@ pub enum OverlayDispatch {
 /// Conventional layer integers used when inserting trees into the
 /// overlay scene. Higher layers draw on top.
 pub mod layers {
-    /// Glyph-wheel color picker overlay.
+    /// The color wheel.
     pub const COLOR_PICKER: i32 = 100;
     /// Console overlay.
     pub const CONSOLE: i32 = 200;
@@ -62,8 +67,8 @@ pub struct AppScene {
     color_picker: Option<SceneTreeId>,
     /// The structural signature each overlay's registered tree was built
     /// at. The console uses `(scrollback_rows, completion_rows)`; the
-    /// color picker none yet (its cell count is a compile-time constant).
-    /// Cleared on [`Self::unregister_overlay`].
+    /// color wheel none, for its tree has one shape. Cleared on
+    /// [`Self::unregister_overlay`].
     overlay_signatures: HashMap<OverlayRole, u64>,
 }
 

@@ -46,8 +46,8 @@ pub mod metric_cache;
 /// `MONOSPACE_ADVANCE_RATIO`) usable without a live `FontSystem`:
 /// the sanctioned face-independent estimate, for callers with no
 /// face in scope or that are deliberately face-independent
-/// (connection sample spacing, console geometry, picker sizing, the
-/// zero-advance fallback). A caller that has an `AppFont` in scope
+/// (connection sample spacing, console geometry, the zero-advance
+/// fallback). A caller that has an `AppFont` in scope
 /// prefers [`metric_cache::glyph_advance`], which returns the
 /// advance cosmic-text measured rather than the ratio's static
 /// calibration.

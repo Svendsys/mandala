@@ -23,12 +23,17 @@
 //!   map's saved bytes;
 //! - Escape gives them back with no entry.
 
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
 use baumhard::arena::NodeId;
 use baumhard::document::element::{DocElement, DocKind};
 use baumhard::document::format;
 use baumhard::document::ids::{Document, NodeIdent};
+use baumhard::document::resolve::resolve_text;
 use baumhard::document::writer::transaction::TransactionKind;
 use baumhard::document::writer::{ChangeSource, EditRequest};
+use baumhard::gfx_structs::run::RunShape;
 use glam::Vec2;
 use serde_json::{json, Value};
 
@@ -39,6 +44,7 @@ use super::step::Beat;
 use super::{DragState, InteractionMode, ResizeTarget};
 use crate::application::document::{Interaction, MindMapDocument, TRANSACTION_OPEN_STATUS};
 use crate::application::ipc::run_attached;
+use crate::application::renderer::{CaptureFailure, FrameSkip, ModalLayer};
 use crate::application::view::handles::{Handle, HandleSet, PathHandle, ResizeSide};
 use crate::application::view::inspect::children_of_kind;
 
@@ -1095,27 +1101,27 @@ fn test_an_os_touch_cancel_cancels_a_handle_resize() {
     assert_eq!(entries(init), 1, "control: the lift commits one entry");
 }
 
-/// The open picker's layout.
-fn layout(init: &InitState) -> crate::application::color_picker::ColorPickerLayout {
+/// The open picker's wheel.
+fn wheel(init: &InitState) -> crate::application::color_picker::Wheel {
     init.color_picker_state
         .as_open()
-        .and_then(|picker| picker.layout.clone())
+        .and_then(|picker| picker.wheel)
         .expect("the picker is open and laid out")
 }
 
 /// Move the pointer to `at`, a point on the surface.
-fn move_on_surface(init: &mut InitState, at: (f32, f32)) {
+fn move_on_surface(init: &mut InitState, at: Vec2) {
     input(
         init,
-        json!({"id": 1, "cmd": "input.mouse_move", "x": at.0, "y": at.1}),
+        json!({"id": 1, "cmd": "input.mouse_move", "x": at.x, "y": at.y}),
     );
 }
 
 /// Click the left button at `at`, a point on the surface.
-fn click_on_surface(init: &mut InitState, at: (f32, f32)) {
+fn click_on_surface(init: &mut InitState, at: Vec2) {
     input(
         init,
-        json!({"id": 1, "cmd": "input.mouse_button", "button": "left", "state": "click", "x": at.0, "y": at.1}),
+        json!({"id": 1, "cmd": "input.mouse_button", "button": "left", "state": "click", "x": at.x, "y": at.y}),
     );
 }
 
@@ -1144,10 +1150,10 @@ fn test_picker_hovers_then_cancel_leave_the_map_as_it_was() {
     let n2 = node(init, 2);
     document_mut(init).selection.select_only(n2);
     open_picker(init);
-    let slots = layout(init).hue_slot_positions;
+    let letters = wheel(init);
     let mut shown = Vec::new();
     for slot in [0, 3, 6, 9, 12] {
-        move_on_surface(init, slots[slot]);
+        move_on_surface(init, letters.letter(slot, 0.0));
         frame(init);
         let color = baumhard::document::resolve::resolve_text(document(init).doc().tree(), n2, &mut ()).color;
         shown.push(color);
@@ -1191,7 +1197,7 @@ fn test_a_refused_picker_leaves_the_open_one_as_it_was() {
         baumhard::document::resolve::resolve_text(document(init).doc().tree(), n2, &mut ()).color
     };
     let refused = |init: &mut InitState, why: &str, open: Option<Interaction>, case: &str| {
-        let (laid, staged) = (layout(init), color(init));
+        let (laid, staged) = (wheel(init), color(init));
         let standalone = init.color_picker_state.is_standalone();
         let reply = line(init, "color text");
         assert_eq!(reply["ok"], false, "{case}: {reply}");
@@ -1202,7 +1208,7 @@ fn test_a_refused_picker_leaves_the_open_one_as_it_was() {
         );
         for when in ["at once", "a frame later", "two frames later"] {
             assert_eq!(shown(init), (true, true), "{case}, {when}: open, its wheel drawn");
-            assert!(layout(init) == laid, "{case}, {when}: laid out as it was");
+            assert!(wheel(init) == laid, "{case}, {when}: laid out as it was");
             assert_eq!(
                 init.color_picker_state.is_standalone(),
                 standalone,
@@ -1255,7 +1261,7 @@ fn test_a_refused_picker_leaves_the_open_one_as_it_was() {
         !init.color_picker_state.is_standalone(),
         "it replaced the palette"
     );
-    let slot = layout(init).hue_slot_positions[6];
+    let slot = wheel(init).letter(6, 0.0);
     move_on_surface(init, slot);
     frame(init);
     assert_ne!(color(init), before, "precondition: the hover staged a color");
@@ -1269,9 +1275,9 @@ fn test_a_refused_picker_leaves_the_open_one_as_it_was() {
     assert_eq!(color(init), before, "and its color with it");
 }
 
-/// **Picking a color and committing it is one entry**: hover, click a hue
-/// cell, click ࿕ — the committed map is one apply of the picked color on
-/// the selection; an undo gives the saved map back.
+/// **Picking a color and committing it is one entry**: hover, click a
+/// letter, click the heart — the committed map is one apply of the
+/// picked color on the selection; an undo gives the saved map back.
 ///
 /// Control: a picker committed with nothing picked — hovered only —
 /// makes no entry, as on `main`.
@@ -1284,23 +1290,23 @@ fn test_picker_hover_then_click_commits_one_entry() {
     document_mut(init).selection.select_only(n2);
 
     open_picker(init);
-    let lay = layout(init);
-    move_on_surface(init, lay.hue_slot_positions[4]);
+    let lay = wheel(init);
+    move_on_surface(init, lay.letter(4, 0.0));
     frame(init);
-    click_on_surface(init, lay.center);
+    click_on_surface(init, lay.heart());
     frame(init);
-    assert!(!init.color_picker_state.is_open(), "control: ࿕ closed it");
+    assert!(!init.color_picker_state.is_open(), "control: the heart closed it");
     assert_eq!(entries(init), 0, "control: nothing picked, nothing committed");
     assert_eq!(bytes(init), baseline);
 
     let before = document(init).doc().clone();
     open_picker(init);
-    let lay = layout(init);
+    let lay = wheel(init);
     for slot in [2, 5] {
-        move_on_surface(init, lay.hue_slot_positions[slot]);
+        move_on_surface(init, lay.letter(slot, 0.0));
         frame(init);
     }
-    click_on_surface(init, lay.hue_slot_positions[7]);
+    click_on_surface(init, lay.letter(7, 0.0));
     frame(init);
     let picked = {
         let picker = init.color_picker_state.as_open().expect("still open");
@@ -1316,7 +1322,7 @@ fn test_picker_hover_then_click_commits_one_entry() {
     expected
         .apply(EditRequest::new(steps, "expected"), ChangeSource::Input)
         .expect("applies");
-    click_on_surface(init, lay.center);
+    click_on_surface(init, lay.heart());
     frame(init);
     assert!(!init.color_picker_state.is_open());
     assert_committed_once(init, &expected, &baseline, "picker commit");
@@ -1541,12 +1547,158 @@ fn test_a_stage_owed_keeps_the_loop_running() {
     open_picker(init);
     frame(init);
     assert!(!init.needs_continuation(), "the picker staged what it shows");
-    move_on_surface(init, layout(init).hue_slot_positions[9]);
+    move_on_surface(init, wheel(init).letter(9, 0.0));
     assert!(init.needs_continuation(), "a hover owes the picker a stage");
     frame(init);
     assert!(!init.needs_continuation(), "the frame staged it");
     tap(init, "Escape");
     frame(init);
+}
+
+/// **The wheel opens beside what it colors, and picks where it is drawn**
+/// (ruling B67.3, #434): with node 2 a little right of the middle, the
+/// wheel opens to the left of it and all of the node shows, past the disc
+/// and the hush's fade; a press there picks the color drawn under the
+/// pointer, on the letters, the rosette and the trail. A selected node out
+/// of view changes nothing. Where there is no such place, the wheel is in
+/// the corner furthest from the node; and a window that changes size has it
+/// wholly on it, beside the node where that is drawn now.
+///
+/// Controls: with no node it opens in the middle, and node 2 is under it
+/// there. Seen red: the target's box left out, the elements out of view
+/// counted, and the resize keeping the box of the old size.
+#[test]
+fn test_the_wheel_opens_beside_the_node_it_colors_and_picks_where_it_is() {
+    use crate::application::renderer::hush;
+
+    let Some(mut app) = app() else { return };
+    let init = &mut app.init;
+    let (n2, far) = (node(init, 2), node(init, 3));
+    init.resize_surface(1600, 900);
+    let show_at = |init: &mut InitState, at: Vec2| {
+        let window = Vec2::new(
+            init.renderer.surface_width() as f32,
+            init.renderer.surface_height() as f32,
+        );
+        let off = (at - window * 0.5) / init.renderer.camera().pixels_per_unit();
+        let middle = rect(init, n2).center();
+        init.renderer.set_camera_center(middle - off);
+        frame(init);
+    };
+    let drawn = |init: &InitState, node: NodeId| {
+        let view = init.view.as_ref().expect("a view");
+        view.box_in_view(
+            document(init).doc(),
+            std::iter::once(node),
+            init.renderer.camera(),
+        )
+    };
+    let away = |init: &InitState, at: Vec2| {
+        let target = drawn(init, n2).expect("node 2 is in view");
+        at.clamp(target.origin, target.max()).distance(at)
+    };
+    let reach = |init: &InitState| wheel(init).disc() * (1.0 + hush::EDGE) - 0.02;
+
+    show_at(init, Vec2::new(1150.0, 450.0));
+    document_mut(init).selection.select_only(n2);
+    open_picker(init);
+    let alone = wheel(init);
+    assert!(
+        away(init, Vec2::new(800.0, 450.0)) < alone.disc(),
+        "control: node 2 is under a wheel in the middle"
+    );
+    assert!(
+        alone.center.x < 800.0 && alone.center.x >= alone.disc(),
+        "{alone:?}"
+    );
+    assert!(away(init, alone.center) >= reach(init), "all of node 2 shows");
+
+    let picked = |init: &InitState| {
+        let picker = init.color_picker_state.as_open().expect("open");
+        (picker.hue_deg, picker.sat, picker.val)
+    };
+    let near = |a: f32, b: f32, by: f32| (a - b).abs() < by;
+    let picks_where_it_is = |init: &mut InitState, wheel: crate::application::color_picker::Wheel| {
+        for slot in [3, 11, 20] {
+            click_on_surface(init, wheel.letter(slot, 0.0));
+            let (hue, _, _) = picked(init);
+            assert!(near(hue, slot as f32 * 15.0, 0.1), "letter {slot}: {hue}");
+        }
+        for (hue, sat) in [(100.0, 0.5), (217.0, 0.8), (331.0, 1.0)] {
+            click_on_surface(init, wheel.rosette_point(hue, sat));
+            let got = picked(init);
+            assert!(
+                near(got.0, hue, 0.1) && near(got.1, sat, 0.01),
+                "{hue}, {sat}: {got:?}"
+            );
+        }
+        click_on_surface(init, wheel.dot(12));
+        assert!(near(picked(init).2, 0.5, 0.01), "the trail: {:?}", picked(init));
+    };
+    picks_where_it_is(init, alone);
+    tap(init, "Escape");
+    frame(init);
+
+    let far_from = rect(init, n2).center() - rect(init, far).center();
+    show_at(init, Vec2::new(1150.0, 450.0));
+    let away_from_it = position(init, far) - far_from.signum() * 4000.0;
+    let steps = baumhard::document::mutation::compose::set(
+        document(init).doc(),
+        DocKind::Node,
+        vec![baumhard::document::mutation::ops::DocMutation::Node(
+            baumhard::document::mutation::ops::NodeOp::SetPosition(away_from_it),
+        )],
+        &[far],
+    )
+    .expect("composes");
+    document_mut(init)
+        .apply(EditRequest::new(steps, "test: move 3"), ChangeSource::Action)
+        .expect("applies");
+    frame(init);
+    assert_eq!(drawn(init, far), None, "precondition: node 3 is out of view");
+    document_mut(init).selection.set([n2, far]);
+    open_picker(init);
+    assert_eq!(wheel(init), alone, "a node out of view does not count");
+    tap(init, "Escape");
+    frame(init);
+
+    show_at(init, Vec2::new(790.0, 440.0));
+    document_mut(init).selection.select_only(n2);
+    open_picker(init);
+    let open = wheel(init);
+    assert!(
+        (0.7..1.0).contains(&open.size_scale),
+        "smaller, to show node 2: {open:?}"
+    );
+    assert!(away(init, open.center) >= reach(init), "all of node 2 shows");
+    picks_where_it_is(init, open);
+    init.resize_surface(1500, 640);
+    let laid = wheel(init);
+    assert!(
+        laid.center.cmpge(Vec2::splat(laid.disc() - 0.01)).all()
+            && laid
+                .center
+                .cmple(Vec2::new(1500.0, 640.0) - laid.disc() + 0.01)
+                .all(),
+        "{laid:?}"
+    );
+    assert!(
+        away(init, laid.center) >= reach(init),
+        "node 2 shows at the new size"
+    );
+    tap(init, "Escape");
+    frame(init);
+
+    ipc(
+        init,
+        json!({"id": 1, "cmd": "act.console", "line": "color picker on"}),
+    );
+    frame(init);
+    assert_eq!(
+        wheel(init).center,
+        Vec2::new(750.0, 320.0),
+        "the palette is in the middle"
+    );
 }
 
 /// **An open picker's target draws the color it stages** (#248's ruling on
@@ -1573,7 +1725,7 @@ fn test_an_open_pickers_target_draws_the_staged_color() {
     assert!(tinted_runs(init) > 0, "control: the selected node wears the tint");
 
     open_picker(init);
-    let slot = layout(init).hue_slot_positions[9];
+    let slot = wheel(init).letter(9, 0.0);
     move_on_surface(init, slot);
     frame(init);
     assert_eq!(tinted_runs(init), 0, "the tint stood down on the picker's target");
@@ -1590,4 +1742,256 @@ fn test_an_open_pickers_target_draws_the_staged_color() {
     tap(init, "Escape");
     frame(init);
     assert!(tinted_runs(init) > 0, "the tint is back once the picker closes");
+}
+
+/// Draw the window's frame, with the modal and the hush it brings or
+/// without either.
+fn drawn_frame(init: &mut InitState, modal: ModalLayer) -> Vec<u8> {
+    let camera = *init.renderer.camera();
+    let deadline = Instant::now() + baumhard::font::fonts::FONT_SYSTEM_LOCK_TIMEOUT;
+    loop {
+        match init.renderer.capture_frame(&camera, modal, &mut || {}) {
+            Ok(pixels) => return pixels.rgba,
+            Err(CaptureFailure::Skipped(FrameSkip::FontSystemContended)) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(other) => panic!("the frame was not drawn: {other:?}"),
+        }
+    }
+}
+
+/// **The hush is a way of drawing and nothing else**: with the palette
+/// open, the frame drawn for the window shows the map under the wheel gone
+/// and the rest of it dimmer, while the frame drawn without the modal is
+/// the map as it stood, pixel for pixel, and the file is the same. Closing
+/// the palette gives the window its frame back.
+///
+/// Control: `encode` given no hush leaves the map outside the wheel as
+/// bright as it was.
+#[test]
+fn test_the_hush_changes_the_window_and_not_the_map() {
+    let Some(mut app) = app() else { return };
+    let init = &mut app.init;
+    let baseline = bytes(init);
+    frame(init);
+    let map = drawn_frame(init, ModalLayer::Drawn);
+    let line =
+        |init: &mut InitState, line: &str| ipc(init, json!({"id": 1, "cmd": "act.console", "line": line}));
+    line(init, "color picker on");
+    // Aside and small, so that some of the map lies outside its edge.
+    let picker = init.color_picker_state.as_open_mut().expect("open");
+    picker.center_override = Some(Vec2::ZERO);
+    picker.size_scale = Some(0.4);
+    frame(init);
+    let wheel = wheel(init);
+    assert_eq!(wheel.center, Vec2::ZERO, "precondition: laid out aside");
+
+    assert!(
+        drawn_frame(init, ModalLayer::Omitted) == map,
+        "without the modal the map is as it was"
+    );
+    let hushed = drawn_frame(init, ModalLayer::Drawn);
+    let ground = init.renderer.background();
+    let width = init.renderer.surface_width();
+    let mut ink = (0u64, 0u64);
+    for (index, (before, now)) in map
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(hushed.as_chunks::<4>().0.iter())
+        .enumerate()
+    {
+        let at = Vec2::new((index as u32 % width) as f32, (index as u32 / width) as f32);
+        if at.distance(wheel.center) < wheel.disc() * 1.4 {
+            continue;
+        }
+        let over = |pixel: &[u8]| -> u64 { (0..3).map(|c| u64::from(pixel[c].abs_diff(ground[c]))).sum() };
+        ink = (ink.0 + over(before), ink.1 + over(now));
+    }
+    assert!(ink.0 > 0, "precondition: the map draws outside the wheel");
+    let left = ink.1 as f64 / ink.0 as f64;
+    assert!(
+        (0.1..0.7).contains(&left),
+        "{left} of the map's ink is left outside the wheel"
+    );
+    assert_eq!(bytes(init), baseline, "the file has none of it");
+
+    line(init, "color picker off");
+    frame(init);
+    assert!(
+        drawn_frame(init, ModalLayer::Drawn) == map,
+        "the window is given back"
+    );
+}
+
+/// **The hush lasts as long as the wheel**, and what is being colored is
+/// lit through it: it begins when the wheel opens, with the target's runs
+/// lit and another node's not, and ends however the wheel closes — by
+/// Escape, by the heart, by a press outside, by the console line, and by
+/// the undo that cancels its transaction.
+///
+/// Controls: `light` naming no target turns the lit runs red, and a hush
+/// left standing when the picker closes, every way of closing it.
+#[test]
+fn test_the_map_is_hushed_as_long_as_a_wheel_is_open() {
+    let Some(mut app) = app() else { return };
+    let init = &mut app.init;
+    let (n2, n3) = (node(init, 2), node(init, 3));
+    let lit = |init: &InitState, node: NodeId| {
+        let runs = init
+            .view
+            .as_ref()
+            .expect("a view")
+            .runs_of_for_test(document(init).doc(), node);
+        assert!(!runs.is_empty(), "precondition: the node draws runs");
+        let hush = init.renderer.hush().expect("hushed");
+        runs.iter()
+            .filter(|&&(layer, glyph)| hush.is_lit(layer, glyph))
+            .count()
+            == runs.len()
+    };
+    type Close = fn(&mut InitState);
+    let closes: [(&str, Close); 5] = [
+        ("Escape", |init| tap(init, "Escape")),
+        ("the heart", |init| {
+            let heart = wheel(init).heart();
+            click_on_surface(init, heart);
+        }),
+        ("a press outside", |init| click_on_surface(init, Vec2::ONE)),
+        ("the console line", |init| {
+            ipc(
+                init,
+                json!({"id": 1, "cmd": "act.console", "line": "color picker off"}),
+            );
+        }),
+        ("an undo", |init| {
+            act(init, json!("Undo"));
+        }),
+    ];
+    for (how, close) in closes {
+        assert_eq!(init.renderer.hushed(), None, "{how}: no hush without a wheel");
+        document_mut(init).selection.select_only(n2);
+        open_picker(init);
+        assert!(lit(init, n2), "{how}: the target is lit");
+        assert!(!lit(init, n3), "{how}: the rest is not");
+        // A staged color rewrites the target's runs, and they stay lit.
+        let slot = wheel(init).letter(8, 0.0);
+        move_on_surface(init, slot);
+        frame(init);
+        assert!(lit(init, n2), "{how}: lit in the color being chosen");
+        close(init);
+        frame(init);
+        assert!(
+            !init.color_picker_state.is_open(),
+            "precondition: {how} closes it"
+        );
+        assert_eq!(
+            init.renderer.hushed(),
+            None,
+            "{how}: the hush ends with the wheel"
+        );
+    }
+}
+
+/// **One press and a slide pick hue and saturation, a second one the
+/// brightness, and the heart commits them as one entry**, with nothing
+/// shaped on the way: every frame of the slides stages another color, and
+/// the wheel's glyphs are the ones it opened with. Opened again, the wheel
+/// shows the color it left, and committed untouched it leaves the document
+/// as it was, to the byte.
+///
+/// Controls: the overlay registered anew by a change turns the shapings
+/// red; a slide that ends at its press, the staged colors.
+#[test]
+fn test_a_slide_over_the_rosette_then_the_trail_commits_one_entry() {
+    let Some(mut app) = app() else { return };
+    let init = &mut app.init;
+    let n2 = node(init, 2);
+    document_mut(init).selection.select_only(n2);
+    let baseline = bytes(init);
+    let before = document(init).doc().clone();
+    let color =
+        |init: &InitState| resolve_text(document(init).doc().tree(), n2, &mut ()).color.0[..3].to_vec();
+    let glyphs = |init: &InitState| {
+        let runs: Vec<_> = init
+            .renderer
+            .overlay_runs()
+            .iter()
+            .map(|(run, _)| match run.shaped() {
+                RunShape::Path { run, .. } => run.clone(),
+                RunShape::Box(_) => panic!("the wheel's runs are placed glyphs"),
+            })
+            .collect();
+        assert_eq!(runs.len(), 2, "the wheel's marks and its hex value");
+        runs
+    };
+    let press = |init: &mut InitState, state: &str, at: Vec2| {
+        input(
+            init,
+            json!({"id": 1, "cmd": "input.mouse_button", "button": "left", "state": state, "x": at.x, "y": at.y}),
+        );
+        frame(init);
+    };
+
+    open_picker(init);
+    let (wheel_on, opened) = (wheel(init), glyphs(init));
+    let mut staged = vec![color(init)];
+    press(init, "press", wheel_on.rosette_point(20.0, 0.3));
+    staged.push(color(init));
+    for step in 1..=8 {
+        let step = step as f32;
+        move_on_surface(init, wheel_on.rosette_point(20.0 + 9.0 * step, 0.3 + 0.07 * step));
+        frame(init);
+        staged.push(color(init));
+    }
+    press(init, "release", wheel_on.rosette_point(92.0, 0.86));
+    press(init, "press", wheel_on.dot(20));
+    for dot in [16, 12, 9] {
+        move_on_surface(init, wheel_on.dot(dot));
+        frame(init);
+        staged.push(color(init));
+    }
+    press(init, "release", wheel_on.dot(9));
+    let steps = staged.len();
+    staged.dedup();
+    assert_eq!(staged.len(), steps, "every step stages its own color: {staged:?}");
+    for (now, opened) in glyphs(init).iter().zip(&opened) {
+        assert!(
+            Arc::ptr_eq(now, opened),
+            "nothing is shaped while the wheel is open"
+        );
+    }
+
+    let (target, picked) = {
+        let picker = init.color_picker_state.as_open().expect("still open");
+        assert!((picker.hue_deg - 92.0).abs() < 1.0, "the hue: {}", picker.hue_deg);
+        assert!((picker.sat - 0.86).abs() < 0.01, "the saturation: {}", picker.sat);
+        assert!(picker.val < 0.8, "the brightness: {}", picker.val);
+        (
+            picker.target().expect("a contextual picker").clone(),
+            (picker.hue_deg, picker.sat, picker.val),
+        )
+    };
+    let steps = super::color_picker_flow::session::steps_for_test(document(init), &target, picked)
+        .expect("the color applies to the node");
+    let mut expected = before;
+    expected
+        .apply(EditRequest::new(steps, "expected"), ChangeSource::Input)
+        .expect("applies");
+    click_on_surface(init, wheel_on.heart());
+    frame(init);
+    let (committed, chosen, made) = (bytes(init), color(init), entries(init));
+    assert_eq!(made, 1, "one entry");
+
+    open_picker(init);
+    let shown = init.color_picker_state.as_open().expect("open").shown_hsv();
+    let [r, g, b] = baumhard::util::color_conversion::hsv_to_rgb(shown.0, shown.1, shown.2);
+    let shown: Vec<u8> = [r, g, b].iter().map(|c| (c * 255.0).round() as u8).collect();
+    assert_eq!(shown, chosen, "the wheel opens on the color it left");
+    click_on_surface(init, wheel_on.heart());
+    frame(init);
+    assert!(!init.color_picker_state.is_open(), "precondition: committed");
+    assert_eq!(bytes(init), committed, "committed untouched, to the byte");
+    assert_eq!(entries(init), made, "and no entry");
+    assert_committed_once(init, &expected, &baseline, "the slides' commit");
 }

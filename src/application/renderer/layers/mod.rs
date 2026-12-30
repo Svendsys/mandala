@@ -58,8 +58,8 @@
 //!
 //! The five layers are drawn in order, then the chrome layer (design
 //! §12.1: view-only glyphs built from app state), all under the
-//! screen-space chrome (the console or the color picker over its
-//! backdrop, the FPS readout, the mode line).
+//! screen-space chrome (the console over its backdrop, the color wheel,
+//! the FPS readout, the mode line).
 
 mod mirror;
 #[cfg(test)]
@@ -77,6 +77,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use self::mirror::{Mirror, SlotId};
 use super::glyph_runs::GlyphRunFrame;
+use super::hush::Hush;
 
 pub(crate) use self::mirror::RunState;
 
@@ -266,13 +267,27 @@ impl LayerRenderer {
     /// Hand every run to `frame`, in draw order: the five layers in
     /// `Layer::ALL`'s order, each in its pre-order. The frame's pass
     /// applies its camera, evaluates each run's zoom window and culls it
-    /// (`glyph_runs::emit`); nothing here depends on the camera.
+    /// (`glyph_runs::emit`); nothing here depends on the camera. Under a
+    /// `hush` each run is drawn faded by it, the lit ones less; the runs
+    /// themselves stay as they are.
     ///
     /// Cost: O(the layers' elements) to walk, and the pass's O(glyphs) for
     /// each run it draws; no allocation.
-    pub(crate) fn encode<'r>(&'r self, frame: &mut GlyphRunFrame<'_, 'r>) {
-        for run in self.runs() {
-            frame.draw(run, Vec2::ZERO);
+    pub(crate) fn encode<'r>(&'r self, frame: &mut GlyphRunFrame<'_, 'r>, hush: Option<&Hush>) {
+        let Some(hush) = hush else {
+            for run in self.runs() {
+                frame.draw(run, Vec2::ZERO);
+            }
+            return;
+        };
+        for (layer, mirror) in Layer::ALL.into_iter().zip(&self.mirrors) {
+            for (glyph, state) in mirror.runs() {
+                let lit = hush.is_lit(layer, glyph);
+                frame.draw_faded(state.run(), |min, max| hush.fade(min, max, lit));
+            }
+        }
+        for (_, state) in self.chrome.runs() {
+            frame.draw_faded(state.run(), |min, max| hush.fade(min, max, false));
         }
     }
 
@@ -282,7 +297,7 @@ impl LayerRenderer {
             .iter()
             .chain(std::iter::once(&self.chrome))
             .flat_map(Mirror::runs)
-            .map(RunState::run)
+            .map(|(_, state)| state.run())
     }
 
     /// What the last [`Self::apply`] did. Test builds only.

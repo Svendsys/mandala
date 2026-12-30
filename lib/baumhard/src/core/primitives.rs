@@ -118,9 +118,8 @@ impl ColorFontRegion {
     /// question for anyone asking "would this render differently?"
     /// — a recolored span compares equal to the one it replaced.
     /// This is that question. The renderer's overlay re-shape cache
-    /// asks it on every frame of a color-picker hover, where the
-    /// only thing that changes is a cell's color inside an unchanged
-    /// range.
+    /// asks it for a row whose only change is a color inside an
+    /// unchanged range.
     ///
     /// Cost: three field compares, no allocation. The body
     /// destructures `self`, so a field added to this struct will not
@@ -260,10 +259,8 @@ impl ColorFontRegions {
     /// Build a `ColorFontRegions` containing a single region that
     /// covers `[0, cluster_count)` with the given `color` and `font`
     /// pin. Returns `new_empty()` when `cluster_count == 0` — the
-    /// guard every caller used to write by hand. Used by app-crate
-    /// `make_area` / `mk_area` factories that build a `GlyphArea`
-    /// from one string and one color, so they don't have to
-    /// open-code `new_empty + submit_region` three places.
+    /// guard every caller would otherwise write by hand. For a
+    /// `GlyphArea` of one string in one color and font.
     ///
     /// `cluster_count` is in grapheme clusters (the unit `Range`
     /// carries — see this struct's doc); callers typically derive

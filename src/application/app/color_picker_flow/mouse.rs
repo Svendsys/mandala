@@ -1,178 +1,64 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Mouse-move dispatch: feed active drag gestures on one branch,
-//! hit-test and update hover_preview / hovered_hit on the other.
-//! The live preview of the hover color on the target returns with
-//! V1-C7 (#248), which stages it on the picker's transaction. The real `hue_deg`/`sat`/`val` only change on click or
-//! keyboard nudge — hover is purely visual.
+//! The pointer over an open picker: it moves the gesture of a held button
+//! on, and otherwise previews the color it is over. The picked `hue_deg`,
+//! `sat` and `val` change by a press and its slide, never by a hover. The
+//! frame's drain draws and stages what either of them changed
+//! (`session::drain`).
 
-/// Mouse-move handler for the picker. Branches on active-drag vs
-/// hover:
+/// The pointer moved to `cursor_pos` over the open picker.
 ///
-/// - **Drag active**: translate the wheel so
-///   `center = cursor + grab_offset`. Every layout position (ring,
-///   bars, chips, backdrop) rebuilds against the new center via
-///   `center_override`.
-/// - **Hover**: hit-test the cursor, set `hover_preview` to the
-///   hovered cell's HSV (visual preview only — no mutation of the
-///   selected `hue_deg`/`sat`/`val`), and record `hovered_hit`
-///   for the renderer's hover-grow effect.
+/// - **A button is held**: its [`PickerGesture`] goes on, wherever the
+///   pointer is — a slide picks in the zone it began in, a move carries
+///   the wheel, a resize scales it.
+/// - **None is**: `hover_preview` is the color under the pointer, if it is
+///   over a value, and `on_heart` whether it is over the heart.
 ///
-/// Returns `true` when the picker consumed the move and the caller
-/// should stop dispatching it. Returns `false` when the move
-/// should fall through to normal canvas hover — the Standalone
-/// palette with no active gesture and the cursor outside its
-/// backdrop is the one case today, so the user can still see
-/// button-node cursor changes on the canvas while the palette
-/// floats above it.
+/// Returns whether the picker took the move. `false`, which hands it to
+/// the canvas, only for a closed picker and for a pointer outside the
+/// standalone palette's disc: the palette stands beside ordinary work, so
+/// the canvas under it keeps its own hover. O(1).
+///
+/// [`PickerGesture`]: crate::application::color_picker::PickerGesture
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::application::app) fn handle_color_picker_mouse_move(
     cursor_pos: (f64, f64),
     state: &mut crate::application::color_picker::ColorPickerState,
 ) -> bool {
-    use crate::application::color_picker::{
-        hit_test_picker, hue_slot_to_degrees, sat_cell_to_value, val_cell_to_value, OpenPicker, PickerHit,
+    use crate::application::color_picker::{PickerGesture, PickerHit, SIZE_SCALES};
+
+    let is_standalone = state.is_standalone();
+    let Some(picker) = state.as_open_mut() else {
+        return false;
     };
-
-    // Always record the cursor position on the state before hit-
-    // testing — `compute_picker_geometry` reads it to toggle
-    // `hex_visible` based on "cursor inside backdrop". A move that
-    // doesn't hit any interactive element still needs this update so
-    // the hex readout can appear/disappear as the cursor crosses the
-    // backdrop boundary.
-    let cursor = (cursor_pos.0 as f32, cursor_pos.1 as f32);
-    if let Some(OpenPicker { last_cursor_pos, .. }) = state.as_open_mut() {
-        *last_cursor_pos = Some(cursor);
-    }
-
-    // Active gesture takes priority: while the wheel is being
-    // dragged or resized, every cursor move feeds the gesture
-    // instead of hit-testing for hover. The two gestures are
-    // mutually exclusive — `gesture` holds at most one variant.
-    if let Some(OpenPicker {
-        gesture: Some(g),
-        center_override,
-        size_scale,
-        ..
-    }) = state.as_open_mut()
-    {
-        match *g {
-            crate::application::color_picker::PickerGesture::Move { grab_offset } => {
-                let new_center = (cursor.0 + grab_offset.0, cursor.1 + grab_offset.1);
-                *center_override = Some(new_center);
+    let Some(wheel) = picker.wheel else {
+        return false;
+    };
+    let cursor = glam::Vec2::new(cursor_pos.0 as f32, cursor_pos.1 as f32);
+    let picked = (picker.hue_deg, picker.sat, picker.val);
+    if let Some(gesture) = picker.gesture {
+        match gesture {
+            PickerGesture::Pick(zone) => {
+                (picker.hue_deg, picker.sat, picker.val) = wheel.pick(zone, cursor, picked);
             }
-            crate::application::color_picker::PickerGesture::Resize {
+            PickerGesture::Move { grab_offset } => picker.center_override = Some(cursor + grab_offset),
+            PickerGesture::Resize {
+                anchor,
                 anchor_radius,
                 anchor_scale,
-                anchor_center,
             } => {
-                // Multiplicative scale change: new_scale =
-                // anchor_scale * (current_radius / anchor_radius),
-                // floored on the input side at the same `font * 3`
-                // anchor_radius cap so the ratio stays well-behaved
-                // throughout the gesture. Clamps from the spec.
-                let dx = cursor.0 - anchor_center.0;
-                let dy = cursor.1 - anchor_center.1;
-                let raw_r = (dx * dx + dy * dy).sqrt();
-                let r_now = raw_r.max(anchor_radius * 0.1);
-                let geom = &crate::application::widgets::color_picker_widget::load_spec().geometry;
-                *size_scale = (anchor_scale * (r_now / anchor_radius))
-                    .clamp(geom.resize_scale_min, geom.resize_scale_max);
+                let further = cursor.distance(anchor) / anchor_radius;
+                let scale = (anchor_scale * further).clamp(*SIZE_SCALES.start(), *SIZE_SCALES.end());
+                picker.size_scale = Some(scale);
             }
         }
-        // V1-C7 (#248) schedules the overlay rebuild here.
         return true;
     }
-
-    let hit = if let Some(OpenPicker {
-        layout: Some(layout), ..
-    }) = state.as_open_mut()
-    {
-        hit_test_picker(layout, cursor.0, cursor.1)
-    } else {
-        // Picker closed, or open but the first rebuild hasn't happened
-        // yet — no cached layout to hit-test against. The open path
-        // always rebuilds before releasing control, so this branch is
-        // only reachable during the ~1-line window between construction
-        // and the first rebuild call.
-        return false;
+    let hit = wheel.hit(cursor);
+    picker.on_heart = hit == PickerHit::Commit;
+    picker.hover_preview = match hit {
+        PickerHit::Value(zone) => Some(wheel.pick(zone, cursor, picked)),
+        PickerHit::Commit | PickerHit::DragAnchor | PickerHit::Outside => None,
     };
-
-    // Standalone mode + cursor outside the backdrop: don't consume
-    // the move. The canvas underneath should still update its own
-    // hover state (button-node cursor, etc.) — the persistent
-    // palette is meant to coexist with ordinary canvas work, not
-    // block it.
-    if state.is_standalone() && matches!(hit, PickerHit::Outside) {
-        return false;
-    }
-
-    // Only mark dirty when the picker's interactive state
-    // actually moved. Mouse events arrive at ~120 Hz and the
-    // user can drag many cursor pixels within the same hue
-    // slot or sat/val cell; without this gate every jiggle
-    // rebuilds the picker's overlay for no visible effect, and the
-    // cross feels laggier than the wheel because cells are smaller
-    // (more boundary crossings per visit).
-    let mut state_changed = false;
-    if let Some(OpenPicker {
-        hue_deg,
-        sat,
-        val,
-        hovered_hit,
-        hover_preview,
-        ..
-    }) = state.as_open_mut()
-    {
-        // Track hover changes for hover-grow. Any change in the
-        // hit region (e.g. moving from hue slot 3 to slot 4, or
-        // from a ring glyph onto the empty backdrop) flips the
-        // hovered_hit and triggers a rebuild.
-        let new_hover = match hit {
-            PickerHit::Hue(_) | PickerHit::SatCell(_) | PickerHit::ValCell(_) | PickerHit::Commit => {
-                Some(hit)
-            }
-            // DragAnchor / Outside are not hoverable targets —
-            // they don't grow on hover.
-            PickerHit::DragAnchor | PickerHit::Outside => None,
-        };
-        if *hovered_hit != new_hover {
-            *hovered_hit = new_hover;
-            state_changed = true;
-        }
-
-        // Compute the hover preview triple. The actual
-        // `hue_deg`/`sat`/`val` only change on click or keyboard
-        // nudge — hover just sets a transient preview the
-        // rendering pipeline reads for visual feedback.
-        let new_preview = match hit {
-            PickerHit::Hue(slot) => Some((hue_slot_to_degrees(slot), *sat, *val)),
-            PickerHit::SatCell(i) => Some((*hue_deg, sat_cell_to_value(i), *val)),
-            PickerHit::ValCell(i) => Some((*hue_deg, *sat, val_cell_to_value(i))),
-            PickerHit::Commit | PickerHit::DragAnchor | PickerHit::Outside => None,
-        };
-        if *hover_preview != new_preview {
-            *hover_preview = new_preview;
-            state_changed = true;
-        }
-    }
-
-    // The hex readout's visibility depends on cursor position
-    // crossing the backdrop boundary. We always update
-    // `last_cursor_pos` above, so a subsequent `state_changed`
-    // event will pick up the right `hex_visible` value. Pure
-    // cursor wiggles inside the same cell don't redraw the hex
-    // — which is fine: the readout was already showing the
-    // current value.
-    if state_changed {
-        // V1-C7 (#248) schedules the overlay rebuild here.
-        // Preview the updated HSV onto the (possibly contextual)
-        // target so the map reflects the hover color live. No-op
-        // in Standalone mode — no bound target — but the ࿕ glyph
-        // in the wheel still shows the current HSV so the user
-        // gets immediate color feedback on the wheel itself.
-        // V1-C7 (#248) stages the previewed color on the picker's
-        // transaction here.
-    }
-    true
+    !(is_standalone && hit == PickerHit::Outside)
 }

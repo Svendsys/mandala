@@ -105,50 +105,6 @@ where
     Ok(mt)
 }
 
-/// Iterate every `(section, index, key)` tuple the spec will emit at
-/// apply time, in declaration order. Used by initial-build paths that
-/// create the target tree from the same spec, so its key set matches
-/// what the mutator path will target.
-///
-/// Cost: O(expanded nodes). No allocation beyond the caller-provided
-/// `out` buffer.
-pub fn iter_section_keys<E, M, C>(
-    node: &MutatorNode<E, M>,
-    ctx: &C,
-    out: &mut Vec<(String, usize, BranchKey<E::Kind>)>,
-) where
-    E: TreeElement,
-    M: Mutation<E>,
-    C: BuildContext<E, M> + ?Sized,
-{
-    match node {
-        MutatorNode::Repeat {
-            kind,
-            section,
-            channel_base,
-            count,
-            skip_indices,
-            ..
-        } => {
-            let n = resolve_count(count, ctx);
-            for i in 0..n {
-                if skip_indices.contains(&i) {
-                    continue;
-                }
-                out.push((section.clone(), i, BranchKey::new(*kind, channel_base + i)));
-            }
-        }
-        MutatorNode::Void { children, .. }
-        | MutatorNode::Instruction { children, .. }
-        | MutatorNode::Macro { children, .. } => {
-            for child in children {
-                iter_section_keys(child, ctx, out);
-            }
-        }
-        MutatorNode::Single { .. } => {}
-    }
-}
-
 /// Per-iteration state the builder threads into a Repeat template.
 #[derive(Clone, Copy)]
 struct IterCtx<'a> {

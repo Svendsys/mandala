@@ -28,8 +28,7 @@ use super::measure_max_glyph_advance;
 // Stable channel scheme for the console overlay tree
 // =============================================================
 //
-// Mirrors the picker's stable-channel discipline: every console
-// GlyphArea sits at a deterministic channel so the §B2 in-place
+// Every console GlyphArea sits at a deterministic channel so the §B2 in-place
 // mutator path can target it across keystrokes. Bands are wide
 // enough to add new sub-rows without renumbering. The tree keeps
 // its children sorted by channel and the mutator pairs each cell

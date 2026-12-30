@@ -117,7 +117,7 @@
 //! **What it does not catch**, so nobody over-trusts it:
 //!
 //! - A name written as English rather than in backticks. The claim
-//!   in `color_picker_flow/commit.rs` that listed "fields the
+//!   in a color-picker module that listed "fields the
 //!   connection pass caches per-edge (body glyph, color, font)" was
 //!   false from the first commit of the series that removed them, and
 //!   no identifier scan can see it. **This gate is not a substitute

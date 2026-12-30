@@ -246,10 +246,30 @@ trap mandala_teardown EXIT
 mandala_launch "$MAP" --size "$SIZE"
 "$CTL" clock.wait settled >/dev/null || fail "the app did not settle after loading the map"
 
+# While recording, a reply waits for work that mandalactl's own 15 s knows
+# nothing of: the app holds up to 256 MiB of frames (`PENDING_BYTES`,
+# src/application/capture/record.rs) and then encodes all of them at once,
+# and a clock step adds the frames it runs through. So the wait is 15 s
+# and one second more for every 4 MB that may have to be drawn and encoded,
+# a third of a dev-profile build's speed. A line's own --timeout wins.
+FRAME_BYTES=0 # of one raw frame; 0 while not recording
+FRAME_FPS=0
+patience() { # <mandalactl arguments...>: how many seconds to wait for the reply
+    [ "$FRAME_BYTES" -gt 0 ] || { echo 15; return; }
+    printf '%s\n' "$@" | awk -v bytes="$FRAME_BYTES" -v fps="$FRAME_FPS" '
+        $0 == "clock.step" { stepping = 1; next }
+        stepping && /^(ms=)?[0-9]+$/ { sub(/^ms=/, ""); ms = $0 }
+        stepping && /^frames=[0-9]+$/ { sub(/^frames=/, ""); ms = $0 * 16 }
+        END {
+            secs = 15 + (256 * 1048576 + ms / 1000 * fps * bytes) / 4e6
+            printf "%d\n", secs < 3600 ? secs : 3600
+        }'
+}
+
 ctl() { # <label> <mandalactl arguments...>: run one, naming the script line on failure
     local label="$1" out
     shift
-    out="$("$CTL" "$@" 2>&1 </dev/null)" || fail "$label: mandalactl $* -> ${out:-exit $?}"
+    out="$("$CTL" --timeout "$(patience "$@")" "$@" 2>&1 </dev/null)" || fail "$label: mandalactl $* -> ${out:-exit $?}"
     printf '%s\n' "$out"
 }
 
@@ -257,11 +277,11 @@ ctl() { # <label> <mandalactl arguments...>: run one, naming the script line on 
 # come from stepping it; under a real one, from waiting for it.
 beat() {
     local mode
-    mode="$(field "$("$CTL" clock.status)" mode)"
+    mode="$(field "$(ctl "beat" clock.status)" mode)"
     if [ "$mode" = '"virtual"' ]; then
         ctl "beat" clock.step "ms=$BEAT_MS" >/dev/null
     else
-        "$CTL" clock.wait settled >/dev/null || fail "beat: the app did not settle"
+        ctl "beat" clock.wait settled >/dev/null
         sleep "$(awk -v ms="$BEAT_MS" 'BEGIN { printf "%.3f", ms / 1000 }')"
     fi
 }
@@ -293,7 +313,10 @@ while IFS= read -r -u 3 line || [ -n "$line" ]; do
                 case "$w" in fps=*) fps_arg=() ;; esac
             done
             step "$label: record start"
-            ctl "$label" capture.record_start "$STAGE_FRAMES" ${fps_arg[@]+"${fps_arg[@]}"} ${params[@]+"${params[@]}"}
+            started="$(ctl "$label" capture.record_start "$STAGE_FRAMES" ${fps_arg[@]+"${fps_arg[@]}"} ${params[@]+"${params[@]}"})"
+            printf '%s\n' "$started"
+            FRAME_BYTES=$(($(field "$started" width) * $(field "$started" height) * 4))
+            FRAME_FPS="$(field "$started" fps)"
             recording=1
             beat
             ;;
@@ -301,6 +324,7 @@ while IFS= read -r -u 3 line || [ -n "$line" ]; do
             beat
             step "$label: record stop"
             STOP="$(ctl "$label" capture.record_stop)"
+            FRAME_BYTES=0
             recording=0
             ;;
         *)

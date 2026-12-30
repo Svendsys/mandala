@@ -18,7 +18,7 @@ use winit::event::{Event, KeyEvent, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
-use super::color_picker_flow::rebuild_color_picker_overlay;
+use super::color_picker_flow::{self, rebuild_color_picker_overlay};
 use super::freeze_watchdog::FreezeWatchdog;
 use super::pump::{self, Next, Running};
 use super::run_native_init::{self, InitState};
@@ -210,19 +210,25 @@ impl InitState {
     /// Resize every frame to `width × height` pixels, and lay out
     /// again the two screen-space modals laid out against that size.
     ///
-    /// Each caches its layout. The glyph-wheel color picker caches it in
-    /// `OpenPicker::layout`, with the screen-space backdrop and
-    /// per-glyph positions, so a resize would leave hit-tests aimed at
-    /// the old geometry. The console's backdrop and glyphs are laid out
-    /// bottom-anchored against the surface
-    /// (`renderer::compute_console_frame_layout`), so a resize would
-    /// leave the panel, and its glyph backdrop, where the old size put
-    /// them until the next keystroke rebuilt it. Both are rebuilt here,
+    /// Each keeps its layout. The color wheel is fitted to the window
+    /// and stands beside what it colors (`color_picker::Wheel::beside`), so
+    /// a resize would leave it, its hit test and the hush under it where
+    /// the old size put them. The
+    /// console's backdrop and glyphs are laid out bottom-anchored against
+    /// the surface (`renderer::compute_console_frame_layout`), so a resize
+    /// would leave the panel, and its glyph backdrop, where the old size
+    /// put them until the next keystroke rebuilt it. Both are rebuilt here,
     /// whichever is open.
     pub(super) fn resize_surface(&mut self, width: u32, height: u32) {
         self.renderer
             .process_decree(RenderDecree::SetSurfaceSize(width, height));
         if self.color_picker_state.is_open() {
+            color_picker_flow::session::follow_window(
+                &mut self.color_picker_state,
+                self.document.as_ref(),
+                self.view.as_ref(),
+                &self.renderer,
+            );
             rebuild_color_picker_overlay(
                 &mut self.color_picker_state,
                 &mut self.app_scene,

@@ -599,7 +599,7 @@ pub fn do_resolve_var_passthrough_on_unknown_is_verbatim() {
 }
 
 // -----------------------------------------------------------------
-// HSV helpers — used by the glyph-wheel color picker.
+// HSV helpers — used by the color wheel.
 // -----------------------------------------------------------------
 
 fn rgb_close(a: [f32; 3], b: [f32; 3]) -> bool {

@@ -6,7 +6,7 @@
 //! The **contextual** picker is an interactive transaction:
 //!
 //! ```text
-//! open: begin ─▶ hover / pick / nudge: stage the color once a frame ─▶ ࿕, Enter: commit (one entry)
+//! open: begin ─▶ hover / pick / nudge: stage the color once a frame ─▶ ☸, Enter: commit (one entry)
 //!                                                                  └▶ Esc, outside, close: cancel (as before)
 //! ```
 //!
@@ -20,7 +20,7 @@
 //!   (`fields::style::color_of`) — when it differs from the one staged.
 //!   Under load the stage runs every `n`th frame, as a drag's does.
 //! - **Commit** ([`commit`]) stages the *picked* color — what a click
-//!   on a cell or a nudge set, not the one under the pointer — and
+//!   on the wheel or a nudge set, not the one under the pointer — and
 //!   commits it, as on `main`: a picker opened and committed without a
 //!   pick changes nothing and makes no entry. **Cancel** ([`cancel`])
 //!   cancels: the target is byte-for-byte as it was. **Undo** while it is
@@ -28,7 +28,7 @@
 //!   next frame.
 //!
 //! The **standalone** palette (`color picker on`) holds no transaction:
-//! while it floats, the map is edited as ever, and its ࿕ click applies
+//! while it floats, the map is edited as ever, and its ☸ click applies
 //! the picked color to the selection as one `apply` ([`commit`]).
 
 use baumhard::arena::NodeId;
@@ -37,6 +37,7 @@ use baumhard::document::resolve::resolve_text;
 use baumhard::document::values::{ColorRef, Rgba};
 use baumhard::document::writer::transaction::TransactionKind;
 use baumhard::document::writer::{ChangeSource, EditRequest};
+use baumhard::flow::Rect;
 use baumhard::util::color_conversion::{hsv_to_rgb, rgb_to_hsv};
 
 use super::super::dispatch::cross_dispatch::DispatchOutcome;
@@ -49,6 +50,8 @@ use crate::application::document::selection::kind_of;
 use crate::application::document::{Interaction, MindMapDocument, Selection};
 use crate::application::fields::style;
 use crate::application::keybinds::{Action, ColorAxis};
+use crate::application::renderer::Renderer;
+use crate::application::view::MapView;
 
 /// The history entry's label.
 const LABEL: &str = "color";
@@ -140,13 +143,42 @@ pub(in crate::application::app) fn open_contextual(
     }
     // Read once the canceled picker's color is off the map.
     let seed_hsv = seed_of(doc, &target.selection, axis);
+    let target_box = box_of(&target, doc, ctx.view.as_ref(), ctx.renderer);
     open_picker_inner(
         PickerMode::Contextual { seed_hsv, target },
+        target_box,
         ctx.color_picker_state,
         ctx.app_scene,
         ctx.renderer,
     );
     Ok(())
+}
+
+/// The box on the window of what of `target` is in view, as it is drawn.
+fn box_of(
+    target: &PickerTarget,
+    doc: &MindMapDocument,
+    view: Option<&MapView>,
+    renderer: &Renderer,
+) -> Option<Rect> {
+    view?.box_in_view(doc.doc(), target.selection.iter(), renderer.camera())
+}
+
+/// The window changed size, and with it where the map is drawn: a
+/// contextual picker's wheel stands beside its target where that is now,
+/// at the next rebuild. A wheel someone moved stays where it was put.
+/// O(the target's runs).
+pub(in crate::application::app) fn follow_window(
+    state: &mut ColorPickerState,
+    document: Option<&MindMapDocument>,
+    view: Option<&MapView>,
+    renderer: &Renderer,
+) {
+    if let (Some(picker), Some(doc)) = (state.as_open_mut(), document) {
+        picker.target_box = picker
+            .target()
+            .and_then(|target| box_of(target, doc, view, renderer));
+    }
 }
 
 /// The frame's drain: for a contextual picker whose transaction is
@@ -191,7 +223,7 @@ fn stage(doc: &mut MindMapDocument, picker: &mut OpenPicker, hsv: (f32, f32, f32
     }
 }
 
-/// Commit the picker (`PickerCommit`, the ࿕ click). Contextual: stage
+/// Commit the picker (`PickerCommit`, the ☸ click). Contextual: stage
 /// the picked color and commit it as one entry, or — when nothing was
 /// picked, the picked color still the one it opened on — cancel, making
 /// none; then close. Standalone: apply the picked color to the

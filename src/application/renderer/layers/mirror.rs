@@ -250,8 +250,8 @@ impl Mirror {
         s.next = next;
     }
 
-    /// Every run's state, in the layer's pre-order: the order its runs
-    /// are drawn in, each over the ones before it.
+    /// Every run's glyph element and state, in the layer's pre-order: the
+    /// order its runs are drawn in, each over the ones before it.
     ///
     /// Cost: O(the layer's elements), following links; no allocation and
     /// no index lookup.
@@ -299,13 +299,14 @@ pub(super) struct Runs<'a> {
 }
 
 impl<'a> Iterator for Runs<'a> {
-    type Item = &'a RunState;
+    type Item = (NodeId, &'a RunState);
 
-    fn next(&mut self) -> Option<&'a RunState> {
-        while let Some(slot) = self.at {
-            self.at = self.mirror.after(slot);
-            if let Some(state) = &self.mirror.slots[slot as usize].state {
-                return Some(state);
+    fn next(&mut self) -> Option<(NodeId, &'a RunState)> {
+        while let Some(at) = self.at {
+            self.at = self.mirror.after(at);
+            let slot = &self.mirror.slots[at as usize];
+            if let (Some(id), Some(state)) = (slot.id, &slot.state) {
+                return Some((id, state));
             }
         }
         None

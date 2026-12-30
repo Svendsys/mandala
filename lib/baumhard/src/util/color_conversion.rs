@@ -4,7 +4,7 @@
 //!
 //! These helpers are the single source of truth for "how do we turn a
 //! hex string into a float quad" and
-//! "how do we convert between HSV and RGB for the color picker."
+//! "how do we convert between HSV and RGB for the color wheel."
 //! Keeping them next to the `Color` struct (in `super::color`) makes
 //! the colour-math vocabulary a two-file neighbourhood where a new
 //! session can find everything without guessing.
@@ -199,11 +199,9 @@ pub fn hex_to_rgba_safe(color: &str, fallback: [f32; 4]) -> [f32; 4] {
 /// degrees (`[0, 360)`); values outside that range are wrapped via
 /// `rem_euclid`. Saturation and value are clamped to `[0, 1]`.
 ///
-/// Used by the glyph-wheel color picker to paint each hue-ring slot,
-/// sat/val bar cell, and central preview glyph at the current HSV
-/// coordinates. Kept next to the other hex/rgba helpers because the
-/// picker shouldn't re-implement color math that could drift from the
-/// canonical path.
+/// Used by the color wheel to draw each of its marks in the color it
+/// stands for. Kept next to the other hex/rgba helpers so that the wheel
+/// has no color math of its own to drift from them.
 pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [f32; 3] {
     let h = h.rem_euclid(360.0);
     let s = s.clamp(0.0, 1.0);
@@ -245,7 +243,7 @@ pub fn rgb_to_hsv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
 }
 
 /// Convert HSV → `#RRGGBB` hex string (no alpha). Canonical path for
-/// the color picker commit: quantize an HSV triple into the same hex
+/// a color wheel's commit: quantize an HSV triple into the same hex
 /// string shape `.mandala.json` writes colors in.
 pub fn hsv_to_hex(h: f32, s: f32, v: f32) -> String {
     let [r, g, b] = hsv_to_rgb(h, s, v);
@@ -305,7 +303,7 @@ pub fn hex_with_alpha_scaled(hex: &str, factor: f32) -> String {
 /// Parse a hex color string into HSV, returning `None` on any parse
 /// failure. Delegates to `hex_to_rgba_safe` with a sentinel fallback
 /// whose alpha channel we can't collide with (negative alpha), then
-/// converts. Used to seed the color picker's HSV state from the
+/// converts. Used to seed the color wheel's HSV state from the
 /// target's current color at open time.
 pub fn hex_to_hsv_safe(hex: &str) -> Option<(f32, f32, f32)> {
     const SENTINEL: [f32; 4] = [-1.0, -1.0, -1.0, -1.0];

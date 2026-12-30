@@ -21,7 +21,7 @@
 //!   per-frame driver over it (`Renderer::process`); composes the
 //!   buffer layers in draw order.
 //! - [`tree_walker`] — `GfxElement` tree → text buffers: how the
-//!   console's and the color picker's overlay trees are shaped.
+//!   console's overlay tree is shaped.
 //! - [`glyph_runs`] — the positioned-glyph pass: every glyph of a
 //!   `GlyphRun` at its own canvas position, from the run's one
 //!   shaped buffer, through an atlas and a pipeline of its own, in
@@ -34,14 +34,15 @@
 //!   target of a given format: the one answer the clear, glyphon's
 //!   text and the glyph-run pass share, so a glyph colored like the
 //!   background matches it on every target.
-//! - [`backdrop`] — the opaque backdrops behind the console and the
-//!   color picker, drawn as a grid of full-block glyphs (`█`) in the
-//!   console's pass, under the modal's text.
+//! - [`backdrop`] — the opaque backdrop behind the console, drawn as a
+//!   grid of full-block glyphs (`█`) in the console's pass, under its
+//!   text.
 //! - [`chrome_text`] — the screen-space chrome's text buffers and
 //!   the glyph-advance measurement modal frames are laid out with.
 //! - [`console_pass`] / [`console_geometry`] — the console
 //!   overlay's glyph-tree pass + pure-function layout math.
-//! - [`color_picker`] — the glyph-wheel picker overlay.
+//! - [`hush`] — the map dimmed, and out under the wheel, while the
+//!   color wheel is open.
 //! - [`camera`] — camera framing and the screen-space ↔
 //!   canvas-space mapping (`screen_to_canvas`,
 //!   `fit_camera_to_content`).
@@ -57,7 +58,7 @@
 // Adapter choice — the attempt plan and the environment it honors —
 // shared by every bootstrap.
 mod adapter;
-// The console's and the color picker's backdrops, as full-block glyphs.
+// The console's backdrop, as full-block glyphs.
 mod backdrop;
 // The overlay-render modules below carry a wasm32-only
 // `allow(dead_code)`: each renders a modal whose *shell* is
@@ -71,10 +72,6 @@ mod chrome_text;
 // status", "Screenshot capture").
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
-// Color-picker overlay tree + mutators. Shell: the native-gated
-// `app::color_picker_flow`.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-mod color_picker;
 // Console overlay geometry. Shell: the native-gated
 // `app::console_input`.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -85,9 +82,13 @@ mod console_geometry;
 mod console_pass;
 mod decree;
 mod glyph_runs;
+// The hushed map under the color wheel. Shell: the native-gated
+// `app::color_picker_flow`.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) mod hush;
 mod layers;
-// Renderer entry points for the two overlay rebuilds. Same shells
-// as `console_pass` and `color_picker`.
+// From the overlay trees to what is drawn of them. Same shells as
+// `console_pass` and `hush`.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod overlay_dispatch;
 mod pipeline;
@@ -282,7 +283,7 @@ pub struct Renderer {
     faces: u64,
     atlas: TextAtlas,
     /// The glyphon TextRenderer for the screen-space chrome, the one
-    /// glyphon pass: the console or the color picker over its backdrop,
+    /// glyphon pass: the console over its backdrop,
     /// the FPS readout and the mode-status line. It draws after the
     /// glyph-run pass inside one render pass, so the chrome covers
     /// every canvas glyph.
@@ -366,17 +367,12 @@ pub struct Renderer {
     fps_pending_idle_paint: bool,
 
     camera: Camera2D,
-    /// Screen-space geometry of the color picker's opaque backdrop, in
-    /// window pixels. Captured inside
-    /// `rebuild_color_picker_overlay_buffers`; each frame draws it as
-    /// full-block cells alongside the console's ([`backdrop`]). `None`
-    /// whenever the picker is closed, and when its spec asks for a
-    /// transparent backdrop.
-    color_picker_backdrop: Option<(f32, f32, f32, f32)>,
-    /// The console's and the color picker's shaped buffers, in draw
-    /// order: made from the overlay trees of the app's
+    /// The hushed map while the color wheel is open ([`Self::set_hush`]).
+    hush: Option<hush::Hush>,
+    /// What the console and the color wheel draw, in draw order: made
+    /// from the overlay trees of the app's
     /// [`AppScene`](crate::application::scene_host::AppScene) by
-    /// [`Self::rebuild_overlay_scene_buffers`], drawn in the chrome pass.
+    /// [`Self::rebuild_overlay_scene_buffers`].
     overlay_shapes: overlay_dispatch::OverlayShapes,
     /// Screen-space geometry of the console's opaque backdrop, in
     /// window pixels: `(left, top, width, height)`. Captured inside
@@ -405,6 +401,8 @@ pub struct Renderer {
     /// format's default background — so the app looks right before a
     /// map loads; the event loop sets it right after load.
     clear_color: Color,
+    /// The background [`Self::clear_color`] was made from, as authored.
+    background: [u8; 4],
 }
 
 /// Where the window's frames land.
@@ -656,7 +654,7 @@ impl Renderer {
             glyphon_cache,
             viewport,
             camera,
-            color_picker_backdrop: None,
+            hush: None,
             overlay_shapes: overlay_dispatch::OverlayShapes::default(),
             console_backdrop: None,
             backdrop_cell: None,
@@ -670,6 +668,7 @@ impl Renderer {
                 b: 0.0,
                 a: 1.0,
             },
+            background: [0, 0, 0, 255],
         }
     }
 
@@ -722,7 +721,7 @@ impl Renderer {
     }
 
     /// The faces the glyphon text buffers are laid in: the status line's
-    /// and an open console's or picker's. For the GPU-backed test of a
+    /// and an open console's. For the GPU-backed test of a
     /// rescan.
     #[cfg(test)]
     pub(crate) fn chrome_faces(&self) -> Vec<glyphon::fontdb::ID> {
@@ -752,7 +751,7 @@ impl Renderer {
     }
 
     /// How many glyphon text buffers the renderer holds: the overlays'
-    /// (FPS, mode status, rubber band, console and picker). The glyph
+    /// (FPS, mode status, rubber band and the console). The glyph
     /// layers add none — what the GPU-backed tests hold a run to.
     #[cfg(test)]
     pub(crate) fn glyphon_buffer_count(&self) -> usize {
@@ -832,6 +831,7 @@ impl Renderer {
     /// canvas for an alpha to blend with. See [`clear_color_for`] for
     /// how the color is written to a target of this renderer's format.
     pub fn set_background(&mut self, background: [u8; 4]) {
+        self.background = background;
         self.clear_color = clear_color_for(background, self.format);
     }
 
@@ -883,7 +883,7 @@ impl Renderer {
 
     /// The fill blocks the last prepared frame handed the canvas
     /// passes and the chrome pass ([`backdrop::FillCensus`]): a map's
-    /// frame hands the canvas none, and an open console's or picker's
+    /// frame hands the canvas none, and an open console's
     /// backdrop hands the chrome one per cell. For the GPU-backed tests,
     /// which assert on what a frame was given to draw, never on pixels.
     #[cfg(test)]

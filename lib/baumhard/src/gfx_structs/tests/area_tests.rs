@@ -28,8 +28,7 @@ use crate::gfx_structs::shape::NodeShape;
 use crate::util::geometry::{almost_equal_vec2, clockwise_rotation_around_pivot};
 use crate::util::ordered_vec2::OrderedVec2;
 
-/// A halo style suitable for "add a 3 px black outline" — the
-/// picker's default. Reused across the outline tests.
+/// A 3 px black halo. Reused across the outline tests.
 fn sample_outline() -> OutlineStyle {
     OutlineStyle {
         color: [0, 0, 0, 255],

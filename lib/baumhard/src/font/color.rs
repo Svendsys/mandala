@@ -2,8 +2,8 @@
 
 //! [`crate::util::color::Color`] / float-RGBA ↔
 //! [`cosmic_text::Color`] bridge. Single source of truth for byte ↔
-//! float quantisation at the cosmic-text wall; every renderer /
-//! picker call site that needs to hand cosmic-text a colour or read
+//! float quantisation at the cosmic-text wall; every call
+//! site that needs to hand cosmic-text a colour or read
 //! one back goes through these helpers, which delegate to
 //! [`crate::util::color_conversion::convert_f32_to_u8`] /
 //! [`crate::util::color_conversion::convert_u8_to_f32`] so the
@@ -13,8 +13,7 @@ use crate::util::color::Color;
 use crate::util::color_conversion::{convert_f32_to_u8, convert_u8_to_f32};
 
 /// Quantise a `[f32; 4]` RGBA in `[0, 1]` into a [`cosmic_text::Color`].
-/// Used on the float side (the picker's HSV math, the renderer's
-/// pre-quantised palette resolves) when handing a colour to
+/// Used on the float side (a parsed hex color) when handing a colour to
 /// cosmic-text.
 #[inline]
 pub fn cosmic_color_from_rgba(rgba: [f32; 4]) -> cosmic_text::Color {

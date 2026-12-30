@@ -392,7 +392,11 @@ impl MapView {
         let status_changed = self.show_status(doc, pass.as_ref().is_some_and(Pass::projected), renderer);
         let Some(pass) = pass else {
             let drew = self.write_chrome(doc, None, renderer);
-            return status_changed || drew;
+            let lit = renderer.hushed() == Some(false);
+            if lit {
+                self.light(doc, renderer);
+            }
+            return status_changed || drew || lit;
         };
         let projected = pass
             .changes
@@ -407,7 +411,32 @@ impl MapView {
         }
         self.write_chrome(doc, pass.changes.as_ref(), renderer);
         self.finish(pass);
+        if renderer.hushed().is_some() {
+            self.light(doc, renderer);
+        }
         true
+    }
+
+    /// Name to a hushed renderer the runs of what the open color wheel
+    /// colors ([`Renderer::light`]): the contextual picker's targets, or
+    /// the selection the standalone palette would color. The pass that
+    /// changed a run or the selection names them anew, because a rewrite
+    /// can give an element other runs. View state only: nothing in the
+    /// layers is touched. O(those elements' runs).
+    fn light(&self, doc: &MindMapDocument, renderer: &mut Renderer) {
+        let selected: Vec<NodeId>;
+        let colored = match &self.picking {
+            Some((_, targets)) => targets,
+            None => {
+                selected = doc.selection.iter().collect();
+                &selected
+            }
+        };
+        renderer.light(
+            colored
+                .iter()
+                .flat_map(|&element| inspect::runs_of(doc.doc(), &self.projector, &self.layers, element)),
+        );
     }
 
     /// The chrome half of a sync pass ([`Self::chrome_pass`]), handed to
@@ -929,6 +958,32 @@ impl MapView {
         if !same {
             self.picking = picking.map(|(axis, picked)| (axis, picked.to_vec()));
         }
+    }
+
+    /// The box on the window of those of `elements` that `camera` has in
+    /// view, each as it is drawn, a node's ring with it, and the part of
+    /// it on the window: what an open color wheel stands beside. `None`
+    /// when none is. Native, with the picker. O(their runs).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn box_in_view(
+        &self,
+        doc: &Document,
+        elements: impl Iterator<Item = NodeId>,
+        camera: &baumhard::gfx_structs::camera::Camera2D,
+    ) -> Option<Rect> {
+        let window = Vec2::new(camera.viewport_size.0 as f32, camera.viewport_size.1 as f32);
+        elements
+            .filter(|&element| {
+                inspect::element_visibility(doc, &self.projector, &self.layers, element, camera)
+                    == Some("visible")
+            })
+            .filter_map(|element| inspect::element_bounds(doc, &self.projector, &self.layers, element))
+            .map(|drawn| {
+                let drawn = inspect::surface_rect(drawn, camera);
+                let low = drawn.origin.clamp(Vec2::ZERO, window);
+                Rect::new(low, drawn.max().clamp(Vec2::ZERO, window) - low)
+            })
+            .reduce(|all, one| all.union(&one))
     }
 
     /// The selection tint's targets as the overlay holds them. Test

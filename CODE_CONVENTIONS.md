@@ -174,8 +174,8 @@ decision, not a drive-by edit.
   closed: the chrome layer (`view/band.rs`'s rubber band,
   `view/handles.rs`'s handles, `view/frames.rs`'s section frames and
   `view/caret.rs`'s caret), the console overlay
-  (`renderer/console_pass.rs`), the glyph-wheel color picker
-  (`renderer/color_picker.rs`), and the FPS / status-line overlays.
+  (`renderer/console_pass.rs`), the color wheel
+  (`color_picker/marks.rs`), and the FPS / status-line overlays.
   The discriminator is *what the visual is a projection of*, not
   whether it ever reads the model: each of these belongs to an
   interaction rather than to document content, so it has no model
