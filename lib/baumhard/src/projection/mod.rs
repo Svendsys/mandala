@@ -94,6 +94,8 @@ mod stages;
 mod state;
 /// The structural step: what is visible, and what is a unit.
 mod structure;
+/// What a line too long to follow draws at each end (#421).
+mod voice;
 /// Writing the layers.
 mod write;
 
@@ -480,10 +482,11 @@ impl Projector {
         Some(geometry::label_at(self.curve(path)?, point))
     }
 
-    /// Where the two portal markers of `path` center, at its start and at
-    /// its end: of a drawn portal link, and of a connector or line link too
-    /// long to draw as one, which is drawn as portals (#316) and so has no
-    /// [`Projector::curve`]. `None` for any other element, and until both
+    /// Where the two ends of a path drawn without one center, at its start
+    /// and at its end: the markers of a drawn portal link; the words of a
+    /// connector or line link too long to follow (#421), or the last beat
+    /// of its trail where it leads to a node with no text. Such a line has
+    /// no [`Projector::curve`]. `None` for any other element, and until both
     /// are placed. O(1).
     pub fn portal_marks(&self, path: NodeId) -> Option<[Vec2; 2]> {
         let portal = self.units.get(&path)?.body.portal()?;
@@ -547,12 +550,16 @@ impl Projector {
             }
             (true, ..) => return None,
         };
+        let node = if k == 0 { from } else { to };
+        let run = &state.marker.flow.as_ref()?.shaped;
         let reach = |normal: Vec2| {
             let marker_reach = geometry::reach(normal, marker);
-            match label {
-                None => marker_reach,
-                Some((offset, size)) => 2.0 * marker_reach + offset + geometry::reach(normal, size),
-            }
+            let stand_off = self.stand_off(node, run, normal);
+            stand_off
+                + match label {
+                    None => marker_reach,
+                    Some((offset, size)) => 2.0 * marker_reach + offset + geometry::reach(normal, size),
+                }
         };
         Some(geometry::portal_at(&outline, point, reach))
     }

@@ -1278,48 +1278,16 @@ pub fn resolve_portal_end(
     }
 }
 
-/// How a line is drawn whose ends are too far apart, or whose body needs
-/// too many glyphs, for it to be drawn along its path (#316): as a portal
-/// at each end.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ResolvedFarLine {
-    /// The distance between its ends, in map units, past which it is
-    /// drawn so.
-    pub beyond: f32,
-    /// Where each marker is on its node's outline.
-    pub border_t: BorderPoint,
-    /// How far each marker is pushed off the outline.
-    pub offset: f32,
-    /// The marker's text.
-    pub content: String,
-    /// The marker's size.
-    pub size: FontSize,
-}
-
-/// How a map draws a line as portals (#316). The chain: the map's
-/// `Defaults` (`portal_beyond`, and `portal_end` for the markers),
-/// `BUILT_IN`. The line has no portal end of its own to read, and keeps
-/// its own font, weight, slant and color.
+/// How far apart the ends of a line may be, in map units, before it is
+/// drawn as portals (#316). The chain: the map's
+/// `Defaults::portal_beyond`, `BUILT_IN`.
 ///
-/// Cost: O(1). Allocates the content `String`.
-pub fn resolve_far_line(tree: &Tree<DocElement>, rec: &mut impl ReadRecorder) -> ResolvedFarLine {
-    let mut inputs = Inputs::new(tree, rec, None);
-    let defaults = inputs.defaults();
-    let end = defaults.map(|d| &d.portal_end);
-    let built_in = BUILT_IN.portal_end;
-    ResolvedFarLine {
-        beyond: defaults
-            .and_then(|d| d.portal_beyond)
-            .unwrap_or(BUILT_IN.portal_beyond),
-        border_t: end
-            .and_then(|e| e.border_t)
-            .map_or(built_in.border_t, BorderPoint::At),
-        offset: end.and_then(|e| e.offset).unwrap_or(built_in.offset),
-        content: end
-            .and_then(|e| e.content.clone())
-            .unwrap_or_else(|| built_in.content.to_owned()),
-        size: end.and_then(|e| e.size).map_or(built_in.text.size, FontSize::Pt),
-    }
+/// Cost: O(1).
+pub fn resolve_portal_beyond(tree: &Tree<DocElement>, rec: &mut impl ReadRecorder) -> f32 {
+    Inputs::new(tree, rec, None)
+        .defaults()
+        .and_then(|d| d.portal_beyond)
+        .unwrap_or(BUILT_IN.portal_beyond)
 }
 
 /// How many levels the palette tier's climb has gone up on this thread:

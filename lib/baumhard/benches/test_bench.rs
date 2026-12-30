@@ -1804,8 +1804,8 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("document_resolve_portal_end_content_and_position", |b| {
         b.iter(do_document_resolve_portal_end_content_and_position)
     });
-    c.bench_function("document_resolve_far_line_chain", |b| {
-        b.iter(do_document_resolve_far_line_chain)
+    c.bench_function("document_resolve_portal_beyond_chain", |b| {
+        b.iter(do_document_resolve_portal_beyond_chain)
     });
     c.bench_function("document_resolve_frame_ring_path_and_label", |b| {
         b.iter(do_document_resolve_frame_ring_path_and_label)
@@ -1954,6 +1954,9 @@ fn criterion_benchmark(c: &mut Criterion) {
     });
     c.bench_function("projection_a_node_dragged_across_two_paths", |b| {
         b.iter(do_projection_a_node_dragged_across_two_paths)
+    });
+    c.bench_function("projection_a_hub_of_far_voices_moved", |b| {
+        b.iter(do_projection_a_hub_of_far_voices_moved)
     });
     c.bench_function("projection_deep_chain_projects_edits_hides_moves_and_hits", |b| {
         b.iter(do_projection_deep_chain_projects_edits_hides_moves_and_hits)

@@ -78,9 +78,9 @@ pub(in crate::application::app) fn apply_pan_camera(dir: PanDir, renderer: &mut 
 
 /// The canvas point the selection centers on: the mean of each selected
 /// node's drawn center and each selected path's midpoint, as the
-/// projector holds them. A link drawn as portals, with no path to have a
-/// middle, counts where its start's marker is, never a point between its
-/// ends where nothing is drawn. `None` when nothing selected is drawn.
+/// projector holds them. A line drawn at its two ends alone, with no path
+/// to have a middle, counts where its words at its start are, never a
+/// point between its ends where nothing is drawn. `None` when nothing selected is drawn.
 pub(in crate::application::app) fn selection_center(
     doc: &MindMapDocument,
     view: &MapView,

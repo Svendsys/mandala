@@ -2084,6 +2084,42 @@ fn near_points(curve: Curve, near: Rect, step: f32, depth: u32, out: &mut Vec<Ve
     }
 }
 
+/// The boxes the inks of the paths `leaving` a node may lie in, no
+/// further than `reach` from its box `own`: one a step along each, as wide
+/// as its ink reaches (#421). At most [`WALL_SAMPLE_CAP`] a path; and of
+/// all whose centers lie within a step of each other the one box round
+/// them, so where every path passes there are no more than there is room
+/// for, however many paths there are.
+pub(crate) fn boxes_along(leaving: &[Leaving], own: Rect, reach: f32) -> Vec<Rect> {
+    let near = Rect::new(own.origin - reach, own.size + 2.0 * reach);
+    let mut boxes: Vec<Rect> = Vec::new();
+    let mut held: FxHashMap<(i32, i32, i32), usize> = FxHashMap::default();
+    let mut points = Vec::new();
+    for path in leaving {
+        points.clear();
+        let half = 0.5 * path.radius.max(WALL_STEP);
+        // By powers of two, so a thin path's is not as wide as a thick one's.
+        let class = half.log2().floor();
+        for curve in &path.curves {
+            near_points(*curve, near, half, NEAR_DEPTH, &mut points);
+        }
+        for &p in &points {
+            let (at, ink) = (
+                (p / class.exp2()).floor(),
+                Rect::new(p - half, Vec2::splat(2.0 * half)),
+            );
+            let k = *held
+                .entry((class as i32, at.x as i32, at.y as i32))
+                .or_insert(boxes.len());
+            match boxes.get_mut(k) {
+                Some(b) => *b = b.union(&ink),
+                None => boxes.push(ink),
+            }
+        }
+    }
+    boxes
+}
+
 /// The walls the paths `leaving` a node stand on its `outline` for the
 /// portal ends there, whose markers and labels reach from `band.0` (zero,
 /// or less where an end is drawn inward) to `band.1` past the outline

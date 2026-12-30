@@ -62,8 +62,8 @@ pub const PORTAL_MARKER_SIZE_PT: f32 = 50.0;
 pub const PATH_TEXT_SIZE_PT: f32 = 12.0;
 
 /// How far apart a connector's or line link's two ends may be, in canvas
-/// units, before it draws as a portal at each end (ruling B19.1 on
-/// #316). About twice the longest line of any shipped map — 25,344
+/// units, before it draws at its two ends alone (ruling B19.1 on
+/// #316, #421). About twice the longest line of any shipped map — 25,344
 /// units, in `maps/stress_long_edges.mandala.json` — so that none of
 /// them is drawn differently.
 pub const PORTAL_BEYOND: f32 = 50_000.0;
@@ -183,8 +183,8 @@ pub struct BuiltIn {
     pub label: BuiltInLabel,
     /// Portal ends.
     pub portal_end: BuiltInPortalEnd,
-    /// The distance between a path's ends past which it draws as a
-    /// portal at each ([`PORTAL_BEYOND`]).
+    /// The distance between a path's ends past which it draws at
+    /// its two ends alone ([`PORTAL_BEYOND`]).
     pub portal_beyond: f32,
 }
 

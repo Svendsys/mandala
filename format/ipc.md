@@ -1607,19 +1607,20 @@ it the same.
 
 | key | meaning |
 |---|---|
-| `canvas` | `{"x", "y", "w", "h"}`: the box the renderer draws the element in, in canvas units: the union of its runs' bounds, its descendants' included. Of a line drawn as a portal at each end, a box around both ends, as said below. |
+| `canvas` | `{"x", "y", "w", "h"}`: the box the renderer draws the element in, in canvas units: the union of its runs' bounds, its descendants' included. Of a line drawn at its two ends alone, a box around both ends, as said below. |
 | `surface` | The same rect through the camera, in surface pixels ([Coordinate spaces](#coordinate-spaces)). Not clipped: a rect half off-screen runs past the surface edge. |
 | `visibility` | The renderer's own cull verdict, asked of the element's runs as the renderer asks it, so "visible" here and "drawn" there cannot disagree: `visible` when any run is drawn; `outside_zoom_window` when the camera's zoom falls outside every run's zoom window (no pan brings it back; checked first); or `offscreen`, when a run is inside its window but none meets the viewport (a pan would show it). |
 
 **A far line's box has nothing at its center.** A connector or a line
-link too long to follow is drawn as a portal at each end
+link too long to follow is drawn at its two ends alone, a short trail
+and the other node's first words at each
 ([projection](./projection.md#what-is-drawn)), and still has one entry
 in `paths`, and one in `labels` for a label, which is drawn at both
 ends. The box of each is the union of the two ends': tens of thousands
 of units wide at the built-in distance, and empty between them. So do
 not click its center or frame a capture by it. Aim beside a node
-instead: each end stands just outside one of the two nodes the path
-joins, on the side facing the other. Take the node's box from
+instead: each trail leaves one of the two nodes the path joins, on the
+side facing the other. Take the node's box from
 `scene.node_geometry`, and step outward from that side with
 `scene.hit_test` until `click_hit` names the path. (The ends of a portal
 link have a box each, in `portals`.)

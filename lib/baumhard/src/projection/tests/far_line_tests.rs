@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! A connector or a line link too long to draw as one draws as a portal
-//! at each end (#316, ruling B19.1): one whose two ends are farther apart
-//! than the map's `defaults.portal_beyond`, or whose body needs more than
+//! A connector or a line link too long to draw as one draws at its two
+//! ends alone (#316, ruling B19.1), a far voice at each (#421,
+//! `voice_tests`): one whose two ends are farther apart than the map's
+//! `defaults.portal_beyond`, or whose body needs more than
 //! [`MAX_LINE_GLYPHS`]. Read from what the projector laid and where it
 //! placed the ends, and held to a full projection by the oracle after
 //! every edit.
@@ -16,10 +17,9 @@ use crate::document::format::save;
 use crate::document::mutation::compose;
 use crate::document::mutation::ops::{DefaultsOp, DocMutation, NodeOp};
 use crate::document::tests::writer_support::{request, single};
-use crate::document::values::{LinkKind, Rgba};
+use crate::document::values::LinkKind;
 use crate::document::writer::EditRequest;
 use crate::flow::MAX_LINE_GLYPHS;
-use crate::gfx_structs::run::RunShape;
 use crate::projection::stages::LINE_LAYS;
 use crate::projection::state::{LineState, UnitBody};
 use crate::projection::tests::maps::{ident, kid, load_map, merged, node, text_section};
@@ -281,11 +281,11 @@ fn test_far_line_crossing_moves_no_other_line() {
     }
 }
 
-/// What the ends carry: the map's portal marker by each node, facing the
-/// other, in the colors of the line's own first and last span, with the
-/// line's label beside each; a click on either end's marker finds the
-/// line, and on either label the label. The caps, the body and the
-/// control points are not drawn, and the file still says a line.
+/// What the ends carry (#421): the first words of the node the line leads
+/// to past a trail of the line itself, a node with no text its trail
+/// alone, with the line's label beside each; a click on either end finds
+/// the line, and on a label the label. The caps, the body and the control
+/// points are not drawn, and the file still says a line.
 #[test]
 fn test_far_line_ends_carry_its_color_and_label() {
     let dressed = json!({
@@ -295,7 +295,8 @@ fn test_far_line_ends_carry_its_color_and_label() {
         "control_points": [[0.0, 80.0]],
         "label": {"spans": [{"text": "sister"}], "offset": -12.0},
     });
-    let map = pair(2_000.0, json!({"portal_beyond": 900.0}), dressed);
+    let mut map = pair(2_000.0, json!({"portal_beyond": 900.0}), dressed);
+    map["nodes"][1]["sections"] = json!([text_section("two")]);
     let doc = load_map(map);
     let text = save(&doc).unwrap();
     let mut p = Projected::new(doc);
@@ -303,40 +304,28 @@ fn test_far_line_ends_carry_its_color_and_label() {
     assert!(far(&p, path));
     let [start, end] = p.projector.portal_marks(path).unwrap();
     assert!(
-        start.x > 100.0 && start.x < 150.0,
-        "by node 1, facing node 2: {start}"
+        start.x > 150.0 && start.x < 350.0,
+        "past node 1, toward node 2: {start}"
     );
     assert!(
-        end.x < 2_000.0 && end.x > 1_950.0,
-        "by node 2, facing node 1: {end}"
+        end.x < 1_950.0 && end.x > 1_750.0,
+        "past node 2, toward node 1: {end}"
     );
-    // Its two markers and its label twice, and nothing else it owns.
+    // Node 2's words at node 1, its two trails and its label twice, and
+    // nothing else it owns: node 1 has no words to say at node 2.
     let label = kid(&p.doc, path, DocKind::Label);
-    let mut owners = vec![];
-    let mut colors = vec![];
-    for (layer, glyph) in p.projector.glyphs_of(path) {
-        let of = p.projector.element_of(layer, glyph).unwrap();
-        owners.push(of);
-        let run = p
-            .layers
-            .tree(layer)
-            .get(glyph)
-            .unwrap()
-            .get()
-            .glyph_run()
-            .unwrap();
-        if let (true, run @ RunShape::Path { .. }) = (of == path, run.shaped()) {
-            colors.push(run.own_colors()[0].expect("a marker's color"));
-        }
-    }
+    let mut owners: Vec<NodeId> = p
+        .projector
+        .glyphs_of(path)
+        .into_iter()
+        .map(|(layer, glyph)| p.projector.element_of(layer, glyph).unwrap())
+        .collect();
     owners.sort_unstable();
-    let mut want = [path, path, label, label];
+    let mut want = [path, path, path, label, label];
     want.sort_unstable();
-    assert_eq!(owners, want, "two markers and two labels");
-    let [red, blue] = [Rgba::new(255, 0, 0, 255), Rgba::new(0, 0, 255, 255)];
-    assert_eq!(colors, [red, blue], "each end in the color its line has there");
+    assert_eq!(owners, want, "one node's words, two trails and two labels");
     for (at, node) in [(start, 1), (end, 2)] {
-        let hit = p.projector.hit(&mut p.layers, at).expect("a marker is hit");
+        let hit = p.projector.hit(&mut p.layers, at).expect("a voice is hit");
         assert_eq!(
             (hit.element, hit.node),
             (path, ident(&p.doc, 1)),
@@ -344,7 +333,7 @@ fn test_far_line_ends_carry_its_color_and_label() {
         );
     }
     let shown = p.projector.label_pos(label).expect("a label drawn");
-    assert!(shown.x > start.x, "past its marker: {shown}");
+    assert!(shown.x > 100.0 && shown.x < start.x, "beside its trail: {shown}");
     assert_eq!(
         p.projector.hit(&mut p.layers, shown).map(|h| h.element),
         Some(label)
