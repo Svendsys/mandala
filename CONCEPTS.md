@@ -1970,17 +1970,29 @@ the layers to learn what the document is, and nothing flows back.
 - **Far lines** (#316, `Projector::line_place`). A connector or a line
   link whose ends lie further apart than `defaults.portal_beyond`
   (`PORTAL_BEYOND`, 50,000 units) or whose body needs more than
-  `MAX_LINE_GLYPHS` (16,384) is drawn as a portal at each end, by the
-  same `PortalState` a portal link has, kept in its `LineState::far`.
+  `MAX_LINE_GLYPHS` (16,384) is drawn at its two ends alone, kept in
+  its `LineState::far`.
   The first is read from its ends before anything is laid; the second is
   what its one lay reports when it stops there (`Trace::capped`), so
   nothing is counted ahead of it or laid twice. Both are read from the
   line as it is and never from how it was drawn before, so an edit and a
   full projection agree, and a drag across a limit changes the form
   once. A far line keeps its place in its sides' junctions, so the lines
-  beside it do not move, and its ends join those of its nodes, held after
-  every line is laid. The document holds the same line either way:
+  beside it do not move. The document holds the same line either way:
   `Projector::portal_marks` is where its ends are, for the view.
+- **Far voices** (#421, `projection/voice.rs`). What a far line draws at
+  a node: a **trail**, the line's own text as one run of a few beats
+  that shrink and fade toward the other node (`place_trail`, one span a
+  beat), then the **words**, the first whole words of the node it leads
+  to, and the line's label beside the trail. `voice::share` divides what
+  lies between the two nodes: the words go first, then both trails
+  shorten evenly. Once every line at a node is laid, its voices are
+  leaned apart round it (`lean`): each takes the least of a fixed set of
+  turns that keeps it clear of the node, its lines, the voices before
+  it and their texts, and a budget shared by the node bounds how many
+  are tried. The words read the other node's text (`Text` of its
+  section), so an edit there re-shapes them and nothing else of the map.
+  A far voice hides behind a node in its way as a path does.
 - **Nodes hide the paths behind them** (#332, `projection/behind.rs`). A
   node's contents take priority over every path that does not end at
   it. Once every path is laid (`Stage::Hide`, its own phase), a glyph of

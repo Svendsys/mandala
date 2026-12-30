@@ -16,8 +16,10 @@
 //! one gap short of its own frames. A glyph is drawn whole or not at all,
 //! never clipped. Its label is hidden whole where the box round its text
 //! meets such a region (the owner's answer on #334), its own two nodes
-//! sparing it as they spare its glyphs; a portal end is never hidden. A
-//! label drawn is text, which wins over its own line: the path's glyphs
+//! sparing it as they spare its glyphs. What a line too long to follow
+//! draws (#421) goes behind a node as the line would: its trails' glyphs
+//! one by one, and the words past each as a text, whole; a portal link's
+//! end is never hidden. A label drawn is text, which wins over its own line: the path's glyphs
 //! within its gap of the box round the label's text, its body's and its
 //! caps' alike, are left out too, and the path carries on past it (#340).
 //! So a label at the path's end hides the cap under it (the owner's answer
@@ -78,7 +80,7 @@ use crate::gfx_structs::shape::NodeShape;
 use crate::projection::geometry::node_shape;
 use crate::projection::hit::{cell_count, cells, span, BodyIndex, RectTree};
 use crate::projection::stages::{gap_and_size, glyph_ink, run_data};
-use crate::projection::state::UnitBody;
+use crate::projection::state::{UnitBody, LINE_SLOTS, PORTAL_SLOTS, TRAIL_SLOTS};
 use crate::projection::Projector;
 
 /// A grid cell, as the body index numbers them.
@@ -113,7 +115,7 @@ pub(crate) struct PathCells {
 }
 
 /// Whether `a` and `b` meet, edges included.
-fn meet(a: &Rect, b: &Rect) -> bool {
+pub(crate) fn meet(a: &Rect, b: &Rect) -> bool {
     a.origin.x <= b.max().x && b.origin.x <= a.max().x && a.origin.y <= b.max().y && b.origin.y <= a.max().y
 }
 
@@ -443,8 +445,9 @@ impl Projector {
     /// records no reads. A path not drawn has nothing hidden, and leaves
     /// the paths' index. Every path laid again is hidden again, so `id` is
     /// noted as one whose curve the update may have moved
-    /// ([`Projector::geometry_moved`]). A line drawn as portals has nothing
-    /// to hide (#316).
+    /// ([`Projector::geometry_moved`]). A line too long to follow (#421) has
+    /// its trails' glyphs left out the same way, and its words and its
+    /// label at each end whole.
     ///
     /// Cost: O(its glyphs and its label's, and the regions tried in each
     /// glyph's cells and its label's, none after one that hides it).
@@ -457,12 +460,12 @@ impl Projector {
             self.unhide(id);
             return;
         };
-        // Drawn as portals (#316), it has no line for a node to hide, and
-        // its slots are its portal ends' (`portal_place`).
-        if line.far.is_some() {
-            self.unhide(id);
-            return;
-        }
+        // Too long to follow, its runs are its voices', in the slots after
+        // its own (#421).
+        let (laid, first) = match &line.far {
+            Some(far) => (far.laid.to_vec(), LINE_SLOTS.len()),
+            None => (line.laid.to_vec(), 0),
+        };
         let gap = gap_and_size(line).0.max(0.0);
         let mut boxes = Vec::new();
         // Whether `rect`, of a run in `zoom`, meets the region of a node the
@@ -477,33 +480,50 @@ impl Projector {
                         .is_some_and(|n| drawn_wherever(n.zoom, zoom))
             })
         };
-        // The label first: the box round its text, hidden whole where it
-        // meets a node's region (the owner's answer on #334); drawn, it is
-        // what the path's own glyphs keep their gap from (#340).
-        let label = line.laid[3].as_ref().and_then(|run| match run.shaped() {
-            RunShape::Box(label) => label
-                .text_box()
-                .map(|text| (Rect::new(run.origin() + text.origin, text.size), run.zoom())),
-            RunShape::Path { .. } => None,
-        });
-        let label_hidden = label.is_some_and(|(text, zoom)| behind(text, zoom));
-        let own_label = label.filter(|_| !label_hidden).map(|(text, _)| text);
-        boxes.extend(label.map(|(text, _)| text));
+        // Its texts first: the box round each, hidden whole where it meets
+        // a node's region (the owner's answer on #334). Its label drawn is
+        // what the path's own glyphs keep their gap from (#340), a far
+        // line's one at each voice; its voices' words begin where their
+        // trails end, clear of them.
+        let mut hidden = [false; PORTAL_SLOTS.len() + TRAIL_SLOTS.len()];
+        let mut own_labels = [None; 2];
+        for (k, run) in laid.iter().enumerate() {
+            let Some(run) = run else {
+                continue;
+            };
+            let words = line.far.is_some() && (k == 0 || k == 2);
+            let text = match run.shaped() {
+                RunShape::Box(label) => label
+                    .text_box()
+                    .map(|text| Rect::new(run.origin() + text.origin, text.size)),
+                RunShape::Path { run: shaped, placed } if words => {
+                    let glyphs = placed.glyphs.iter().filter_map(|g| glyph_ink(shaped, g));
+                    glyphs.reduce(|a, b| a.union(&b))
+                }
+                RunShape::Path { .. } => continue,
+            };
+            let Some(text) = text else {
+                continue;
+            };
+            hidden[k] = behind(text, run.zoom());
+            boxes.push(text);
+            if !words && !hidden[k] {
+                own_labels[k / 3] = Some(text);
+            }
+        }
         // What each slot held: a run whose glyphs left out are the same as
         // before keeps its placed `Arc`, as `settle` keeps it, so it is
         // written nothing.
-        let before: [Option<GlyphRunData>; 4] = std::array::from_fn(|k| {
-            self.units
-                .get(&id)
-                .and_then(|u| u.slots.get(k))
-                .and_then(|s| s.want.clone())
-        });
-        let laid = line.laid.clone();
-        let wants: [Option<GlyphRunData>; 4] = std::array::from_fn(|k| {
-            let run = laid[k].clone()?;
+        let slots = self.units.get(&id).map_or(&[][..], |u| &u.slots);
+        let before = |k: usize| slots.get(first + k).and_then(|s| s.want.as_ref());
+        let far = line.far.is_some();
+        let shown_of = |(k, run): (usize, Option<GlyphRunData>)| {
+            let run = run?;
             let (shaped, placed) = match run.shaped() {
-                RunShape::Path { run: shaped, placed } => (shaped, placed),
-                RunShape::Box(_) => return (!label_hidden).then_some(run),
+                RunShape::Path { run: shaped, placed } if !(far && k < PORTAL_SLOTS.len()) => {
+                    (shaped, placed)
+                }
+                _ => return (!hidden[k]).then_some(run),
             };
             let mut shown = Vec::with_capacity(placed.glyphs.len());
             for g in &placed.glyphs {
@@ -514,7 +534,7 @@ impl Projector {
                 let grown = ink.grown(gap);
                 boxes.push(grown);
                 let by_node = behind(grown, run.zoom());
-                let by_label = own_label.is_some_and(|text| meet(&grown, &text));
+                let by_label = own_labels.iter().flatten().any(|text| meet(&grown, text));
                 if !by_node && !by_label {
                     shown.push(*g);
                 }
@@ -527,8 +547,8 @@ impl Projector {
                 truncated: placed.truncated,
                 pushed: 0.0,
             };
-            let placed = match before[k].as_ref().map(|r| r.shaped()) {
-                Some(RunShape::Path { placed: was, .. }) if **was == placed => was.clone(),
+            let placed = match before(k).map(|r| r.shaped()) {
+                Some(RunShape::Path { placed: was, .. }) if *was.as_ref() == placed => was.clone(),
                 _ => std::sync::Arc::new(placed),
             };
             run_data(
@@ -540,10 +560,11 @@ impl Projector {
                 run.opacity(),
                 run.zoom(),
             )
-        });
+        };
+        let wants: Vec<Option<GlyphRunData>> = laid.into_iter().enumerate().map(shown_of).collect();
         self.path_cells.set(id, &boxes);
         if let Some(unit) = self.units.get_mut(&id) {
-            for (slot, want) in unit.slots.iter_mut().zip(wants) {
+            for (slot, want) in unit.slots.iter_mut().skip(first).zip(wants) {
                 slot.want = want;
             }
         }
@@ -555,6 +576,9 @@ impl Projector {
         self.path_cells.remove(id);
         if let Some(UnitBody::Line(line)) = self.units.get_mut(&id).map(|u| &mut u.body) {
             line.laid = Default::default();
+            if let Some(far) = &mut line.far {
+                far.laid = Default::default();
+            }
         }
     }
 }

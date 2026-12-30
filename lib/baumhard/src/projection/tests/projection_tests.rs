@@ -2,8 +2,8 @@
 
 //! The projection's bench bodies (#241, Tests): a full projection of a
 //! generated map, an update after a single-node edit, a rubber band's
-//! query (`Projector::nodes_in`), and a node dragged across two paths
-//! (#332). Each is a test too, holding what it measures to its result.
+//! query (`Projector::nodes_in`), a node dragged across two paths (#332),
+//! and a node many far lines lead from, moved (#421). Each is a test too, holding what it measures to its result.
 //!
 //! Follows the `do_*()` / `test_*()` split (§T2.2): every `do_*` body
 //! has a bench entry in `benches/test_bench.rs`.
@@ -177,5 +177,58 @@ pub fn do_projection_a_node_dragged_across_two_paths() {
         "each path is hidden on the way: {most:?}"
     );
     assert_eq!(hidden(&p), [0, 0], "past both, both are drawn whole");
+    p.check().unwrap();
+}
+
+#[test]
+fn test_projection_a_hub_of_far_voices_moved() {
+    do_projection_a_hub_of_far_voices_moved();
+}
+
+/// A node that twelve lines too long to follow lead from, all into one
+/// third of the map round it (#421), moved in ten steps, the projection
+/// updated at each: every voice at it is laid and leaned again, and draws
+/// its trail and the words of the node it leads to; the layers equal a
+/// full projection of the map where it stops.
+pub fn do_projection_a_hub_of_far_voices_moved() {
+    use crate::projection::state::UnitBody;
+    use crate::projection::tests::maps::{ident, kids, load_map, node, text_section};
+    use serde_json::json;
+    let links: Vec<_> = (0..12)
+        .map(|k| json!({"to": 10 + k, "kind": "line", "size": 16.0, "spacing": 4.0}))
+        .collect();
+    let mut nodes = vec![node(
+        1,
+        None,
+        json!({"min_size": [240.0, 200.0], "sections": [text_section("the hub")], "links": links}),
+    )];
+    nodes.extend((0..12).map(|k| {
+        let at = Vec2::from_angle(k as f32 * 0.17 - 0.9) * 3_000.0;
+        let said = text_section("a time to every purpose");
+        node(
+            10 + k,
+            None,
+            json!({"position": [at.x, at.y], "sections": [said]}),
+        )
+    }));
+    let doc = load_map(json!({"defaults": {"portal_beyond": 500.0}, "nodes": nodes}));
+    let hub = ident(&doc, 1);
+    let paths = kids(&doc, hub, DocKind::Link);
+    let mut p = Projected::new(doc);
+    for step in 1..=10 {
+        let to = Vec2::new(0.0, step as f32 * 20.0);
+        let mutation = single(DocKind::Node, DocMutation::Node(NodeOp::SetPosition(to)));
+        p.apply(request(mutation, vec![hub], "drag")).unwrap();
+    }
+    for &path in &paths {
+        let UnitBody::Line(line) = &p.projector.units[&path].body else {
+            panic!("a line");
+        };
+        let far = line.far.as_ref().expect("too long to follow");
+        for end in &far.end {
+            let words = end.marker.flow.as_ref().expect("its words");
+            assert!(!words.shaped.glyphs.is_empty() && end.inked.is_some());
+        }
+    }
     p.check().unwrap();
 }

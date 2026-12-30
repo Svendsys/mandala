@@ -1727,31 +1727,35 @@ fn test_a_one_cluster_caret_steps_along_a_steep_path() {
     );
 }
 
-/// **A line drawn as portals is found where its markers are** (#316): it
-/// has no path, so the caret in its own text and in its start's cap goes
-/// to its start's marker, the one in its end's cap to its end's, and the
-/// camera centers on it at its start's — not at a point between its ends,
+/// **A line too long to follow is found where its words are** (#316,
+/// #421): it has no path, so the caret in its own text and in its start's
+/// cap goes to its start's words, the one in its end's cap to its end's,
+/// and the camera centers on it at its start's — not at a point between its ends,
 /// where nothing is drawn.
 ///
 /// Controls, each seen red: `portal_marks` left out of `fallback_place`,
 /// no caret in a cap; its end's mark given for its start's; and left out
 /// of `selection_center`, nothing to center on.
 #[test]
-fn test_a_line_drawn_as_portals_is_found_at_its_markers() {
+fn test_a_line_too_long_to_follow_is_found_at_its_words() {
     use crate::application::app::dispatch::cross_dispatch::selection_center;
     use crate::application::view::caret::caret_place;
     let map = serde_json::json!({"format": 1, "name": "Far", "defaults": {"portal_beyond": 500.0}, "nodes": [
         {"id": 1, "position": [0.0, 0.0], "links": [{"to": 2, "kind": "line",
-            "cap_start": {"spans": [{"text": "o"}]}, "cap_end": {"spans": [{"text": ">"}]}}]},
-        {"id": 2, "position": [2000.0, 0.0]},
+            "cap_start": {"spans": [{"text": "o"}]}, "cap_end": {"spans": [{"text": ">"}]}}],
+            "sections": [{"spans": [{"text": "one"}]}]},
+        {"id": 2, "position": [2000.0, 0.0], "sections": [{"spans": [{"text": "two"}]}]},
     ]});
     let loaded = baumhard::document::format::load(&map.to_string()).expect("the map loads");
     let mut doc = MindMapDocument::new(loaded, None, baumhard::document::writer::DEFAULT_HISTORY_LIMIT);
     let view = MapView::for_test(&doc);
     let link = child(&doc, node(&doc, 1), DocKind::Link);
     let projector = view.projector();
-    assert!(projector.curve(link).is_none(), "precondition: drawn as portals");
-    let [start, end] = projector.portal_marks(link).expect("both markers");
+    assert!(
+        projector.curve(link).is_none(),
+        "precondition: too long to follow"
+    );
+    let [start, end] = projector.portal_marks(link).expect("both its words");
     assert!(end.x - start.x > 500.0, "precondition: far apart");
     let place = |owner| {
         caret_place(doc.doc(), projector, view.layers(), owner, 0)

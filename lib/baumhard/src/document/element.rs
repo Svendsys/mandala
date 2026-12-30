@@ -265,7 +265,7 @@ pub struct DefaultsData {
     pub span: TextStyle,
     /// How far apart, in canvas units and straight from end to end, a
     /// connector's or line link's two ends may be before it draws as a
-    /// portal at each end instead of along its whole path (#316). A
+    /// trail at each end instead of along its whole path (#316, #421). A
     /// map's own: no element sets it.
     pub portal_beyond: Option<f32>,
 }

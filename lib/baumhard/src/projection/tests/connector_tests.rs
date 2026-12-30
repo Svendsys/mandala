@@ -2555,7 +2555,8 @@ struct EndRead {
     /// How far along the path from the end its ink's center lies.
     along: f32,
     /// The end's gap, and the one it is owed: the median gap between two
-    /// inks, or none of a glyph that touches the next in a row.
+    /// inks; of a glyph that touches the next in a row none on the level,
+    /// and up to half a beat the steeper its path runs there.
     gap: f32,
     own: f32,
 }
@@ -2576,7 +2577,9 @@ fn ends_read(p: &Projected, state: &LineState, at_least: usize) -> Option<([EndR
     };
     // A glyph whose ink is as wide as its advance touches the next in a row:
     // it is laid by a beat, no gap at its ends (ruling B52.5).
-    let between = if own[0].size.x >= body.run.glyphs[0].advance {
+    // But where the path runs steeply it stands half a beat off (#421).
+    let touching = own[0].size.x >= body.run.glyphs[0].advance;
+    let between = if touching {
         0.0
     } else {
         median(own.windows(2).map(|w| gap(&w[0], &w[1])).collect())
@@ -2630,6 +2633,11 @@ fn ends_read(p: &Projected, state: &LineState, at_least: usize) -> Option<([EndR
             (points[points.len() - 1], -state.path[last].derivative(1.0))
         };
         let towards = towards.normalize_or(Vec2::X);
+        let owed = if touching {
+            0.5 * ink.size.x * (2.0 * towards.y.abs()).min(1.0)
+        } else {
+            between
+        };
         let center = ink.center();
         // Back past the end it lies on straight; else at the nearest point
         // of the path, walked to from the end.
@@ -2676,15 +2684,15 @@ fn ends_read(p: &Projected, state: &LineState, at_least: usize) -> Option<([EndR
         // Held by its limit, to a thousandth of the way there: how far
         // along the path's own table puts a point.
         let off = if along <= limit + 1e-2 + 1e-3 * along.abs() {
-            (between - near).max(0.0)
+            (owed - near).max(0.0)
         } else {
-            (near - between).abs()
+            (near - owed).abs()
         };
         EndRead {
             off,
             along,
             gap: near,
-            own: between,
+            own: owed,
         }
     });
     Some((reads, uneven))
@@ -2740,7 +2748,7 @@ fn test_projection_a_held_connector_starts_at_its_hold() {
     let hold = state.fans[0].hold;
     let ([start, end], _) = ends_read(&p, state, 30).expect("a connector of thirty inks");
     assert!(
-        hold > 20.0 && start.gap > start.own + 5.0,
+        hold > 20.0 && start.gap > start.own + 1.0,
         "precondition: it is held out, further than its gap asks: {hold}, {start:?}"
     );
     assert!(

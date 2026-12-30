@@ -266,14 +266,14 @@ pub(crate) struct LineState {
     pub(crate) drawn: bool,
     /// Its fit, spacing and text style.
     pub(crate) resolved: Option<(crate::document::resolve::ResolvedPath, ResolvedText)>,
-    /// How far apart its ends may be, and what it draws at each end past
-    /// that (#316).
-    pub(crate) far_style: Option<crate::document::resolve::ResolvedFarLine>,
+    /// How far apart its ends may be: past that it is drawn as portals
+    /// (#316).
+    pub(crate) beyond: f32,
     /// Whether its ends are farther apart than that, as its geometry
     /// stage found them.
     pub(crate) apart: bool,
-    /// Its two portal ends, while it is drawn as portals (#316): too far
-    /// apart, or its body too many glyphs. Its curves are then empty, and
+    /// What it draws at each end, while it is too long to follow (#316,
+    /// #421): its ends too far apart, or its body too many glyphs. Its curves are then empty, and
     /// its first four slots want nothing.
     pub(crate) far: Option<Box<PortalState>>,
     /// Its body, its start cap and its end cap.
@@ -362,11 +362,14 @@ pub(crate) struct EndState {
     pub(crate) trail: PathFlow,
     /// The trail's run with its inks.
     pub(crate) inked: Option<Arc<ShapedRun>>,
-    /// Its marker.
+    /// Its marker, or of a line drawn as portals the words past its
+    /// trail (#421).
     pub(crate) marker: PathFlow,
     /// Its label.
     pub(crate) label: LabelState,
-    /// Where its marker centers, once placed.
+    /// Where its marker centers, once placed; of a line drawn as portals,
+    /// where its words do, or its trail's last ink, or, with neither, where
+    /// it is anchored.
     pub(crate) center: Option<Vec2>,
 }
 
@@ -390,6 +393,10 @@ pub(crate) struct PortalState {
     /// Of a line drawn as portals (#421), how far each end's trail turns
     /// from the way to the other node, to keep clear of what is there.
     pub(crate) lean: [f32; 2],
+    /// Of a line drawn as portals (#421), its runs as laid, in its portal
+    /// slots' order: what its hide stage leaves its glyphs behind other
+    /// nodes out of, as it does of [`LineState::laid`].
+    pub(crate) laid: [Option<GlyphRunData>; 6],
 }
 
 /// Where a portal end is along its node's outline — where its `border_t`
@@ -459,8 +466,8 @@ impl UnitBody {
         }
     }
 
-    /// The portal ends the unit draws: a portal link's, or those of a
-    /// line drawn as portals (#316). O(1).
+    /// The ends the unit draws in place of a path: a portal link's, or
+    /// the two voices of a line too long to follow (#421). O(1).
     pub(crate) fn portal(&self) -> Option<&PortalState> {
         match self {
             UnitBody::Portal(portal) => Some(portal),
@@ -475,15 +482,6 @@ impl UnitBody {
             UnitBody::Portal(portal) => Some(portal),
             UnitBody::Line(line) => line.far.as_deref_mut(),
             _ => None,
-        }
-    }
-
-    /// The first of the slots its portal ends are written to: a line's
-    /// come after its own four. O(1).
-    pub(crate) fn portal_slot(&self) -> usize {
-        match self {
-            UnitBody::Line(_) => LINE_SLOTS.len(),
-            _ => 0,
         }
     }
 

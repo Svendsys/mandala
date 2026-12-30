@@ -905,11 +905,12 @@ fn sweep_paths() -> Vec<(String, Curve)> {
 
 /// The connectors of the margin sweep whose lay is uneven, and why it is
 /// theirs to say so: the worst gap between two of their inks is off the
-/// rest, read between the placed ink boxes, by 0.0163, 0.0110 and 0.0562
-/// of a point, past the hundredth the first two are held to and the 0.048
-/// that the float steps of a path 200,000 long allow the last. #410 repairs the places
+/// rest, read between the placed ink boxes, by 0.0195, 0.0160, 0.0110 and
+/// 0.0564 of a point, past the hundredth the first three are held to and the
+/// 0.048 that the float steps of a path 200,000 long allow the last. #410 repairs the places
 /// that leave them so, and takes them out of here.
-const UNEVEN: [&str; 3] = [
+const UNEVEN: [&str; 4] = [
+    "\"─═\" as whole glyphs along a 1000 cubic",
     "\"─═\" as whole glyphs along a 10000 cubic",
     "\"| ·\" as whole glyphs along a 10000 cubic",
     "\"─═\" as whole glyphs along a 200000 cubic",
@@ -936,10 +937,10 @@ const SWEEP_TEXTS: [&str; 5] = ["MANDALA", "To see a World in a Grain of Sand", 
 /// The worst, the sentence once along that cubic, takes 3,841 of its
 /// 400,000, a 104th.
 ///
-/// Three of the sweep's connectors say that they are uneven ([`UNEVEN`]),
+/// Four of the sweep's connectors say that they are uneven ([`UNEVEN`]),
 /// which is no loss of their budget's: an ink's place, refined a fixed
 /// number of times, stops short of its gap where the cubic bends (#410).
-/// They are named one by one, so that a fourth is a failure, and so is one
+/// They are named one by one, so that a fifth is a failure, and so is one
 /// of them laid evenly.
 ///
 /// Control: see the pull request of #313.

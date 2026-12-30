@@ -215,8 +215,11 @@ pub fn do_flow_pitched_keeps_marks_that_touch_in_a_row_to_its_beat() {
         ("arch", arch),
     ] {
         let (least, most, gap) = read(&dash, &path, 0.0);
+        // Round the arch the marks turn, and a beat is read between the
+        // centers of their boxes: half a percent of it.
+        let same = if way == "arch" { 0.03 } else { 0.02 };
         assert!(
-            most - least <= 0.02 && most <= 6.0 + 1e-3 && least >= 5.5,
+            most - least <= same && most <= 6.0 + 1e-3 && least >= 5.5,
             "{way}: beats of {least} to {most}, a row's 6"
         );
         match way {

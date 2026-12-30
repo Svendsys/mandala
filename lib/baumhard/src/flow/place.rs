@@ -198,7 +198,7 @@ pub(crate) const LEVEL_ROUNDS: usize = 4;
 pub const MAX_PLACED_GLYPHS: usize = 1 << 16;
 
 /// The most glyphs a connector's or a line link's body is laid with
-/// (#316): a line whose body needs more is drawn as a portal at each end,
+/// (#316): a line whose body needs more is drawn at its two ends alone (#421),
 /// and its lay stops here. The longest line of a shipped map takes 7,329.
 pub const MAX_LINE_GLYPHS: usize = 1 << 14;
 
@@ -837,7 +837,7 @@ pub(crate) struct Trace {
     pub(crate) ring: Option<RingLoss>,
     /// For a placement along an open path, whether it needs more glyphs
     /// than its cap lets it lay ([`RingWork::capped`], #316): what draws a
-    /// line as portals.
+    /// line at its two ends alone.
     pub(crate) capped: bool,
 }
 

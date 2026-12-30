@@ -39,7 +39,11 @@
 //!   back or further on than the path's start, the glyph moves back or on
 //!   to keep the gap — back at most [`PathEnd::back`], along the path's
 //!   first direction. Likewise at the far end. An end held out
-//!   ([`PathEnd::hold`]) keeps its first ink that far out instead.
+//!   ([`PathEnd::hold`]) keeps its first ink that far out instead. Where
+//!   the pattern's inks touch, an end's gap has air on top: none where the
+//!   path leaves along the inks' own reading direction and so meets the
+//!   boxes, up to half a beat where it leaves across it
+//!   ([`Track::stand_off`], #421).
 //!
 //! Nothing is reversed: an ornament has no reading direction (ruling
 //! R29).
@@ -1005,11 +1009,15 @@ pub(crate) struct TrailLay<'a> {
     pub(crate) slack: f32,
 }
 
-/// Where a trail ends: its last ink's box, and the way it runs there.
+/// Where a trail ends: its last ink's box, and the way it runs there; and
+/// how large its first is, and halfway from that to its last the point,
+/// and the way.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TrailEnd {
     pub(crate) ink: Rect,
     pub(crate) dir: Vec2,
+    pub(crate) first: Vec2,
+    pub(crate) mid: (Vec2, Vec2),
 }
 
 /// Lay each inked cluster of `run` once along `path` from its start, each
@@ -1061,6 +1069,7 @@ pub(crate) fn place_trail(
     } else {
         bisect(&from_start, lay.first, reach + lay.first, length).max(limit)
     };
+    let first = s;
     let mut centers = vec![(0, track.center(s, marks[0].size()))];
     let largest = marks[0].size().max_element().max(f32::MIN_POSITIVE);
     for k in 1..marks.len() {
@@ -1082,7 +1091,7 @@ pub(crate) fn place_trail(
         s = bisect(&gap, want, s + across + want, length).max(s);
         centers.push((k, track.center(s, marks[k].size())));
     }
-    let last = marks.len() - 1;
+    let (last, half) = (marks.len() - 1, 0.5 * (first + s));
     Some((
         PlacedRun {
             glyphs: glyphs_at(run, &clusters, &marks, &centers),
@@ -1092,6 +1101,8 @@ pub(crate) fn place_trail(
         TrailEnd {
             ink: ink_box(last, s),
             dir: track.at(s).1,
+            first: marks[0].size(),
+            mid: track.at(half),
         },
     ))
 }

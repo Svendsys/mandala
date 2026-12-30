@@ -16,7 +16,7 @@ A map is drawn in five glyph layers, bottom to top:
 | frames | one path run per ring of a drawn frame, innermost first |
 | connections | the node's connector — its body, then its caps — then each line link's, in order |
 | labels | the connector's label, then each line link's |
-| portals | for each portal link, and each connector or line link drawn as portals: end 0's marker and label, then end 1's |
+| portals | for each portal link: end 0's marker and label, then end 1's; for each connector or line link too long to follow: the words and the label at end 0, those at end 1, then its trail at each |
 
 There is no fill layer: the map's `background` is the color every frame
 is cleared to, and every other pixel is a glyph's (D12).
@@ -33,8 +33,8 @@ nodes do, so a node's glyphs are under its parent's in each layer.
   drawn; a line link also needs its `visible`. A link to a node that is
   not drawn draws nothing until that node is drawn again.
 - A connector or a line link too long to follow
-  ([schema](./schema.md#far-lines)) is drawn as a portal at each end
-  instead: when its two ends, where it meets its nodes, lie further
+  ([schema](./schema.md#far-lines)) is drawn at its two ends alone, a
+  trail and the other node's first words at each: when its two ends, where it meets its nodes, lie further
   apart in a straight line than the map's `portal_beyond`, or when its
   text needs more than 16,384 glyphs to fill its path. A text its path
   is too short for is cut there, and stays a line.
@@ -169,11 +169,18 @@ fraction of the outline's perimeter from the start of its top side,
 clockwise; unset, where the ray from its node's center toward the other
 node's center leaves the outline, so it faces the other end. Every end
 is moved `offset` along the outline's outward normal there, and its
-marker is set just outside that point. Its label sits beside the
+marker is set just outside that point and as clear of the marks of the
+node's rings as a line's end is. Its label sits beside the
 marker, further out along the same normal by the label's `offset`; a
-portal end's label has no `t`. The two ends of a line drawn as portals
-are placed the same way, where the map's `defaults.portal_end` puts an
-end that sets nothing of its own, the line's label beside each.
+portal end's label has no `t`.
+
+A line too long to follow is drawn from where it meets each node: its
+first beat stands where the line's would, and the trail runs from there
+toward the other node. It takes the first of 25 turns, the nearest to
+its own way first and none past 72 degrees, that keeps it, its words and
+its label clear of the node, of the lines that leave it and of the
+trails before it round the node, a text by at least the air between the
+line's own glyphs; where none does, the one that meets the fewest.
 
 The ends with `border_t` unset at one node are held apart along the
 outline, no two nearer, center to center, than half the larger sides of
