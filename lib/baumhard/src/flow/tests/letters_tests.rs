@@ -786,9 +786,12 @@ fn level_ended(to: Vec2) -> Curve {
 /// ends, and though a short part of it leans back; and it turns round just
 /// where its ends change places, by way of one that hangs straight down.
 ///
-/// Controls, each red for "read from its left end": a climb read down once
-/// it is taller than its ends are wide; a line read the way it is drawn;
-/// one that hangs straight down read rightward.
+/// Nor does a climb's height tell whether a stub beside it turns.
+///
+/// Controls, the first three red for "read from its left end": a climb read
+/// down once it is taller than its ends are wide; a line read the way it is
+/// drawn; one that hangs straight down read rightward; a climb that counts
+/// as room for the stub's word ("is read in as many threads").
 #[test]
 fn test_flow_letters_a_drag_never_flips_a_line() {
     let points = 14.0;
@@ -829,7 +832,90 @@ fn test_flow_letters_a_drag_never_flips_a_line() {
             }
         }
         assert!(turned < 20, "a drag across tells, but for {turned} places");
+        // A stub that a tall climb sets off from, round two like corners.
+        for k in 2..=30 {
+            let stub = 5.0 * k as f32;
+            let turns = |tall: f32| {
+                let v = |x: f32, y: f32| Vec2::new(stub + x, y);
+                let path = [
+                    Curve::Line(Vec2::ZERO, v(0.0, 0.0)),
+                    Curve::Cubic(v(0.0, 0.0), v(6.0, 0.0), v(10.0, 4.0), v(10.0, 10.0)),
+                    Curve::Line(v(10.0, 10.0), v(10.0, tall - 10.0)),
+                    Curve::Cubic(
+                        v(10.0, tall - 10.0),
+                        v(10.0, tall - 4.0),
+                        v(6.0, tall),
+                        v(0.0, tall),
+                    ),
+                    Curve::Line(v(0.0, tall), v(-300.0, tall)),
+                ];
+                threads(&places(&path, &along(text, points, &path, 0.0).inks)).len()
+            };
+            let (low, high) = (turns(50.0), turns(400.0));
+            assert_eq!(
+                low, high,
+                "a climb beside a stub of {stub} grows: {text:?} is read in as many threads"
+            );
+        }
     }
+}
+
+/// Whether each of `inks`, `copy`'s words over and over, begins a word.
+fn begins(copy: &[&str], inks: &[Ink]) -> Vec<bool> {
+    let (mut word, mut letter) = (0, 0);
+    inks.iter()
+        .map(|ink| {
+            if letter == copy[word % copy.len()].chars().count() {
+                (word, letter) = (word + 1, 0);
+            }
+            // A mark between two copies does not begin a thread.
+            if copy[word % copy.len()] == "·" && ink.glyph != '·' {
+                word += 1;
+            }
+            letter += 1;
+            letter == 1
+        })
+        .collect()
+}
+
+/// The parts of `path` that run level: from, to, and how far each goes
+/// `onward`, 1 for rightward and -1 for leftward.
+fn level_parts(path: &[Curve], onward: f32) -> Vec<(f32, f32, f32)> {
+    let walked = ArcPath::open(path, 1.0);
+    let step = walked.length() / 1000.0;
+    let mut level: Vec<(f32, f32, f32)> = Vec::new();
+    for k in 0..1000 {
+        let (from, to) = (k as f32 * step, (k + 1) as f32 * step);
+        let way = walked.at(to).0 - walked.at(from).0;
+        if way.x.abs() <= way.y.abs() {
+            continue;
+        }
+        let run = onward * way.x;
+        match level.last_mut() {
+            Some((_, end, long)) if from - *end < 0.5 * step && *long * run > 0.0 => {
+                (*end, *long) = (to, *long + run);
+            }
+            _ => level.push((from, to, run)),
+        }
+    }
+    level
+}
+
+/// How much room the level `part` of `path` has for letters: its own
+/// length and, at either end, that of its bend as far as `bend`, up to
+/// where the path runs back.
+fn room_of(path: &[Curve], part: &(f32, f32, f32), bend: f32) -> f32 {
+    let walked = ArcPath::open(path, 1.0);
+    let step = 0.05 * bend;
+    let round = |from: f32, way: f32| {
+        let at = |k: usize| from + way * k as f32 * step;
+        let onward = |k: &usize| {
+            let on = walked.at(at(k + 1)).0.x - walked.at(at(*k)).0.x;
+            way * on * (walked.at(part.1).0.x - walked.at(part.0).0.x) > 0.0
+        };
+        (0..20).take_while(onward).count() as f32 * step
+    };
+    part.1 - part.0 + round(part.0, -1.0) + round(part.1, 1.0)
 }
 
 /// Checks a line of `text` along `path`, one that may turn back, against
@@ -854,22 +940,7 @@ fn assert_turns(text: &str, points: f32, path: &[Curve]) -> (usize, bool) {
     // A thread of one letter goes no way of its own: the space that parts
     // it from its neighbors' words tells it from them. (A pattern without
     // a space is one word, and a thread holds more than a letter of it.)
-    let (mut word, mut letter) = (0, 0);
-    let begins: Vec<bool> = read
-        .inks
-        .iter()
-        .map(|ink| {
-            if letter == copy[word % copy.len()].chars().count() {
-                (word, letter) = (word + 1, 0);
-            }
-            // A mark between two copies does not begin a thread.
-            if copy[word % copy.len()] == "·" && ink.glyph != '·' {
-                word += 1;
-            }
-            letter += 1;
-            letter == 1
-        })
-        .collect();
+    let begins = begins(&copy, &read.inks);
     let parted = |&k: &usize| {
         let (one, other) = (&read.inks[k - 1], &read.inks[k]);
         begins[k] && space > 0.0 && !other.after_space && gap(one.at, other.at) >= 0.9 * space
@@ -884,24 +955,8 @@ fn assert_turns(text: &str, points: f32, path: &[Curve]) -> (usize, bool) {
         })
         .collect();
 
-    // The path's level parts: from, to, and how far each runs onward.
     let walked = ArcPath::open(path, 1.0);
-    let step = walked.length() / 1000.0;
-    let mut level: Vec<(f32, f32, f32)> = Vec::new();
-    for k in 0..1000 {
-        let (from, to) = (k as f32 * step, (k + 1) as f32 * step);
-        let way = walked.at(to).0 - walked.at(from).0;
-        if way.x.abs() <= way.y.abs() {
-            continue;
-        }
-        let run = onward * way.x;
-        match level.last_mut() {
-            Some((_, end, long)) if from - *end < 0.5 * step && *long * run > 0.0 => {
-                (*end, *long) = (to, *long + run);
-            }
-            _ => level.push((from, to, run)),
-        }
-    }
+    let level = level_parts(path, onward);
     let word = read.longest_word(text);
     let ends = onward * (walked.at(walked.length()).0 - walked.at(0.0).0).x;
     let back = level.iter().map(|(_, _, long)| -long * ends.signum());
@@ -1038,6 +1093,125 @@ fn test_flow_letters_a_line_that_turns_back_reads_onward() {
     assert!(
         turned > 60 && one > 10,
         "the sweep has {turned} lines that turn and {one} that go on in one thread"
+    );
+}
+
+/// Beside a node a line runs level for a word or two before it turns: no
+/// whole word there is laid backward where the pattern's longest has room,
+/// at the length the font sets it, a space and two gaps between the end and
+/// the bend, and a letter in the bend. Random S lines and hooks with such
+/// ends, drawn either way and mirrored. And where few letters stand there,
+/// they stand no further apart than a line is opened.
+///
+/// Controls, each red for the words quoted: a level end that has to be as
+/// long as the word and a space, the level run alone as its room, or as much
+/// kept free on it at the turn as beyond ("is laid backward"); few letters
+/// opened out from end to end ("apart, and stand alone").
+#[test]
+fn test_flow_letters_a_short_end_beside_a_node_reads_onward() {
+    let v = Vec2::new;
+    let mut seeded = Seeded(0x51ed);
+    let (mut roomy, mut along_with) = (0, 0);
+    for text in PATTERNS.into_iter().cycle().take(40 * PATTERNS.len()) {
+        let points = seeded.within(9.0, 20.0);
+        let level = along(
+            text,
+            points,
+            &[Curve::Line(Vec2::ZERO, v(60.0 * points, 0.0))],
+            0.0,
+        );
+        // With the space after it, about as wide as a font's in a pattern
+        // that holds none.
+        let space = if level.space(text) > 0.0 { 0.0 } else { 0.25 };
+        let word = level.longest_word(text) + space * points;
+        let stub = [seeded.within(0.3, 2.2), seeded.within(0.3, 2.2)].map(|words| words * word);
+        let tall = seeded.within(3.0, 16.0) * points;
+        let flip = v(*seeded.one(&[1.0, -1.0]), *seeded.one(&[1.0, -1.0]));
+        let hold = seeded.within(1.0, 12.0) * points;
+        let (from, across) = (v(stub[0], 0.0), seeded.within(-25.0, 4.0) * points);
+        // An S line comes back to go on; a hook goes back along itself.
+        let (to, back) = if seeded.within(0.0, 1.0) < 0.6 {
+            (v(stub[0] + across, tall), -hold)
+        } else {
+            (v(stub[0], tall), hold)
+        };
+        let end = to - v(stub[1] * back.signum(), 0.0);
+        let mut path = [
+            Curve::Line(Vec2::ZERO * flip, from * flip),
+            Curve::Cubic(
+                from * flip,
+                (from + v(hold, 0.0)) * flip,
+                (to + v(back, 0.0)) * flip,
+                to * flip,
+            ),
+            Curve::Line(to * flip, end * flip),
+        ];
+        if seeded.within(0.0, 1.0) < 0.5 {
+            path.reverse();
+            path = path.map(|curve| match curve {
+                Curve::Line(a, b) => Curve::Line(b, a),
+                Curve::Cubic(a, b, c, d) => Curve::Cubic(d, c, b, a),
+                other => other,
+            });
+        }
+        let what = &format!("{text:?} at {points} along {path:?}");
+        let read = along(text, points, &path, 0.0);
+        let onward = if text.starts_with('ש') { -1.0 } else { 1.0 };
+        let at = places(&path, &read.inks);
+        let copy: Vec<&str> = text.split_whitespace().collect();
+        let begins = begins(&copy, &read.inks);
+        let starts: Vec<usize> = (0..at.len()).filter(|&k| begins[k]).collect();
+        let ends = starts.iter().skip(1).copied().chain([at.len()]);
+        let parts = level_parts(&path, onward);
+        // The word, that space, a gap before it and one after it, and an
+        // end of the word round the bend.
+        let has_room = |part: &(f32, f32, f32)| room_of(&path, part, 0.7 * points) >= word + 0.35 * points;
+        for part in parts.iter().filter(|part| has_room(part)) {
+            assert!(
+                at.iter().any(|at| part.0 <= *at && *at <= part.1),
+                "{what}: nothing stands in {part:?}, where {word} has room"
+            );
+            roomy += 1;
+        }
+        for (start, end) in starts.iter().copied().zip(ends) {
+            let inks = &read.inks[start..end];
+            let backward = inks.windows(2).all(|two| {
+                let way = center(two[1].at) - center(two[0].at);
+                onward * way.x < 0.0 && way.x.abs() > way.y.abs()
+            });
+            if inks.len() < 2 || !backward {
+                continue;
+            }
+            let middle = 0.5 * (at[start] + at[end - 1]);
+            let within = |part: &&(f32, f32, f32)| part.0 <= middle && middle <= part.1;
+            let Some(part) = parts.iter().find(within) else {
+                continue;
+            };
+            assert!(
+                !has_room(part),
+                "{what}: {:?} is laid backward, where {word} has room in {part:?}",
+                words_of(inks)
+            );
+            along_with += 1;
+        }
+        for (k, pair) in read.pairs(0..at.len()).iter().enumerate() {
+            // Next to a sharp turn a letter clears those before the turn, too.
+            let (from, to) = (at[k].min(at[k + 1]) - points, at[k].max(at[k + 1]) + points);
+            let one = |part: &(f32, f32, f32)| part.0 <= from && to <= part.1;
+            if !pair.letters || begins[k + 1] || !parts.iter().any(one) {
+                continue;
+            }
+            let widest = read.natural(text) + (STACKED + 0.45) * points;
+            assert!(
+                pair.gap <= widest,
+                "{what}: letters {} apart, and stand alone",
+                pair.gap
+            );
+        }
+    }
+    assert!(
+        roomy > 200 && along_with > 10,
+        "the sweep has {roomy} level parts with room for a word and {along_with} words that go along"
     );
 }
 

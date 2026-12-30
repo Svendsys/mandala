@@ -894,14 +894,16 @@ upper left and the lower right, each read leftward or down.
 Along a connector or a link such a pattern is set by the same rules,
 between a space's width left free at either end: whole copies, opened out
 evenly to the path's ends, where that opens the letters by no more than
-about a third of their size, or else as many whole words as fit.
+about a third of their size, or else as many whole words as fit. Words too
+few to reach from end to end so stand in the middle.
 
 Such a line is one thread, read from its left end to its right end, up
 every climb and down every fall, whatever their height (for a pattern that
 reads right to left, all of this is mirrored):
 
-- Only a stretch that runs leftward against that, for as long as the
-  pattern's longest word, turns: it is read rightward itself. The line
+- Only a stretch that runs leftward against that, and has room for the
+  pattern's longest word between what is left free at its ends, turns: it
+  is read rightward itself. The line
   parts there between two words, a space between them, and goes on with the
   next word; a mark between two copies does not stand at such a turn. A
   shorter leftward stretch goes along with the thread.
