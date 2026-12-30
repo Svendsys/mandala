@@ -223,16 +223,16 @@
 //! `untangle` and `band_room` take from it what each lane samples, and
 //! when a lane's samples would take more than is left they grid no
 //! further lane and take no further round, and no samples at all after
-//! that in the check, and mark the check. A marked check is abandoned: what it found is not
-//! this map's, so nothing is asserted of it, and it is counted as cut
-//! short. The ceiling and the mark are compiled into test and fuzz builds
-//! only (`cfg(test)`, `cfg(fuzzing)`). So one check's work in the two
-//! is at most the ceiling and the one lane that reaches it. The rest of
-//! the check is bounded by the bound above and the engine's own caps, but
-//! for shaping: every full projection shapes every flow again — a
-//! section's, a ring's, a path's — and no step counts it (#383), so what
-//! a check's projections spend shaping text in many faces is not held
-//! here.
+//! that in the check, and mark the check. A marked check is abandoned:
+//! what it found is not this map's, so nothing is asserted of it, and
+//! it is counted as cut short. The ceiling and the mark are compiled
+//! into test and fuzz builds only (`cfg(test)`, `cfg(fuzzing)`). So one
+//! check's work in the two is at most the ceiling and the one lane that
+//! reaches it. The rest of the check is bounded by the bound above and
+//! the engine's own caps, but for shaping: every full projection shapes
+//! every flow again — a section's, a ring's, a path's — and no step
+//! counts it (#383), so what a check's projections spend shaping text
+//! in many faces is not held here.
 
 use std::cell::Cell;
 use std::sync::OnceLock;
@@ -271,12 +271,13 @@ pub const EXTENT: f32 = 8192.0;
 /// targets project may draw (see the module docs).
 pub const MAX_UNITS: usize = 2048;
 
-/// The most samples `untangle` and `band_room` may take in one check of a
-/// map, every projection of the check together: past it the check is abandoned and
-/// the map counted as cut short (see the module docs). Chosen from
-/// counts: of the two seeds this bound was made for, each a link beside a
-/// connector (`line_link_beside_connector_*`), the first takes 1,405,461
-/// in a check, where a face draws its keycap narrow; the input that timed the target out took 9,326,695 (#346).
+/// The most samples `untangle` and `band_room` may take in one check of
+/// a map, every projection of the check together: past it the check is
+/// abandoned and the map counted as cut short (see the module docs).
+/// Chosen from counts: of the two seeds this bound was made for, each a
+/// link beside a connector (`line_link_beside_connector_*`), the first
+/// takes 1,405,461 in a check, where a face draws its keycap narrow;
+/// the input that timed the target out took 9,326,695 (#346).
 pub const MAX_UNTANGLE_SAMPLES: usize = 2_000_000;
 
 thread_local! {
