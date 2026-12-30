@@ -1788,7 +1788,7 @@ name = "test_bench"
         ("Cargo.toml", 30),
         ("crates/mandalactl/Cargo.toml", 9),
         ("crates/maptool/Cargo.toml", 3),
-        ("lib/baumhard/Cargo.toml", 31),
+        ("lib/baumhard/Cargo.toml", 32),
         ("lib/guarded_file/Cargo.toml", 1),
         ("lib/mandala_derive/Cargo.toml", 3),
     ];

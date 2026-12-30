@@ -14,12 +14,9 @@ use rustc_hash::FxHashMap;
 use crate::arena::NodeId;
 use crate::flow::Rect;
 use crate::gfx_structs::run::{GlyphRunData, RunShape};
-use crate::projection::behind::meet;
+use crate::projection::behind::{meet, Cell};
 use crate::projection::hit::{cell_count, cells, span};
 use crate::projection::stages::glyph_ink;
-
-/// A grid cell, as the body index numbers them.
-type Cell = (i32, i32);
 
 /// What a line has in one cell: each box of its glyphs or its label that
 /// lies there, and the box round them.

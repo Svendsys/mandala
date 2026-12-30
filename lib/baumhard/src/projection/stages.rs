@@ -319,7 +319,7 @@ impl Projector {
             .get(&dep.unit)
             .is_some_and(|unit| unit.body.reached_last_pass())
         {
-            self.deps.add(dep, ProjectionInput::LastPass);
+            self.deps.add(dep, &[ProjectionInput::LastPass]);
         }
     }
 
@@ -946,7 +946,7 @@ impl Projector {
                 // A filler or a side ornament, shaped as it is placed.
                 if last_pass {
                     self.deps
-                        .add(Dependent::new(id, Stage::Place), ProjectionInput::LastPass);
+                        .add(Dependent::new(id, Stage::Place), &[ProjectionInput::LastPass]);
                 }
                 Some(settle(prev.as_ref(), &input, replaced, placed))
             }
@@ -1674,7 +1674,7 @@ impl Projector {
             };
             if last_pass {
                 self.deps
-                    .add(Dependent::new(id, Stage::Place), ProjectionInput::LastPass);
+                    .add(Dependent::new(id, Stage::Place), &[ProjectionInput::LastPass]);
             }
             #[cfg(test)]
             LINE_LAYS.with(|lays| {
@@ -1852,9 +1852,7 @@ impl Projector {
             (unit.slots[at + 1].element, unit.slots[at + 1].spans) = label.clone();
             unit.slots[LINE_SLOTS.len() + 4 + k].element = Some(id);
         }
-        for read in reads {
-            self.deps.add(Dependent::new(id, Stage::Place), read);
-        }
+        self.deps.add(Dependent::new(id, Stage::Place), &reads);
         self.note_last_pass(Dependent::new(id, Stage::Place));
         let at = self
             .units

@@ -129,7 +129,7 @@ pub(crate) use place::MOST_RING_SEARCH;
 /// A placement along an open path held to a cap, and whether it stopped
 /// there: what a connector and a link are laid with (#316).
 pub(crate) use place::{
-    halves::letters::{EndAir, Thread},
+    halves::letters::{EndAir, Reading},
     pitch::{place_pitched_capped, place_trail, TrailEnd, TrailLay},
     place_on_open_capped, Trace,
 };

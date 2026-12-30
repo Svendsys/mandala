@@ -11,7 +11,7 @@ use glam::Vec2;
 use crate::arena::NodeId;
 use crate::document::resolve::{CarriedBinding, ResolvedText};
 use crate::document::values::{Align, Shape, ZoomWindow};
-use crate::flow::{Curve, EndAir, Outline, PlacedRun, Rect, ShapedBox, ShapedRun, Thread};
+use crate::flow::{Curve, EndAir, Outline, PlacedRun, Reading, Rect, ShapedBox, ShapedRun};
 use crate::gfx_structs::run::GlyphRunData;
 use crate::projection::layers::Layer;
 
@@ -415,7 +415,7 @@ pub(crate) struct FarState {
     pub(crate) air: Option<(Arc<ShapedRun>, f32, Option<EndAir>)>,
     /// How a line of letters would be read, drawn whole with no path beside
     /// it: what its trails are read by.
-    pub(crate) thread: Option<Thread>,
+    pub(crate) thread: Option<Reading>,
     /// The nodes whose voices' junction each end is in.
     pub(crate) at: [Option<NodeId>; 2],
     /// Where each end's voice starts with nothing in its way: where its

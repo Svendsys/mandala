@@ -9,14 +9,18 @@ use glam::Vec2;
 use serde_json::{json, Value};
 
 use crate::arena::NodeId;
-use crate::document::element::DocKind;
+use crate::document::element::{DocElement, DocKind, SpanData};
+use crate::document::mutation::compose;
 use crate::document::mutation::ops::{DocMutation, NodeOp, SectionOp, SpanOp, TextOp};
 use crate::document::tests::writer_support::{request, single};
 use crate::document::values::{FontRef, Rgba};
+use crate::document::writer::EditRequest;
+use crate::engine::structure::Subtree;
 use crate::flow::{Curve, Rect};
 use crate::font::fonts::{AppFont, FontSystemLease};
 use crate::gfx_structs::run::{GlyphRunData, RunShape};
 use crate::projection::geometry::{boxes_along, Leaving};
+use crate::projection::input::{Dependent, Stage};
 use crate::projection::stages::glyph_ink;
 use crate::projection::state::{Lean, LineState, UnitBody, LINE_SLOTS};
 use crate::projection::tests::maps::{ident, kid, load_map, merged, node, text_section};
@@ -367,6 +371,46 @@ fn test_voice_follows_the_node_it_names() {
             _ => {}
         }
     }
+}
+
+/// **A node's text is one read of a line that quotes it**, however many
+/// blank sections come before it: with one read of each, a load with many
+/// such lines cost the square of the sections. And a span that comes to
+/// one of them, or goes, is quoted at once.
+///
+/// Controls, each seen red: each section read by itself; the text not
+/// marked where a section's row changes.
+#[test]
+fn test_voice_reads_a_nodes_text_once_whatever_its_sections() {
+    let far = |blanks: usize| {
+        let mut map = pair(Vec2::new(2_000.0, 0.0), 500.0, ["one", "two"], json!({}));
+        let mut sections = vec![json!({}); blanks];
+        sections.push(text_section("two"));
+        map["nodes"][1]["sections"] = json!(sections);
+        let p = Projected::new(load_map(map));
+        assert_eq!(voices(&p, link(&p))[0].said(), "two");
+        p
+    };
+    let read = |p: &Projected| p.projector.deps.read_by(Dependent::new(link(p), Stage::Place));
+    let mut p = far(40);
+    assert!(read(&p) > 0, "it reads something");
+    assert_eq!(read(&p), read(&far(1)));
+
+    let (path, two) = (link(&p), ident(&p.doc, 2));
+    let third = crate::projection::tests::maps::kids(&p.doc, two, DocKind::Section)[2];
+    let span = Subtree::leaf(DocElement::Span(SpanData {
+        text: "here".into(),
+        style: Default::default(),
+        link: None,
+    }));
+    let steps = compose::insert(&p.doc, DocKind::Section, &[third], span).unwrap();
+    p.apply(EditRequest::new(steps, "insert a span")).unwrap();
+    p.check().unwrap();
+    assert_eq!(voices(&p, path)[0].said(), "here");
+    assert!(p.doc.undo().is_some());
+    p.sync_and_discard();
+    p.check().unwrap();
+    assert_eq!(voices(&p, path)[0].said(), "two");
 }
 
 /// **The two voices of one line never touch, and the words are the

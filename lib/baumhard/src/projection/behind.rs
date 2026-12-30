@@ -84,7 +84,7 @@ use crate::projection::state::{UnitBody, LINE_SLOTS, TRAIL_SLOTS, VOICE_SLOTS};
 use crate::projection::Projector;
 
 /// A grid cell, as the body index numbers them.
-type Cell = (i32, i32);
+pub(crate) type Cell = (i32, i32);
 
 /// Where each drawn connector's and link's glyphs and label are
 /// (#332): the cells of the body index's grid that its glyphs' boxes,

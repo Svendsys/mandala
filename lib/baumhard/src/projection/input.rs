@@ -53,10 +53,11 @@ pub enum ProjectionInput {
     /// a ring's ink box changed, or a ring left; a node with no ring marks
     /// its [`Self::Geometry`] instead, which the paths read too.
     Reach(NodeId),
-    /// The text of a section's spans (#421): read by the far
-    /// lines that quote it, at their other nodes. Marked for the unit of
-    /// every span touched; a span that comes, goes or moves marks its
-    /// section's row, and a span's style is its own input.
+    /// The text of a node, its sections' spans (#421): read by the far
+    /// lines that quote it, at their other nodes. One read however many
+    /// sections it has. Marked when a span of a section of it is touched,
+    /// comes, goes or moves; a section's own coming and going marks the
+    /// node's row, and a span's style is its own input.
     Text(NodeId),
     /// The faces of an installed family, by a hash of its name
     /// ([`installed_family`]): read by every resolution of a unit whose
@@ -188,11 +189,19 @@ impl DepIndex {
     /// was read. O(reads).
     pub(crate) fn record(&mut self, dep: Dependent, reads: &[ProjectionInput]) {
         self.clear(dep);
+        self.add(dep, reads);
+    }
+
+    /// Add `reads` to what `dep` read, those not among it yet: reads known
+    /// only once the work has run. O(what it read + `reads`).
+    pub(crate) fn add(&mut self, dep: Dependent, reads: &[ProjectionInput]) {
         if reads.is_empty() {
             return;
         }
+        let entries = self.reverse.entry(dep).or_default();
+        entries.reserve(reads.len());
         self.seen.clear();
-        let mut entries: Vec<(ProjectionInput, u32)> = Vec::with_capacity(reads.len());
+        self.seen.extend(entries.iter().map(|&(read, _)| read));
         for &input in reads {
             if !self.seen.insert(input) {
                 continue;
@@ -201,24 +210,17 @@ impl DepIndex {
             entries.push((input, list.len() as u32));
             list.push(dep);
         }
-        self.reverse.insert(dep, entries);
-    }
-
-    /// Add `input` to what `dep` read, if it is not among it: a read known
-    /// only once the work has run. O(what it read).
-    pub(crate) fn add(&mut self, dep: Dependent, input: ProjectionInput) {
-        let entries = self.reverse.entry(dep).or_default();
-        if entries.iter().any(|(read, _)| *read == input) {
-            return;
-        }
-        let list = self.forward.entry(input).or_default();
-        entries.push((input, list.len() as u32));
-        list.push(dep);
     }
 
     /// The work that read `input`. O(1).
     pub(crate) fn dependents(&self, input: &ProjectionInput) -> &[Dependent] {
         self.forward.get(input).map_or(&[], Vec::as_slice)
+    }
+
+    /// How many inputs `dep` read. O(1). Test builds only.
+    #[cfg(test)]
+    pub(crate) fn read_by(&self, dep: Dependent) -> usize {
+        self.reverse.get(&dep).map_or(0, Vec::len)
     }
 
     /// How many (input, work) pairs the index holds. O(inputs). Test

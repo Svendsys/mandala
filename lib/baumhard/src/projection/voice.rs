@@ -283,8 +283,7 @@ fn head(chars: impl Iterator<Item = char>) -> String {
 /// The words that name `node` at the far end of a line whose glyphs there
 /// are in `own`: its first text's first words, in its font and the line's
 /// color. `None` for a node with no text. Records what it reads: the
-/// rows and the text it looks for them in, and the style of the span
-/// their font is.
+/// node's row and its text, and the style of the span their font is.
 ///
 /// Cost: O(the node's blank sections, and their spans; and of the first
 /// with a text its spans and characters as far as the words are decided).
@@ -297,9 +296,8 @@ pub(crate) fn words(
     let arena = tree.arena();
     let of = |id: NodeId, kind: DocKind| id.children(arena).filter(move |&c| arena[c].get().kind() == kind);
     reads.push(ProjectionInput::Doc(DocInput::Row(node)));
+    reads.push(ProjectionInput::Text(node));
     for section in of(node, DocKind::Section) {
-        reads.push(ProjectionInput::Doc(DocInput::Row(section)));
-        reads.push(ProjectionInput::Text(section));
         // The span the first of the words is in.
         let mut first = None;
         let chars = of(section, DocKind::Span)

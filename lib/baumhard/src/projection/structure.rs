@@ -522,6 +522,7 @@ impl Projector {
             }
             for &row in &record.rows {
                 self.mark(work, ProjectionInput::Doc(DocInput::Row(row)));
+                self.mark_text(row, work);
             }
         }
         for &id in &touched.ids {
@@ -541,9 +542,19 @@ impl Projector {
             } else if let Some(unit) = self.own_unit(tree, id) {
                 let stage = self.touch_stage(el, id, unit);
                 if matches!(el, DocElement::Span(_)) {
-                    self.mark(work, ProjectionInput::Text(unit));
+                    self.mark_text(unit, work);
                 }
                 self.queue(work, Dependent::new(unit, stage));
+            }
+        }
+    }
+
+    /// Mark the readers of a node's text, where `unit` is a section of it.
+    /// O(the readers).
+    fn mark_text(&self, unit: NodeId, work: &mut PhaseWork) {
+        if let Some(unit) = self.units.get(&unit) {
+            if matches!(unit.body, UnitBody::Section(_)) {
+                self.mark(work, ProjectionInput::Text(unit.node));
             }
         }
     }

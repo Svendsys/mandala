@@ -795,7 +795,7 @@ impl EndAir {
 
     /// How its letters are read along `path` as one thread ([`thread`]).
     /// O(its curves).
-    pub(crate) fn thread(&self, path: &[Curve]) -> Thread {
+    pub(crate) fn thread(&self, path: &[Curve]) -> Reading {
         const STEPS: usize = 16;
         let on = if self.leftward { -Vec2::X } else { Vec2::X } + Vec2::Y;
         let step = |curve: &Curve, i: usize| {
@@ -815,7 +815,7 @@ impl EndAir {
     /// `whole` from that end on. Where it goes level it is read as a stretch
     /// of its own; where it climbs or falls, along with its line
     /// ([`LetterLine::stretches`]). O(its curves).
-    pub(crate) fn reads_back(&self, trail: &[Curve], whole: Thread) -> bool {
+    pub(crate) fn reads_back(&self, trail: &[Curve], whole: Reading) -> bool {
         let own = self.thread(trail);
         if whole.lies && !own.lies {
             whole.back
@@ -1060,7 +1060,7 @@ fn level(step: &Vec2) -> f32 {
 
 /// How a line is read as one thread ([`thread`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Thread {
+pub(crate) struct Reading {
     /// Whether by its level runs, being somewhere level for two letters, or
     /// by its height.
     lies: bool,
@@ -1069,17 +1069,17 @@ pub(crate) struct Thread {
     back: bool,
 }
 
-impl Thread {
+impl Reading {
     /// It, of the same line walked from its other end.
-    pub(crate) fn turned(self) -> Thread {
+    pub(crate) fn turned(self) -> Reading {
         let back = !self.back;
-        Thread { back, ..self }
+        Reading { back, ..self }
     }
 }
 
 /// How a line that goes `steps`, each letter of which takes `letter` at
 /// most, is read as one thread. `size` is its letters'. O(steps).
-fn thread(steps: &[Vec2], letter: f32, size: f32) -> Thread {
+fn thread(steps: &[Vec2], letter: f32, size: f32) -> Reading {
     let ends: Vec2 = steps.iter().sum();
     let runs = steps
         .iter()
@@ -1093,7 +1093,7 @@ fn thread(steps: &[Vec2], letter: f32, size: f32) -> Thread {
     // Ends one above the other: from the upper to the lower.
     let plumb = along.abs() < PLUMB * size;
     let back = if plumb { across < 0.0 } else { along < 0.0 };
-    Thread { lies, back }
+    Reading { lies, back }
 }
 
 /// How many distances from a turn [`LetterLine::clear`] tries, and how far
@@ -1181,7 +1181,7 @@ impl LetterLine<'_> {
         }
         let steps = steps_along(path, line_height);
         self.work.walked(steps.len());
-        let Thread { lies, back: thread } = thread(&steps, self.ink.x + self.wanted, self.pattern.size);
+        let Reading { lies, back: thread } = thread(&steps, self.ink.x + self.wanted, self.pattern.size);
         // Any step rightward goes with the thread; one leftward goes against
         // it only where it is level, for a climb or a fall goes along.
         let on = |step: &Vec2| {
