@@ -8263,8 +8263,7 @@ pub(super) fn place_halves(
     if listed.is_none() {
         return (own.filter(|_| changed).map(uninked), placed);
     }
-    let rect = outline.rect();
-    let twice = rect.origin.x + rect.max().x;
+    let twice = leftward::twice_middle(outline);
     leftward::mirror(&mut placed.glyphs, own.as_ref().unwrap_or(read), twice);
     let own = leftward::drawn(read, own.filter(|_| changed), &mut placed.glyphs);
     (own.map(uninked), placed)

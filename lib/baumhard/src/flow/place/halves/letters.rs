@@ -693,8 +693,7 @@ pub(in crate::flow::place) fn place_letter_ring(
         let line = &lines.clusters[1];
         glyphs.extend_from_slice(&second[shared(line.first())..second.len() - shared(line.last())]);
         if ring.pattern.leftward {
-            let rect = outline.rect();
-            leftward::mirror(&mut glyphs, &drawn, rect.origin.x + rect.max().x);
+            leftward::mirror(&mut glyphs, &drawn, leftward::twice_middle(outline));
             leftward::drawn(&drawn, None, &mut glyphs);
         }
         let placed = PlacedRun {

@@ -30,6 +30,7 @@ use std::sync::Arc;
 use glam::Vec2;
 
 use crate::flow::curve::Curve;
+use crate::flow::outline::Outline;
 use crate::flow::place::{clusters_of, Cluster, PlacedGlyph};
 use crate::flow::shape::{word_breaks, GlyphMetrics, ShapedRun};
 use crate::font::LayoutGlyph;
@@ -276,14 +277,22 @@ pub(crate) fn reordered(clusters: &[(u8, bool)]) -> Option<Vec<usize>> {
     (!order.is_sorted()).then_some(order)
 }
 
+/// How far right `outline`'s middle lies, twice over: what [`mirror`]
+/// turns a ring's text about.
+pub(crate) fn twice_middle(outline: &Outline) -> f64 {
+    let rect = outline.rect();
+    2.0 * f64::from(rect.origin.x) + f64::from(rect.size.x)
+}
+
 /// Turns `placed`, whose inks were laid from `run` along a path mirrored
 /// left to right, about the path's own middle, half of `twice` to the
 /// right: each cluster set so that its ink, unturned, lies where its laid
 /// ink's mirror image does. A cluster with no measured ink is turned about
-/// its box's middle.
+/// its box's middle. One whose mirror image is no finite point, round an
+/// outline that lies nowhere, stays where it was laid.
 ///
 /// Cost: O(the run's glyphs + placed glyphs).
-pub(crate) fn mirror(placed: &mut [PlacedGlyph], run: &ShapedRun, twice: f32) {
+pub(crate) fn mirror(placed: &mut [PlacedGlyph], run: &ShapedRun, twice: f64) {
     mirror_about(placed, run, twice, |cluster| {
         cluster
             .ink
@@ -294,13 +303,13 @@ pub(crate) fn mirror(placed: &mut [PlacedGlyph], run: &ShapedRun, twice: f32) {
 /// [`mirror`] for clusters laid by their boxes, as a text along an open
 /// path is: each cluster's box, unturned, where its laid box's mirror
 /// image is, so that its letters stand as far apart as its font sets them.
-pub(crate) fn mirror_boxes(placed: &mut [PlacedGlyph], run: &ShapedRun, twice: f32) {
+pub(crate) fn mirror_boxes(placed: &mut [PlacedGlyph], run: &ShapedRun, twice: f64) {
     mirror_about(placed, run, twice, |cluster| 0.5 * cluster.advance);
 }
 
 /// Turns `placed` as [`mirror`] does, each cluster about its `middle`, from
 /// its left edge.
-fn mirror_about(placed: &mut [PlacedGlyph], run: &ShapedRun, twice: f32, middle: impl Fn(&Cluster) -> f32) {
+fn mirror_about(placed: &mut [PlacedGlyph], run: &ShapedRun, twice: f64, middle: impl Fn(&Cluster) -> f32) {
     // The middle of each glyph's cluster from the glyph's own pen.
     let mut middles = vec![0.0; run.glyphs.len()];
     for cluster in clusters_of(&run.glyphs, 0..run.glyphs.len()) {
@@ -310,7 +319,11 @@ fn mirror_about(placed: &mut [PlacedGlyph], run: &ShapedRun, twice: f32, middle:
         }
     }
     for glyph in placed {
-        glyph.pos.x = twice - glyph.pos.x - 2.0 * middles[glyph.glyph as usize];
+        let middle = f64::from(middles[glyph.glyph as usize]);
+        let x = (twice - f64::from(glyph.pos.x) - 2.0 * middle) as f32;
+        if x.is_finite() {
+            glyph.pos.x = x;
+        }
     }
 }
 
