@@ -19,9 +19,8 @@
 /// monospace; consumers that need per-face precision should
 /// measure through cosmic-text instead.
 ///
-/// Used by both crates: renderer hot paths (border layout,
-/// connection-label placement, console glyph sizing) and the
-/// color-picker layout in the app crate.
+/// Used by both crates: border layout, connection-label placement,
+/// console glyph sizing.
 ///
 /// **Forward-compat (§B10).** This is currently a single
 /// face-calibrated constant — exposing it as `pub` honours

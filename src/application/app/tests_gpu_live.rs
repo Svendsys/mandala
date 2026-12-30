@@ -1416,8 +1416,8 @@ fn test_a_refused_picker_leaves_the_open_one_as_it_was() {
 }
 
 /// **Picking a color and committing it is one entry**: hover, click a
-/// letter, click the heart — the committed map is one apply of the picked color on
-/// the selection; an undo gives the saved map back.
+/// letter, click the heart — the committed map is one apply of the
+/// picked color on the selection; an undo gives the saved map back.
 ///
 /// Control: a picker committed with nothing picked — hovered only —
 /// makes no entry, as on `main`.
@@ -1741,7 +1741,7 @@ fn test_an_open_pickers_target_draws_the_staged_color() {
 /// Draw the window's frame, with the modal and the hush it brings or
 /// without either.
 fn drawn_frame(init: &mut InitState, modal: ModalLayer) -> Vec<u8> {
-    let camera = init.renderer.camera().clone();
+    let camera = *init.renderer.camera();
     let deadline = Instant::now() + baumhard::font::fonts::FONT_SYSTEM_LOCK_TIMEOUT;
     loop {
         match init.renderer.capture_frame(&camera, modal, &mut || {}) {
@@ -1788,7 +1788,13 @@ fn test_the_hush_changes_the_window_and_not_the_map() {
     let ground = init.renderer.background();
     let width = init.renderer.surface_width();
     let mut ink = (0u64, 0u64);
-    for (index, (before, now)) in map.chunks_exact(4).zip(hushed.chunks_exact(4)).enumerate() {
+    for (index, (before, now)) in map
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(hushed.as_chunks::<4>().0.iter())
+        .enumerate()
+    {
         let at = Vec2::new((index as u32 % width) as f32, (index as u32 / width) as f32);
         if at.distance(wheel.center) < wheel.disc() * 1.4 {
             continue;

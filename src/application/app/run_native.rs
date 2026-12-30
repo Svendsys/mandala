@@ -212,11 +212,11 @@ impl InitState {
     ///
     /// Each keeps its layout. The color wheel is fitted to the window
     /// (`color_picker::Wheel::fit`), so a resize would leave it, its hit
-    /// test and the hush under it where the old size put them. The console's backdrop and glyphs are laid out
-    /// bottom-anchored against the surface
-    /// (`renderer::compute_console_frame_layout`), so a resize would
-    /// leave the panel, and its glyph backdrop, where the old size put
-    /// them until the next keystroke rebuilt it. Both are rebuilt here,
+    /// test and the hush under it where the old size put them. The
+    /// console's backdrop and glyphs are laid out bottom-anchored against
+    /// the surface (`renderer::compute_console_frame_layout`), so a resize
+    /// would leave the panel, and its glyph backdrop, where the old size
+    /// put them until the next keystroke rebuilt it. Both are rebuilt here,
     /// whichever is open.
     pub(super) fn resize_surface(&mut self, width: u32, height: u32) {
         self.renderer

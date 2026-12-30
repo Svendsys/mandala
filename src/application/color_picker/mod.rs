@@ -6,8 +6,8 @@
 //! hue and whose distance from the center is the saturation, and the
 //! heart `☸`, which shows the color, with its hex value under it.
 //!
-//! The wheel lies on the window by one pure geometry ([`Wheel`]), which
-//! the drawing ([`Shown`], [`Marks`]) and the hit test read alike. A hover
+//! The wheel lies on the window by one pure geometry (`Wheel`), which
+//! the drawing (`Shown`, `Marks`) and the hit test read alike. A hover
 //! previews the color under the pointer, a press picks it and slides on,
 //! and a press on the heart commits. By keyboard, h/H turn the hue, s/S
 //! the saturation, v/V the brightness, Enter commits and Esc cancels.

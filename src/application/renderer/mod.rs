@@ -369,7 +369,8 @@ pub struct Renderer {
     camera: Camera2D,
     /// The hushed map while the color wheel is open ([`Self::set_hush`]).
     hush: Option<hush::Hush>,
-    /// What the console and the color wheel draw, in draw order: made from the overlay trees of the app's
+    /// What the console and the color wheel draw, in draw order: made
+    /// from the overlay trees of the app's
     /// [`AppScene`](crate::application::scene_host::AppScene) by
     /// [`Self::rebuild_overlay_scene_buffers`].
     overlay_shapes: overlay_dispatch::OverlayShapes,

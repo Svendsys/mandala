@@ -1511,18 +1511,10 @@ where
 // above is the live way to reach [`FONT_SOURCES`].
 
 /// Ink bounding box of a shaped glyph string, measured at a specific
-/// font size. Sibling of the `measure_max_glyph_advance` scalar
-/// measurement (currently in the app-level renderer as pre-existing
-/// debt per CODE_CONVENTIONS.md §1; tracked to move here on the way
-/// past) — where advance measures just how wide the glyph pushes the
-/// pen, ink bounds measure where the visible pixels actually land.
-///
-/// Consumers — today the color picker's crosshair arms and central
-/// preview glyph — use this to compute ink-center-vs-advance-center
-/// offsets so they can re-anchor positions that `Align::Center`
-/// would otherwise center on the em-box. Without this correction
-/// four scripts with four different sidebearings drift four
-/// different directions off a shared visual center.
+/// font size: the advance says how wide the glyph pushes the pen, the
+/// ink where its visible pixels land. What
+/// [`metric_cache`](crate::font::metric_cache) keeps of a cluster is
+/// taken from it.
 ///
 /// Coordinates:
 /// - `x_min` / `x_max`: pen-relative pixels. `0.0` is the pen
@@ -1533,11 +1525,6 @@ where
 ///   down (cosmic-text convention). Negative values sit above the
 ///   baseline; positive values (descenders) sit below.
 /// - `advance`: sum of glyph advances across the shaped string.
-/// - `line_y`: baseline-from-buffer-top in pixels at the measurement
-///   font size — equals `cosmic_text::LayoutRun::line_y` for the run
-///   that produced the ink. Combined with `y_center()` this gives
-///   the ink center y inside a rendering box positioned at the
-///   buffer's top.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InkBounds {
     pub x_min: f32,
@@ -1545,43 +1532,6 @@ pub struct InkBounds {
     pub x_max: f32,
     pub y_max: f32,
     pub advance: f32,
-    pub line_y: f32,
-}
-
-impl InkBounds {
-    /// Horizontal ink center (pen-relative, in pixels).
-    pub fn x_center(&self) -> f32 {
-        (self.x_min + self.x_max) * 0.5
-    }
-
-    /// Vertical ink center (baseline-relative, in pixels).
-    pub fn y_center(&self) -> f32 {
-        (self.y_min + self.y_max) * 0.5
-    }
-
-    /// Horizontal offset of the ink center from the advance center.
-    /// Positive means the ink sits right-of the advance center;
-    /// negative means left-of. A caller rendering with
-    /// `Align::Center` and wanting the ink (not the em-box) to land
-    /// at a target x must subtract this from that target.
-    pub fn x_offset_from_advance_center(&self) -> f32 {
-        self.x_center() - self.advance * 0.5
-    }
-
-    /// Vertical offset of the ink center from the rendering box
-    /// center, in pixels at the measurement font size. Positive
-    /// means ink sits below box-center; a caller wanting the ink
-    /// (not the em-box) to land at a target y must subtract this
-    /// from that target.
-    ///
-    /// `font_size` is the size used at measurement (so the box's
-    /// height in pixels is `font_size * line_height_mul`).
-    /// `line_height_mul` is the height of the rendering bounds
-    /// expressed as a multiple of `font_size` — for the color picker
-    /// arms today this is `1.5` (bounds = `fs * 1.5`).
-    pub fn y_offset_from_box_center(&self, font_size: f32, line_height_mul: f32) -> f32 {
-        (self.line_y + self.y_center()) - font_size * line_height_mul * 0.5
-    }
 }
 
 /// Shape `glyph` through cosmic-text at `font_size` (pinning
@@ -1590,19 +1540,12 @@ impl InkBounds {
 ///
 /// `font_system` and `swash_cache` are passed in rather than taken
 /// from the global `FONT_SYSTEM` so the primitive composes with
-/// existing call sites that already hold the write guard (notably
-/// the color picker open path, which measures advances and ink in
-/// the same lock scope).
-///
-/// `y_min` / `y_max` are baseline-relative; `line_y` (also returned
-/// on [`InkBounds`]) carries the baseline-from-buffer-top so callers
-/// can compute box-relative ink positions via
-/// [`InkBounds::y_offset_from_box_center`].
+/// call sites that already hold the write guard.
 ///
 /// Costs: allocates a scratch `Buffer`, shapes one line, rasterizes
 /// each glyph through `SwashCache::get_image_uncached` (no caching
 /// — callers needing repeated access should hold their own cache).
-/// Call-once-at-picker-open, not frame-hot.
+/// Not for a frame.
 pub fn measure_glyph_ink_bounds(
     font_system: &mut cosmic_text::FontSystem,
     swash_cache: &mut SwashCache,
@@ -1629,9 +1572,6 @@ pub fn measure_glyph_ink_bounds(
     let mut advance_total = 0.0f32;
 
     for run in buffer.layout_runs() {
-        // Multi-run shapes overwrite — last run wins. Acceptable
-        // because the only caller today shapes a single glyph.
-        out.line_y = run.line_y;
         for layout_glyph in run.glyphs.iter() {
             advance_total += layout_glyph.w;
             // `physical` bakes the sub-pixel position into `cache_key`

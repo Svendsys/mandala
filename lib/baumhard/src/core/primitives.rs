@@ -118,9 +118,8 @@ impl ColorFontRegion {
     /// question for anyone asking "would this render differently?"
     /// — a recolored span compares equal to the one it replaced.
     /// This is that question. The renderer's overlay re-shape cache
-    /// asks it on every frame of a color-picker hover, where the
-    /// only thing that changes is a cell's color inside an unchanged
-    /// range.
+    /// asks it for a row whose only change is a color inside an
+    /// unchanged range.
     ///
     /// Cost: three field compares, no allocation. The body
     /// destructures `self`, so a field added to this struct will not

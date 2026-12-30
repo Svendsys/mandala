@@ -1624,7 +1624,7 @@ fn test_a_backdrop_covers_the_pixels_its_rectangle_did() {
     ];
     // Every rectangle at every ratio, in a target that holds it, then
     // the cases a target cuts: the harness console's backdrop captured
-    // at `scale = 4` into a 64-pixel image, a picker-sized rectangle
+    // at `scale = 4` into a 64-pixel image, a rectangle
     // overhanging a small target on all four sides, and one wholly
     // outside its target.
     // A window-pixel rectangle, the camera's ratio, and the target's size.

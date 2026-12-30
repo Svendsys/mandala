@@ -22,8 +22,7 @@
 //! - [`macros`] — multi-step replay registry; tier-gated
 //!   privilege model so untrusted-source macros can't sneak
 //!   destructive verbs past the funnel.
-//! - [`color_picker`] / [`color_picker_overlay`] — glyph-wheel
-//!   HSV picker (modal-input carve-out).
+//! - [`color_picker`] — the color wheel (modal-input carve-out).
 //! - [`clipboard`] — cross-platform copy / paste plumbing.
 //! - `ipc` — the opt-in `--ipc` socket an agent drives the
 //!   running app through (native-only, so a plain code-span).
@@ -76,8 +75,9 @@ pub(crate) mod clipboard;
 // native-gated with the per-frame drain it runs.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) mod clock;
-// The color wheel: its geometry, look, marks and state. Driver: `app::color_picker_flow`,
-// native-gated pending the browser modal shell.
+// The color wheel: its geometry, look, marks and state. Driver:
+// `app::color_picker_flow`, native-gated pending the browser modal
+// shell.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) mod color_picker;
 pub(crate) mod common;

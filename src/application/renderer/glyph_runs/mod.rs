@@ -362,8 +362,8 @@ impl GlyphRunPass {
     /// starts a frame and the instance list is emptied. Every run the
     /// frame draws is then handed to [`GlyphRunFrame::draw`], in draw
     /// order — the glyph layers' (`renderer::layers`), then the open
-    /// overlay's ([`GlyphRunFrame::draw_on_window`]) — and [`GlyphRunFrame::finish`] uploads the
-    /// list.
+    /// overlay's ([`GlyphRunFrame::draw_on_window`]) — and
+    /// [`GlyphRunFrame::finish`] uploads the list.
     ///
     /// `font_system` is the guard the frame already holds for glyphon's
     /// prepare; nothing here takes the font lock or shapes text.
@@ -463,7 +463,7 @@ impl<'r> GlyphRunFrame<'_, 'r> {
     /// is: the camera's position and zoom do not reach it, its pixel ratio
     /// does.
     pub(crate) fn draw_on_window(&mut self, run: &'r GlyphRunData, offset: Vec2) {
-        let mut window = self.camera.clone();
+        let mut window = *self.camera;
         let (width, height) = window.viewport_size;
         window.position = Vec2::new(width as f32, height as f32) / (2.0 * window.pixel_ratio);
         window.zoom = 1.0;

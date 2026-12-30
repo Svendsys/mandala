@@ -2018,9 +2018,11 @@ canvas tree, every glyph of its one shaped buffer is emitted at its
 own position (`emit`), rasterized once into an atlas the pass holds
 (`atlas`), and drawn as one instanced quad, every glyph of every run
 in **one draw call per frame**, between glyphon's main text pass and
-its chrome pass (the console or the picker, over its backdrop). Nothing is shaped to draw a run and nothing is
-rotated; a pan or a zoom touches no run. Proven on lavapipe through
-the frame every window and capture draws: 500 glyphs on a circle are
+its chrome pass (the console, over its backdrop). An open overlay's runs
+(the color wheel's, #434) are drawn last in the same call, in window
+pixels. Nothing is shaped to draw a run and nothing is rotated; a pan
+or a zoom touches no run. Proven on lavapipe through the frame every
+window and capture draws: 500 glyphs on a circle are
 one run, 500 instances and one draw call, add no glyphon buffer, and
 are rasterized once per distinct glyph and subpixel bin; a
 re-placement by whole canvas units, and a pan by whole pixels,
@@ -2167,9 +2169,22 @@ the browser's on WebGPU, which is never offered an sRGB surface — it is
 written as it is. The clear, glyphon's text and the glyph-run pass make
 that one choice, so the frame holds the authored color and a glyph
 colored like the background matches it, on every target. No pass draws
-a rect: the screen-space chrome backdrops (the console's and the color
-picker's) are full-block glyphs at the bottom of the chrome pass, so a
-frame is its clear and glyphs.
+a rect: the console's backdrop is full-block glyphs at the bottom of the
+chrome pass, so a frame is its clear and glyphs.
+
+### §13.4 The hush under the color wheel (#434)
+
+While a color wheel is open the map is drawn at a part of its light, not
+at all under the wheel, and what is being colored stays lit. That is
+**view state in the renderer** (`Renderer::set_hush`,
+`renderer/hush.rs`): a factor on each map glyph's alpha as its instance
+is built for the frame. It is not a presentation (§10.2) and no glyph
+mutator (§12.5): it reaches every glyph of the map, so as either it
+would write and later restore every run, where the instances are built
+per frame anyway (§13.2). Nothing it does is written to a layer, so it
+ends with the wheel and cannot reach a save, an export or a capture
+without the modal. The lit runs are the targets' own, named by the view
+(`MapView::light`).
 
 ---
 

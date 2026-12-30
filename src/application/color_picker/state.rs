@@ -82,15 +82,15 @@ pub enum PickerGesture {
     },
 }
 
-/// Modal state for the glyph-wheel color picker. Holds no snapshot of
+/// Modal state for the color wheel. Holds no snapshot of
 /// the document: a contextual picker shows its color by staging it on
 /// its transaction, whose cancel is the restore (V1-C7).
 #[derive(Debug, Clone)]
 pub enum ColorPickerState {
     Closed,
     /// An open picker. **Boxed**: the payload holds the wheel's
-    /// measured glyphs, and an enum is as large as its largest variant, so held
-    /// inline it would make every `ColorPickerState` — the closed one
+    /// measured glyphs, and an enum is as large as its largest variant,
+    /// so held inline it would make every `ColorPickerState` — the closed one
     /// included — that big. The fields live on [`OpenPicker`]; read them
     /// through [`ColorPickerState::as_open`] / [`ColorPickerState::as_open_mut`].
     Open(Box<OpenPicker>),

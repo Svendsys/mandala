@@ -6,8 +6,8 @@
 //!
 //! A `Scene` owns N `GfxTree` components,
 //! each with its own *layer* (draw order) and screen-space *offset*.
-//! The mindmap itself is one tree; borders, connections, the console
-//! overlay, and the color picker are sibling trees at higher layers.
+//! The mindmap itself is one tree; the console overlay and the color
+//! wheel are sibling trees at higher layers.
 //!
 //! The scene is the single hit-test and render entry point. Given a
 //! screen-space point, `Scene::component_at` walks trees in

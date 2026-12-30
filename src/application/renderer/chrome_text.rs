@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Text buffers for the screen-space chrome — the FPS readout and the
-//! status line — and the glyph-advance measurement the console and the
-//! color picker lay their frames out with. Every buffer is a
+//! status line — and the glyph-advance measurement the console lays its
+//! frame out with. Every buffer is a
 //! [`MindMapTextBuffer`], drawn at every zoom. (The rubber band is a
 //! glyph run of the chrome layer, `view::band`.)
 //!
@@ -35,8 +35,7 @@ use super::MindMapTextBuffer;
 ///
 /// `face` is the face the measured glyphs will be *drawn* in, and a
 /// measurement is only worth anything in that face: the console
-/// passes its configured `console_font`, the picker passes each
-/// arm's pin. `None` is cosmic-text's default fallback face, the
+/// passes its configured `console_font`. `None` is cosmic-text's default fallback face, the
 /// same face an unpinned `GlyphArea` shapes in.
 ///
 /// One semantic correction rides along. Each entry of `glyphs` is a
@@ -46,9 +45,8 @@ use super::MindMapTextBuffer;
 /// under-measures such a cluster by everything after its first
 /// glyph; the cache returns the cluster's summed advance, which is
 /// the width it actually occupies. Single-glyph clusters — the
-/// console's two box-drawing characters, and every entry of the
-/// picker's tables that shapes to one glyph — are unaffected,
-/// because for them the sum and the max are the same number. The
+/// console's two box-drawing characters — are unaffected, because for
+/// them the sum and the max are the same number. The
 /// `max` in the name is the max *across* `glyphs`, which is
 /// unchanged.
 pub fn measure_max_glyph_advance(

@@ -53,7 +53,7 @@ pub enum OverlayDispatch {
 /// Conventional layer integers used when inserting trees into the
 /// overlay scene. Higher layers draw on top.
 pub mod layers {
-    /// Glyph-wheel color picker overlay.
+    /// The color wheel.
     pub const COLOR_PICKER: i32 = 100;
     /// Console overlay.
     pub const CONSOLE: i32 = 200;
@@ -67,7 +67,8 @@ pub struct AppScene {
     color_picker: Option<SceneTreeId>,
     /// The structural signature each overlay's registered tree was built
     /// at. The console uses `(scrollback_rows, completion_rows)`; the
-    /// color wheel none, for its tree has one shape. Cleared on [`Self::unregister_overlay`].
+    /// color wheel none, for its tree has one shape. Cleared on
+    /// [`Self::unregister_overlay`].
     overlay_signatures: HashMap<OverlayRole, u64>,
 }
 

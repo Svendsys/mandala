@@ -304,8 +304,8 @@ impl Renderer {
 
         // Every canvas visual, the rubber band included (the chrome
         // layer), reaches the GPU as a glyph run of the layer renderer;
-        // glyphon draws only the screen-space chrome, and the color wheel is runs too, drawn last in
-        // that pass.
+        // the color wheel is runs too, drawn last in that pass.
+        // glyphon draws only the screen-space chrome.
         //
         // Chrome: screen-space text, drawn in its glyphon pass over the
         // glyph-run pass — first an open modal's backdrop cells, so they

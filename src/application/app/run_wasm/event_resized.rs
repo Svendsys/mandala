@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! `WindowEvent::Resized` arm. Forwards the new physical size to
-//! the renderer as a `SetSurfaceSize` decree. WASM has no
-//! color-picker overlay rebuild path (color-picker is native-only),
-//! so the body is a single decree dispatch.
+//! the renderer as a `SetSurfaceSize` decree. The browser
+//! has no color wheel to lay out again (it is native-only), so the body is a single decree dispatch.
 
 #![cfg(target_arch = "wasm32")]
 

@@ -293,8 +293,8 @@ Five variants:
   — expands at build time into N children keyed
   `(kind, channel_base + i)`, each derived from `template`, whose own
   `kind` must be the `Repeat`'s. `count` is `{ "Literal": N }` or
-  `{ "Runtime": "<label>" }`. Used by widgets (the picker's hue
-  ring) and any runtime-shaped section.
+  `{ "Runtime": "<label>" }`. For a section whose
+  size the application knows and the file does not.
 
 ### Mutation sources
 

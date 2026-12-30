@@ -49,9 +49,7 @@ pub struct OutlineStyle {
     /// Keep it at or below the glyph's thinnest stroke for a
     /// continuous border; above that the stamps stop merging and the
     /// halo reads as ghost copies (see the type-level `# Technique`
-    /// note). Picker scales this with its `font_size` so a shrunk
-    /// widget gets a proportionally smaller halo; consumers without
-    /// that need pass a fixed value.
+    /// note).
     pub px: f32,
 }
 

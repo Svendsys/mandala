@@ -225,8 +225,7 @@ impl Wheel {
     pub fn hit(&self, at: Vec2) -> PickerHit {
         let from_center = at - self.center;
         let radius = from_center.length();
-        // Written so that a place that is no number is outside.
-        if !(radius <= self.disc()) {
+        if radius.is_nan() || radius > self.disc() {
             return PickerHit::Outside;
         }
         if radius < self.gray * 0.86 {
@@ -277,7 +276,12 @@ pub fn slot_hue(slot: usize) -> f32 {
 /// The hue of the rosette's mark of `ring` and `slot`: every other ring
 /// stands half a step round.
 pub fn mark_hue(ring: usize, slot: usize) -> f32 {
-    slot_hue(slot) + if ring % 2 == 0 { SLOT_DEG * 0.5 } else { 0.0 }
+    let half = if ring.is_multiple_of(2) {
+        SLOT_DEG * 0.5
+    } else {
+        0.0
+    };
+    slot_hue(slot) + half
 }
 
 /// The saturation of `ring`, none at the innermost and full at the
