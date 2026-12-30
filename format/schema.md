@@ -381,8 +381,8 @@ text-style `size` is a [fraction](#size-units).
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
 | `visible` | boolean | no | unset | Whether a frame is drawn. |
-| `start` | [start point](#start-point) | no | unset | Where a `repeat` ring starts; a ring in another mode ignores it. |
-| `direction` | `"clockwise"` or `"counterclockwise"` | no | unset | Which way a `repeat` ring goes around; every stretch still [reads forward](#readable-path-text). A ring in another mode is [two lines](#readable-path-text) and ignores it. |
+| `start` | [start point](#start-point) | no | unset | Where a `repeat` ring of ornaments starts; every other ring, one of [letters](#rings-of-letters) included, ignores it. |
+| `direction` | `"clockwise"` or `"counterclockwise"` | no | unset | Which way a `repeat` ring of ornaments goes around; every stretch still [reads forward](#readable-path-text). Every other ring, one of [letters](#rings-of-letters) included, is [two lines](#readable-path-text) and ignores it. |
 | `fit` | [fit](#fit) | no | unset | |
 | `gap` | number `0` to `1e9` | no | unset | |
 | `inset` | number `0` to `1e9` | no | unset | |
@@ -549,14 +549,14 @@ key is unset when absent; the built-in values that then apply are
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
 | `visible` | boolean | no | unset | Whether the frame is drawn. |
-| `start` | [start point](#start-point) | no | unset | Where a `repeat` ring starts on the outline; a ring in another mode is [two lines](#readable-path-text) and ignores it. |
-| `direction` | `"clockwise"` or `"counterclockwise"` | no | unset | Which way a `repeat` ring goes around; every stretch still [reads forward](#readable-path-text). A ring in another mode is [two lines](#readable-path-text) and ignores it. |
+| `start` | [start point](#start-point) | no | unset | Where a `repeat` ring of ornaments starts on the outline; every other ring, one of [letters](#rings-of-letters) included, is [two lines](#readable-path-text) and ignores it. |
+| `direction` | `"clockwise"` or `"counterclockwise"` | no | unset | Which way a `repeat` ring of ornaments goes around; every stretch still [reads forward](#readable-path-text). Every other ring, one of [letters](#rings-of-letters) included, is [two lines](#readable-path-text) and ignores it. |
 | `fit` | [fit](#fit) | no | unset | What the rings do when text and outline differ in length. |
 | `gap` | number `0` to `1e9` | no | unset | The space between rings, canvas units. |
 | `inset` | number `0` to `1e9` | no | unset | The first ring's distance from the outline, canvas units. |
 | `span` | [span](#span-of-a-line) | no | unset | How much of its half each of a ring's two lines covers. |
 | `sides` | [sides](#sides) | no | unset | An ornament in the breaks between a ring's two lines. |
-| `spacing` | number `0` to `1e9` | no | unset | On a `repeat` ring, the space added between every two of its glyph steps, ink to ink, canvas units: a copy of `"✦ "`, two steps, is parted from the next by twice it. |
+| `spacing` | number `0` to `1e9` | no | unset | On a `repeat` ring, the space added between every two of its glyph steps, ink to ink, canvas units: a copy of `"✦ "`, two steps, is parted from the next by twice it. In a ring of [letters](#rings-of-letters), what is added to the font's own gap between letters. |
 | `font` | string | no | unset | |
 | `size` | number, `(0, 1]` | no | unset | A fraction of the node's shorter side. |
 | `color` | [color](#colors) | no | unset | |
@@ -727,7 +727,7 @@ What a text does when it and its path differ in length (D10, §6.4).
 
 | Spelling | Meaning |
 |---|---|
-| `"repeat"` | The text repeated until the path is full. Around a frame, as many whole repetitions as fit, evenly spaced, so the ring closes without a seam. An ornament (text with no letter or digit, such as `"✦ "`) is spaced by its ink, so its gaps look the same where the path runs level, steep, or round a corner; marks the font sets touching, such as `─`, keep [a beat](#marks-that-touch) instead; along a connector or a line link it is as many whole glyphs as fit at its own gap, the gaps at its ends included, evenly spaced from node to node ([projection](./projection.md#where)). Text with letters along a connector is repeated from its start, the last repetition cut. |
+| `"repeat"` | The text repeated until the path is full. Around a frame, as many whole repetitions as fit, evenly spaced, so the ring closes without a seam; a text with letters is laid as [two lines that read](#rings-of-letters). An ornament (text with no letter or digit, such as `"✦ "`) is spaced by its ink, so its gaps look the same where the path runs level, steep, or round a corner; marks the font sets touching, such as `─`, keep [a beat](#marks-that-touch) instead; along a connector or a line link it is as many whole glyphs as fit at its own gap, the gaps at its ends included, evenly spaced from node to node ([projection](./projection.md#where)). Text with letters is [whole words, evenly set](#rings-of-letters), along a connector as on a ring. |
 | `"spread"` | The text once, spaced out to end where the path ends. On a frame's ring, the same as `"once"`: how far each of its two lines reaches is its [span](#span-of-a-line). |
 | `"once"` | The text once; the rest of the path gets nothing. On a frame's ring, its two lines at the declared size, as far as their [span](#span-of-a-line); a line is cut only where its half cannot hold it at the font's own letter gap. |
 | `{ "once": { "filler": "·" } }` | The text once, then the filler repeated. On a frame's ring the filler is its [sides](#sides) when `sides` is unset: what the two lines leave is the breaks between them. So a filler is held to the sides' bounds: it must have something to draw and be at most 256 bytes long. |
@@ -844,21 +844,52 @@ whose room for a whole copy the lines cannot leave at their font's
 letter gap: a frame's sides never cost its text.
 
 `start` and `direction` do not apply: a frame's text always begins at
-the top left. They are kept and saved, and a ring set to `repeat` uses
-them.
+the top left. They are kept and saved, and a `repeat` ring of ornaments
+uses them.
 
-**A `repeat` ring stands clear of its outline.** The whole ring is moved
-out by one distance, the same all round, until no ink of it enters the
-outline (which is `inset`, `gap` and the rings inside it out from the
-node), each ink taken as the upright box round the marks it makes: so
-no mark or letter of a ring at `inset` `0` enters the node, one at a
+<a id="rings-of-letters"></a>
+**A `repeat` ring of letters is two lines too.** A pattern with a letter
+or a digit in it, such as `"a season "`, is laid as a frame's two lines
+are: the upper right half and the lower left half, each read rightward
+or down, on one curve clear of the outline. For a pattern that reads
+right to left, as its first letter does, the halves are mirrored: the
+upper left and the lower right, each read leftward or down.
+
+- One gap parts every two letters all round, ink to ink; a space parts two
+  words by its own width besides. Where the halves meet stands what stands
+  between two copies: the space of `"a season "`, the ornament of
+  `"a season ✦ "`, the letter gap of `"season"`.
+- Each half holds whole copies, as many as bring the letter gap nearest
+  the font's own plus the ring's `spacing`, never nearer than the font
+  sets them. Both halves hold as many.
+- Where a half is too short for a whole copy, one copy goes round the
+  ring, parted between two words; where the ring is too short for that,
+  as many of its words as it holds. A word is torn only where not even the
+  first one fits.
+- Letters one above another look closer than letters side by side, so
+  their gap is at least `0.16` of their size where the line runs straight
+  up or down, less the more level it runs, and nothing on the level.
+
+Along a connector or a link such a pattern is set by the same rules,
+between a space's width left free at either end: whole copies, opened out
+evenly to the path's ends, where that opens the letters by no more than
+about a third of their size, or else as many whole words as fit. A path
+that turns back, or up, holds a line of its own for each stretch.
+
+`start` and `direction` have no meaning for such a ring.
+
+**A `repeat` ring of ornaments stands clear of its outline.** The whole
+ring is moved out by one distance, the same all round, until no ink of
+it enters the outline (which is `inset`, `gap` and the rings inside it
+out from the node), each ink taken as the upright box round the marks it
+makes: so no mark of a ring at `inset` `0` enters the node, one at a
 sharp corner included. It is moved no further than that takes, up to a
 small step where the marks fall another way as the ring grows longer.
 Along the sides its marks may so stand a little off the node; the gaps
 between them stay the pattern's own, even all round, corners and the
 seam included. A ring outside it is set that much further out. A
-[directional ring](#directional-ring) keeps the outline's corners and
-is not moved.
+[directional ring](#directional-ring) keeps the outline's corners and is
+not moved.
 
 <a id="marks-that-touch"></a>
 **Marks that touch.** Two neighbors whose inks the font sets touching in a
@@ -873,11 +904,11 @@ wider than the row's, so a line stays unbroken along the top and the bottom;
 to close the ring it is made a little narrower, by the same share all round.
 
 **A pattern and a connector read stretch by stretch.** On a `repeat`
-ring and along a connector or a link, glyphs are never rotated, so
-where the path runs leftward (the bottom of a clockwise frame) or
-upward (its left side), that stretch's glyphs are placed last to
-first, and a word is never torn across two stretches. `start` and
-`direction` decide where a `repeat` ring begins and which stretch comes
+ring of ornaments and along a connector or a link, glyphs are never
+rotated, so where the path runs leftward (the bottom of a clockwise
+frame) or upward (its left side), that stretch's glyphs are placed last
+to first, and a word is never torn across two stretches. `start` and
+`direction` decide where such a ring begins and which stretch comes
 next; they never make a stretch read backward. A line break in such a
 text reads as a space.
 
@@ -891,8 +922,8 @@ line as far along its half as the breaks between the lines allow), or a
 number from `0` (`"natural"`) to `1` (`"whole"`), which moves each end
 of a line that part of the way from its natural place to its place at
 `"whole"`. The ends move only outward as the span grows. The saver
-writes `0` as `"natural"` and `1` as `"whole"`. A `repeat` ring has no
-lines and ignores it. Between two states of an animation it moves
+writes `0` as `"natural"` and `1` as `"whole"`. A `repeat` ring
+ignores it. Between two states of an animation it moves
 along the straight line from one to the other, as a ring's `spacing`
 does.
 
@@ -1006,8 +1037,8 @@ through.
 
 ### Start point
 
-Where a `repeat` ring starts on the outline (a ring in another mode is
-[two lines](#readable-path-text)). Edges run clockwise: top
+Where a `repeat` ring of ornaments starts on the outline (every other
+ring is [two lines](#readable-path-text)). Edges run clockwise: top
 runs left to right, right runs top to bottom, bottom runs right to left,
 left runs bottom to top.
 

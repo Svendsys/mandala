@@ -71,6 +71,24 @@ pub(crate) fn frame_halves(outline: &Outline, spacing: f32) -> [(ArcPath, Range<
     })
 }
 
+/// [`frame_halves`], the second its first walked back
+/// ([`ArcPath::reversed`]): what a ring of repeated letters is laid along,
+/// at the one table its setup is counted by ([`setup_table_samples`]).
+///
+/// Cost: one arc-length path, copied; the spans' as [`frame_halves`].
+pub(super) fn letter_halves(outline: &Outline, spacing: f32) -> [(ArcPath, Range<f32>); 2] {
+    let left = StartPoint {
+        edge: Edge::Left,
+        at: 0.5,
+    };
+    let over = ArcPath::closed(outline, left, Direction::Clockwise, spacing);
+    let under = over.reversed();
+    [over, under].map(|path| {
+        let span = level_span(&path);
+        (path, span)
+    })
+}
+
 /// Where along the half of `path` that runs from its start over to the
 /// far side the direction is level-dominant: bisected, from its middle
 /// — the top or the bottom of an outline symmetric about its axes —

@@ -160,7 +160,7 @@ use std::rc::Rc;
 
 use glam::Vec2;
 
-use super::lines::{frame_halves, frame_lines, line_partition, place_lines_in};
+use super::lines::{frame_halves, frame_lines, letter_halves, line_partition, place_lines_in};
 #[cfg(doc)]
 use super::ring::READS_A_STEP;
 use super::*;
@@ -1578,7 +1578,8 @@ fn uninked(mut run: ShapedRun) -> ShapedRun {
 
 thread_local! {
     /// Test counter (#294): the lines [`track`] has laid on this thread,
-    /// what a frame's work is counted in.
+    /// what a frame's work is counted in; not those of a pattern of
+    /// letters that repeats, whose work is its ring's or line's.
     #[cfg(test)]
     pub(crate) static TRACKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Test counter (#308, ruling B15.3): the lines a slide has tracked
@@ -1953,7 +1954,9 @@ fn track(
     band: Band,
 ) -> Tracked {
     #[cfg(test)]
-    TRACKS.with(|count| count.set(count.get() + 1));
+    if band.stacked == 0.0 {
+        TRACKS.with(|count| count.set(count.get() + 1));
+    }
     #[cfg(test)]
     TRACKED_STEPS.with(|count| count.set(count.get() + clusters.len() + TRACK_CALL_STEPS));
     let mut lay = InkLay::new(walk, glyphs, sa, 0.5 * g, band);

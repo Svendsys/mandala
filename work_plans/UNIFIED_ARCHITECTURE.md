@@ -948,54 +948,63 @@ factor `s` gives length `s · L`.
    boundary that fits. Spacing never goes below zero gap: glyphs
    never overlap.
 
-`start` (a point on the outline: a corner or a side plus a fraction)
-and `direction` (clockwise / counter-clockwise) are per frame, and
-apply to a `repeat` ring only (ruling R27): a frame's text always
-reads over the top and then along the bottom (§6.2 step 5), so on a
-ring in another mode they are kept, saved and ignored — the loader
-does not refuse them. Connectors start at their source end. With
-readable placement (§6.2 step 4) they keep their meaning on a `repeat`
-ring: they decide where the pattern begins and which stretch comes
-next, while each stretch reads left to right or top to bottom
-whichever way the path runs through it.
+`start` (a point on the outline: a corner or a side plus a fraction) and
+`direction` (clockwise / counter-clockwise) are per frame, and apply to
+a `repeat` ring of ornaments only (rulings R27, B63.1): a frame's text
+always reads over the top and then along the bottom (§6.2 step 5), so on
+a ring in another mode, and on one that repeats letters, they are kept,
+saved and ignored — the loader does not refuse them. Connectors start at
+their source end. With readable placement (§6.2 step 4) they keep their
+meaning on a ring of ornaments: they decide where the pattern begins and
+which stretch comes next, while each stretch reads left to right or top
+to bottom whichever way the path runs through it.
 
 **A ring closes without a seam** (ruling R29). Cut at its last
 repetition, a `repeat` ring around a closed outline left a stray part of
 a pattern, or a gap, where it closed (the README's "a time to plant"
-ring read `❦❦❦❦❦❦❦❦❦❦ ❦`). Around a closed outline `repeat` places as many
-whole repetitions as fit, and spreads the slack evenly as spacing: every
-two consecutive clusters, as they are read, are one gap apart, the seam
-from the last back round to the first included. The gap is solved for
-the ring as it is read (§6.2 step 4), since reversing a stretch changes
-which cluster straddles a corner and so the stretch's length; laid on
-one gap, a stretch drifts against the part of the outline the walk gave
-it, so a stretch's clusters that drift past a corner are regrouped into
-the neighbor whose way the outline runs there — a ring's clusters are
-copies of one pattern — and the ring is laid again, a bounded number of
-rounds. An ornament is spaced by its ink, the seam too (ruling R31,
-below). A ring too short for one whole repetition is cut as a connector
-is. Along an open path `repeat` is unchanged.
+ring read `❦❦❦❦❦❦❦❦❦❦ ❦`). Around a closed outline `repeat` places as
+many whole repetitions as fit, and spreads the slack evenly as spacing:
+every two consecutive clusters are one gap apart, the seam from the last
+back round to the first included. An ornament is spaced by its ink, the
+seam too (ruling R31, below). A ring too short for one whole repetition
+is cut as a connector is.
+
+**A pattern that holds letters is laid as lines** (ruling B63.1, #425).
+Walked and closed as an ornament is, its stretches left a word's width
+open wherever the way of reading turned, and tore words over the corners.
+So a `repeat` ring with a letter or a digit in its text is laid as the two
+lines of a frame's text are, by the same code (`flow/place/halves.rs`; what
+is a pattern's own is in `halves/letters.rs`): the upper right half and the
+lower left, mirrored for a pattern read right to left, whole copies on
+both, as many as bring the one gap between letters nearest the font's own
+and the ring's `spacing`, never under the font's own. Where the halves meet
+stands what stands between two copies. A half too short for a copy parts
+one between two words round the ring, and a shorter ring holds the words it
+can. Letters one above another have a least gap of their own
+(`STACKED_AIR`), which text rings do not: it would move the rings of maps
+that are drawn. Along a connector or a link the same line is laid on each
+stretch, whole copies opened out to its ends by at most a third of the
+size (`MOST_OPENED`), else whole words. Each solve is under the budget of
+the paragraphs below, and `start` and `direction` say nothing of it.
 
 A ring's work is budgeted as a frame's is (#310): `max(TRACK_BUDGET,
 STEPS_PER_GLYPH × glyphs)` glyph steps for the `glyphs` glyphs it will
 lay, as a frame's for its text's (rulings B17.1a, B17.2a) — estimated
-before it is laid, the outline's length over one copy's advance,
-rounded up, times a copy's glyphs, and at most its cap, the most
-glyphs it lays: `MAX_PLACED_GLYPHS` in a map, and in the flow fuzzers
-the most that fit what an input may take (`MAX_RING_GLYPHS`). Its work
-is counted in its path's reads (`READS_A_STEP` to a step) and the
-glyphs it sets (`GLYPHS_A_STEP`) — an ornament's glyph set by its ink
-where the outline's floats barely move it reads the path a thousand
-times or more. The budget is read before every cluster the ring's
-walks lay or measure and before every probe of the reading-order lay's
-spacing solves and round of its regrouping, and what that lay takes
-whatever is spent is held back as the copies are laid
-(`phase_two_steps`, and the run on a walk stopped there would take,
-`run_on_reads`), so a ring takes at most its budget, its setup and one
-cluster more (`ring_overshoot`). A ring whose budget is spent, or whose
-cap is reached, is laid as far as it got — short of the outline, or
-round it unclosed, or closed but uneven — and its trace says which; it
-is never capped silently.
+before it is laid, the outline's length over one copy's advance, rounded
+up, times a copy's glyphs, and at most its cap, the most glyphs it lays:
+`MAX_PLACED_GLYPHS` in a map, and in the flow fuzzers the most that fit
+what an input may take (`MAX_RING_GLYPHS`). Its work is counted in its
+path's reads (`READS_A_STEP` to a step) and the glyphs it sets
+(`GLYPHS_A_STEP`) — an ornament's glyph set by its ink where the
+outline's floats barely move it reads the path a thousand times or more.
+The budget is read before every cluster the ring's walks lay or measure,
+and what its last lay takes whatever is spent is held back as the copies
+are laid (`phase_two_steps`, and the run on a walk stopped there would
+take, `run_on_reads`), so a ring takes at most its budget, its setup and
+one cluster more (`ring_overshoot`). A ring whose budget is spent, or
+whose cap is reached, is laid as far as it got — short of the outline,
+or round it unclosed, or closed but uneven — and its trace says which;
+it is never capped silently.
 
 Every placement along an open path — a connector's or a line link's, in
 every fit mode — is budgeted as a ring is (#313): `max(TRACK_BUDGET,

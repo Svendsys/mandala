@@ -142,7 +142,8 @@ struct Laid {
     crossed: Option<usize>,
     late: usize,
     /// What was held back for phase 2 when it began, and whether its run
-    /// has a letter in it, which phase 2 lays in reading order.
+    /// has a letter in it that phase 2 lays in reading order: none that
+    /// repeats, whose line is laid with no phase 2 (`halves/letters.rs`).
     held: usize,
     letters: bool,
     /// What phase 2 took, from when it began to the end of the placement
@@ -179,7 +180,7 @@ fn open(text: &str, curve: &Curve, fit: &FitMode, budget: Option<usize>, cap: us
                 crossed,
                 late,
                 held: last.held.0,
-                letters: run.glyphs.iter().any(|glyph| glyph.letter),
+                letters: *fit != FitMode::Repeat && run.glyphs.iter().any(|glyph| glyph.letter),
                 again: last.again,
                 loss: trace.ring,
                 placed,

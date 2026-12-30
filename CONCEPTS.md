@@ -1851,26 +1851,26 @@ element.
 - **Fit modes** say what happens when text and path differ in length:
   `Once` (with an optional filler, appended to the run in the flow's
   style), `Repeat` (reusing the run's glyph indices; around a closed
-  outline, whole copies evenly spaced so the ring closes without a
-  seam, rulings R29 and R31, a ring's `spacing` more between every two
-  steps, the whole ring pushed out by the least one distance at which
-  every ink's box clears the outline, ruling B52.2,
-  `flow/place/clear.rs`, its work under a frame's budget, #310; along an open path every
-  mode's work is under one too, and a connector's whole-glyph pattern's,
-  #313), `Spread` and `Fit`
+  outline, whole copies evenly spaced so the ring closes without a seam,
+  rulings R29 and R31 — copies of a text with letters as two lines that
+  read, ruling B63.1, `flow/place/halves/letters.rs` — a ring's
+  `spacing` more between every two steps, the whole ring pushed out by
+  the least one distance at which every ink's box clears the outline,
+  ruling B52.2, `flow/place/clear.rs`, its work under a frame's budget,
+  #310; along an open path every mode's work is under one too, and a
+  connector's whole-glyph pattern's, #313), `Spread` and `Fit`
   (rescaling the run), the last two solved so the last cluster ends at
-  the path's end. On a frame they part and size its two lines, which
-  its `span` then lays along its halves.
-  Text too long is cut to the longest prefix, in reading order, that
-  fits — a right-to-left run keeps its beginning — and never
-  overlaps. A rescale — `Fit`'s probes, R27's sizing of a frame's
-  lines — shapes nothing (#304): the rescaled buffer takes the run's
-  shaping and is only laid out at the new size, glyph for glyph what
-  shaping it again lays out (`flow::shape::resized_buffer`); only a
-  filler, or text holding a tab, is shaped again. An ornament's inks
-  are read off its outlines once per glyph and size, and kept
-  (`fonts::cached_outline_bounds`, per thread, used under the font
-  lock's guard).
+  the path's end. On a frame they part and size its two lines, which its
+  `span` then lays along its halves. Text too long is cut to the longest
+  prefix, in reading order, that fits — a right-to-left run keeps its
+  beginning — and never overlaps. A rescale — `Fit`'s probes, R27's
+  sizing of a frame's lines — shapes nothing (#304): the rescaled buffer
+  takes the run's shaping and is only laid out at the new size, glyph
+  for glyph what shaping it again lays out
+  (`flow::shape::resized_buffer`); only a filler, or text holding a tab,
+  is shaped again. An ornament's inks are read off its outlines once per
+  glyph and size, and kept (`fonts::cached_outline_bounds`, per thread,
+  used under the font lock's guard).
 - **Hit mapping.** Every glyph names its span and its bytes of that
   span's text (`GlyphMetrics`, `ShapedBox::glyph_spans`); a filler
   glyph names `FILLER_SPAN`. No paragraph separator is drawn. A box

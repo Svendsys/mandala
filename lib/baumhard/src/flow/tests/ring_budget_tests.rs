@@ -11,7 +11,7 @@ use glam::Vec2;
 use crate::document::values::{Direction, Edge, FitMode, Percent, Shape, StartPoint};
 use crate::flow::place::halves::{BUDGET_OVERRIDE, PAST_BUDGET};
 use crate::flow::place::ring::{phase_two_steps, ring_overshoot, RingLoss};
-use crate::flow::place::{place_on_closed_capped, Trace, LAST_RING, RING_CROSSED, RING_LATE};
+use crate::flow::place::{place_on_closed_capped, Trace, LAST_RING, RING_CROSSED};
 use crate::flow::tests::halves_tests::with_seam;
 use crate::flow::tests::support::{real_run, style, with_fonts};
 use crate::flow::{outline, Outline, PlacedRun, Rect, RingLayout, MAX_PLACED_GLYPHS};
@@ -19,8 +19,8 @@ use crate::flow::{outline, Outline, PlacedRun, Rect, RingLayout, MAX_PLACED_GLYP
 /// The size the grid's rings are laid at.
 const POINTS: f32 = 16.0;
 
-/// What the grid's rings are of: a text, which phase 2 lays again in
-/// reading order, and an ornament — a filler's dot — which it lays as
+/// What the grid's rings are of: a text, whose two halves are read
+/// (`halves::letters`, #425), and an ornament — a filler's dot — laid as
 /// walked, each glyph set by its ink.
 const CONTENTS: [(&str, &str); 2] = [("letters", "MANDALA "), ("ornament", "· ")]; // a dot and a space
 
@@ -46,15 +46,15 @@ const GRID_CAP: usize = 2_048;
 /// first walk, and its cut of a last copy, somewhere in the grid.
 const CAPS: [usize; 4] = [1, 3, 64, 1_024];
 
-/// The budgets the grid's long copy is laid with (ruling B17.1b): every
-/// fifth glyph step about where its cut of a copy longer than its outline
-/// runs out of budget, between 880 and 900 glyph steps, its every probe
-/// found spent before one fit below.
-const FINE: std::ops::RangeInclusive<usize> = 700..=1_100;
+/// The budgets the grid's long copies are laid with (ruling B17.1b),
+/// [`FINE_STEP`] apart: from below where any of the three can be laid at
+/// all to past where each is laid as at its own budget. The letters keep
+/// nothing up to some 12,800 glyph steps, and all of theirs from 24,800,
+/// or 26,400 of both directions; the marks keep nothing below 16,167.
+const FINE: std::ops::RangeInclusive<usize> = 12_400..=28_000;
 
-/// The budgets review 5800041728 found the long bidi copy's cut kept a
-/// part copy out of reading order at, between [`FINE`]'s fifths.
-const REVIEW_BUDGETS: [usize; 2] = [861, 867];
+/// How far apart [`FINE`]'s budgets are.
+const FINE_STEP: usize = 200;
 
 /// The grid's outlines: an ellipse, a sharp rectangle and a rounded one,
 /// each 2,000 across at the origin, 2,000 across 10⁷ from it — where an
@@ -115,14 +115,10 @@ struct Laid {
     /// How far past what its budget left after its hold for phase 2 it
     /// was when a walk first found it spent (`RING_CROSSED`).
     crossed: Option<usize>,
-    /// The probes and rounds of phase 2 it began with its budget spent
-    /// (`RING_LATE`).
-    late: usize,
-    /// What was held back for phase 2 when it began, whether the ring had
-    /// closed then (`RingWork::held_again`), and whether its copy has a
-    /// letter in it, which phase 2 lays in reading order.
+    /// What was held back for phase 2 when it began, and whether the ring
+    /// had closed then (`RingWork::held_again`): never, for a ring of
+    /// letters, which has no such phase.
     held: (usize, bool),
-    letters: bool,
     loss: Option<RingLoss>,
     placed: PlacedRun,
 }
@@ -161,12 +157,10 @@ fn ring(text: &str, shape: &Outline, outward: bool, budget: Option<usize>, cap: 
                 glyphs: trace.glyphs,
                 tables: crate::flow::place::setup_table_samples(&run, shape, &FitMode::Repeat, &flow),
                 crossed: RING_CROSSED.with(std::cell::Cell::get),
-                late: RING_LATE.with(std::cell::Cell::get),
                 held: LAST_RING
                     .with(std::cell::Cell::get)
                     .expect("a ring round a closed outline is recorded")
                     .held,
-                letters: run.glyphs.iter().any(|glyph| glyph.letter),
                 loss: trace.ring,
                 placed,
             }
@@ -197,17 +191,19 @@ fn grid() -> &'static [Case] {
     GRID.get_or_init(lay_grid)
 }
 
-/// The copies longer than their outline (ruling B17.1b): "MANDALA "
-/// sixty times, 480 glyphs, and a text of Latin and Hebrew words sixty
-/// times, 480 glyphs, whose visual order is not its reading order (review
-/// 5800041728) — each round [`long_copy_outline`], a ring too short for
-/// one copy, whose walk cuts the copy to the longest prefix in reading
-/// order that fits, by a binary search of lays that its budget reads
-/// before each cluster of.
-fn long_copies() -> [(&'static str, String); 2] {
+/// The copies longer than their outline (ruling B17.1b), each round
+/// [`long_copy_outline`], a ring too short for one copy: "MANDALA " sixty
+/// times, 480 glyphs, and a text of Latin and Hebrew words forty times,
+/// 480 glyphs, whose visual order is not its reading order (review
+/// 5800041728) — both cut to the words that fit the two halves of the
+/// ring (ruling B63.1) — and four marks 120 times, 480 glyphs, whose walk
+/// cuts the copy to the longest prefix that fits by a binary search of
+/// lays that its budget reads before each cluster of.
+fn long_copies() -> [(&'static str, String); 3] {
     [
         ("a long copy", "MANDALA ".repeat(60)),
-        ("a long bidi copy", "abc אבג ".repeat(60)),
+        ("a long bidi copy", "abc אבג דהו ".repeat(40)),
+        ("a long copy of marks", "·•◦‣".repeat(120)),
     ]
 }
 
@@ -263,12 +259,9 @@ fn lay_grid() -> Vec<Case> {
             }
         }
     }
-    for (k, (what, text)) in long_copies().into_iter().enumerate() {
+    let fine: Vec<usize> = FINE.step_by(FINE_STEP).collect();
+    for (what, text) in long_copies() {
         let shape = long_copy_outline();
-        // The bidi copy at the two budgets review 5800041728 found its cut
-        // out of reading order at, too.
-        let review: &[usize] = if k == 1 { &REVIEW_BUDGETS } else { &[] };
-        let fine: Vec<usize> = FINE.step_by(5).chain(review.iter().copied()).collect();
         cases.push(Case {
             far: false,
             rings: lay_case(
@@ -293,37 +286,25 @@ fn case_of(text: &str) -> &'static Case {
 }
 
 /// #310: a ring reads its budget before every cluster its walks lay or
-/// measure and before every probe of phase 2's solves, and holds back
-/// what phase 2 lays whatever is spent, so past its budget it takes no
-/// more than its setup and the one cluster that found it spent
-/// (`ring_overshoot`) — `PAST_BUDGET`, a take that crosses the budget
-/// counted for the part past it (ruling R50.4) — whatever its content,
-/// its outline, how far it lies from the origin, its direction, its cap
-/// and where in its work the budget runs out. Its walks stop within its
-/// setup and a cluster of what the budget leaves after the hold
-/// (crossed); phase 2 begins no probe of its solves, and no round of its
-/// regrouping, once the budget is spent (late, ruling B17.1d); and a ring
-/// that reports nothing is laid as at its own budget and the grid's cap —
-/// a ring whose own is lossy included (ruling B17.1c): never capped
-/// silently, by its budget or its cap (ruling B17.2a).
+/// measure, and one of marks holds back what phase 2 takes whatever is
+/// spent, so past its budget it takes no more than its setup and the one
+/// cluster that found it spent (`ring_overshoot`) — `PAST_BUDGET`, a take
+/// that crosses the budget counted for the part past it (ruling R50.4) —
+/// whatever its content, its outline, how far it lies from the origin, its
+/// direction, its cap and where in its work the budget runs out. Its walks
+/// stop within its setup and a cluster of what the budget leaves after the
+/// hold (crossed); and a ring that reports nothing is laid as at its own
+/// budget and the grid's cap — a ring whose own is lossy included (ruling
+/// B17.1c): never capped silently, by its budget or its cap (ruling
+/// B17.2a).
 ///
-/// Controls, run round the grid as it stands, its far outlines 10¹⁸
-/// across (they were 10²² until #363, which lays nothing round an outline
-/// that long): with the budget read only between a seam's measures, not
-/// before each body they walk, red (crossed, 35 rings); with nothing held
-/// back for phase 2, red at the first precondition (214 rings stopped, one
-/// short of a quarter), and with that precondition taken out, red
-/// (`PAST_BUDGET`, 153 rings; held, 226); with its run on alone not held
-/// back, red (`PAST_BUDGET`, 90 rings); with phase 2's solves, or
-/// `even_out`'s rounds, not reading the budget, red (late, 10 rings each)
-/// — and with them not reading it and the whole run on held through phase
-/// 2 as before, still red (late, 10 rings; held, 195; `PAST_BUDGET`, 2);
-/// with a closed ring's hold keeping its run on, red (held, 195 rings);
-/// with `lay_or_cut` returning its final lay's stop alone, red (silent, 17
-/// rings); with the first walk's stop, or its stop at the cap, not
-/// reported, red (silent: 153 rings for the first walk's and 136 for the
-/// cap's, which a check of only the rings whose own reports nothing does
-/// not see).
+/// Controls, run round the grid as it stands, each red. Of letters, whose
+/// lines are laid by solves of their pairs (ruling B63.1): the budget not
+/// read before a solve, more than half the grid's rings past their budget;
+/// a solve the budget stops not reported, 65 rings silent; nor a ring it
+/// or its cap cuts short, 26 silent. Of marks: the budget not read before
+/// each cluster of a walk, 10 rings; nothing held back for phase 2, 64; a
+/// closed ring's hold keeping its run on, 50 (held).
 #[test]
 fn test_flow_ring_budget_a_ring_past_its_budget_takes_its_overshoot_at_most() {
     let cases = grid();
@@ -334,11 +315,12 @@ fn test_flow_ring_budget_a_ring_past_its_budget_takes_its_overshoot_at_most() {
         "precondition: a quarter of the rings or more have a walk stopped by their budget ({stopped} of {})",
         rings.len()
     );
-    let closed = rings.iter().filter(|r| r.held.1).count();
+    let marks = || rings.iter().filter(|r| r.what.starts_with(CONTENTS[1].0));
+    let closed = marks().filter(|r| r.held.1).count();
     assert!(
-        closed * 8 >= rings.len(),
-        "precondition: an eighth of the rings or more close ({closed} of {})",
-        rings.len()
+        closed * 8 >= marks().count(),
+        "precondition: an eighth of the ornament's rings or more close ({closed} of {})",
+        marks().count()
     );
     let mut broken = Vec::new();
     for case in cases {
@@ -366,14 +348,8 @@ fn test_flow_ring_budget_a_ring_past_its_budget_takes_its_overshoot_at_most() {
                     laid.what, laid.crossed
                 ));
             }
-            if laid.late > 0 {
-                broken.push(format!(
-                    "{}: phase 2 began {} probes or rounds with its budget spent (late)",
-                    laid.what, laid.late
-                ));
-            }
             let (held, closed) = laid.held;
-            let owed = phase_two_steps(laid.placed.glyphs.len(), laid.letters);
+            let owed = phase_two_steps(laid.placed.glyphs.len(), false);
             if closed && held != owed {
                 broken.push(format!(
                     "{}: closed, it held back {held} glyph steps for phase 2, where its work on its glyphs is {owed} and it runs on not at all (held)",
@@ -403,15 +379,25 @@ fn test_flow_ring_budget_a_ring_past_its_budget_takes_its_overshoot_at_most() {
 /// whose every probe found it spent before one fit included, which kept
 /// no cluster and reported nothing (review 5761697746: 44 of the budgets
 /// from 17,147 to 17,190, where the hold kept its whole run on then) —
-/// and so does a cut its cap stops.
+/// and so does a cut its cap stops. Of letters, of both directions, and
+/// of marks alike.
 ///
-/// Precondition: the row's budgets lie on both sides of where its search
+/// Preconditions: each row's budgets lie on both sides of where its search
 /// runs out — some ring keeps no cluster, some all of its own — and some
-/// cap stops the cut. Control: with `lay_or_cut` returning its final
-/// lay's stop alone, red (8 rings).
+/// cap stops the cut. Control: with a ring of letters that its cap cuts
+/// short not saying so, red (1 ring, cap 64). A cut of marks that forgets
+/// a stop of its search goes silent along open paths alone, whose sweep
+/// holds it (`test_flow_open_budget_a_placement_past_its_budget_takes_its_overshoot_at_most`).
 #[test]
 fn test_flow_ring_budget_a_copy_longer_than_its_outline_cut_short_says_so() {
-    let case = case_of(&long_copies()[0].1);
+    for (_, text) in long_copies() {
+        cut_short_says_so(case_of(&text));
+    }
+}
+
+/// [`test_flow_ring_budget_a_copy_longer_than_its_outline_cut_short_says_so`],
+/// of one row.
+fn cut_short_says_so(case: &Case) {
     let own = case
         .rings
         .last()
@@ -426,13 +412,15 @@ fn test_flow_ring_budget_a_copy_longer_than_its_outline_cut_short_says_so() {
     let fine = || case.rings.iter().filter(|r| r.what.contains(", budget "));
     assert!(
         fine().any(|r| r.placed.glyphs.is_empty()) && fine().any(|r| r.placed == own.placed),
-        "precondition: the row's budgets lie on both sides of where the cut search runs out"
+        "precondition: the row's budgets lie on both sides of where the cut search runs out ({})",
+        own.what
     );
     assert!(
         case.rings
             .iter()
             .any(|r| r.what.contains("cap") && r.placed.glyphs.len() < own.placed.glyphs.len()),
-        "precondition: a cap stops the cut"
+        "precondition: a cap stops the cut ({})",
+        own.what
     );
     let silent: Vec<&str> = case
         .rings
@@ -608,13 +596,14 @@ fn test_flow_ring_budget_a_solve_no_gap_moves_stops_at_the_path_s_length() {
 /// budget about where its budget runs out — those whose whole lay of the
 /// copy the budget stopped part way included, which kept what it had
 /// reached in visual order: for a text of Latin and Hebrew words, not a
-/// prefix in reading order (13 and 37 glyphs, at budgets 861 and 867,
-/// [`REVIEW_BUDGETS`], and 29 at 865) — and at every cap.
+/// prefix in reading order — and at every cap. Letters are cut at a word
+/// (ruling B63.1), which keeps the same promise.
 ///
 /// Precondition: the row's budgets lie on both sides of where the cut
-/// runs out, and some cut keeps glyphs of both directions. Control: with
-/// `lay_or_cut`'s whole lay keeping what it reached when the budget stops
-/// it, red (3 cuts).
+/// runs out, and some cut keeps glyphs of both directions. Controls: with
+/// the copy parted in visual order, red (42 cuts); with it read the way
+/// most of its letters are, not its line, red at the second precondition:
+/// it is laid backward, and no word of it fits.
 #[test]
 fn test_flow_ring_budget_a_cut_short_keeps_a_prefix_in_reading_order() {
     let text = &long_copies()[1].1;
@@ -626,12 +615,15 @@ fn test_flow_ring_budget_a_cut_short_keeps_a_prefix_in_reading_order() {
         let glyph = &run.glyphs[index as usize];
         (glyph.span, glyph.bytes.start)
     };
+    // A space where the ring's two halves meet is the gap between their
+    // words, and no glyph.
+    let is_space = |index: u32| text[run.glyphs[index as usize].bytes.clone()].trim().is_empty();
     let mut broken = Vec::new();
     for laid in &case.rings {
         let kept: std::collections::BTreeSet<u32> = laid.placed.glyphs.iter().map(|g| g.glyph).collect();
         let last_kept = kept.iter().map(|&g| reading(g)).max();
         let first_dropped = (0..run.glyphs.len() as u32)
-            .filter(|g| !kept.contains(g))
+            .filter(|&g| !kept.contains(&g) && !is_space(g))
             .map(reading)
             .min();
         if let (Some(last), Some(first)) = (last_kept, first_dropped) {
@@ -673,26 +665,24 @@ fn test_flow_ring_budget_a_cut_short_keeps_a_prefix_in_reading_order() {
 /// The budget the run on is pinned at (ruling B17.1d): within the
 /// [`RUN_ON_WINDOW`] glyph steps between the least budget at which
 /// [`RUN_ON_RING`] closes holding back the run on of where its walk would
-/// end, 271,240, and the least at which it closes holding back the run on
-/// of its whole path, 275,333 — each bisected for #400, whose close reads
-/// the path 2,091 steps more to part the inks at the seam as the ring's
-/// others (269,149 and 273,242 for #309, review 5810838863).
-const RUN_ON_BUDGET: usize = 273_300;
+/// end, 69,190, and the least at which it closes holding back the run on
+/// of its whole path, 69,312 — each bisected for #425, whose rings of
+/// letters are lines and no longer walked, on a ring of marks.
+const RUN_ON_BUDGET: usize = 69_250;
 
 /// How many glyph steps more [`RUN_ON_RING`] needs to close holding back
 /// the run on of its whole path than holding back the run on of where its
-/// walk would end: 275,333 less 271,240, measured for #400 and as much for
-/// #309 (review 5810838863; #311's review 5802360938 measured 4,096 on the code before
-/// it). A ring that does not close [`RUN_ON_WINDOW`] below
-/// [`RUN_ON_BUDGET`] holding back its walk's run on would not close at
-/// [`RUN_ON_BUDGET`] holding back its whole path's: so the pin's
-/// precondition, set at the window's edge, is what keeps its control red.
-const RUN_ON_WINDOW: usize = 4_093;
+/// walk would end: 69,312 less 69,190. A ring that does not close
+/// [`RUN_ON_WINDOW`] below [`RUN_ON_BUDGET`] holding back its walk's run
+/// on would not close at [`RUN_ON_BUDGET`] holding back its whole path's:
+/// so the pin's precondition, set at the window's edge, is what keeps its
+/// control red.
+const RUN_ON_WINDOW: usize = 122;
 
 /// A ring whose path is long beside its line height, so that the run on
-/// of the whole of it is thousands of glyph steps: a text round an
-/// ellipse 100,000 across, outward.
-const RUN_ON_RING: (&str, f32) = ("MANDALA ", 100_000.0);
+/// of the whole of it is over a hundred glyph steps: marks round an
+/// ellipse 3,000 across, outward.
+const RUN_ON_RING: (&str, f32) = ("· ", 3_000.0);
 
 /// Ruling B17.1d: a ring holds back the run on phase 2 would take of it
 /// left unclosed where its walk is, not of its whole path — so a ring

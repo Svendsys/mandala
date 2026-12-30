@@ -21,7 +21,7 @@ use super::projection_fuzz::rings_clear_their_outlines;
 use super::support::Projected;
 use crate::arena::NodeId;
 use crate::document::element::DocKind;
-use crate::document::mutation::ops::{DocMutation, LayoutOp, NodeOp, RingOp};
+use crate::document::mutation::ops::{DocMutation, LayoutOp, NodeOp, PathOp, RingOp, SpanOp};
 use crate::document::tests::writer_support::{request, single};
 use crate::flow::tests::halves_tests::{clearance, REACH_TOLERANCE};
 use crate::flow::{offset, Outline, Rect};
@@ -385,6 +385,98 @@ fn test_projection_a_resized_node_pushes_its_repeat_rings_again() {
         before[0],
         "precondition: respaced: the push changes"
     );
+}
+
+/// Where every glyph `unit`, a ring or a connector, draws of its own text
+/// is placed.
+fn glyphs_at(p: &Projected, unit: NodeId) -> Vec<Vec2> {
+    let flow = match p.projector.units.get(&unit).map(|unit| &unit.body) {
+        Some(UnitBody::Ring(ring)) => &ring.flow,
+        Some(UnitBody::Line(line)) => &line.flows[0],
+        _ => panic!("{unit:?} is a ring or a line"),
+    };
+    let placed = &flow.placed.as_ref().expect("it is placed").placed;
+    placed.glyphs.iter().map(|glyph| glyph.pos).collect()
+}
+
+/// A ring and a connector that repeat letters (ruling B63.1) are laid again
+/// in place by every edit that moves them, and by it alone: the node
+/// resized, its child moved, the ring and then the connector respaced, the
+/// connector's text changed and changed back. After each, the layers kept
+/// up to date equal a full projection, and what the edit is about stands
+/// elsewhere.
+///
+/// Controls, each red at the first edit ("resized"): a ring placed once
+/// not placed again; a connector placed once not placed again.
+#[test]
+fn test_projection_repeated_letters_follow_every_edit() {
+    let mut p = Projected::new(load_map(json!({"nodes": [
+        node(1, None, json!({
+            "min_size": [220.0, 90.0], "sections": [{"spans": []}],
+            "frame": {"rings": [{"size": 0.16, "fit": "repeat", "spans": [{"text": "a season "}]}]},
+        })),
+        node(2, Some(1), json!({
+            "position": [420.0, 160.0], "sections": [text_section("two")],
+            "connector": {"fit": "repeat", "size": 14.0, "spans": [{"text": "a season "}]},
+        })),
+    ]})));
+    let (owner, child) = (ident(&p.doc, 1), ident(&p.doc, 2));
+    let ring = kids(&p.doc, kids(&p.doc, owner, DocKind::Frame)[0], DocKind::Ring)[0];
+    let line = kids(&p.doc, child, DocKind::Connector)[0];
+    let span = kids(&p.doc, line, DocKind::Span)[0];
+    let node_op = |op| single(DocKind::Node, DocMutation::Node(op));
+    let path_op = |op| single(DocKind::Connector, DocMutation::Path(op));
+    let say = |text: &str| single(DocKind::Span, DocMutation::Span(SpanOp::SetText(text.into())));
+    let spaced = RingOp::Layout(LayoutOp::SetSpacing(Some(9.0)));
+    let resized = Some(Vec2::new(150.0, 210.0));
+    // Each edit, the element it is of, and whether it lays the ring and
+    // the connector elsewhere.
+    let edits = [
+        ("resized", node_op(NodeOp::SetMinSize(resized)), owner, true, true),
+        (
+            "moved",
+            node_op(NodeOp::SetPosition(Vec2::new(300.0, -240.0))),
+            child,
+            false,
+            true,
+        ),
+        (
+            "the ring spaced",
+            single(DocKind::Ring, DocMutation::Ring(spaced)),
+            ring,
+            true,
+            false,
+        ),
+        (
+            "the line spaced",
+            path_op(PathOp::SetSpacing(Some(5.0))),
+            line,
+            false,
+            true,
+        ),
+        ("its text changed", say("word "), span, false, true),
+        ("its text back", say("a season "), span, false, true),
+    ];
+    for (what, edit, of, moves_ring, moves_line) in edits {
+        let before = [ring, line].map(|unit| glyphs_at(&p, unit));
+        assert!(
+            before.iter().all(|glyphs| glyphs.len() > 20),
+            "precondition: {what}: both are laid"
+        );
+        p.apply(request(edit, vec![of], what)).expect("the edit applies");
+        p.check().unwrap_or_else(|why| panic!("{what}: {why}"));
+        let moved = [ring, line].map(|unit| glyphs_at(&p, unit));
+        assert_eq!(
+            moved[0] != before[0],
+            moves_ring,
+            "{what}: the ring laid elsewhere"
+        );
+        assert_eq!(
+            moved[1] != before[1],
+            moves_line,
+            "{what}: the line laid elsewhere"
+        );
+    }
 }
 
 /// The frame #400's defect was measured on — `HHHHHH HHHHHH HHHHH` laid
