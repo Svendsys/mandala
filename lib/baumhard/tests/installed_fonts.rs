@@ -436,10 +436,20 @@ fn test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned() {
     );
     let after = parse_list(line("after "));
     let link = parse_list(line("link "));
+    let drawn = |letter: char| link.iter().filter(|glyph| glyph.starts_with(letter)).count();
     assert_eq!(
-        link.len(),
-        8,
-        "precondition: every Hebrew glyph of both links is read, the line's body, and the far one's trail and label ({link:?})"
+        "שלום".chars().map(drawn).collect::<Vec<_>>(),
+        [1; 4],
+        "precondition: the body of the line drawn whole is read ({link:?})"
+    );
+    assert_eq!(
+        "דה".chars().map(drawn).collect::<Vec<_>>(),
+        [2; 2],
+        "precondition: the far line's label is read, at both its ends ({link:?})"
+    );
+    assert!(
+        "בג".chars().all(|letter| drawn(letter) >= 10),
+        "precondition: its trails are read, its body's letters over and over ({link:?})"
     );
     let stale: Vec<&String> = link
         .iter()

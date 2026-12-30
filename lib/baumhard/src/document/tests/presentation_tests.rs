@@ -1103,9 +1103,7 @@ fn test_a_presentation_mentions_the_verbs_it_names_and_what_it_can_show() {
         (verbs, shows)
     };
     let nothing = Shows::default();
-    let reveals = Shows {
-        reveals: true,
-    };
+    let reveals = Shows { reveals: true };
     assert_eq!(
         said(
             r#"{"id":"p","name":"P","play":"hold","target":"node",
