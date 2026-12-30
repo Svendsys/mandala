@@ -267,4 +267,129 @@ mod tests {
             );
         }
     }
+
+    use super::super::mouse::handle_color_picker_mouse_move;
+    use crate::application::color_picker::{
+        ColorPickerState, OpenPicker, PickerGesture, PickerMode, Wheel, SIZE_SCALES,
+    };
+    use glam::Vec2;
+
+    /// The standalone palette on a common window, showing a gray.
+    fn palette() -> (ColorPickerState, Wheel) {
+        let wheel = Wheel::fit(Vec2::new(1280.0, 800.0), None, 1.0);
+        let mut picker = OpenPicker::new(PickerMode::Standalone, (0.0, 0.0, 0.5));
+        picker.wheel = Some(wheel);
+        (ColorPickerState::Open(Box::new(picker)), wheel)
+    }
+
+    fn picker(state: &ColorPickerState) -> &OpenPicker {
+        state.as_open().expect("open")
+    }
+
+    fn picked(state: &ColorPickerState) -> (f32, f32, f32) {
+        let picker = picker(state);
+        (picker.hue_deg, picker.sat, picker.val)
+    }
+
+    fn press(state: &mut ColorPickerState, at: Vec2, button: MouseButton) -> PickerClick {
+        handle_color_picker_click((at.x.into(), at.y.into()), button, state)
+    }
+
+    fn move_to(state: &mut ColorPickerState, at: Vec2) -> bool {
+        handle_color_picker_mouse_move((at.x.into(), at.y.into()), state)
+    }
+
+    /// A point of the disc that is on no value: between the letters and
+    /// the brightness trail.
+    fn ground(wheel: &Wheel) -> Vec2 {
+        let ground = (1..400)
+            .map(|step| wheel.center - Vec2::Y * (wheel.disc() * step as f32 / 400.0))
+            .find(|&at| wheel.hit(at) == PickerHit::DragAnchor);
+        ground.expect("the disc has empty ground")
+    }
+
+    /// A hover shows the color under the pointer and picks none; over the
+    /// heart and off the wheel it shows the picked one again. Only a
+    /// pointer outside the palette is the canvas's.
+    #[test]
+    fn test_a_hover_previews_and_picks_nothing() {
+        let (mut state, wheel) = palette();
+        let was = picked(&state);
+        assert!(move_to(&mut state, wheel.rosette_point(120.0, 0.5)));
+        let shown = picker(&state).shown_hsv();
+        assert!(
+            (shown.0 - 120.0).abs() < 0.1 && (shown.1 - 0.5).abs() < 0.01,
+            "{shown:?}"
+        );
+        assert_eq!(picked(&state), was);
+        assert!(!picker(&state).on_heart);
+
+        assert!(move_to(&mut state, wheel.heart()));
+        assert!(picker(&state).on_heart);
+        assert_eq!(picker(&state).shown_hsv(), was);
+
+        assert!(!move_to(&mut state, Vec2::ONE), "outside is the canvas's");
+        assert!(!picker(&state).on_heart);
+        assert_eq!(picker(&state).shown_hsv(), was);
+    }
+
+    /// A press on a value picks it, and the held button picks on in that
+    /// zone wherever the pointer goes — over the heart, over the letters,
+    /// off the wheel — until it is let go.
+    #[test]
+    fn test_a_held_press_picks_on_in_its_zone() {
+        let (mut state, wheel) = palette();
+        let at = wheel.rosette_point(200.0, 0.4);
+        assert_eq!(press(&mut state, at, MouseButton::Left), PickerClick::Consumed);
+        assert_eq!(picker(&state).gesture, Some(PickerGesture::Pick(Zone::Rosette)));
+        let (hue, sat, val) = picked(&state);
+        assert!(
+            (hue - 200.0).abs() < 0.1 && (sat - 0.4).abs() < 0.01,
+            "{hue} {sat}"
+        );
+        assert_eq!(val, 0.5, "the brightness is the trail's");
+        for (to, sat) in [
+            (wheel.heart() + Vec2::X, 0.0),
+            (wheel.letter(3, 0.0), 1.0),
+            (Vec2::ONE, 1.0),
+        ] {
+            assert!(move_to(&mut state, to), "a held button keeps the pointer");
+            assert_eq!(picked(&state).1, sat, "at {to}");
+            assert_eq!(picked(&state).2, 0.5);
+        }
+        let last = picked(&state);
+        assert!(end_color_picker_gesture(&mut state));
+        assert!(!end_color_picker_gesture(&mut state), "ended once");
+        move_to(&mut state, wheel.rosette_point(10.0, 0.2));
+        assert_eq!(picked(&state), last, "a hover again");
+    }
+
+    /// The left button on the empty ground carries the wheel by where it
+    /// was taken hold of; the right one scales it, within
+    /// [`SIZE_SCALES`]. Neither picks a color.
+    #[test]
+    fn test_the_empty_ground_moves_and_resizes_the_wheel() {
+        let (mut state, wheel) = palette();
+        let (was, at) = (picked(&state), ground(&wheel));
+        press(&mut state, at, MouseButton::Left);
+        let by = Vec2::new(70.0, -30.0);
+        move_to(&mut state, at + by);
+        let center = picker(&state).center_override.expect("moved");
+        assert!(center.distance(wheel.center + by) < 1e-3, "{center}");
+        assert!(end_color_picker_gesture(&mut state));
+
+        press(&mut state, at, MouseButton::Right);
+        let out = |times: f32| wheel.center + (at - wheel.center) * times;
+        for (times, scale) in [
+            (1.5, 1.5),
+            (0.8, 0.8),
+            (90.0, *SIZE_SCALES.end()),
+            (0.0, *SIZE_SCALES.start()),
+        ] {
+            move_to(&mut state, out(times));
+            let now = picker(&state).size_scale;
+            assert!((now - scale).abs() < 1e-3, "{times} times out: {now}");
+        }
+        assert_eq!(picked(&state), was);
+    }
 }

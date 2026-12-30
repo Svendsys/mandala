@@ -77,7 +77,7 @@ impl Renderer {
     }
 
     /// Name the runs that stay lit while the map is hushed
-    /// (`view::MapView::sync`). Nothing when it is not. O(the runs).
+    /// (`view::MapView::light`). Nothing when it is not. O(the runs).
     pub(crate) fn light(&mut self, runs: impl IntoIterator<Item = (Layer, NodeId)>) {
         if let Some(hush) = &mut self.hush {
             hush.lit = Some(runs.into_iter().collect());
@@ -89,5 +89,55 @@ impl Renderer {
     #[cfg(test)]
     pub(crate) fn hush(&self) -> Option<&Hush> {
         self.hush.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hush() -> Hush {
+        Hush {
+            center: Vec2::splat(500.0),
+            radius: 200.0,
+            lit: None,
+        }
+    }
+
+    /// A glyph any part of which is under the wheel is gone, lit or not:
+    /// inside it, across its edge, and one so large that the wheel is
+    /// inside it.
+    #[test]
+    fn test_nothing_of_the_map_shows_under_the_wheel() {
+        for (min, max) in [
+            (Vec2::splat(490.0), Vec2::splat(510.0)),
+            (Vec2::new(690.0, 490.0), Vec2::new(720.0, 510.0)),
+            (Vec2::ZERO, Vec2::splat(1000.0)),
+        ] {
+            for lit in [false, true] {
+                assert_eq!(hush().fade(min, max, lit), 0.0, "{min} to {max}, lit {lit}");
+            }
+        }
+    }
+
+    /// Outward from the wheel's edge a glyph comes back without a jump,
+    /// never less than nearer in, to `DIM`, or all of it when lit.
+    #[test]
+    fn test_the_map_comes_back_smoothly_outside_the_wheel() {
+        let hush = hush();
+        for (lit, full) in [(false, DIM), (true, 1.0)] {
+            let mut last = 0.0;
+            for past in 0..=(hush.radius * EDGE) as i32 {
+                let min = Vec2::new(700.0 + past as f32, 495.0);
+                let fade = hush.fade(min, min + Vec2::splat(10.0), lit);
+                assert!(
+                    (last..last + 0.03).contains(&fade),
+                    "{past} px out: {last} to {fade}"
+                );
+                last = fade;
+            }
+            assert!((last - full).abs() < 1e-3, "{last} at the end of the edge");
+            assert_eq!(hush.fade(Vec2::splat(1500.0), Vec2::splat(1520.0), lit), full);
+        }
     }
 }

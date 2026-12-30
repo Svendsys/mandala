@@ -141,6 +141,13 @@ impl Renderer {
         let [r, g, b, _] = self.background;
         [r, g, b]
     }
+
+    /// The overlays' glyph runs, in draw order, as the next frame draws
+    /// them. For the GPU-backed tests.
+    #[cfg(test)]
+    pub(crate) fn overlay_runs(&self) -> &[(GlyphRunData, Vec2)] {
+        &self.overlay_shapes.runs
+    }
 }
 
 /// What the renderer draws of the overlay trees: the areas' shaped
