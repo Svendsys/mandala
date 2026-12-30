@@ -9,8 +9,9 @@
 //! outline faces the other node, and moves along it, and turns, where it
 //! would meet what `Taken` holds of what is round the node — the
 //! lines there, the voices placed before it — or its texts would meet
-//! another node, or the place of a text of a voice elsewhere with nothing
-//! in its way (`Projector::lean`). The two of one line, which face each
+//! another node, the place of a text of a voice elsewhere with nothing
+//! in its way or, where there is room for no less, a line drawn whole
+//! (`Projector::lean`). The two of one line, which face each
 //! other, draw no more than fits between them as they lie, and neither
 //! goes where it would reach past its share of the air between them
 //! (`Projector::face`, `furthest`).
@@ -498,6 +499,15 @@ impl Taken {
 /// The most trails one node's voices try between them past the first of
 /// each: past it, the rest go their own way.
 pub(crate) const MOST_TRIES: usize = 4096;
+
+/// What one node's voices spend between them, at most, to keep clear of
+/// lines drawn whole: one for each way tried past one clear of all else,
+/// and one for every [`BOXES_AN_ASK`] boxes held at the texts asked about.
+/// Past it they are laid over what lines there are.
+pub(crate) const MOST_ASKS: usize = 4096;
+
+/// How many boxes of lines at a text cost a voice as much as one way tried.
+pub(crate) const BOXES_AN_ASK: usize = 64;
 
 #[cfg(test)]
 thread_local! {

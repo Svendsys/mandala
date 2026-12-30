@@ -172,6 +172,10 @@ impl Projected {
                 .looks
                 .same_as(&full.looks)
                 .map_err(|d| format!("looks: {d}"))?;
+            self.projector
+                .whole
+                .same_as(&full.whole)
+                .map_err(|d| format!("whole lines: {d}"))?;
         }
         self.consumers_agree(&full, &mut fresh)
     }

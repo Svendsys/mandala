@@ -95,6 +95,8 @@ mod state;
 mod structure;
 /// What a line too long to follow draws at each end (#421).
 mod voice;
+/// Where the lines drawn whole are, for the voices (#427).
+mod whole;
 /// Writing the layers.
 mod write;
 
@@ -164,9 +166,12 @@ pub struct Projector {
     /// voices at other nodes keep theirs clear of (#427).
     pub(crate) stills: [hit::BodyIndex; 4],
     /// By each node with voices, the box round every place they last
-    /// looked for other nodes and other voices' texts in: where a change of
-    /// either leans them again (#427).
+    /// looked for other nodes, other voices' texts and lines drawn whole
+    /// in: where a change of any leans them again (#427).
     pub(crate) looks: hit::BodyIndex,
+    /// Where each line drawn whole is: what a voice's texts are not laid
+    /// over while there is room elsewhere (#427).
+    pub(crate) whole: whole::WholeLines,
     /// Each label a unit projects, and that unit: what
     /// [`Projector::label_pos`] reads.
     pub(crate) label_hosts: FxHashMap<NodeId, NodeId>,

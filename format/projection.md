@@ -204,14 +204,24 @@ of 6 degrees either way. Clear is:
 - its words and its label, of every other node, rings included, and of
   the words and the labels of voices at other nodes. Each of those counts
   where it would be if it gave way to nothing, not where it ends up, so a
-  voice that gives way moves none elsewhere.
+  voice that gives way moves none elsewhere;
+- its words and its label, of every line drawn along its path, wherever
+  its ends are: of its glyphs and its label, and of the way between two
+  glyphs up to eight of the line's sizes apart, for words with a line
+  through them read as struck out. No line bends for a voice.
 
-Where no place is clear, it takes the one that meets the least. A trail
-may pass behind another node, and a trail and a text may both cross a
-line that belongs elsewhere. The voices round one node try 4,096 places
-between them at most, past the first of each: those after that, in their
-order round the node, keep to their own way, and what they draw may
-overlap.
+Where no place is clear, it takes the one that meets the least of the
+first two, and of those the one with the fewest texts a line runs
+through: words cross a line before they touch a node or another voice's
+words, and are not left out for either. A trail may pass behind another
+node, and may cross a line that belongs elsewhere.
+
+The voices round one node try 4,096 places between them at most, past
+the first of each: those after that, in their order round the node, keep
+to their own way, and what they draw may overlap. To come clear of lines
+they try another 4,096 at most, fewer where many lines run through the
+places they try (one less for every 64 of the boxes that hold a line
+there): after that they lie over what lines there are.
 
 ## How
 

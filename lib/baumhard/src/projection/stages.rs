@@ -39,6 +39,7 @@ use crate::projection::state::{
 };
 use crate::projection::structure::element;
 use crate::projection::voice;
+use crate::projection::whole;
 use crate::projection::Projector;
 
 /// The phases of an update, in order.
@@ -93,8 +94,8 @@ pub(crate) struct PhaseWork {
     /// from 0, or whose zoom window changed (#420).
     hiding_changed: FxHashSet<NodeId>,
     /// Phase C: where a text of a far line's voice, with nothing in its way,
-    /// came or went ([`FarState::still`]): what the voices at other nodes
-    /// look at there (#427).
+    /// came or went ([`FarState::still`]), or a line drawn whole did
+    /// ([`Projector::whole`]): what the voices look at there (#427).
     unsettled: Vec<Rect>,
     hide: Vec<NodeId>,
     /// The phase running.
@@ -486,9 +487,10 @@ impl Projector {
         // The voices at a node after its lines are laid: a line is far or
         // not by its lay (#316), so only then is it known which lines the
         // voices keep clear of, and which voices there are. And those that
-        // looked where a node, or a text of a voice elsewhere, came or went:
-        // they look at where each is with nothing in its way, which no lean
-        // changes, so a change goes no further than them (#427).
+        // looked where a node, a line drawn whole, or a text of a voice
+        // elsewhere came or went: they look at where each is with nothing in
+        // its way, which no lean changes, so a change goes no further than
+        // them (#427).
         work.phase = HELD;
         held.extend(std::mem::take(&mut work.fans));
         rects.append(&mut work.unsettled);
@@ -1293,6 +1295,7 @@ impl Projector {
     /// O(the paths there).
     pub(crate) fn leave_junctions(&mut self, id: NodeId, work: &mut PhaseWork) {
         self.come_near(id, work);
+        self.whole.set(id, &[], &mut work.unsettled);
         let keys: Vec<JunctionKey> = match self.units.get_mut(&id).map(|u| &mut u.body) {
             Some(UnitBody::Line(line)) => std::mem::take(&mut line.attach)
                 .iter()
@@ -1730,6 +1733,10 @@ impl Projector {
             }
             _ => None,
         };
+        // For the voices (#427): at an opacity of 0 it draws nothing.
+        let shown = line.laid.iter().flatten().filter(|_| opacity > 0.0);
+        let boxes = whole::line_boxes(shown, line_points(line));
+        self.whole.set(id, &boxes, &mut work.unsettled);
     }
 
     /// Draw the line `id` as a far line (#316): at each end a voice
@@ -1780,6 +1787,7 @@ impl Projector {
         }
         line.label.center = None;
         line.laid = Default::default();
+        self.whole.set(id, &[], &mut work.unsettled);
         let key = line.flows[0].flow.as_ref().map(|f| f.key.clone());
         let spans = key.as_ref().map_or(&[][..], |key| &key.spans);
         let styles = [spans.first(), spans.last()].map(|span| span.map_or(text, |(_, style)| style));
@@ -2210,11 +2218,17 @@ impl Projector {
     /// (#427): the regions of other nodes, their text and their rings
     /// ([`Projector::region`]), at any zoom those are drawn at; and the
     /// texts of voices at other nodes, each as it is with nothing in its
-    /// way ([`FarState::still`]), which nothing leaned here changes.
+    /// way ([`FarState::still`]), which nothing leaned here changes. And,
+    /// as the weakest wish, of the lines drawn whole, wherever their ends
+    /// are ([`Projector::whole`]): of the ways that meet the least of all
+    /// else, the first with the fewest texts a line runs through. Those
+    /// lines are laid by nothing leaned here either.
     ///
     /// The ways past the first the node's voices try are bounded together
     /// ([`voice::MOST_TRIES`]); the voices after the last of them go their
-    /// own way, and look at nothing round them. Cost: O(the lines at the
+    /// own way, and look at nothing round them. What they spend to come
+    /// clear of lines is bounded beside that ([`voice::MOST_ASKS`]); past
+    /// it they lie over what lines there are. Cost: O(the lines at the
     /// node, near ones sampled where they pass it; for each trail laid, its
     /// beats; and for each tried, what is held where it lies, which no
     /// number of near lines makes more than that place has room for, and
@@ -2294,6 +2308,7 @@ impl Projector {
         let mut looked: Option<Rect> = None;
         let mut leans = Vec::new();
         let mut tries = voice::MOST_TRIES;
+        let mut asks = voice::MOST_ASKS;
         for (aside, id, k, line, far) in ends {
             let points = line_points(line);
             let air = gap_and_size(line).0.max(0.5 * points);
@@ -2313,9 +2328,20 @@ impl Projector {
                 });
                 voice::TEXT_MET * met.count()
             };
+            // How many of its texts a line drawn whole runs through, and what
+            // asking costs. Each lies in what was looked at above.
+            let struck = |covers: &[voice::Cover]| {
+                let texts = covers.iter().filter(|c| c.text);
+                texts.fold((0, 0), |(struck, held), text| {
+                    let (through, more) = self.whole.through(text.rect);
+                    (struck + usize::from(through), held + more)
+                })
+            };
             // With no try left it goes its own way, whatever is there.
             let spent = tries == 0;
-            let mut best: Option<(usize, Lean, Vec<voice::Cover>)> = None;
+            // The best so far: what it meets, its texts struck through —
+            // `usize::MAX`, not asked — and where it is.
+            let mut best: Option<((usize, usize), Lean, Vec<voice::Cover>)> = None;
             // One bound to a side goes as far along it as leaves it half a
             // glyph from its end; one bound to none, a quarter of the way
             // round its node.
@@ -2329,11 +2355,13 @@ impl Projector {
                 (half.max(0.0), 0.0, -aside)
             };
             for (along, turn) in voice::ways(points, half, outward) {
-                if best.is_some() {
-                    if tries == 0 {
+                if let Some(((met, _), ..)) = best {
+                    // Clear of all but a line, it has the ways its asks buy.
+                    let left = if met == 0 { &mut asks } else { &mut tries };
+                    if *left == 0 {
                         break;
                     }
-                    tries -= 1;
+                    *left -= 1;
                 }
                 let stand = match (along == 0.0, free) {
                     (true, _) => stand,
@@ -2350,18 +2378,27 @@ impl Projector {
                 let Some((covers, over)) = covers else {
                     continue;
                 };
-                let most = best.as_ref().map_or(usize::MAX, |b| b.0);
-                let mut hits = 0;
+                let (most, through) = best.as_ref().map_or((usize::MAX, usize::MAX), |b| b.0);
+                // One that meets as much is better where fewer of its texts
+                // are struck through.
+                let stop = most.saturating_add(usize::from(through > 0 && asks > 0));
+                let (mut hits, mut lines) = (0, 0);
                 if !spent {
-                    hits = over + taken.hits(&covers, air, most);
-                    if hits < most {
+                    hits = over + taken.hits(&covers, air, stop);
+                    if hits < stop {
                         hits += against(&covers);
                     }
+                    lines = usize::MAX;
+                    if hits < stop && asks > 0 {
+                        let held;
+                        (lines, held) = struck(&covers);
+                        asks = asks.saturating_sub(held / voice::BOXES_AN_ASK);
+                    }
                 }
-                if best.as_ref().is_none_or(|b| hits < b.0) {
-                    best = Some((hits, lean, covers));
+                if best.as_ref().is_none_or(|b| (hits, lines) < b.0) {
+                    best = Some(((hits, lines), lean, covers));
                 }
-                if hits == 0 {
+                if hits == 0 && (lines == 0 || asks == 0) {
                     break;
                 }
             }
