@@ -402,9 +402,9 @@ fn test_flow_cut_keeps_the_reading_start() {
 }
 
 /// A cut keeps the start of the text as it is read (ruling R9.4): five
-/// Hebrew letters, listed and walked right to left in visual order, on a
-/// line that holds three keep alef, bet and gimel — the first three
-/// read — and lay them in visual order, gimel first. A visual-order cut
+/// Hebrew letters, shaped in visual order, on a line that holds three keep
+/// alef, bet and gimel — the first three read — and list them as they are
+/// read, each to the left of the one before (#430). A visual-order cut
 /// would keep the last three read instead.
 pub fn do_flow_cut_keeps_the_reading_start() {
     let text = "\u{5D0}\u{5D1}\u{5D2}\u{5D3}\u{5D4}";
@@ -433,7 +433,15 @@ pub fn do_flow_cut_keeps_the_reading_start() {
         .iter()
         .map(|g| run.glyphs[g.glyph as usize].bytes.start)
         .collect();
-    assert_eq!(kept, vec![4, 2, 0]);
+    assert_eq!(kept, vec![0, 2, 4]);
+    assert!(
+        placed
+            .glyphs
+            .windows(2)
+            .all(|two| two[1].pos.x < two[0].pos.x - 1.0),
+        "read leftward: {:?}",
+        placed.glyphs
+    );
 }
 
 /// The glyph ceiling is 65,536 a placement, the owner's choice (ruling

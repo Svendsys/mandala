@@ -760,6 +760,22 @@ Text along a path — a frame's ring, a connector, a link — is placed so
 that it reads left to right or top to bottom (D33, §6.2). There is
 nothing to set: it is how path text is placed.
 
+<a id="right-to-left-path-text"></a>
+**Text written right to left is the mirror image.** A text whose first
+letter is of a script written right to left, such as Hebrew or Arabic, is
+placed as the mirror image of a text written left to right: where it runs
+level it reads right to left, where it runs steep top to bottom. All that
+this section says of a text then holds with left and right exchanged. A
+frame's first line takes the upper-left half, from the top-right point over
+the top and down the left side; its second the lower-right half, from the
+top-right point down the right side and leftward along the bottom; and the
+breaks, with their [sides](#sides), lie at the top right and the bottom
+left. Words of the other direction inside such a text, a name in Latin
+letters or a number, keep their own order where they lie level, as in any
+line of mixed text, and read downward where they lie steep. The first
+letter that has a direction decides for the whole text, marks and digits
+having none.
+
 **A frame's text is two lines.** A ring whose [fit](#fit) is `once`,
 `spread` or `fit` is parted into two lines, at a word break,
 punctuation staying on its word:
@@ -864,16 +880,17 @@ whose room for a whole copy the lines cannot leave at their font's
 letter gap: a frame's sides never cost its text.
 
 `start` and `direction` do not apply: a frame's text always begins at
-the top left. They are kept and saved, and a `repeat` ring of ornaments
-uses them.
+the top left, or at the top right where it is [written right to
+left](#right-to-left-path-text). They are kept and saved, and a
+`repeat` ring of ornaments uses them.
 
 <a id="rings-of-letters"></a>
 **A `repeat` ring of letters is two lines too.** A pattern with a letter
 or a digit in it, such as `"a season "`, is laid as a frame's two lines
 are: the upper right half and the lower left half, each read rightward
-or down, on one curve clear of the outline. For a pattern that reads
-right to left, as its first letter does, the halves are mirrored: the
-upper left and the lower right, each read leftward or down.
+or down, on one curve clear of the outline. For a pattern [written right
+to left](#right-to-left-path-text) the halves are mirrored: the upper left
+and the lower right, each read leftward or down.
 
 - One gap parts every two letters all round, ink to ink; a space parts two
   words by its own width besides. Where the halves meet stands what stands
@@ -944,7 +961,9 @@ to close the ring it is made a little narrower, by the same share all round.
 **A connector reads stretch by stretch.** Along a connector or a link,
 glyphs are never rotated, so where the path runs leftward or upward, that
 stretch's glyphs are placed last to first, and a word is never torn across
-two stretches. A `repeat` ring of ornaments is not read: its marks stand
+two stretches. For a text [written right to
+left](#right-to-left-path-text) it is the stretches that run rightward or
+upward. A `repeat` ring of ornaments is not read: its marks stand
 upright and in the pattern's order all round, from `start` on, the way
 `direction` says — clockwise, that is right to left along the bottom and
 upward along the left side. A line break in either reads as a space.

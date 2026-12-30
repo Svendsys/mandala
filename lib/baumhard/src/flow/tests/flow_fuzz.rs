@@ -3547,19 +3547,42 @@ pub(crate) fn check_frame_placement(
                 .is_none_or(|laid| fonts::draws_at(|size| raster_box(fs.fonts(), laid, size).is_some()))
         })
     };
-    let n = run.glyphs.len();
+    let order = reading_order(run);
+    let n = order.len();
+    let mut at_of = vec![0; n];
+    for (at, &k) in order.iter().enumerate() {
+        at_of[k] = at;
+    }
     let mut excused = |k: usize| {
         if draws(k, fs) {
             return false;
         }
-        let before = (0..k).rev().find(|&i| draws(i, fs));
-        let after = (k + 1..n).find(|&i| draws(i, fs));
+        let at = at_of[k];
+        let before = (0..at).rev().map(|i| order[i]).find(|&i| draws(i, fs));
+        let after = (at + 1..n).map(|i| order[i]).find(|&i| draws(i, fs));
         match (before, after) {
             (Some(a), Some(b)) => line_of[a].is_none() || line_of[a] != line_of[b],
             _ => true,
         }
     };
     check_placement_excusing(run, placed, whole, what, &mut excused)
+}
+
+/// `run`'s glyphs in the order a path's text is laid in: as they are
+/// drawn, but for a text whose own direction is right to left (ruling
+/// B65.1), whose glyphs are taken by where they stand in the text. Read
+/// off the shaped lines, and not through the engine's listing.
+pub(crate) fn reading_order(run: &ShapedRun) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..run.glyphs.len()).collect();
+    let mut lines = run.buffer.layout_runs();
+    if let Some(line) = lines.next().filter(|line| line.rtl) {
+        if run.glyphs.iter().any(|glyph| glyph.letter) {
+            let mut starts: Vec<usize> = line.glyphs.iter().map(|glyph| glyph.start).collect();
+            starts.reverse();
+            order[..starts.len()].sort_by_key(|&k| starts[k]);
+        }
+    }
+    order
 }
 
 /// No two of a frame's inks touch (rulings R38.1, R44.2): never overlap
