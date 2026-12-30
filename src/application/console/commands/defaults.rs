@@ -98,7 +98,7 @@ group!(PORTAL_END, PORTAL_END_NAMES, "portal_end": [
 /// The default of no group.
 const MAP_WIDE: &[Key] = &[Key::new(
     map::PORTAL_BEYOND,
-    "how far apart a path's ends may be before it draws as portals",
+    "how far apart a path's ends may be before it draws at its two ends alone",
     free("value"),
 )];
 const MAP_WIDE_NAMES: &[&str] = &[map::PORTAL_BEYOND];

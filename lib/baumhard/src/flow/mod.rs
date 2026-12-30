@@ -137,7 +137,10 @@ pub use place::{
 };
 /// A placement along an open path held to a cap, and whether it stopped
 /// there: what a connector and a line link are laid with (#316).
-pub(crate) use place::{pitch::place_pitched_capped, place_on_open_capped, Trace};
+pub(crate) use place::{
+    pitch::{place_pitched_capped, place_trail, TrailEnd, TrailLay},
+    place_on_open_capped, Trace,
+};
 /// Whether shaping hands a character to cosmic-text as a space, a run
 /// being one line: what the projection harness's bound reads a ring's
 /// line breaks as (#387).

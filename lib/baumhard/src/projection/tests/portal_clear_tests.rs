@@ -21,6 +21,7 @@ use crate::projection::geometry::{
     held_apart, held_clear, held_round, marker_size, on_outline, portal_along, portal_point, portal_walls,
     reach, Leaving, RoundEnd,
 };
+use crate::projection::stages::MARKER_AIR;
 use crate::projection::state::{Placed, UnitBody};
 use crate::projection::tests::maps::{ident, kid, kids, load_map, node, text_section};
 use crate::projection::tests::support::Projected;
@@ -121,7 +122,9 @@ fn center_at(p: &Projected, portal: NodeId, along: f32) -> Vec2 {
     let outline = p.projector.nodes[&ident(&p.doc, 1)].outline;
     let (point, normal) = portal_point(&outline, along, offset);
     let size = marker_size(&end.marker.flow.as_ref().expect("shaped").shaped);
-    point + normal * reach(normal, size)
+    let run = &end.marker.flow.as_ref().expect("shaped").shaped;
+    let off = p.projector.stand_off(ident(&p.doc, 1), run, normal);
+    point + normal * (off + reach(normal, size))
 }
 
 /// **A portal end with `border_t` unset does not sit on a connector that
@@ -159,6 +162,45 @@ fn test_projection_a_portal_end_keeps_clear_of_a_connector_leaving_its_side() {
         "the marker, held at {held} from {faced}, centered at {center}, touches the connector's ink"
     );
     p.check().unwrap();
+}
+
+/// **A portal's marker stands clear of its ring's ink** (ruling B61.1 on
+/// #421), on whichever side its end sits, square on or toward a corner:
+/// its ink is `MARKER_AIR` of its size from the box round the ring's inks,
+/// as far on one side as on another, for a marker that the font sets
+/// nearer than that.
+///
+/// Controls: `stand_off` answering none is red, and so is one measured to
+/// the marker's box instead of its ink.
+#[test]
+fn test_projection_a_portal_marker_stands_clear_of_its_rings_ink() {
+    for (x, y) in [
+        (900.0, 0.0),
+        (0.0, 900.0),
+        (-900.0, 0.0),
+        (0.0, -900.0),
+        (700.0, 500.0),
+    ] {
+        let ringed = json!({"min_size": [160.0, 120.0],
+            "frame": {"fit": "repeat", "rings": [{"size": 0.12, "spans": [{"text": "\u{2756} "}]}]},
+            "links": [{"to": 3, "kind": "portal"}]});
+        let p = Projected::new(load_map(json!({"nodes": [
+            node(1, None, ringed),
+            node(3, None, json!({"position": [x, y]})),
+        ]})));
+        let ring = p.projector.reach(ident(&p.doc, 1)).expect("placed");
+        assert!(ring.size.y > 120.0, "precondition: the ring goes round: {ring:?}");
+        let (own, _) = marker(&p, portal_of(&p));
+        let own = own.into_iter().reduce(|a, b| a.union(&b)).expect("it draws ink");
+        let gap = (ring.origin - own.max())
+            .max(own.origin - ring.max())
+            .max_element();
+        let air = MARKER_AIR * own.size.max_element();
+        assert!(
+            (gap - air).abs() < 0.5,
+            "toward ({x}, {y}): {gap} from the ring's ink, not {air}"
+        );
+    }
 }
 
 /// **An end whose `border_t` is set sits exactly where it says**, a
@@ -297,7 +339,7 @@ fn test_projection_a_portal_end_is_held_again_when_a_path_is_fanned_at_its_far_e
         node(1, None, json!({"sections": [text_section("One")], "links": [
             {"to": 3, "kind": "portal"}
         ]})),
-        node(2, Some(1), json!({"position": [250.0, -100.0], "sections": [text_section("Two")]})),
+        node(2, Some(1), json!({"position": [250.0, -60.0], "sections": [text_section("Two")]})),
         node(4, Some(2), json!({"position": [250.0, 100.0], "sections": [text_section("Four")]})),
         node(3, None, json!({"position": [600.0, -100.0], "sections": [text_section("Three")]})),
     ]})));
@@ -2684,8 +2726,9 @@ impl Crowd {
 /// is red at the first two edits' `check`, and phase C not holding a
 /// node's portal ends again after fanning its sides at the third's. And,
 /// by row: the fallback holding every end unbounded, as plain
-/// `held_apart`, puts an end no row names on a path in rows 0, 1, 3 and
-/// 5; no fallback leaves two ends touching in rows 0, 2, 4 and 5.
+/// `held_apart`, puts ends the row does not name on a path in rows 0 and
+/// 1; no fallback leaves other ends on a path than the row names in all
+/// six.
 #[test]
 fn test_projection_portal_ends_crowded_round_their_node_stay_clear_where_there_is_room() {
     use crate::document::mutation::ops::{DocMutation, NodeOp, PortalEndOp};
@@ -2697,7 +2740,7 @@ fn test_projection_portal_ends_crowded_round_their_node_stay_clear_where_there_i
             paths: &[150.0, 105.0, 300.0, 0.0, 180.0],
             portals: &[105.0, 110.0, 30.0, 345.0, 15.0],
             set: None,
-            over: &[0, 2],
+            over: &[1, 2],
         },
         Crowd {
             shape: "rectangle",
@@ -2721,7 +2764,7 @@ fn test_projection_portal_ends_crowded_round_their_node_stay_clear_where_there_i
             paths: &[90.0, 315.0, 255.0],
             portals: &[270.0, 270.0, 315.0],
             set: None,
-            over: &[1],
+            over: &[0, 1],
         },
         Crowd {
             shape: "ellipse",

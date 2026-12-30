@@ -40,7 +40,7 @@ use rustc_hash::FxHashMap;
 
 /// The drawn shapes: the costliest maps per element that a count
 /// bounds, and the costliest per byte of text.
-pub const DRAWN_SHAPES: [&str; 7] = [
+pub const DRAWN_SHAPES: [&str; 8] = [
     // Every node under node 1: a node and a connector each.
     "fan",
     // Each node under the one before: the tree as deep as the map.
@@ -48,6 +48,9 @@ pub const DRAWN_SHAPES: [&str; 7] = [
     // A laid-out tree, twenty children to a parent, a word of its own on
     // each: the costliest per element of all.
     "tree",
+    // That tree with every connector drawn at its two nodes only, a trail
+    // and the words of the other node at each (#421).
+    "far_tree",
     // One node holding every ring, one glyph each and no two of one size.
     "one_rings",
     // One node holding every section.
@@ -110,7 +113,7 @@ pub fn drawn_text(shape: &str) -> String {
         "fan" => rows(n.div_ceil(2), |i| node(i + 1, i.min(1), [0, 0], "")),
         "chain" => rows(n.div_ceil(2), |i| node(i + 1, i, [0, 0], "")),
         // A node, its connector, its section and its span are four.
-        "tree" => rows(TREE_ELEMENTS.div_ceil(4), |i| {
+        "tree" | "far_tree" => rows(TREE_ELEMENTS.div_ceil(4), |i| {
             let parent = if i == 0 { 0 } else { (i - 1) / 20 * 20 + 1 };
             let label = words(i + 1, 3);
             let content = format!(r#","sections":[{{"spans":[{{"text":"{label}"}}]}}]"#);
@@ -143,7 +146,11 @@ pub fn drawn_text(shape: &str) -> String {
         }
         other => panic!("no drawn shape is named {other}"),
     };
-    format!(r#"{{"format":1,"name":"m","nodes":[{nodes}]}}"#)
+    let defaults = match shape {
+        "far_tree" => r#""defaults":{"portal_beyond":1},"#,
+        _ => "",
+    };
+    format!(r#"{{"format":1,"name":"m",{defaults}"nodes":[{nodes}]}}"#)
 }
 
 /// One element of a layer, as the renderer keeps it: where each layer

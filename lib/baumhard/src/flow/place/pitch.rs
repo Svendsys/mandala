@@ -39,7 +39,12 @@
 //!   back or further on than the path's start, the glyph moves back or on
 //!   to keep the gap — back at most [`PathEnd::back`], along the path's
 //!   first direction. Likewise at the far end. An end held out
-//!   ([`PathEnd::hold`]) keeps its first ink that far out instead.
+//!   ([`PathEnd::hold`]) keeps its first ink that far out instead. Where
+//!   the pattern's inks touch, an end's gap has air on top: none where the
+//!   path leaves along the inks' own reading direction and so meets the
+//!   boxes, up to half of the beat it is laid at where it leaves across it
+//!   ([`Track::stand_off`], #421). The inks are as many as with none: a
+//!   short path presses them together for it, and drops none.
 //!
 //! Nothing is reversed: an ornament has no reading direction (ruling
 //! R29).
@@ -495,6 +500,12 @@ pub(super) trait Track {
     fn center(&self, s: f32, size: Vec2) -> Vec2;
     /// The way it runs at its start, and at its end.
     fn ends(&self) -> (Vec2, Vec2);
+    /// Of half a beat, the share by which touching marks stand off what
+    /// lies at an end the track runs along `dir` at (#421, [`stand_off`]):
+    /// none, unless it says otherwise.
+    fn stand_off(&self, _dir: Vec2) -> f32 {
+        0.0
+    }
     /// How large its positions are, what a tolerance on them is resolved
     /// against ([`resolved`]).
     fn magnitude(&self) -> f32;
@@ -556,6 +567,12 @@ struct Open {
 impl Track for Open {
     fn length(&self) -> f32 {
         self.length
+    }
+
+    /// The steeper it runs, up to half steep: a stroke across the way it
+    /// runs would lie on the border as part of it.
+    fn stand_off(&self, dir: Vec2) -> f32 {
+        (2.0 * dir.y.abs()).min(1.0)
     }
 
     fn at(&self, s: f32) -> (Vec2, Vec2) {
@@ -978,6 +995,140 @@ thread_local! {
     pub(crate) static PITCH_EDGE: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
 }
 
+/// How a trail is laid ([`place_trail`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TrailLay<'a> {
+    /// What its first ink keeps clear of, as a line's first does.
+    pub(crate) start: PathEnd<'a>,
+    /// The gap its first ink keeps from that.
+    pub(crate) first: f32,
+    /// What is added to its first gap between two inks for its letter
+    /// spacing; each later one adds less, as its inks are smaller.
+    pub(crate) spacing: f32,
+    /// How much wider than its natural gap its last is set, each one
+    /// before it by its share of that.
+    pub(crate) slack: f32,
+    /// How far a run with no ink to lay goes on past where its first
+    /// would lie.
+    pub(crate) blank: f32,
+}
+
+/// Where a trail ends: its last ink's box, and the way it runs there; and
+/// how large its first is, and halfway from that to its last the point,
+/// and the way.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TrailEnd {
+    pub(crate) ink: Rect,
+    pub(crate) dir: Vec2,
+    pub(crate) first: Vec2,
+    pub(crate) mid: (Vec2, Vec2),
+}
+
+/// Lay each inked cluster of `run` once along `path` from its start, each
+/// its natural gap from the one before it, whatever is left of the path
+/// past them and however far they run on past its end, straight: the
+/// trail a far line draws at each end. A run with no ink lays nothing, and
+/// ends where [`TrailLay::blank`] says. `None` for a path of no length.
+///
+/// Cost: O(the run's inks), each at most [`BRACKET_ROUNDS`] gap measures;
+/// O(`start`'s boxes) for each measure of the first.
+pub(crate) fn place_trail(
+    run: &ShapedRun,
+    path: &[Curve],
+    lay: TrailLay<'_>,
+) -> Option<(PlacedRun, TrailEnd)> {
+    let clusters = clusters_of(&run.glyphs, 0..run.glyphs.len());
+    let marks = marks_of(run, &clusters, 0.0);
+    let arc = ArcPath::open(path, (0.25 * run.line_height).max(MIN_TABLE_SPACING));
+    let length = arc.length();
+    if arc.too_long() || length.is_nan() || length <= 0.0 {
+        return None;
+    }
+    let direction = |curve: Option<&Curve>, t: f32| {
+        curve
+            .map_or(Vec2::X, |c| c.derivative(t))
+            .try_normalize()
+            .unwrap_or(Vec2::X)
+    };
+    let track = Open {
+        arc,
+        length,
+        start_dir: direction(path.first(), 0.0),
+        end_dir: direction(path.last(), 1.0),
+        gaps: Cell::new(0),
+    };
+    if marks.is_empty() {
+        let start = lay.first.max(lay.start.hold);
+        let (on, dir) = track.at(start + lay.blank);
+        let end = TrailEnd {
+            ink: Rect::new(on, Vec2::ZERO),
+            dir,
+            first: Vec2::ZERO,
+            mid: track.at(start + 0.5 * lay.blank),
+        };
+        return Some((PlacedRun::default(), end));
+    }
+    let ink_box = |k: usize, s: f32| {
+        let size = marks[k].size();
+        Rect::new(track.center(s, size) - size * 0.5, size)
+    };
+    let reach = track.reach(marks[0].size(), track.start_dir);
+    let limit = (reach - lay.start.back.max(0.0)).max(lay.start.hold);
+    let first = lay.first
+        + stand_off(
+            &track,
+            unbroken(&marks),
+            marks[0].size().x + marks[0].gap,
+            track.start_dir,
+        );
+    let from_start = |s: f32| {
+        let ink = ink_box(0, s);
+        let near = |i: &Rect| gap_between(i, &ink);
+        lay.start.inks.iter().map(near).fold(f32::INFINITY, f32::min)
+    };
+    let mut s = if lay.start.inks.is_empty() {
+        (reach + first).max(limit)
+    } else {
+        bisect(&from_start, first, reach + first, length).max(limit)
+    };
+    let first = s;
+    let mut centers = vec![(0, track.center(s, marks[0].size()))];
+    let largest = marks[0].size().max_element().max(f32::MIN_POSITIVE);
+    for k in 1..marks.len() {
+        let (was, across) = (ink_box(k - 1, s), (marks[k - 1].size() + marks[k].size()).x * 0.5);
+        let smaller = (marks[k].size().max_element() / largest).min(1.0);
+        let loose = lay.slack * k as f32 / (marks.len() - 1) as f32;
+        let want = marks[k - 1].gap + lay.spacing * smaller + loose;
+        let gap = |t: f32| {
+            let here = ink_box(k, t);
+            let between = (here.origin + here.size * 0.5 - was.origin - was.size * 0.5).abs();
+            kept_gap(
+                gap_between(&was, &here),
+                between,
+                (across, 0.0),
+                want,
+                marks[k - 1].row,
+            )
+        };
+        s = bisect(&gap, want, s + across + want, length).max(s);
+        centers.push((k, track.center(s, marks[k].size())));
+    }
+    let (last, half) = (marks.len() - 1, 0.5 * (first + s));
+    Some((
+        PlacedRun {
+            glyphs: glyphs_at(run, &clusters, &marks, &centers),
+            truncated: false,
+            pushed: 0.0,
+        },
+        TrailEnd {
+            ink: ink_box(last, s),
+            dir: track.at(s).1,
+            first: marks[0].size(),
+            mid: track.at(half),
+        },
+    ))
+}
+
 /// The glyphs of `marks[k]`'s cluster for each `(k, center)` of
 /// `centers`, the cluster's ink centered there: its glyphs at their pens
 /// in its box, as shaped.
@@ -1003,6 +1154,19 @@ pub(super) fn glyphs_at(
         }
     }
     glyphs
+}
+
+/// How far, besides its gap, the ink nearest an end of `track` stands off
+/// what lies there (#421), the track running along `dir` at it and its
+/// inks set `beat` apart: half of that at most, for marks that show no gap
+/// ([`unbroken`]), whose strokes would lie on a border they do not meet
+/// end on ([`Track::stand_off`]); no other stands off more than its gap.
+fn stand_off(track: &impl Track, unbroken: bool, beat: f32, dir: Vec2) -> f32 {
+    if unbroken {
+        0.5 * beat.max(0.0) * track.stand_off(dir)
+    } else {
+        0.0
+    }
 }
 
 /// Lay `marks` along `track` as whole inks, evenly gapped from end to
@@ -1068,6 +1232,14 @@ pub(super) fn pitch(
     };
     // The slack at which every gap is its natural one.
     let natural = 0.0 - base;
+    // What an end keeps from what lies there besides (#421): of the beat
+    // as the slack leaves it, so pressed together the marks give of it as
+    // they do of every gap.
+    let beat = marks.iter().map(|m| m.size().x + m.gap).sum::<f32>() / count as f32;
+    let aired = |at: usize, slack: f32| -> f32 {
+        let (dir, drawn) = ([start_dir, end_dir][at], beat + slack - natural);
+        end_want(slack) + stand_off(track, unbroken, drawn, dir)
+    };
     let size_of = |k: usize| mark_of(k).size();
     let ink_box = |k: usize, s: f32| {
         let size = size_of(k);
@@ -1231,14 +1403,14 @@ pub(super) fn pitch(
     // falling less short of its end gap as the slack grows.
     let lay = |n: usize, slack: f32, mut centers: Vec<f32>| -> Lay {
         centers.clear();
-        let mut s = f64::from(first_at(end_want(slack)));
+        let mut s = f64::from(first_at(aired(0, slack)));
         for k in 0..n {
             if k > 0 {
                 s = next_at(k - 1, s, gap_of(k - 1) + slack);
             }
             centers.push(s as f32);
         }
-        let missed = (f64::from(last_at(n - 1, end_want(slack))) - s) as f32;
+        let missed = (f64::from(last_at(n - 1, aired(1, slack))) - s) as f32;
         Lay {
             slack,
             missed,
@@ -1249,6 +1421,7 @@ pub(super) fn pitch(
     // passes where it would sit as the last.
     let lasts: Vec<f32> = (0..count).map(|k| last_at(k, end_want(natural))).collect();
     let mut fitted = 0;
+    let mut left = f64::INFINITY;
     let mut s = f64::from(first_at(end_want(natural)));
     while fitted < cap && s <= f64::from(lasts[fitted % count]) {
         if !go(fitted + 1) {
@@ -1258,6 +1431,7 @@ pub(super) fn pitch(
             }
             break;
         }
+        left = f64::from(lasts[fitted % count]) - s;
         s = next_at(fitted, s, gap_of(fitted) + natural);
         fitted += 1;
     }
@@ -1281,10 +1455,10 @@ pub(super) fn pitch(
     // positions they are read from: the boxes', and those along the track,
     // which round an outline are counted from its start, not the run's.
     let measure = |lay: &Lay| -> (Off, f32) {
-        let (n, want) = (lay.centers.len(), end_want(lay.slack));
+        let (n, wants) = (lay.centers.len(), [0, 1].map(|at| aired(at, lay.slack)));
         let first = ink_box(0, lay.centers[0]);
         let mut before = first;
-        let mut at = far(&before).max(track.magnitude()).max(want);
+        let mut at = far(&before).max(track.magnitude()).max(wants[0].max(wants[1]));
         let mut between = 0.0_f32;
         for (k, &s) in lay.centers.iter().enumerate().skip(1) {
             let here = ink_box(k, s);
@@ -1299,7 +1473,7 @@ pub(super) fn pitch(
             (n - 1, length - lay.centers[n - 1], &before),
         ];
         let end = [0, 1]
-            .map(|at| end_off(at, ends[at].0, ends[at].1, ends[at].2, want, allowed))
+            .map(|at| end_off(at, ends[at].0, ends[at].1, ends[at].2, wants[at], allowed))
             .into_iter()
             .fold(0.0, f32::max);
         (Off { between, end }, at)
@@ -1495,9 +1669,19 @@ pub(super) fn pitch(
     // natural one; on a tight track, before any looser, the loosest whose
     // slack is not above it (a hair above it, as the slack is solved, is
     // that).
+    //
+    // Marks that stand off an end are as many as touching it they would be,
+    // pressed together for it: the air gives way, and none of them does.
+    let as_touching = if left <= f64::from(tolerance) {
+        fitted
+    } else {
+        fitted + 1
+    }
+    .min(cap);
+    let stands_off = [0, 1].iter().any(|&at| aired(at, natural) > end_want(natural));
     let mut candidates: Vec<(usize, Solve, f32)> = [fitted, fitted + 1]
         .into_iter()
-        .filter(|&n| n > 0 && n <= cap)
+        .filter(|&n| n > 0 && n <= cap && (!stands_off || n == as_touching))
         .filter_map(|n| slack_for(n).map(|solve| (n, solve)))
         .map(|(n, solve)| {
             let slack = solve.slack() - natural;

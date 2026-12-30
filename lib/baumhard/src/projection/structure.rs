@@ -546,6 +546,9 @@ impl Projector {
                 self.queue(work, Dependent::new(id, Stage::Geometry));
             } else if let Some(unit) = self.own_unit(tree, id) {
                 let stage = self.touch_stage(el, id, unit);
+                if matches!(el, DocElement::Span(_)) {
+                    self.mark(work, ProjectionInput::Text(unit));
+                }
                 self.queue(work, Dependent::new(unit, stage));
             }
         }

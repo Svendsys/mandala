@@ -2555,7 +2555,8 @@ struct EndRead {
     /// How far along the path from the end its ink's center lies.
     along: f32,
     /// The end's gap, and the one it is owed: the median gap between two
-    /// inks, or none of a glyph that touches the next in a row.
+    /// inks; of a glyph that touches the next in a row none on the level,
+    /// and up to half its beat the steeper its path runs there.
     gap: f32,
     own: f32,
 }
@@ -2576,7 +2577,10 @@ fn ends_read(p: &Projected, state: &LineState, at_least: usize) -> Option<([EndR
     };
     // A glyph whose ink is as wide as its advance touches the next in a row:
     // it is laid by a beat, no gap at its ends (ruling B52.5).
-    let between = if own[0].size.x >= body.run.glyphs[0].advance {
+    // But where the path runs steeply it stands half a beat off, of the
+    // beat as it is drawn (#421).
+    let touching = own[0].size.x >= body.run.glyphs[0].advance;
+    let between = if touching {
         0.0
     } else {
         median(own.windows(2).map(|w| gap(&w[0], &w[1])).collect())
@@ -2621,7 +2625,7 @@ fn ends_read(p: &Projected, state: &LineState, at_least: usize) -> Option<([EndR
         .iter()
         .flat_map(|c| (0..=2000_u16).map(move |i| c.point(f32::from(i) / 2000.0)))
         .collect();
-    let reads = [0, 1].map(|k| {
+    let ways = [0, 1].map(|k| {
         let ink = if k == 0 { own[0] } else { own[own.len() - 1] };
         let (first, towards) = if k == 0 {
             (points[0], state.path[0].derivative(0.0))
@@ -2660,6 +2664,21 @@ fn ends_read(p: &Projected, state: &LineState, at_least: usize) -> Option<([EndR
             }
             nearest.1
         };
+        (ink, towards, along)
+    });
+    // The median, as of the gaps: a bend sets two inks further apart.
+    let beat = median(
+        own.windows(2)
+            .map(|w| w[0].center().distance(w[1].center()))
+            .collect(),
+    );
+    let reads = [0, 1].map(|k| {
+        let (ink, towards, along) = ways[k];
+        let owed = if touching {
+            0.5 * beat * (2.0 * towards.y.abs()).min(1.0)
+        } else {
+            between
+        };
         let half = 0.5 * (ink.max() - ink.origin);
         let edge = (half.x / towards.x.abs().max(1e-6))
             .min(half.y / towards.y.abs().max(1e-6))
@@ -2676,15 +2695,15 @@ fn ends_read(p: &Projected, state: &LineState, at_least: usize) -> Option<([EndR
         // Held by its limit, to a thousandth of the way there: how far
         // along the path's own table puts a point.
         let off = if along <= limit + 1e-2 + 1e-3 * along.abs() {
-            (between - near).max(0.0)
+            (owed - near).max(0.0)
         } else {
-            (near - between).abs()
+            (near - owed).abs()
         };
         EndRead {
             off,
             along,
             gap: near,
-            own: between,
+            own: owed,
         }
     });
     Some((reads, uneven))
@@ -2740,7 +2759,7 @@ fn test_projection_a_held_connector_starts_at_its_hold() {
     let hold = state.fans[0].hold;
     let ([start, end], _) = ends_read(&p, state, 30).expect("a connector of thirty inks");
     assert!(
-        hold > 20.0 && start.gap > start.own + 5.0,
+        hold > 20.0 && start.gap > start.own + 1.0,
         "precondition: it is held out, further than its gap asks: {hold}, {start:?}"
     );
     assert!(

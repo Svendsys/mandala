@@ -444,6 +444,12 @@ pub extern "C" fn drawn_tree() -> u32 {
 
 /// See [`draw`].
 #[no_mangle]
+pub extern "C" fn drawn_far_tree() -> u32 {
+    draw("far_tree")
+}
+
+/// See [`draw`].
+#[no_mangle]
 pub extern "C" fn drawn_one_rings() -> u32 {
     draw("one_rings")
 }

@@ -70,3 +70,6 @@ mod shaping_work_tests;
 mod steps_tests;
 /// The projected document and the oracle's check.
 pub mod support;
+/// Far voices: what a line drawn as portals draws at its ends (#421).
+#[cfg(test)]
+mod voice_tests;

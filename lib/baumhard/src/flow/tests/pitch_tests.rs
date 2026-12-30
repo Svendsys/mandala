@@ -199,7 +199,7 @@ pub fn do_flow_pitched_keeps_marks_that_touch_in_a_row_to_its_beat() {
             (least, most) = (least.min(beat), most.max(beat));
             gap = gap.max(apart(&pair[0], &pair[1]));
         }
-        (least, most, gap)
+        (boxes.len(), least, most, gap)
     };
     let line = |x: f32, y: f32| Curve::Line(Vec2::ZERO, Vec2::new(x, y));
     let arch = Curve::Cubic(
@@ -214,9 +214,17 @@ pub fn do_flow_pitched_keeps_marks_that_touch_in_a_row_to_its_beat() {
         ("diagonal", line(75.0, 75.0)),
         ("arch", arch),
     ] {
-        let (least, most, gap) = read(&dash, &path, 0.0);
+        let (count, least, most, gap) = read(&dash, &path, 0.0);
+        // Round the arch the marks turn, and a beat is read between the
+        // centers of their boxes: half a percent of it.
+        let same = if way == "arch" { 0.03 } else { 0.02 };
+        // Its marks as many as touch, a line across gives of its beat no
+        // more than its last mark, and any other what it stands off with
+        // too: two beats in all, shared by all of them (#421).
+        let given = if way == "across" { 1.0 } else { 2.0 };
+        let floor = 6.0 * (1.0 - given / count as f32) - same;
         assert!(
-            most - least <= 0.02 && most <= 6.0 + 1e-3 && least >= 5.5,
+            most - least <= same && most <= 6.0 + 1e-3 && least >= floor,
             "{way}: beats of {least} to {most}, a row's 6"
         );
         match way {
@@ -224,15 +232,15 @@ pub fn do_flow_pitched_keeps_marks_that_touch_in_a_row_to_its_beat() {
             "down" => assert!(gap >= 4.5, "a ladder down: {gap} between two rungs"),
             _ => {}
         }
-        let (least, most, _) = read(&dash, &path, 3.0);
+        let (_, least, most, _) = read(&dash, &path, 3.0);
         assert!(
             most - least <= 0.02 && (least - 9.0).abs() <= 0.6,
             "{way}, spaced: beats of {least} to {most}, a row's 6 and 3"
         );
     }
-    let (least, most, gap) = read(&bar, &line(0.0, 203.0), 0.0);
+    let (count, least, most, gap) = read(&bar, &line(0.0, 203.0), 0.0);
     assert!(
-        least >= 11.0 && most <= 11.8 + 1e-3 && gap <= -0.2 + 1e-3,
+        least >= 11.8 * (1.0 - 2.0 / count as f32) - 0.02 && most <= 11.8 + 1e-3 && gap <= -0.2 + 1e-3,
         "bars down: {least} to {most} apart, touching as in a row at 11.8"
     );
     let boxes = inks(&bar, &place_pitched(&bar, &arch, 0.0, [NO_END; 2]));

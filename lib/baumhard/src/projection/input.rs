@@ -53,6 +53,11 @@ pub enum ProjectionInput {
     /// a ring's ink box changed, or a ring left; a node with no ring marks
     /// its [`Self::Geometry`] instead, which the paths read too.
     Reach(NodeId),
+    /// The text of a section's spans (#421): read by the lines drawn as
+    /// portals that quote it, at their other nodes. Marked for the unit of
+    /// every span touched; a span that comes, goes or moves marks its
+    /// section's row, and a span's style is its own input.
+    Text(NodeId),
     /// The faces of an installed family, by a hash of its name
     /// ([`installed_family`]): read by every resolution of a unit whose
     /// text resolved to draw in it, whether or not this machine has it.
@@ -104,9 +109,9 @@ pub enum Stage {
     Shape,
     /// A flow's placement.
     Place,
-    /// The placement of the portal ends of a portal link, or of a line
-    /// drawn as a portal at each end (#316), once the junctions of the
-    /// portal ends are fanned: a line is judged when it is laid, before
+    /// The placement of the portal ends of a portal link, or of the
+    /// two ends of a line too long to follow (#316, #421), once the
+    /// junctions of the portal ends are fanned: a line is judged when it is laid, before
     /// them. It records no reads of its own: whatever it reads, the path's
     /// `Place` or `Geometry` reads, and each queues it.
     Ends,
