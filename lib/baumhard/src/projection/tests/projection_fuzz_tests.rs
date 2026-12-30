@@ -1694,6 +1694,7 @@ fn test_the_untangle_ceiling_is_overshot_by_one_lane_at_most() {
             via: Vec::new(),
             width: 0.01,
             straight: true,
+            band: None,
         })
         .collect();
     UNTANGLE_SAMPLED.with(|c| c.set(0));

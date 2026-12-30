@@ -327,6 +327,23 @@ pub(crate) struct Fanned {
     /// Whether a line of words leaves the junction, this path or another:
     /// what is not laid as whole glyphs is then held out as they are (#431).
     pub(crate) worded: bool,
+    /// Its place among the lines between the same two sides, where there
+    /// are more than it (#438).
+    pub(crate) band: Option<Banded>,
+}
+
+/// A line's place in the band that the lines between the same two sides of
+/// the same two nodes draw together (#438): beside the way one line alone
+/// would take between them, the band's middle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Banded {
+    /// How far beside the middle it runs, positive to the right of the way
+    /// from the node of the lower id to the other, seen on the screen.
+    pub(crate) aside: f32,
+    /// How the middle leaves this end: its turn from the side's normal, and
+    /// how far it runs straight.
+    pub(crate) turn: f32,
+    pub(crate) lead: f32,
 }
 
 impl Default for Fanned {
@@ -336,6 +353,7 @@ impl Default for Fanned {
             hold: 0.0,
             handles: 1.0,
             worded: false,
+            band: None,
         }
     }
 }
@@ -375,6 +393,9 @@ pub(crate) struct Attach {
     /// How far the path runs straight from the side before it bends: its
     /// first two glyphs' reach.
     pub(crate) lead: f32,
+    /// How tall its glyphs stand, which the air between the lines of a band
+    /// is measured by (#438).
+    pub(crate) tall: f32,
 }
 
 /// One end of a far line (#421): a voice.

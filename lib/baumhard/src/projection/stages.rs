@@ -34,8 +34,9 @@ use crate::projection::geometry::{self, drawn_rect, label_center, points};
 use crate::projection::input::{Dependent, ProjectionInput, Reads, Stage};
 use crate::projection::shapes::ShapeCache;
 use crate::projection::state::{
-    Attach, BoxFlow, BoxKey, EndState, Fanned, FarState, JunctionKey, LabelState, Lean, LineState, OwnFields,
-    PathFlow, Placed, ProjectedUnit, RingResolved, RunFlow, RunKey, TrailFlow, UnitBody, LINE_SLOTS,
+    Attach, Banded, BoxFlow, BoxKey, EndState, Fanned, FarState, JunctionKey, LabelState, Lean, LineState,
+    OwnFields, PathFlow, Placed, ProjectedUnit, RingResolved, RunFlow, RunKey, TrailFlow, UnitBody,
+    LINE_SLOTS,
 };
 use crate::projection::structure::element;
 use crate::projection::voice;
@@ -1254,6 +1255,7 @@ impl Projector {
             }
         };
         let lead = 2.0 * (gap + size);
+        let tall = air.map_or(size, |air| air.tall());
         let ends = [(from, a, anchors.0, b), (to, b, anchors.1, a)];
         let attach = ends.map(|(node, own, anchor, other)| {
             let side = geometry::side_toward(own, anchor, other.center());
@@ -1268,6 +1270,7 @@ impl Projector {
                 spread,
                 clear,
                 lead,
+                tall,
             }
         });
         let Some(UnitBody::Line(line)) = self.units.get_mut(&id).map(|u| &mut u.body) else {
@@ -1456,7 +1459,7 @@ impl Projector {
         match key.1 {
             Some(side) => {
                 // Each path's end here and its other end.
-                let mut fan: Vec<(NodeId, usize, Attach, Attach, Vec<Vec2>, bool)> = members
+                let mut fan: Vec<FanEnd> = members
                     .iter()
                     .filter_map(|p| match at(p) {
                         Some(UnitBody::Line(line)) => line.attach.iter().enumerate().find_map(|(k, a)| {
@@ -1469,7 +1472,7 @@ impl Projector {
                     .collect();
                 // A straight path leaves in its one segment's direction,
                 // which no fan turns: the others fan round it.
-                let member = |m: &(NodeId, usize, Attach, Attach, Vec<Vec2>, bool)| geometry::FanMember {
+                let member = |m: &FanEnd| geometry::FanMember {
                     spread: m.2.spread,
                     clear: m.2.clear,
                     fixed: m.5.then(|| geometry::turn_to(m.2.normal, m.3.point - m.2.point)),
@@ -1499,19 +1502,47 @@ impl Projector {
                 } else {
                     lead + hold
                 };
-                let order = |m: &(NodeId, usize, Attach, Attach, Vec<Vec2>, bool)| {
+                let bands = bands_of(key.0, &fan);
+                let band_of = |m: &FanEnd| bands.iter().position(|b| b.joins(&m.3));
+                // The lines a band runs beside end at one place, and turn
+                // toward it by one lead; between them, their ids say, the
+                // other way round at the other end, so none crosses another.
+                let order = |m: &FanEnd| {
                     if m.5 {
                         return geometry::turn_to(m.2.normal, m.3.point - m.2.point);
                     }
                     let from = m.2.point + m.2.normal * reach;
-                    geometry::turn_to(m.2.normal, m.3.point + m.3.normal * m.3.lead - from)
+                    let lead = band_of(m).map_or(m.3.lead, |b| bands[b].lead);
+                    geometry::turn_to(m.2.normal, m.3.point + m.3.normal * lead - from)
                 };
-                fan.sort_by(|a, b| order(a).total_cmp(&order(b)).then(a.0.cmp(&b.0)));
+                let back = |m: &FanEnd| band_of(m).is_some() && key.0 > m.3.node;
+                fan.sort_by(|a, b| {
+                    let ids = || match back(a) && back(b) {
+                        true => b.0.cmp(&a.0),
+                        false => a.0.cmp(&b.0),
+                    };
+                    order(a).total_cmp(&order(b)).then_with(ids)
+                });
                 let turns = geometry::fan(&fan.iter().map(member).collect::<Vec<_>>());
+                // Each band leaves midway between its first and its last.
+                let banded: Vec<Option<(usize, Banded)>> = fan
+                    .iter()
+                    .map(|m| {
+                        let b = band_of(m)?;
+                        let aside = bands[b].aside(m.0)?;
+                        let of = |n: &(&FanEnd, &(f32, f32))| bands[b].aside(n.0 .0).is_some();
+                        let mut own = fan.iter().zip(&turns).filter(of).map(|(_, t)| t.0);
+                        let first = own.next()?;
+                        let turn = 0.5 * (first + own.last().unwrap_or(first));
+                        let lead = bands[b].lead;
+                        Some((b, Banded { aside, turn, lead }))
+                    })
+                    .collect();
                 let lanes: Vec<geometry::Lane> = fan
                     .iter()
                     .zip(&turns)
-                    .map(|(m, &(turn, hold))| geometry::Lane {
+                    .zip(&banded)
+                    .map(|((m, &(turn, hold)), band)| geometry::Lane {
                         start: (
                             m.2.point,
                             Vec2::from_angle(turn).rotate(m.2.normal),
@@ -1529,15 +1560,24 @@ impl Projector {
                             false => 0.5 * m.2.lead,
                         },
                         straight: m.5,
+                        band: band.map(|(id, b)| geometry::Beside {
+                            id,
+                            aside: if key.0 > m.3.node { -b.aside } else { b.aside },
+                            way: Vec2::from_angle(b.turn).rotate(m.2.normal),
+                            lead: b.lead,
+                        }),
                     })
                     .collect();
                 let untangled = geometry::untangle(&lanes, worded);
-                for ((m, &(turn, hold)), &handles) in fan.iter().zip(&turns).zip(&untangled) {
+                for (((m, &(turn, hold)), &handles), band) in
+                    fan.iter().zip(&turns).zip(&untangled).zip(&banded)
+                {
                     let value = Fanned {
                         turn,
                         hold,
                         handles,
                         worded,
+                        band: band.map(|(_, b)| b),
                     };
                     if let Some(UnitBody::Line(line)) = self.units.get_mut(&m.0).map(|u| &mut u.body) {
                         if line.fans[m.1] != value {
@@ -2618,13 +2658,98 @@ pub(crate) fn line_curves(
     if straight {
         return vec![Curve::Line(start.point, end.point)];
     }
-    let turned = |a: &Attach, k: usize| Vec2::from_angle(fans[k].turn).rotate(a.normal);
+    let turned = |a: &Attach, turn: f32| Vec2::from_angle(turn).rotate(a.normal);
+    let handles = fans[0].handles.min(fans[1].handles);
+    let ways = [turned(start, fans[0].turn), turned(end, fans[1].turn)];
+    if let (Some(a), Some(b)) = (fans[0].band, fans[1].band) {
+        let middle = geometry::path_through(
+            (start.point, turned(start, a.turn), a.lead),
+            (end.point, turned(end, b.turn), b.lead),
+            &[],
+            handles,
+        );
+        let ends = [(ways[0], fans[0].hold), (ways[1], fans[1].hold)];
+        let aside = if start.node > end.node { -a.aside } else { a.aside };
+        return geometry::path_beside(&middle, aside, ends);
+    }
     geometry::path_through(
-        (start.point, turned(start, 0), start.lead + fans[0].hold),
-        (end.point, turned(end, 1), end.lead + fans[1].hold),
+        (start.point, ways[0], start.lead + fans[0].hold),
+        (end.point, ways[1], end.lead + fans[1].hold),
         via,
-        fans[0].handles.min(fans[1].handles),
+        handles,
     )
+}
+
+/// One path's end at a junction, as [`Projector::refan`] reads it: the
+/// path, which of its ends it is, how that and its other end leave their
+/// nodes, its control points, and whether it is straight.
+type FanEnd = (NodeId, usize, Attach, Attach, Vec<Vec2>, bool);
+
+/// The lines of one side of a node that go to one side of one other (#438).
+struct BandAt {
+    /// The other node, and its side.
+    far: (NodeId, crate::document::values::Anchor),
+    /// Each line in it, by id, and how far beside the band's middle it runs
+    /// ([`Banded::aside`]).
+    lines: Vec<(NodeId, f32)>,
+    /// How far the middle runs straight from either end: the furthest any
+    /// of its lines alone would.
+    lead: f32,
+}
+
+impl BandAt {
+    /// Whether a line whose other end is `far` runs between the same two
+    /// sides: one with control points too, which is none of its lines.
+    fn joins(&self, far: &Attach) -> bool {
+        self.far == (far.node, far.side)
+    }
+
+    /// Where `line` runs, if it is one of the band's. O(log lines).
+    fn aside(&self, line: NodeId) -> Option<f32> {
+        let at = self.lines.binary_search_by(|l| l.0.cmp(&line)).ok()?;
+        Some(self.lines[at].1)
+    }
+}
+
+/// How much air lies between two neighbors of a band (#438), in heights of
+/// the taller one's glyphs.
+const BAND_AIR: f32 = 2.0;
+
+/// The bands among the paths `fan` that leave one side of `node`: every two
+/// or more of them that go to the same side of the same other node, and are
+/// neither straight nor bent by control points of their own. Both ends of a
+/// band read the same of it. O(the paths, sorted).
+fn bands_of(node: NodeId, fan: &[FanEnd]) -> Vec<BandAt> {
+    let mut lines: Vec<&FanEnd> = fan
+        .iter()
+        .filter(|m| m.4.is_empty() && !m.5 && m.3.node != node)
+        .collect();
+    let far = |m: &FanEnd| (m.3.node, m.3.side);
+    lines.sort_by(|a, b| {
+        let side = |m: &FanEnd| m.3.side as u8;
+        (a.3.node, side(a), a.0).cmp(&(b.3.node, side(b), b.0))
+    });
+    let bands = lines.chunk_by(|a, b| far(a) == far(b)).filter(|c| c.len() > 1);
+    bands
+        .map(|band| {
+            let clear = |m: &FanEnd| m.2.clear.max(m.3.clear);
+            // Where each line runs, beside the first.
+            let mut at = vec![0.0_f32];
+            for two in band.windows(2) {
+                let (a, b) = (two[0], two[1]);
+                let (tall, sum) = (a.2.tall.max(b.2.tall), a.2.tall + b.2.tall);
+                let pitch = (0.5 * sum + BAND_AIR * tall).max(clear(a)).max(clear(b));
+                at.push(at[at.len() - 1] + pitch);
+            }
+            let (first, last) = (band[0], band[band.len() - 1]);
+            let middle = 0.5 * (at[at.len() - 1] + 0.5 * (last.2.tall - first.2.tall));
+            BandAt {
+                far: far(first),
+                lines: band.iter().zip(at).map(|(m, at)| (m.0, at - middle)).collect(),
+                lead: band.iter().map(|m| m.2.lead).fold(0.0, f32::max),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

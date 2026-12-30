@@ -440,6 +440,100 @@ pub(crate) fn path_through(
     curves
 }
 
+/// The way of one line of a band (#438), `aside` from its `middle`, to the
+/// right of the way it runs: from the middle's first point along the way it
+/// leaves in, as far as it is held out, never past a quarter of the way to
+/// the other end; then over to its place and along it; and to the other end
+/// as it left the first. `ends` are how it leaves each: its way there, and
+/// its hold.
+///
+/// It comes to its place where its way out and its place meet, rounded: as
+/// far past the hold again as it was from there, but between one and three
+/// times as far as it still has to go over.
+///
+/// Cost: O(1): the middle has at most three curves, read at a fixed number
+/// of points. A few allocations.
+pub(crate) fn path_beside(middle: &[Curve], aside: f32, ends: [(Vec2, f32); 2]) -> Vec<Curve> {
+    let (Some(first), Some(last)) = (middle.first(), middle.last()) else {
+        return Vec::new();
+    };
+    let points = [first.point(0.0), last.point(1.0)];
+    let chord = points[0].distance(points[1]);
+    let arc = ArcPath::open(middle, (chord / BESIDE_READS).max(1e-2));
+    let length = arc.length();
+    // The middle `s` along from end `k`, and which way it runs on there; and
+    // the point beside it.
+    let at = |k: usize, s: f32| match k {
+        0 => arc.at(s),
+        _ => {
+            let (point, way) = arc.at(length - s);
+            (point, -way)
+        }
+    };
+    let own = [aside, -aside];
+    let beside = |k: usize, s: f32| {
+        let (point, way) = at(k, s);
+        (point + way.perp() * own[k], way)
+    };
+    // Where each end's hold ends, how far along the middle that lies, and how
+    // much further along it the line has come over.
+    let leave = |k: usize| {
+        let (way, hold) = ends[k];
+        let hold = if hold.is_finite() {
+            hold.clamp(0.0, 0.25 * chord)
+        } else {
+            0.0
+        };
+        let from = points[k] + way * hold;
+        let guess = hold * way.dot(at(k, 0.0).1).max(0.0);
+        let (point, along) = at(k, guess);
+        let s = (guess + (from - point).dot(along)).max(0.0);
+        let (point, along) = at(k, s);
+        let left = own[k] - (from - point).dot(along.perp());
+        let slope = along.perp_dot(way) / along.dot(way).max(1e-3);
+        let over = match left / slope {
+            meet if meet > 0.0 => (2.0 * meet).clamp(left.abs(), 3.0 * left.abs()),
+            _ => 3.0 * left.abs(),
+        };
+        (from, s, over.max(0.5 * hold))
+    };
+    let (a, b) = (leave(0), leave(1));
+    let share = ((length - a.1 - b.1) / (a.2 + b.2)).clamp(0.0, 1.0);
+    let share = if share.is_finite() { share } else { 0.0 };
+    let placed = [a.1 + share * a.2, length - b.1 - share * b.2];
+    let mut curves = Vec::with_capacity(BESIDE_PIECES + 4);
+    if a.0 != points[0] {
+        curves.push(Curve::Line(points[0], a.0));
+    }
+    let mut here = (a.0, ends[0].0);
+    let run = placed[1] - placed[0];
+    let pieces = if run > 1e-3 * length { BESIDE_PIECES } else { 0 };
+    for k in 0..=pieces {
+        let there = beside(0, placed[0] + run * k as f32 / pieces.max(1) as f32);
+        curves.push(bend(here, there));
+        here = there;
+    }
+    curves.push(bend(here, (b.0, -ends[1].0)));
+    if b.0 != points[1] {
+        curves.push(Curve::Line(b.0, points[1]));
+    }
+    curves
+}
+
+/// How many points of its middle [`path_beside`] reads the way of one of
+/// its lines from, about, and how many curves it draws it as.
+const BESIDE_READS: f32 = 64.0;
+const BESIDE_PIECES: usize = 8;
+
+/// The curve from one point to another, leaving the one and reaching the
+/// other in the ways given, as near an arc as a cubic is: its handles are as
+/// long as those of the arc that turns as far. O(1).
+fn bend((from, out): (Vec2, Vec2), (to, into): (Vec2, Vec2)) -> Curve {
+    let half = 0.25 * out.angle_to(into);
+    let handle = from.distance(to) / (3.0 * half.cos().powi(2));
+    Curve::Cubic(from, from + out * handle, to - into * handle, to)
+}
+
 /// `curves` less how far a path is held out at its start and at its end
 /// beside a line of words, `held`, nothing where that is not positive: what
 /// its words, or its marks, are laid along. A path held out runs straight
@@ -520,9 +614,45 @@ pub(crate) struct Lane {
     /// Whether it is one straight segment from end to end, which its
     /// handles do not bend.
     pub(crate) straight: bool,
+    /// Its place in a band, whose lines keep the air between them that
+    /// their places give them and turn as one.
+    pub(crate) band: Option<Beside>,
+}
+
+/// A path's place in a band of a junction (#438).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Beside {
+    /// Which of the junction's bands.
+    pub(crate) id: usize,
+    /// How far beside the band's middle it runs, to the right of the way it
+    /// leaves the junction.
+    pub(crate) aside: f32,
+    /// How the middle leaves the junction: its way, and how far it runs
+    /// straight there and at its other end.
+    pub(crate) way: Vec2,
+    pub(crate) lead: f32,
 }
 
 impl Lane {
+    /// Its curves, with `handles` of its handles left. O(its control
+    /// points).
+    fn curves(&self, handles: f32) -> Vec<Curve> {
+        if self.straight {
+            return vec![Curve::Line(self.start.0, self.end.0)];
+        }
+        let Some(band) = self.band else {
+            return path_through(self.start, self.end, &self.via, handles);
+        };
+        let (start, end) = (self.start, self.end);
+        let middle = path_through(
+            (start.0, band.way, band.lead),
+            (end.0, end.1, band.lead),
+            &[],
+            handles,
+        );
+        path_beside(&middle, band.aside, [(start.1, self.hold), (end.1, 0.0)])
+    }
+
     /// Which way it bends once its lead ends, from the direction it leaves
     /// in to its far end: positive as [`turn_to`] turns.
     fn bend(&self) -> f32 {
@@ -594,12 +724,11 @@ pub(crate) fn untangle(lanes: &[Lane], words: bool) -> Vec<f32> {
     }
     let widths: Vec<f32> = lanes.iter().map(|lane| lane.width).collect();
     let lay = |lane: &Lane, h: f32| {
-        let curves = if lane.straight {
-            vec![Curve::Line(lane.start.0, lane.end.0)]
-        } else {
-            path_through(lane.start, lane.end, &lane.via, h)
-        };
-        let taken = sample(&curves, 0.25 * lane.width, CLEARANCE * lane.hold.max(lane.width));
+        let taken = sample(
+            &lane.curves(h),
+            0.25 * lane.width,
+            CLEARANCE * lane.hold.max(lane.width),
+        );
         #[cfg(test)]
         UNTANGLE_SAMPLED.with(|count| count.set(count.get() + taken.len()));
         taken
@@ -625,6 +754,7 @@ pub(crate) fn untangle(lanes: &[Lane], words: bool) -> Vec<f32> {
     // round to round: two lanes neither of which changed are as near, or
     // as clear, as they were ([`NearGrid`]).
     let mut grid = NearGrid::new(&widths);
+    grid.bands = lanes.iter().map(|lane| lane.band.map(|b| b.id)).collect();
     for (k, points) in samples.iter().enumerate() {
         #[cfg(test)]
         UNTANGLE_GRIDDED.with(|count| count.set(count.get() + points.len()));
@@ -674,6 +804,13 @@ pub(crate) fn untangle(lanes: &[Lane], words: bool) -> Vec<f32> {
             fresh[k] = halved != *h;
             *h = halved;
         }
+        // The lines of a band turn as one, as soon as the soonest of them.
+        for k in 0..lanes.len() {
+            let mates = (0..lanes.len()).filter(|&j| j == k || grid.mates(j, k));
+            let least = mates.map(|j| handles[j]).fold(handles[k], f32::min);
+            fresh[k] |= least != handles[k];
+            handles[k] = least;
+        }
     }
     best.1
 }
@@ -693,6 +830,8 @@ fn always_near(lanes: &[Lane], widths: &[f32], taken: &[Vec<Vec2>]) -> usize {
         .map(|(lane, taken)| {
             if lane.straight {
                 std::borrow::Cow::Borrowed(&taken[..])
+            } else if lane.band.is_some() {
+                std::borrow::Cow::Owned(Vec::new())
             } else {
                 std::borrow::Cow::Owned(fixed_samples(lane))
             }
@@ -948,6 +1087,9 @@ fn runs(points: &[Vec2], side: f32) -> impl Iterator<Item = (CellKey, &[Vec2])> 
 /// lane beside it (#346).
 struct NearGrid<'a> {
     widths: &'a [f32],
+    /// Which band each lane is of, if any: none is too near another of its
+    /// own. Empty where there are none.
+    bands: Vec<Option<usize>>,
     /// The side of a coarse cell.
     cell: f32,
     /// Each coarse cell's points, by lane.
@@ -963,10 +1105,17 @@ impl<'a> NearGrid<'a> {
         let widest = widths.iter().copied().fold(0.0_f32, f32::max);
         NearGrid {
             widths,
+            bands: Vec::new(),
             cell: (CLEARANCE * widest).max(1e-3),
             cells: Default::default(),
             fine: vec![Default::default(); widths.len()],
         }
+    }
+
+    /// Whether two lanes are of one band. O(1).
+    fn mates(&self, j: usize, k: usize) -> bool {
+        let of = |k: usize| self.bands.get(k).copied().flatten();
+        of(k).is_some() && of(j) == of(k)
     }
 
     /// Put lane `lane`'s `points` in. O(points).
@@ -1175,6 +1324,7 @@ impl NearSearch<'_> {
                 UNTANGLE_LISTED.with(|count| count.set(count.get() + 1));
                 let known = j == k
                     || self.clear[j]
+                    || grid.mates(j, k)
                     || self.settled(j) && !self.fresh[k]
                     || self.settled(k) && !self.fresh[j];
                 if known || std::mem::replace(&mut self.listed[j], self.stamp) == self.stamp {
