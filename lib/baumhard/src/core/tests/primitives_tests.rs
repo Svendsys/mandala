@@ -852,8 +852,8 @@ fn test_same_content_separates_a_recolor_from_equality() {
 /// `==` half these would pass against a `same_content` that was a
 /// plain alias for `==`, which is exactly the implementation the
 /// renderer's overlay re-shape cache cannot use — under it a
-/// color-picker hover recolors a cell inside an unchanged range and
-/// the cell keeps its old shaped buffers.
+/// cell recolored inside an unchanged range keeps its old shaped
+/// buffers.
 pub fn do_same_content_separates_a_recolor_from_equality() {
     let range = Range::new(0, 4);
     let red = ColorFontRegion::new(range, None, Some([1.0, 0.0, 0.0, 1.0]));

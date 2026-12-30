@@ -528,29 +528,29 @@ fn an_open_color_picker(init: &mut InitState, map: &InUse) {
     document(init).selection.select_only(map.node);
     console(init, "color text");
     frame(init);
-    let layout = |init: &InitState| {
+    let wheel = |init: &InitState| {
         let picker = init.color_picker_state.as_open().expect("the picker is open");
-        picker.layout.clone().expect("laid out")
+        picker.wheel.expect("laid out")
     };
     let color = |init: &mut InitState| {
         let tree = document(init).doc().tree();
         baumhard::document::resolve::resolve_text(tree, map.node, &mut ()).color
     };
     let at_first = color(init);
-    let darker = layout(init).val_cell_positions[3];
+    let darker = wheel(init).dot(12);
     ask(
         init,
-        json!({"id": 1, "cmd": "input.mouse_move", "x": darker.0, "y": darker.1}),
+        json!({"id": 1, "cmd": "input.mouse_move", "x": darker.x, "y": darker.y}),
     );
     frame(init);
-    let (staged, laid_out) = (color(init), layout(init));
+    let (staged, laid_out) = (color(init), wheel(init));
     assert_ne!(staged, at_first, "precondition: the hover staged a color");
     assert!(
         init.app_scene.overlay_id(OverlayRole::ColorPicker).is_some(),
         "precondition: the picker is drawn"
     );
     drop_zeta(init, "an open color picker", |init| {
-        assert!(layout(init) == laid_out, "laid out as it was");
+        assert!(wheel(init) == laid_out, "laid out as it was");
         assert_eq!(color(init), staged, "its color stays staged");
     });
     tap(init, "Escape", &[]);

@@ -145,16 +145,13 @@ pub fn vec2_area(vec: Vec2) -> f32 {
 /// written as an alternation rather than tightened again.
 ///
 /// What that leaves is *not* AABB centers and is not this helper's:
-/// the color picker's scalar layout (radii, ring sums, and the
-/// `preview_pos + preview_size * 0.5` the picker computes without
-/// ever naming a `Vec2`), deliberately off-center probe points, and
-/// half-extent terms inside larger anchor formulas. The other
+/// deliberately off-center probe points, and half-extent terms inside
+/// larger anchor formulas. The other
 /// midpoint *form* — `(min + max) * 0.5` over two corners rather
 /// than a corner and an extent — is a different signature, so it does
 /// not appear here at all and this helper does not cover it
-/// (the app's `touch_gesture::midpoint`, [`crate::font::fonts`]'s
-/// `InkBounds::x_center` / `y_center`, and the `(r.min + r.max) * 0.5`
-/// probe in the canvas-hit tests).
+/// (the app's `touch_gesture::midpoint`, and the
+/// `(r.min + r.max) * 0.5` probe in the canvas-hit tests).
 #[inline]
 pub fn aabb_center(pos: Vec2, size: Vec2) -> Vec2 {
     pos + size * 0.5

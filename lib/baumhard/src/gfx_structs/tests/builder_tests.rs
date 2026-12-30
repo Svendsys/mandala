@@ -2,8 +2,8 @@
 
 //! Pure-data tests for the [builder](crate::engine::builder) over the
 //! glyph instantiation. These exercise the builder against a stub
-//! `BuildContext<GfxElement, GfxMutation>` so we don't need any picker
-//! / widget / GPU state. The `BuildError` paths an element type with
+//! `BuildContext<GfxElement, GfxMutation>` so we don't need any
+//! widget or GPU state. The `BuildError` paths an element type with
 //! no geometry takes live in `engine::tests::builder_tests`.
 //!
 //! Follows the `do_*()` / `test_*()` split (§T2.2): every `do_*` body
@@ -11,8 +11,8 @@
 
 use crate::core::primitives::{ApplyOperation, ColorFontRegions, Discriminated};
 use crate::engine::builder::{
-    build, iter_section_keys, BuildContext, BuildError, ChannelSrc, CountSrc, InstructionSpec,
-    MutationListSrc, MutationSrc, MutatorNode, NoRuntime,
+    build, BuildContext, BuildError, ChannelSrc, CountSrc, InstructionSpec, MutationListSrc, MutationSrc,
+    MutatorNode, NoRuntime,
 };
 use crate::engine::element::TreeElement;
 use crate::engine::mutator::{Instruction, MutatorType};
@@ -190,8 +190,8 @@ fn test_template_resolves_against_each_iterations_area() {
     do_template_resolves_against_each_iterations_area();
 }
 
-/// A glyph template resolves, per iteration, into the `AreaDelta`
-/// today's picker relies on: every bare slot pulled out of *that
+/// A glyph template resolves, per iteration, into one `AreaDelta`:
+/// every bare slot pulled out of *that
 /// iteration's* area, every tagged slot baked in. The expected deltas
 /// are written from the fixture's literal values, not computed by the
 /// resolver under test.
@@ -237,50 +237,6 @@ pub fn do_template_resolves_against_each_iterations_area() {
 }
 
 #[test]
-fn test_iter_section_keys_walks_in_order() {
-    do_iter_section_keys_walks_in_order();
-}
-
-/// `iter_section_keys` emits every `(section, index, key)`
-/// tuple in tree-insertion order; used by the initial-build path so
-/// the key set stays aligned with the mutator path.
-pub fn do_iter_section_keys_walks_in_order() {
-    let node = MutatorNode::Void {
-        kind: (),
-        channel: 0,
-        children: vec![
-            MutatorNode::Repeat {
-                kind: (),
-                section: "a".into(),
-                channel_base: 1,
-                count: CountSrc::Literal(1),
-                skip_indices: vec![],
-                template: single_with_text(),
-            },
-            MutatorNode::Repeat {
-                kind: (),
-                section: "b".into(),
-                channel_base: 300,
-                count: CountSrc::Literal(3),
-                skip_indices: vec![1],
-                template: single_with_text(),
-            },
-        ],
-    };
-    let ctx = StubCtx::with_areas(0);
-    let mut out = Vec::new();
-    iter_section_keys(&node, &ctx, &mut out);
-    assert_eq!(
-        out,
-        vec![
-            ("a".to_string(), 0, 1.into()),
-            ("b".to_string(), 0, 300.into()),
-            ("b".to_string(), 2, 302.into()),
-        ]
-    );
-}
-
-#[test]
 fn test_repeat_runtime_count_consults_context() {
     do_repeat_runtime_count_consults_context();
 }
@@ -313,10 +269,7 @@ pub fn do_repeat_runtime_count_consults_context() {
 }
 
 // =============================================================
-// Non-Repeat tree shapes — exercise the variants the picker spec
-// doesn't use but that the AST has to carry for the named
-// extensibility trajectory (console overlay, scope topologies,
-// future script-API mutators).
+// Non-Repeat tree shapes.
 // =============================================================
 
 #[test]
@@ -841,9 +794,9 @@ pub fn do_spatial_descend_builds_only_for_a_spatial_element() {
 
 // =============================================================
 // JSON roundtrip — the AST's load-bearing purpose is deserializing
-// from JSON (widgets, a map's edits, future user scripts). Drift
-// in serde renames / variant shapes must surface here rather than
-// silently at picker-open time.
+// from JSON (a map's edits, future user scripts). Drift in serde
+// renames / variant shapes must surface here rather than when a map
+// is read.
 // =============================================================
 
 #[test]
@@ -853,8 +806,8 @@ fn test_json_roundtrip_minimal_repeat_tree() {
 
 /// A compact MutatorNode literal round-trips through serde_json
 /// with the same shape we'd hand-build in Rust. Catches accidental
-/// renames of variant tags or field names that would break the
-/// picker's `mutator_spec` block without warning.
+/// renames of variant tags or field names that would break a
+/// saved mutator without warning.
 pub fn do_json_roundtrip_minimal_repeat_tree() {
     let src = r#"{
         "Void": {
@@ -922,7 +875,7 @@ fn test_json_skip_indices_defaults_to_empty() {
 }
 
 /// `skip_indices` default to an empty Vec when omitted in JSON —
-/// the overwhelming case, so the picker JSON stays terse for
+/// the overwhelming case, so the JSON stays terse for
 /// sections that don't skip anything.
 pub fn do_json_skip_indices_defaults_to_empty() {
     let src = r#"{

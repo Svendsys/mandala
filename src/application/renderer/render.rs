@@ -244,8 +244,7 @@ impl Renderer {
 
             // 2. Chrome pass — an open modal's backdrop (full-block
             //    cells, `backdrop`), then its glyphs: the console's
-            //    cyan border, query line and rows, or the picker's
-            //    wheel; then the FPS readout and the mode-status line.
+            //    cyan border, query line and rows; then the FPS readout and the mode-status line.
             //    Glyphon draws a pass's glyphs in the order they were
             //    prepared, so the backdrop covers every canvas glyph
             //    and every chrome glyph sits on it.
@@ -269,7 +268,7 @@ impl Renderer {
     }
 
     /// Collect every screen-space text area `camera` shows from the
-    /// renderer's buffers (the console, the color picker, the FPS
+    /// renderer's buffers (the console, the FPS
     /// readout and the mode line) and run
     /// `console_text_renderer.prepare()` against the atlas; then, under
     /// the same font guard, prepare the positioned-glyph pass over the
@@ -305,42 +304,36 @@ impl Renderer {
 
         // Every canvas visual, the rubber band included (the chrome
         // layer), reaches the GPU as a glyph run of the layer renderer;
+        // the color wheel is runs too, drawn last in that pass.
         // glyphon draws only the screen-space chrome.
         //
         // Chrome: screen-space text, drawn in its glyphon pass over the
         // glyph-run pass — first an open modal's backdrop cells, so they
-        // are under everything else here. Both the
-        // console and the glyph-wheel color picker put their glyph
-        // buffers in `OverlayShapes::elements` (populated by
-        // `rebuild_overlay_scene_buffers` from the respective
-        // overlay tree in `AppScene`) — they are mutually exclusive
-        // screen-space modals sharing this one pass — which is also
-        // why omitting the modal omits the whole sub-scene: it holds
-        // nothing else.
+        // are under everything else here. The modals put what they draw
+        // in `OverlayShapes` (`rebuild_overlay_scene_buffers`, from the
+        // overlay trees in `AppScene`), which holds nothing else, so
+        // omitting the modal omits the whole of it.
         let modal: &[super::MindMapTextBuffer] = match modal_layer {
             ModalLayer::Drawn => &self.overlay_shapes.elements,
             ModalLayer::Omitted => &[],
         };
-        // The backdrops, in this target's pixels: the console's and the
-        // picker's (mutually exclusive, but either or both is drawn the
-        // same way), each the pixels its window rectangle covers at this
-        // camera's ratio, cut to the target, as full-block cells clipped
-        // to it.
-        let backdrops: [Option<PixelRect>; 2] = match modal_layer {
-            ModalLayer::Drawn => [self.console_backdrop, self.color_picker_backdrop]
-                .map(|extent| extent.map(|extent| PixelRect::covered_by(extent, ratio).within(vp_w, vp_h))),
-            ModalLayer::Omitted => [None, None],
+        // The console's backdrop, in this target's pixels: the pixels its
+        // window rectangle covers at this camera's ratio, cut to the
+        // target, as full-block cells clipped to it.
+        let backdrop: Option<PixelRect> = match modal_layer {
+            ModalLayer::Drawn => self
+                .console_backdrop
+                .map(|extent| PixelRect::covered_by(extent, ratio).within(vp_w, vp_h)),
+            ModalLayer::Omitted => None,
         };
-        let backdrop_cells: usize = backdrops.iter().flatten().map(PixelRect::cell_count).sum();
+        let backdrop_cells = backdrop.as_ref().map_or(0, PixelRect::cell_count);
         let palette_capacity = backdrop_cells
             + modal.len()
             + self.fps_overlay_buffers.len()
             + self.mode_status_overlay_buffers.len();
         let mut palette_text_areas: Vec<TextArea> = Vec::with_capacity(palette_capacity);
-        if let Some(cell) = &self.backdrop_cell {
-            for rect in backdrops.into_iter().flatten() {
-                palette_text_areas.extend(backdrop::text_areas(cell, rect));
-            }
+        if let (Some(cell), Some(rect)) = (&self.backdrop_cell, backdrop) {
+            palette_text_areas.extend(backdrop::text_areas(cell, rect));
         }
         palette_text_areas.extend(
             modal
@@ -446,7 +439,17 @@ impl Renderer {
             &mut self.swash_cache,
             camera,
         );
-        self.layer_renderer.encode(&mut runs);
+        match modal_layer {
+            // The wheel's runs are laid out in window pixels, over the map
+            // it hushes.
+            ModalLayer::Drawn => {
+                self.layer_renderer.encode(&mut runs, self.hush.as_ref());
+                for (run, offset) in &self.overlay_shapes.runs {
+                    runs.draw_on_window(run, *offset);
+                }
+            }
+            ModalLayer::Omitted => self.layer_renderer.encode(&mut runs, None),
+        }
         runs.finish();
         drop(font_system);
         self.prepare_fault_logged = false;

@@ -90,10 +90,8 @@ fn test_measure_glyph_ink_bounds_tibetan_svasti_has_sidebearing() {
     do_measure_glyph_ink_bounds_tibetan_svasti_has_sidebearing();
 }
 
-/// The Tibetan right-facing svasti (U+0FD5, the color picker's
-/// central preview glyph) has non-trivial sidebearings — `x_min` is
-/// bounded away from zero. This is the exact inkcenter drift that
-/// motivates the primitive.
+/// The ink of the Tibetan right-facing svasti (U+0FD5) lies within its
+/// advance: a sidebearing on each side of it.
 pub fn do_measure_glyph_ink_bounds_tibetan_svasti_has_sidebearing() {
     fonts::init();
     let mut fs = acquire_font_system_write("fonts_tests::do_*");
@@ -133,134 +131,6 @@ pub fn do_measure_glyph_ink_bounds_empty_string_is_zero() {
     assert_eq!(bounds.x_max, 0.0);
     assert_eq!(bounds.y_min, 0.0);
     assert_eq!(bounds.y_max, 0.0);
-}
-
-#[test]
-fn test_measure_glyph_ink_bounds_x_offset_from_advance_center() {
-    do_measure_glyph_ink_bounds_x_offset_from_advance_center();
-}
-
-/// The `x_offset_from_advance_center` helper returns zero for a
-/// glyph whose ink sits symmetrically around the advance center and
-/// a non-zero value for one that doesn't. We compare the Latin "A"
-/// (roughly-symmetric) against the Tibetan svasti (known to drift
-/// to the right per the color picker issue).
-pub fn do_measure_glyph_ink_bounds_x_offset_from_advance_center() {
-    fonts::init();
-    let mut fs = acquire_font_system_write("fonts_tests::do_*");
-    let mut cache = SwashCache::new();
-    let latin = measure_glyph_ink_bounds(&mut fs, &mut cache, None, "A", 24.0);
-    let svasti = measure_glyph_ink_bounds(
-        &mut fs,
-        &mut cache,
-        Some(AppFont::NotoSerifTibetanRegular),
-        "\u{0FD5}",
-        32.0,
-    );
-    let latin_offset = latin.x_offset_from_advance_center();
-    let svasti_offset = svasti.x_offset_from_advance_center();
-
-    // Sanity floor: no NaN, no inf.
-    assert!(latin_offset.is_finite(), "Latin 'A' offset must be finite");
-    assert!(svasti_offset.is_finite(), "Tibetan svasti offset must be finite");
-
-    // Latin "A" sits near-symmetrically around the advance center
-    // — offset should be small relative to the glyph's advance.
-    // 1.0 px at 24pt is ~3% of the typical advance; tolerating up
-    // to 4 px covers font-specific kerning without admitting a
-    // genuine asymmetry. Pre-fix this returned `0` from a buggy
-    // helper; the assertion guards against that regression.
-    assert!(
-        latin_offset.abs() <= 4.0,
-        "Latin 'A' offset ({latin_offset}) should be small (≤ 4px) — \
-         the glyph is roughly symmetric around its advance center",
-    );
-
-    // Tibetan svasti (U+0FD5) is the documented motivating bug:
-    // its ink doesn't sit symmetrically around the advance
-    // center. Pre-fix the helper returned `0` for every glyph
-    // regardless of shape; a non-zero offset here pins the
-    // corrected shape. The actual measured offset depends on the
-    // font face used (≈0.24 px at 32pt with NotoSerifTibetan);
-    // the assertion threshold of 0.1 px catches the
-    // returns-zero-always regression while staying tolerant of
-    // font-version drift.
-    assert!(
-        svasti_offset.abs() > 0.1,
-        "Tibetan svasti offset ({svasti_offset}) should be non-zero — \
-         the glyph drifts off-center; a 0 result indicates the helper \
-         returned a uniform value regardless of input",
-    );
-}
-
-#[test]
-fn test_measure_glyph_ink_bounds_reports_baseline_line_y() {
-    do_measure_glyph_ink_bounds_reports_baseline_line_y();
-}
-
-/// `line_y` (baseline-from-buffer-top) is non-zero for any inked
-/// glyph — cosmic-text places the baseline below the buffer's top
-/// edge by approximately the font's ascent.
-pub fn do_measure_glyph_ink_bounds_reports_baseline_line_y() {
-    fonts::init();
-    let mut fs = acquire_font_system_write("fonts_tests::do_*");
-    let mut cache = SwashCache::new();
-    let bounds = measure_glyph_ink_bounds(&mut fs, &mut cache, None, "M", 24.0);
-    assert!(
-        bounds.line_y > 0.0 && bounds.line_y.is_finite(),
-        "baseline should sit below buffer top, got line_y={}",
-        bounds.line_y
-    );
-}
-
-#[test]
-fn test_measure_glyph_ink_bounds_y_offset_from_box_center() {
-    do_measure_glyph_ink_bounds_y_offset_from_box_center();
-}
-
-/// `y_offset_from_box_center` is finite for inked glyphs and varies
-/// with `line_height_mul` linearly (every doubling of the bounds
-/// height shifts the box center down by half the increase, so the
-/// offset shifts up by the same amount). Compares Devanagari (ink
-/// biased toward the shirorekha-top) against Egyptian hieroglyphs
-/// (ink typically biased low) at the picker's `1.5` line-height
-/// multiplier — both must be finite and the two scripts must
-/// produce different offsets, which is the whole point of moving
-/// from a single per-arm Y of zero to a per-glyph Y correction.
-pub fn do_measure_glyph_ink_bounds_y_offset_from_box_center() {
-    fonts::init();
-    let mut fs = acquire_font_system_write("fonts_tests::do_*");
-    let mut cache = SwashCache::new();
-    let font_size = 24.0;
-    let deva = measure_glyph_ink_bounds(&mut fs, &mut cache, None, "अ", font_size);
-    let hiero = measure_glyph_ink_bounds(
-        &mut fs,
-        &mut cache,
-        Some(AppFont::NotoSansEgyptianHieroglyphsRegular),
-        "\u{13000}",
-        font_size,
-    );
-    let deva_y = deva.y_offset_from_box_center(font_size, 1.5);
-    let hiero_y = hiero.y_offset_from_box_center(font_size, 1.5);
-    assert!(deva_y.is_finite() && hiero_y.is_finite());
-    // The two scripts must drift differently — that's the bug a
-    // single per-arm Y of zero couldn't fix.
-    assert!(
-        (deva_y - hiero_y).abs() > 0.5,
-        "scripts should produce different Y offsets, got deva={} hiero={}",
-        deva_y,
-        hiero_y
-    );
-    // Doubling line_height_mul halves the box-center distance from
-    // the buffer top, so the offset shrinks by exactly that delta.
-    let deva_y_doubled = deva.y_offset_from_box_center(font_size, 3.0);
-    let expected_delta = -(font_size * (3.0 - 1.5) * 0.5);
-    assert!(
-        (deva_y_doubled - deva_y - expected_delta).abs() < 0.001,
-        "doubling line_height_mul should shift offset by {}; got {}",
-        expected_delta,
-        deva_y_doubled - deva_y
-    );
 }
 
 #[test]

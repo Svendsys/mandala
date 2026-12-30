@@ -2447,11 +2447,12 @@ is drawn where the pointer takes it, at the place on it the
 press held: the drag's travel from where they were drawn at the press,
 through the projector's inverse of where it draws it
 (`Projector::label_place_at`). The contextual picker begins at its opening, stages
-the color it shows once a frame and commits on ࿕; the standalone
+the color it shows once a frame and commits on `☸`; the standalone
 palette (`color picker on`, `OpenColorPicker`) holds none. While a
 contextual picker is open, the selection tint stands down where its axis
 colors its targets (`MapView::follow_picker`), so the staged color is
-what the map draws. A stage a frame owes — a move or a hover not yet
+what the map draws, and the [hush](#the-hush) leaves its targets lit. A
+stage a frame owes — a move or a hover not yet
 staged, or held back by the throttle — keeps the loop running. There is
 no preview mechanism: what a drag shows is the document, through the
 projector, so a presentation plays on top of it.
@@ -2561,8 +2562,8 @@ A frame is its clear — the map's one background,
 pipelines:
 - **Glyph pipeline** — every visible character, via
   cosmic-text + glyphon atlas, in two passes: the canvas's, and the
-  screen-space chrome's over it. The opaque backdrops behind the
-  console and the color picker are glyphs too: a grid of full blocks
+  screen-space chrome's over it. The opaque backdrop behind the
+  console is glyphs too: a grid of full blocks
   (`█`, Public Pixel's, which is the whole em square) at the bottom of
   the chrome pass, laid out in the target's own pixels so the cells
   abut without a seam (`renderer/backdrop.rs`).
@@ -2570,10 +2571,11 @@ pipelines:
   [`GlyphRun`](#glyphrun) at its own canvas position, rasterized by
   cosmic-text into an atlas of its own (glyphon's cannot be reached
   from outside it) and drawn as one instanced quad per glyph, in one
-  draw call per frame: the canvas trees' runs, then the glyph layers'
-  ([layer renderer](#layer-renderer)).
+  draw call per frame: the glyph layers' ([layer
+  renderer](#layer-renderer)), seen through the camera, then an open
+  overlay's — the [color wheel's](#color-wheel) — in window pixels.
 
-Sub-passes sit in `console_pass.rs` and `color_picker.rs`; the
+The console's sub-pass sits in `console_pass.rs`; the
 document's glyphs and the chrome layer's (the rubber band) are glyph
 runs of the layer renderer. Visibility culling is
 `Camera2D::visibility`, which answers the spatial cull and the
@@ -2608,7 +2610,9 @@ and placement by `Arc`, so keeping it never shapes.
 - **`encode`** hands every run to the frame's
   [positioned-glyph pass](#glyphrun), in draw order: sections, frames,
   connections, labels, voices, each in tree order, after the canvas
-  trees' runs and under the screen-space chrome. The pass applies the
+  trees' runs, under the screen-space chrome and under the open
+  overlay's runs. While a color wheel is open it hands them over
+  [hushed](#the-hush). The pass applies the
   camera and each run's zoom window at draw time; `encode` takes
   `&self`, so a pan or a zoom applies nothing and writes no render
   state. The instances are built per frame from the kept runs, as the
@@ -2622,14 +2626,33 @@ glyph-layer presentations', each pass.
 ### `AppScene` and scene host
 
 The screen-space overlay trees of the modals: the console and the
-color picker, each a named slot (`OverlayRole`) holding a `GfxTree`.
+color wheel, each a named slot (`OverlayRole`) holding a `GfxTree`.
 
 The document's content is not here; it is the glyph layers the view
 holds (§2, "Projection"). `src/application/scene_host.rs`
 (`struct AppScene`) registers, replaces and removes an overlay's
 tree, and answers which of the two update arms (§B2) a change takes:
 `InPlaceMutator` when the recorded structural signature matches,
-`FullRebuild` when it does not.
+`FullRebuild` when it does not. That choice is the console's; the color
+wheel's tree keeps its shape as long as the wheel is open, so every
+change to it is a mutator.
+
+### The hush
+
+A quieter map while a [color wheel](#color-wheel) is open: it goes out
+under the wheel, comes back smoothly round it at a part of its light,
+and what is being colored stays lit.
+
+The wheel lies over the map, so what it colors has to be the one thing
+left to look at; and a preview must not write what it does not mean.
+
+`Hush` (`src/application/renderer/hush.rs`) is a factor on the alpha of
+each map glyph, applied as the glyph's instance is made for the frame.
+It writes no layer, no run and no document value, so nothing can save,
+export or keep it. The picker's flow sets it as it draws the wheel and
+takes it off when the wheel closes, whichever way that happens; the view
+names the lit runs (`MapView::light`), after every pass that may have
+changed them. A capture that leaves the modal out leaves the hush out.
 
 ### Dirty flag
 
@@ -3140,21 +3163,59 @@ cross-platform `dispatch` (the section editor, node editing,
 `CreateOrphanNodeAndEdit`) and the native `dispatch_native` (the
 single-line editor).
 
-### Glyph-wheel color picker
+### Color wheel
 
-A modal HSV picker rendered as a hue ring of `HUE_SLOT_COUNT` glyphs
-with sat/value crosshairs and a central preview glyph.
+A modal color picker drawn as a mandala of glyphs, every one upright.
+Outside in: a **trail** of dots round the foot, from the sun `𓇳` to
+nothing, for the brightness; a ring of 24 **letters**, one to every 15°
+of hue; the **rosette**, eight rings of 24 marks (`✦`, `❦`), whose angle
+is the hue and whose distance from the center is the saturation, none
+anywhere on the innermost ring's marks; and the **heart** `☸`, which
+shows the color, with its hex value under it. The marks near the choice
+swell toward it.
 
-`src/application/color_picker/mod.rs` (`ColorPickerState`,
-`PickerMode`, `OpenPicker` in `state.rs`) and
-`src/application/color_picker_overlay/`. Native-only today.
-`compute_color_picker_layout()` is a pure function over geometry +
-viewport, so layout can be unit-tested without GPU. What the picker
-writes goes through its session (`app/color_picker_flow/session.rs`):
-the contextual picker is a [live interaction](#live-interaction) on the
-selection it opened on — each hover or pick staged once a frame, ࿕
-commits one entry, Esc cancels — and the standalone palette's ࿕ is one
-`apply` on the selection.
+One press on the rosette picks hue and saturation together, and a slide
+keeps picking, continuously: the marks show the color, they do not limit
+it. A press on a letter picks the hue and keeps the saturation (from
+none, it goes to full); a press on the trail picks the brightness; a
+press on the heart commits. A hover previews what a press there would
+pick. A drag of the empty ground of the disc moves the wheel, and a
+right-button drag resizes it. By keyboard, `h`/`H`, `s`/`S` and `v`/`V`
+turn the three, Enter commits and Esc cancels.
+
+The wheel opens in the middle of the window, unless what it colors would
+lie under it there, or under the [hush](#the-hush)'s fade round it: then
+it opens at the nearest place that shows all of the target. Where no
+place does, it opens smaller, by just as much as makes one, down to 70% of
+its size; and where that is not enough, at 70% in the corner that shows
+the most of the target (`wheel.rs::place`). A size a person gives it by a
+resize holds, whatever it opened at.
+The box it keeps clear of is the target's as drawn, a node's ring with
+it; of several targets, the box of those in view. The camera does not
+move, and a wheel a person has moved stays where they put it. Its largest
+size is the one at which the whole figure, swell included, fits the
+window; both rules are applied again when the window changes size.
+
+`src/application/color_picker/`: `wheel.rs` is the geometry, a pure
+function of the window, the center and the scale that **the drawing and
+the hit test both read**, so a press on a mark picks the color that mark
+shows; `look.rs` says where each mark is, how large and in what color,
+and which marks a change can have moved; `marks.rs` draws them. The
+wheel is an overlay tree of two [`GlyphRun`](#glyphrun)s in window
+pixels. Everything is shaped once, when the wheel opens, in faces
+compiled into the app; after that a hover, a move and a resize write
+per-glyph overrides through one mutator, which names only the marks that
+changed. The rings are placed by the wheel's own geometry rather than by
+a ring placement of the [flow engine](#textflow--flowspan-shapedrun-shapedbox-placedrun-outline-curve): that one gives equal gaps
+between unequal glyphs, and here a mark's angle *is* its hue.
+
+What the picker writes goes through its session
+(`app/color_picker_flow/session.rs`): the contextual picker is a
+[live interaction](#live-interaction) on the selection it opened on —
+each hover or pick staged once a frame, the heart commits one entry, Esc
+cancels — and the standalone palette's heart is one `apply` on the
+selection. While a wheel is open the map is [hushed](#the-hush).
+Native-only today.
 
 ### Console
 

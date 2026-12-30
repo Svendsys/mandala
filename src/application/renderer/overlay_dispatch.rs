@@ -1,27 +1,29 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Overlay rebuild / mutator dispatchers — the four `Renderer` entry
-//! points that bridge the app's `AppScene` overlay slots (console,
-//! color picker) to the renderer's buffer pipeline.
+//! From the app's `AppScene` overlay trees (the console, the color
+//! wheel) to what the renderer draws of them.
 //!
-//! Each method either builds a fresh overlay tree (full rebuild) or
-//! applies a `MutatorTree` delta in place (§B2 mutator path), then
-//! calls `rebuild_overlay_scene_buffers` to refresh the shaped
-//! buffers. The choice is dispatched by structural-signature
-//! equality — see [`crate::application::scene_host::OverlayDispatch`].
+//! The console's method either builds a fresh overlay tree (full
+//! rebuild) or applies a `MutatorTree` delta in place (§B2 mutator
+//! path), then calls [`Renderer::rebuild_overlay_scene_buffers`]. The
+//! choice is dispatched by structural-signature equality — see
+//! [`crate::application::scene_host::OverlayDispatch`]. The wheel's tree
+//! is built and mutated by its own flow
+//! (`app::color_picker_flow::rebuild_color_picker_overlay`), which calls
+//! the same method.
 //!
 //! The shaped buffers are then brought up to date with the overlay
 //! trees ([`Renderer::rebuild_overlay_scene_buffers`]) **area by area**:
 //! each area keeps the buffers it was shaped into under a reuse key of
 //! everything shaping reads, so a console keystroke reshapes the prompt
-//! line and not the scrollback, and a picker hover the cells whose
-//! content changed. That is not a scan for change in the document's
-//! sense: it is one key comparison per area of an overlay that is
-//! being rebuilt anyway.
+//! line and not the scrollback. That is not a scan for change in the
+//! document's sense: it is one key comparison per area of an overlay
+//! that is being rebuilt anyway. A `GlyphRun` element carries its own
+//! shaping, so it is taken over as it is, by `Arc`, and drawn by the
+//! positioned-glyph pass.
 
 use baumhard::font::fonts;
 
-use super::color_picker;
 use super::console_geometry::{compute_console_frame_layout, ConsoleOverlayGeometry};
 use super::console_pass::{
     build_console_overlay_mutator, build_console_overlay_tree, console_overlay_signature,
@@ -29,29 +31,35 @@ use super::console_pass::{
 use super::{MindMapTextBuffer, Renderer};
 use baumhard::arena::NodeId;
 use baumhard::gfx_structs::area::GlyphArea;
+use baumhard::gfx_structs::run::GlyphRunData;
 use baumhard::gfx_structs::scene::{Scene, SceneTreeId};
+use glam::Vec2;
 use rustc_hash::FxHashMap;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
 impl Renderer {
-    /// Whether the overlays, the console's and the color picker's, are laid
-    /// in the faces the font system holds now. One atomic read.
+    /// Whether the console's overlay is laid in the faces the font system
+    /// holds now. The wheel's glyphs are in compiled faces, which stay. One
+    /// atomic read.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn overlays_follow_faces(&self) -> bool {
         self.overlay_shapes.faces == fonts::face_set_generation()
     }
 
-    /// Bring the chrome pass's buffers up to date with every visible
-    /// overlay tree — the console's, the color picker's — in layer order
-    /// and each tree in pre-order, so later areas draw over earlier ones
+    /// Bring what the renderer draws of the overlays up to date with
+    /// every visible overlay tree — the console's, the color wheel's — in
+    /// layer order and each tree in pre-order: the areas as shaped buffers
+    /// of the chrome pass, the runs as they are, for the glyph-run pass
     /// ([`reshape_overlays`]).
     ///
     /// # Costs
     ///
     /// One walk of the overlay trees and one reuse-key comparison per
     /// area; a shaping only for an area whose key changed, under one
-    /// `FONT_SYSTEM` write guard taken at the first such area.
+    /// `FONT_SYSTEM` write guard taken at the first such area. A run is
+    /// never shaped: its overrides are copied into the buffer the last call
+    /// left.
     pub fn rebuild_overlay_scene_buffers(
         &mut self,
         app_scene: &mut crate::application::scene_host::AppScene,
@@ -120,98 +128,39 @@ impl Renderer {
                     let mut font_system = fonts::acquire_font_system_write("overlay_dispatch");
                     build_console_overlay_tree(geometry, &layout, &mut font_system)
                 };
-                app_scene.register_overlay(OverlayRole::Console, tree, glam::Vec2::ZERO);
+                app_scene.register_overlay(OverlayRole::Console, tree, Vec2::ZERO);
                 app_scene.set_overlay_signature(OverlayRole::Console, signature);
             }
         }
         self.rebuild_overlay_scene_buffers(app_scene);
     }
 
-    /// Build the picker's overlay tree from `geometry`, register
-    /// it under [`OverlayRole::ColorPicker`](crate::application::scene_host::OverlayRole),
-    /// and walk the overlay sub-scene into
-    /// `OverlayShapes::elements`. `None` means the picker is closed
-    /// — drops the backdrop, unregisters the tree, refreshes
-    /// overlay buffers so it disappears.
-    ///
-    /// Called by `open_color_picker`, the `Resized` handler, and
-    /// the hover / chip-focus / commit / cancel paths in
-    /// `app::rebuild_color_picker_overlay`.
-    ///
-    /// Open and close are the two events that rebuild the arena. The
-    /// hover / HSV / chip paths do not come through here — they mutate
-    /// the registered arena in place; see
-    /// [`Self::apply_color_picker_overlay_dynamic_mutator`].
-    pub fn rebuild_color_picker_overlay_buffers(
-        &mut self,
-        app_scene: &mut crate::application::scene_host::AppScene,
-        geometry_and_layout: Option<(
-            &crate::application::color_picker::ColorPickerOverlayGeometry,
-            &crate::application::color_picker::ColorPickerLayout,
-        )>,
-    ) {
-        self.color_picker_backdrop =
-            color_picker::prepare_overlay_for_rebuild(app_scene, geometry_and_layout);
-        if self.color_picker_backdrop.is_some() {
-            self.ensure_backdrop_cell();
-        }
-        self.rebuild_overlay_scene_buffers(app_scene);
+    /// The color every frame is cleared to, opaque ([`Self::set_background`]):
+    /// what an overlay without a backdrop of its own is read against.
+    pub(crate) fn background(&self) -> [u8; 3] {
+        let [r, g, b, _] = self.background;
+        [r, g, b]
     }
 
-    /// §B2 mutation path — apply the **layout-phase** delta to the
-    /// picker overlay tree without rebuilding the arena. Pairs with
-    /// [`crate::application::color_picker_overlay::build_mutator`]:
-    /// every variable field on every picker GlyphArea is overwritten
-    /// via an `Assign` `DeltaGlyphArea` keyed by stable channel.
-    ///
-    /// Use this only when something the layout depends on actually
-    /// changed (viewport resize, RMB size_scale drag, drag-move
-    /// repositioning the wheel). Per-frame hover/HSV/chip updates
-    /// should call [`Self::apply_color_picker_overlay_dynamic_mutator`]
-    /// instead — same arena, slimmer per-cell delta. Open / close
-    /// still use [`Self::rebuild_color_picker_overlay_buffers`]
-    /// because the arena needs to be created or torn down. Calls
-    /// `rebuild_overlay_scene_buffers` afterward, which shapes the
-    /// overlay again.
-    pub fn apply_color_picker_overlay_mutator(
-        &mut self,
-        app_scene: &mut crate::application::scene_host::AppScene,
-        geometry: &crate::application::color_picker::ColorPickerOverlayGeometry,
-        layout: &crate::application::color_picker::ColorPickerLayout,
-    ) {
-        color_picker::apply_layout_mutator(app_scene, geometry, layout);
-        self.rebuild_overlay_scene_buffers(app_scene);
-    }
-
-    /// §B2 mutation path — apply the **dynamic-phase** delta to the
-    /// picker overlay tree. Pairs with
-    /// [`crate::application::color_picker_overlay::build_dynamic_mutator`]:
-    /// only the per-frame fields (color regions, hover scale, hex
-    /// text) are written; layout-phase fields stay as the previous
-    /// layout-mutator wrote them.
-    ///
-    /// This is the per-frame hot path for hover / HSV / chip-focus
-    /// updates — the picker's element set, position, and bounds are
-    /// unchanged. Calls `rebuild_overlay_scene_buffers` afterward,
-    /// which shapes the overlay again.
-    pub fn apply_color_picker_overlay_dynamic_mutator(
-        &mut self,
-        app_scene: &mut crate::application::scene_host::AppScene,
-        geometry: &crate::application::color_picker::ColorPickerOverlayGeometry,
-        layout: &crate::application::color_picker::ColorPickerLayout,
-    ) {
-        color_picker::apply_dynamic_mutator(app_scene, geometry, layout);
-        self.rebuild_overlay_scene_buffers(app_scene);
+    /// The overlays' glyph runs, in draw order, as the next frame draws
+    /// them. For the GPU-backed tests.
+    #[cfg(test)]
+    pub(crate) fn overlay_runs(&self) -> &[(GlyphRunData, Vec2)] {
+        &self.overlay_shapes.runs
     }
 }
 
-/// The chrome pass's shaped overlay buffers, and what each area was
-/// shaped from: the reuse that keeps a keystroke from reshaping the
-/// whole console ([`reshape_overlays`]).
+/// What the renderer draws of the overlay trees: the areas' shaped
+/// buffers, and what each area was shaped from — the reuse that keeps a
+/// keystroke from reshaping the whole console ([`reshape_overlays`]) —
+/// and the glyph runs.
 #[derive(Default)]
 pub(crate) struct OverlayShapes {
     /// Every buffer, in draw order: what the chrome pass draws.
     pub(crate) elements: Vec<MindMapTextBuffer>,
+    /// Every glyph run, in draw order, with its tree's offset: what the
+    /// glyph-run pass draws over the canvas, in window pixels.
+    pub(crate) runs: Vec<(GlyphRunData, Vec2)>,
     /// Per area — its overlay tree and its element — its reuse key and
     /// the run of [`Self::elements`] its stamps are.
     index: FxHashMap<(SceneTreeId, NodeId), (u64, Range<usize>)>,
@@ -247,6 +196,7 @@ pub(crate) fn reshape_overlays(shapes: &mut OverlayShapes, scene: &Scene, ids: &
         old.clear();
     }
     let mut font_system = None;
+    let mut runs = 0;
     for &id in ids {
         let Some(entry) = scene.get(id) else {
             continue;
@@ -260,6 +210,17 @@ pub(crate) fn reshape_overlays(shapes: &mut OverlayShapes, scene: &Scene, ids: &
                 continue;
             };
             let element = node.get();
+            if let Some(run) = element.glyph_run() {
+                match shapes.runs.get_mut(runs) {
+                    Some((kept, at)) => {
+                        kept.clone_from(run);
+                        *at = offset;
+                    }
+                    None => shapes.runs.push((run.clone(), offset)),
+                }
+                runs += 1;
+                continue;
+            }
             let Some(area) = element.glyph_area() else {
                 continue;
             };
@@ -302,6 +263,7 @@ pub(crate) fn reshape_overlays(shapes: &mut OverlayShapes, scene: &Scene, ids: &
                 .insert((id, element_id), (key, start..shapes.elements.len()));
         }
     }
+    shapes.runs.truncate(runs);
     // Read last: the first shaping builds the font system, faces and all.
     shapes.faces = fonts::face_set_generation();
 }

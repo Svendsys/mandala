@@ -1301,15 +1301,6 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("measure_glyph_ink_bounds_empty_string_is_zero", |b| {
         b.iter(do_measure_glyph_ink_bounds_empty_string_is_zero)
     });
-    c.bench_function("measure_glyph_ink_bounds_x_offset_from_advance_center", |b| {
-        b.iter(do_measure_glyph_ink_bounds_x_offset_from_advance_center)
-    });
-    c.bench_function("measure_glyph_ink_bounds_reports_baseline_line_y", |b| {
-        b.iter(do_measure_glyph_ink_bounds_reports_baseline_line_y)
-    });
-    c.bench_function("measure_glyph_ink_bounds_y_offset_from_box_center", |b| {
-        b.iter(do_measure_glyph_ink_bounds_y_offset_from_box_center)
-    });
     c.bench_function("measure_text_block_unbounded_empty_is_zero", |b| {
         b.iter(do_measure_text_block_unbounded_empty_is_zero)
     });
@@ -3268,9 +3259,6 @@ fn criterion_benchmark(c: &mut Criterion) {
     });
     c.bench_function("template_resolves_against_each_iterations_area", |b| {
         b.iter(do_template_resolves_against_each_iterations_area)
-    });
-    c.bench_function("iter_section_keys_walks_in_order", |b| {
-        b.iter(do_iter_section_keys_walks_in_order)
     });
     c.bench_function("repeat_runtime_count_consults_context", |b| {
         b.iter(do_repeat_runtime_count_consults_context)

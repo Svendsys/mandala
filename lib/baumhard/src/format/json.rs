@@ -2,11 +2,9 @@
 
 //! Single-source JSON parsing for non-mindmap loaders.
 //!
-//! Three loaders in the application crate (`keybinds`, `macros`,
-//! `widgets/color_picker_widget`) all reach for `serde_json::from_str`
-//! directly. Each formats its own error message in a slightly
-//! different shape. This module collapses them onto one helper so
-//! a future format swap (or a richer error wrapper) is one edit.
+//! The application crate's loaders (`keybinds`, `macros`) go through
+//! this one helper, so their errors read alike and a future format swap
+//! (or a richer error wrapper) is one edit.
 //!
 //! The map format itself is handled by [`crate::document::format`] —
 //! that module owns the entire on-disk schema, so it stays separate.
@@ -36,7 +34,7 @@ pub use serde_json::Map;
 /// [`serde_json::from_str`].
 ///
 /// Use for any typed loader other than the map's (keybinds, user
-/// macros, embedded widget specs). The map format has its own loader
+/// macros). The map format has its own loader
 /// at [`crate::document::format::load`].
 #[inline]
 pub fn parse<T: DeserializeOwned>(source: &str) -> Result<T, String> {
