@@ -671,8 +671,33 @@ fn test_flow_letters_a_line_is_evenly_set_and_ends_with_a_word() {
     );
 }
 
+/// How far along `path` each of `inks` stands, by the nearest of close
+/// steps.
+fn places(path: &[Curve], inks: &[Ink]) -> Vec<f32> {
+    let path = ArcPath::open(path, 1.0);
+    let steps = 2000;
+    let walked: Vec<(f32, Vec2)> = (0..=steps)
+        .map(|k| path.length() * k as f32 / steps as f32)
+        .map(|s| (s, path.at(s).0))
+        .collect();
+    inks.iter()
+        .map(|ink| {
+            let off = |at: &Vec2| at.distance_squared(center(ink.at));
+            let nearest = |a: &&(f32, Vec2), b: &&(f32, Vec2)| off(&a.1).total_cmp(&off(&b.1));
+            walked.iter().min_by(nearest).expect("a path has steps").0
+        })
+        .collect()
+}
+
+/// Whether the ink read `k`th stands beside the one read before it: where
+/// a line turns to read the other way, others stand between.
+fn beside(at: &[f32], k: usize) -> bool {
+    let (from, to) = (at[k - 1].min(at[k]), at[k - 1].max(at[k]));
+    !at.iter().any(|&other| from < other && other < to)
+}
+
 /// Letters repeated along a bent path that runs rightward all along stand
-/// as evenly as round a ring.
+/// as evenly as round a ring, up to where a climb is read its own way.
 ///
 /// Control: with pairs set by the length of the curve between them, not
 /// from ink to ink, red ("stand 0.54 apart, where 0.96 to 2.06 is even").
@@ -691,10 +716,10 @@ fn test_flow_letters_a_bent_line_is_evenly_set() {
         )];
         let what = &format!("{text:?} at {points} along {path:?}");
         let read = along(text, points, &path, 0.0);
-        let pairs: Vec<Neighbors> = read
-            .inks
-            .windows(2)
-            .map(|two| neighbors(&two[0], &two[1], two[1].after_space))
+        let at = places(&path, &read.inks);
+        let pairs: Vec<Neighbors> = (1..at.len())
+            .filter(|&k| beside(&at, k))
+            .map(|k| neighbors(&read.inks[k - 1], &read.inks[k], read.inks[k].after_space))
             .collect();
         level += usize::from(assert_even(what, &pairs, points, read.space(text)).is_some());
     }

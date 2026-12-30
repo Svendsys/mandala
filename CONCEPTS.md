@@ -1784,16 +1784,18 @@ element.
     an arc may hold fewer copies than at the origin. A `Once` or
     `Spread` line is never cut to the level part; only a line its half
     cannot hold at its font's gap is cut, a `Fit` frame shrunk first.
-  - **A pattern and a connector read stretch by stretch**. On a `Repeat`
-    ring and every connector, the walk (the fit mode) decides which
+  - **A connector reads stretch by stretch**. Along one, but for a
+    `Repeat` of letters (below), the walk (the fit mode) decides which
     clusters are placed and which stretch — rightward, leftward,
     downward, upward, by each step's dominant direction — each lies in,
     a word a boundary would tear moved whole to one side; then the same
     clusters are laid in reading order, each leftward and upward
     stretch's last to first, each stretch in its own part of the path,
     borrowing room only from a neighbor read its way. A tight turn
-    through vertical makes no stretch of its own (a hysteresis); a loop
-    reads like a seal. An ornament, with no letter or digit, has no
+    through vertical makes no stretch of its own (a hysteresis). A
+    `Repeat` of letters is laid stretch by stretch too, as lines of whole
+    words that go on from one to the next; a stretch too short for a
+    word is read as its neighbors are (ruling B63.1). An ornament, with no letter or digit, has no
     reading direction and is placed as walked, each glyph stepped by
     its ink, not a line-high box, and set as far from the last glyph's
     ink as a line would set them, so a ring's gaps are even where its

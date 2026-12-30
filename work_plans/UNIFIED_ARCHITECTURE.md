@@ -954,10 +954,10 @@ a `repeat` ring of ornaments only (rulings R27, B63.1): a frame's text
 always reads over the top and then along the bottom (§6.2 step 5), so on
 a ring in another mode, and on one that repeats letters, they are kept,
 saved and ignored — the loader does not refuse them. Connectors start at
-their source end. With readable placement (§6.2 step 4) they keep their
-meaning on a ring of ornaments: they decide where the pattern begins and
-which stretch comes next, while each stretch reads left to right or top
-to bottom whichever way the path runs through it.
+their source end. On a ring of ornaments they decide where the pattern
+begins and which way it runs: it is not read, so its marks stand in the
+pattern's order all round (ruling R29), and clockwise they run right to
+left along the bottom.
 
 **A ring closes without a seam** (ruling R29). Cut at its last
 repetition, a `repeat` ring around a closed outline left a stray part of
@@ -984,7 +984,11 @@ can. Letters one above another have a least gap of their own
 (`STACKED_AIR`), which text rings do not: it would move the rings of maps
 that are drawn. Along a connector or a link the same line is laid on each
 stretch, whole copies opened out to its ends by at most a third of the
-size (`MOST_OPENED`), else whole words. Each solve is under the budget of
+size (`MOST_OPENED`), else whole words; the next stretch goes on with the
+next word, a space from it where the path turns. No letters run backward
+for longer than a word: a stretch with no room for the pattern's longest
+is read as its neighbors are, any other its own way, however long the
+pattern is. Each solve is under the budget of
 the paragraphs below, and `start` and `direction` say nothing of it.
 
 A ring's work is budgeted as a frame's is (#310): `max(TRACK_BUDGET,
