@@ -520,7 +520,7 @@ fn test_voice_turned_aside_keeps_its_half_of_the_way() {
 
 /// The first mark of a line's own body that `path` draws,
 /// near or far, and how many marks it draws there.
-fn first_mark(p: &Projected, path: NodeId) -> (Rect, usize) {
+fn first_mark(p: &Projected, path: NodeId) -> (Option<Rect>, usize) {
     let line = line(p, path);
     let placed = match &line.far {
         Some(far) => far.end[0].trail.placed.as_ref(),
@@ -535,7 +535,7 @@ fn first_mark(p: &Projected, path: NodeId) -> (Rect, usize) {
         .iter()
         .filter_map(|g| glyph_ink(&run, g))
         .collect();
-    (*marks.first().expect("a drawn mark"), marks.len())
+    (marks.first().copied(), marks.len())
 }
 
 /// **A far line starts where the line would**: its first mark as far from
@@ -579,7 +579,7 @@ fn test_voice_starts_where_the_line_does() {
                         map["nodes"][0]["frame"] = frame.clone();
                     }
                     let p = Projected::new(load_map(map));
-                    first_mark(&p, link(&p)).0
+                    first_mark(&p, link(&p)).0.expect("a drawn mark")
                 });
                 let off = if body.contains(char::is_alphabetic) {
                     // Along the side's normal, from its nearest ink: a line
