@@ -460,7 +460,7 @@ fn test_projection_repeated_letters_follow_every_edit() {
     for (what, edit, of, moves_ring, moves_line) in edits {
         let before = [ring, line].map(|unit| glyphs_at(&p, unit));
         assert!(
-            before.iter().all(|glyphs| glyphs.len() > 10),
+            before.iter().all(|glyphs| glyphs.len() > 20),
             "precondition: {what}: both are laid"
         );
         p.apply(request(edit, vec![of], what)).expect("the edit applies");

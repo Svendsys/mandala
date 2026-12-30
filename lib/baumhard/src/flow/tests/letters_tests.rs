@@ -8,6 +8,8 @@
 //! two neighbors' ink stands, which way the next one lies, what the lines
 //! spell. No gap, count or stretch is taken from the placement.
 
+use std::ops::Range;
+
 use glam::Vec2;
 
 use crate::document::values::{Direction, Edge, FitMode, Percent, Shape, StartPoint};
@@ -134,9 +136,31 @@ impl Read {
         }
     }
 
-    /// How wide the run's space is.
+    /// The inks read one after the other from `range`, each with the next.
+    fn pairs(&self, range: Range<usize>) -> Vec<Neighbors> {
+        self.inks[range]
+            .windows(2)
+            .map(|two| neighbors(&two[0], &two[1], two[1].after_space))
+            .collect()
+    }
+
+    /// How long the font sets the longest word of the run's text.
+    fn longest_word(&self, text: &str) -> f32 {
+        let words = text.split_inclusive(' ').scan(0, |from, word| {
+            *from += word.len();
+            Some(*from - word.len()..*from)
+        });
+        let long = |word: Range<usize>| -> f32 {
+            let glyphs = self.run.glyphs.iter();
+            let of = glyphs.filter(|g| word.contains(&g.bytes.start));
+            of.map(|g| g.advance).sum()
+        };
+        words.map(long).fold(0.0, f32::max)
+    }
+
+    /// How wide the run's first space, or tab, is.
     fn space(&self, text: &str) -> f32 {
-        let space = |g: &&GlyphMetrics| &text[g.bytes.clone()] == " ";
+        let space = |g: &&GlyphMetrics| matches!(&text[g.bytes.clone()], " " | "\t");
         self.run.glyphs.iter().find(space).map_or(0.0, |g| g.advance)
     }
 
@@ -331,6 +355,33 @@ fn lines_of(inks: &[Ink]) -> (&[Ink], &[Ink]) {
     inks.split_at(at)
 }
 
+/// Every ink of a ring's two lines with the next all round: along the
+/// first, back along the second, and where they meet.
+fn all_round(ring: &Ring, first: &[Ink], second: &[Ink]) -> Vec<Neighbors> {
+    let rect = ring.outline.rect();
+    let sides = |ink: &Ink| {
+        let (p, low, high) = (center(ink.at), rect.origin, rect.max());
+        [p.x < low.x, p.y < low.y, p.x > high.x, p.y > high.y]
+    };
+    let round = |a: &Ink, b: &Ink, apart: bool| Neighbors {
+        corner: ring.sharp && sides(a) != sides(b),
+        ..neighbors(a, b, apart)
+    };
+    let mut pairs: Vec<Neighbors> = [first, second]
+        .iter()
+        .flat_map(|line| line.windows(2))
+        .map(|two| round(&two[0], &two[1], two[1].after_space))
+        .collect();
+    let spaced = ring.text.contains(char::is_whitespace);
+    for (a, b) in [
+        (first[0], second[0]),
+        (first[first.len() - 1], second[second.len() - 1]),
+    ] {
+        pairs.push(round(&a, &b, spaced));
+    }
+    pairs
+}
+
 /// Ruling B63.1, points 1 to 5, over random rings: letters evenly apart
 /// all round, where the two lines meet no less than elsewhere; words and
 /// marks a space further; each line read rightward (leftward, for words
@@ -357,28 +408,8 @@ fn test_flow_letters_a_ring_reads_as_one_even_flow() {
         assert!(read.inks.len() >= 2 && !read.trace.capped, "{what}: laid");
         let (first, second) = lines_of(&read.inks);
 
-        // Round the ring: along the first line, and back along the second.
         let spaced = ring_.text.contains(' ');
-        let rect = ring_.outline.rect();
-        let sides = |ink: &Ink| {
-            let (p, low, high) = (center(ink.at), rect.origin, rect.max());
-            [p.x < low.x, p.y < low.y, p.x > high.x, p.y > high.y]
-        };
-        let round = |a: &Ink, b: &Ink, apart: bool| Neighbors {
-            corner: ring_.sharp && sides(a) != sides(b),
-            ..neighbors(a, b, apart)
-        };
-        let mut pairs: Vec<Neighbors> = [first, second]
-            .iter()
-            .flat_map(|line| line.windows(2))
-            .map(|two| round(&two[0], &two[1], two[1].after_space))
-            .collect();
-        for (a, b) in [
-            (first[0], second[0]),
-            (first[first.len() - 1], second[second.len() - 1]),
-        ] {
-            pairs.push(round(&a, &b, spaced));
-        }
+        let pairs = all_round(&ring_, first, second);
         let space = read.space(ring_.text);
         if let Some(letter) = assert_even(what, &pairs, size, space) {
             level += 1;
@@ -577,11 +608,7 @@ fn test_flow_letters_a_line_is_evenly_set_and_ends_with_a_word() {
         let read = along(text, points, &[Curve::Line(from, to)], spacing);
         assert!(!read.inks.is_empty() && !read.trace.capped, "{what}: laid");
 
-        let pairs: Vec<Neighbors> = read
-            .inks
-            .windows(2)
-            .map(|two| neighbors(&two[0], &two[1], two[1].after_space))
-            .collect();
+        let pairs = read.pairs(0..read.inks.len());
         let letters = || pairs.iter().filter(|p| p.letters && !p.apart).map(|p| p.gap);
         let (least, most) = letters().fold((f32::INFINITY, 0.0f32), |(a, b), g| (a.min(g), b.max(g)));
         assert!(
@@ -689,18 +716,47 @@ fn places(path: &[Curve], inks: &[Ink]) -> Vec<f32> {
         .collect()
 }
 
-/// Whether the ink read `k`th stands beside the one read before it: where
-/// a line turns to read the other way, others stand between.
-fn beside(at: &[f32], k: usize) -> bool {
-    let (from, to) = (at[k - 1].min(at[k]), at[k - 1].max(at[k]));
-    !at.iter().any(|&other| from < other && other < to)
+/// The runs of inks, by where each stands along its path ([`places`]),
+/// that are read one after the other along it: a line that turns to read
+/// the other way begins another.
+fn threads(at: &[f32]) -> Vec<Range<usize>> {
+    let beside = |k: usize| {
+        let (from, to) = (at[k - 1].min(at[k]), at[k - 1].max(at[k]));
+        !at.iter().any(|&other| from < other && other < to)
+    };
+    let mut runs = Vec::new();
+    let mut from = 0;
+    for k in 1..at.len() {
+        let back = k > from + 1 && (at[k] > at[k - 1]) != (at[k - 1] > at[k - 2]);
+        if back || !beside(k) {
+            runs.push(from..k);
+            from = k;
+        }
+    }
+    runs.push(from..at.len());
+    runs
 }
 
-/// Letters repeated along a bent path that runs rightward all along stand
-/// as evenly as round a ring, up to where a climb is read its own way.
+/// Checks that `read`, of `text` along `path`, is one thread that goes
+/// along it (`on`) or against it.
+fn assert_one_thread(what: &str, read: &Read, path: &[Curve], on: bool) {
+    let at = places(path, &read.inks);
+    assert!(at.len() > 2, "{what}: laid");
+    assert_eq!(threads(&at).len(), 1, "{what}: one thread, at {at:?}");
+    assert_eq!(
+        at[1] > at[0],
+        on,
+        "{what}: read from its left end to its right end, or from its top"
+    );
+}
+
+/// Letters repeated along a bent path that runs rightward all along are
+/// one thread, read from its left end, and stand as evenly as round a
+/// ring, up its climbs too.
 ///
-/// Control: with pairs set by the length of the curve between them, not
-/// from ink to ink, red ("stand 0.54 apart, where 0.96 to 2.06 is even").
+/// Controls, each red for the words quoted: pairs set by the length of the
+/// curve between them, not from ink to ink ("where 0.96 to 2.06 is even");
+/// a line read the way it is drawn ("read from its left end").
 #[test]
 fn test_flow_letters_a_bent_line_is_evenly_set() {
     let mut seeded = Seeded(0xbe47);
@@ -708,20 +764,360 @@ fn test_flow_letters_a_bent_line_is_evenly_set() {
     for text in PATTERNS.into_iter().cycle().take(10 * PATTERNS.len()) {
         let points = seeded.within(9.0, 16.0);
         let to = Vec2::new(seeded.within(300.0, 600.0), seeded.within(-260.0, 260.0));
-        let path = [Curve::Cubic(
-            Vec2::ZERO,
-            Vec2::new(0.5 * to.x, 0.0),
-            Vec2::new(0.5 * to.x, to.y),
-            to,
-        )];
+        let path = [level_ended(to)];
         let what = &format!("{text:?} at {points} along {path:?}");
         let read = along(text, points, &path, 0.0);
-        let at = places(&path, &read.inks);
-        let pairs: Vec<Neighbors> = (1..at.len())
-            .filter(|&k| beside(&at, k))
-            .map(|k| neighbors(&read.inks[k - 1], &read.inks[k], read.inks[k].after_space))
-            .collect();
+        assert_one_thread(what, &read, &path, !text.starts_with('ש'));
+        let pairs = read.pairs(0..read.inks.len());
         level += usize::from(assert_even(what, &pairs, points, read.space(text)).is_some());
     }
     assert!(level > 40, "letters lie level on {level} of the paths");
+}
+
+/// A connector's curve from the origin to `to` that leaves and arrives
+/// level: it never runs back.
+fn level_ended(to: Vec2) -> Curve {
+    let half = 0.5 * to.x;
+    Curve::Cubic(Vec2::ZERO, Vec2::new(half, 0.0), Vec2::new(half, to.y), to)
+}
+
+/// While a node is dragged, a line of letters is read from its left end to
+/// its right end: however tall its climb grows, however long its level
+/// ends, and though a short part of it leans back; and it turns round just
+/// where its ends change places, by way of one that hangs straight down.
+///
+/// Controls, each red for "read from its left end": a climb read down once
+/// it is taller than its ends are wide; a line read the way it is drawn;
+/// one that hangs straight down read rightward.
+#[test]
+fn test_flow_letters_a_drag_never_flips_a_line() {
+    let points = 14.0;
+    for text in PATTERNS {
+        let on = !text.starts_with('ש');
+        let check = |what: &str, path: Curve, on: bool| {
+            let what = &format!("{what}: {text:?} along {path:?}");
+            assert_one_thread(what, &along(text, points, &[path], 0.0), &[path], on);
+        };
+        for k in -20..=20 {
+            let tall = 20.0 * k as f32;
+            check("its climb grows", level_ended(Vec2::new(150.0, tall)), on);
+        }
+        for k in 0..=30 {
+            let end = 10.0 * k as f32;
+            let across = Vec2::new(100.0 + 2.0 * end, -160.0);
+            let hold = Vec2::new(60.0 + end, 0.0);
+            let path = Curve::Cubic(Vec2::ZERO, hold, across - hold, across);
+            check("its level ends grow", path, on);
+        }
+        // A back of 20, less than any of the words, whatever the climb.
+        for k in 0..=20 {
+            let across = Vec2::new(120.0, 20.0 * k as f32 - 200.0);
+            let hold = Vec2::new(110.0, 0.0);
+            let path = Curve::Cubic(Vec2::ZERO, hold, across - hold, across);
+            check("a part leans back", path, on);
+        }
+        let mut turned = 0;
+        for k in -30..=30 {
+            let to = Vec2::new(10.0 * k as f32, -160.0);
+            // Nowhere level for two letters, or hardly so: read down.
+            if to.x.abs() > 90.0 {
+                check("its ends change places", level_ended(to), (to.x > 0.0) == on);
+            } else if to.x.abs() < 20.0 {
+                check("it hangs", level_ended(to), false);
+            } else {
+                turned += 1;
+            }
+        }
+        assert!(turned < 20, "a drag across tells, but for {turned} places");
+    }
+}
+
+/// Checks a line of `text` along `path`, one that may turn back, against
+/// what a reader sees of the path; how many threads it is read in, and
+/// whether that was told beforehand:
+///
+/// - where the path runs level for two of the longest word, it is read
+///   rightward (leftward, for words read so), and what lies between two
+///   such that run opposite ways, rightward or down;
+/// - where it runs back for less than half of the longest word at once, it
+///   is one thread, read from its left end;
+/// - whole words in their order, each thread set evenly, and where two
+///   meet, a space and no ink against another.
+fn assert_turns(text: &str, points: f32, path: &[Curve]) -> (usize, bool) {
+    let what = &format!("{text:?} at {points} along {path:?}");
+    let read = along(text, points, path, 0.0);
+    assert!(!read.trace.capped && !read.placed.truncated, "{what}: laid whole");
+    let onward = if text.starts_with('ש') { -1.0 } else { 1.0 };
+    let at = places(path, &read.inks);
+    let runs = threads(&at);
+
+    // The path's level parts: from, to, and how far each runs onward.
+    let walked = ArcPath::open(path, 1.0);
+    let step = walked.length() / 1000.0;
+    let mut level: Vec<(f32, f32, f32)> = Vec::new();
+    for k in 0..1000 {
+        let (from, to) = (k as f32 * step, (k + 1) as f32 * step);
+        let way = walked.at(to).0 - walked.at(from).0;
+        if way.x.abs() <= way.y.abs() {
+            continue;
+        }
+        let run = onward * way.x;
+        match level.last_mut() {
+            Some((_, end, long)) if from - *end < 0.5 * step && *long * run > 0.0 => {
+                (*end, *long) = (to, *long + run);
+            }
+            _ => level.push((from, to, run)),
+        }
+    }
+    let word = read.longest_word(text);
+    let ends = onward * (walked.at(walked.length()).0 - walked.at(0.0).0).x;
+    let back = level.iter().map(|(_, _, long)| -long * ends.signum());
+    let told = back.fold(0.0, f32::max) < 0.5 * word && ends.abs() > points;
+    if told {
+        assert_one_thread(what, &read, path, ends > 0.0);
+    }
+
+    let long: Vec<_> = level
+        .iter()
+        .filter(|(.., long)| long.abs() > 2.0 * word)
+        .collect();
+    for k in 1..at.len() {
+        let same = runs.iter().any(|run| run.contains(&k) && run.contains(&(k - 1)));
+        if !same {
+            continue;
+        }
+        let way = center(read.inks[k].at) - center(read.inks[k - 1].at);
+        let within = |from: f32, to: f32| from <= at[k].min(at[k - 1]) && at[k].max(at[k - 1]) <= to;
+        let pair = (read.inks[k - 1], read.inks[k]);
+        if long.iter().any(|&&(from, to, _)| within(from, to)) {
+            assert!(onward * way.x > 0.0, "{what}: {pair:?} runs backward");
+        }
+        let between = long
+            .windows(2)
+            .any(|two| two[0].2 * two[1].2 < 0.0 && within(two[0].1, two[1].0));
+        if between {
+            let on = onward * way.x > 0.0 || way.y > 0.0;
+            assert!(on, "{what}: {pair:?} is neither onward nor down");
+        }
+    }
+
+    let copy: Vec<&str> = text.split_whitespace().collect();
+    let mut next = 0;
+    for run in &runs {
+        // A mark between two copies does not begin a thread.
+        next += usize::from(copy[next % copy.len()] == "·");
+        let laid = words_of(&read.inks[run.clone()]);
+        for word in &laid {
+            let whole = copy[next % copy.len()];
+            assert!(
+                word == whole || copy.len() == 1 && *word == whole.repeat(word.len() / whole.len()),
+                "{what}: whole words, in their order: {laid:?}"
+            );
+            next += 1;
+        }
+    }
+    let space = read.space(text);
+    for run in &runs {
+        assert_even(what, &read.pairs(run.clone()), points, space);
+    }
+    let mut order: Vec<usize> = (0..at.len()).collect();
+    order.sort_by(|&a, &b| at[a].total_cmp(&at[b]));
+    for two in order.windows(2) {
+        let (a, b) = (two[0], two[1]);
+        if runs.iter().any(|run| run.contains(&a) && run.contains(&b)) {
+            continue;
+        }
+        let (one, other) = (&read.inks[a], &read.inks[b]);
+        let apart = gap(one.at, other.at);
+        assert!(
+            apart >= 0.1 * points,
+            "{what}: {one:?} and {other:?} meet at a turn, {apart} apart"
+        );
+        let half = |ink: &Ink| 0.5 * (ink.at.1 - ink.at.0).min_element();
+        let along = at[b] - at[a] - half(one) - half(other);
+        assert!(
+            along >= space,
+            "{what}: {one:?} and {other:?} meet at a turn without a space, {along} of {space}"
+        );
+    }
+    (runs.len(), told)
+}
+
+/// Letters repeated along paths that turn back: the three of #428's
+/// review, a U-turn, hooks and S-curves, drawn either way and mirrored
+/// ([`assert_turns`]).
+///
+/// Controls, each red for the words quoted: one thread however far it
+/// runs back ("runs backward"); a climb between two stretches given to
+/// the later ("neither onward nor down"); a back shorter than the longest
+/// word read its own way ("laid whole"); a steep step leftward counted
+/// against the thread ("one thread"); no room kept at a turn ("meet at a
+/// turn"); a line whose ends lie one above the other read from its lower
+/// ("read from its upper end").
+#[test]
+fn test_flow_letters_a_line_that_turns_back_reads_onward() {
+    let v = Vec2::new;
+    let phrase = PATTERNS[2];
+    let cubic = |[b, c, d]: [Vec2; 3]| Curve::Cubic(Vec2::ZERO, b, c, d);
+    let review = [
+        (phrase, [v(220.0, 0.0), v(220.0, 120.0), v(0.0, 120.0)]),
+        (phrase, [v(300.0, 0.0), v(330.0, 90.0), v(60.0, 110.0)]),
+        ("depends on ", [v(420.0, 0.0), v(-220.0, 160.0), v(200.0, 160.0)]),
+    ];
+    for (text, stops) in review {
+        let (threads, _) = assert_turns(text, 14.0, &[cubic(stops)]);
+        assert!(threads > 1, "{text:?} along {stops:?} turns");
+    }
+    // Its ends one above the other, it is read from the upper one, which
+    // ever way it is drawn.
+    let stops = review[0].1;
+    for path in [
+        cubic(stops),
+        Curve::Cubic(stops[2], stops[1], stops[0], Vec2::ZERO),
+    ] {
+        let read = along(phrase, 14.0, &[path], 0.0);
+        let (first, last) = (read.inks[0], read.inks[read.inks.len() - 1]);
+        assert!(first.at.1.y < last.at.0.y, "{path:?}: read from its upper end");
+    }
+
+    let mut seeded = Seeded(0x7b2c);
+    let (mut turned, mut one) = (0, 0);
+    for text in PATTERNS.into_iter().cycle().take(30 * PATTERNS.len()) {
+        let points = seeded.within(9.0, 16.0);
+        let wide = seeded.within(150.0, 600.0);
+        let tall = seeded.within(50.0, 300.0);
+        let stops = if seeded.within(0.0, 1.0) < 0.5 {
+            let (over, end) = (seeded.within(-60.0, 60.0), seeded.within(-0.3, 0.5));
+            [v(wide, 0.0), v(wide + over, tall), v(end * wide, tall)]
+        } else {
+            let (back, end) = (seeded.within(-0.5, 0.4), seeded.within(0.4, 0.9));
+            [v(wide, 0.0), v(back * wide, tall), v(end * wide, tall)]
+        };
+        let flip = v(*seeded.one(&[1.0, -1.0]), *seeded.one(&[1.0, -1.0]));
+        let mut path = cubic(stops.map(|stop| stop * flip));
+        if seeded.within(0.0, 1.0) < 0.5 {
+            if let Curve::Cubic(a, b, c, d) = path {
+                path = Curve::Cubic(d, c, b, a);
+            }
+        }
+        let (threads, told) = assert_turns(text, points, &[path]);
+        turned += usize::from(threads > 1);
+        one += usize::from(told);
+    }
+    assert!(
+        turned > 60 && one > 10,
+        "the sweep has {turned} lines that turn and {one} that go on in one thread"
+    );
+}
+
+/// Patterns of other scripts and marks lie as evenly: words read leftward
+/// with an ornament, words of ideographs, a line break and a tab
+/// between words.
+///
+/// Control: the letters set by their advances, red ("is even").
+#[test]
+fn test_flow_letters_every_script_is_evenly_set() {
+    // Whatever face draws the ideographs, their ink is read from it.
+    let _any = crate::util::test_faces::any_face();
+    // A tab reaches the next of its text's stops: one, of one width, and
+    // wide enough to round a small outline's corner whole.
+    let small = (90.0, 60.0);
+    let large = (240.0, 150.0);
+    let texts = [
+        ("עת לכל ✦ ", small),
+        ("春夏 秋冬 ", small),
+        ("春夏秋冬", small),
+        ("a\nseason ", small),
+        ("season\t", large),
+    ];
+    let mut level = 0;
+    for (text, least) in texts {
+        for (size, points) in [(least, 11.0), (large, 14.0)] {
+            for radius in [30, 100] {
+                let radius = Percent::new(radius);
+                let rect = Rect::new(Vec2::ZERO, Vec2::from(size));
+                let ring_ = Ring {
+                    what: format!("{text:?} at {points} round {size:?}, {radius:?}"),
+                    text,
+                    points,
+                    spacing: 0.0,
+                    sharp: false,
+                    outline: outline(rect, Shape::Rectangle { radius }),
+                };
+                let what = &ring_.what;
+                let read = ring(&ring_, TOP, Direction::Clockwise);
+                assert!(read.inks.len() >= 2 && !read.trace.capped, "{what}: laid");
+                let (first, second) = lines_of(&read.inks);
+                let pairs = all_round(&ring_, first, second);
+                level += usize::from(assert_even(what, &pairs, points, read.space(text)).is_some());
+            }
+            let wide = Vec2::new(size.0 * 2.0, 0.0);
+            let bent = level_ended(Vec2::new(size.0 * 2.0, -size.1));
+            for path in [Curve::Line(Vec2::ZERO, wide), bent] {
+                let what = &format!("{text:?} at {points} along {path:?}");
+                let read = along(text, points, &[path], 0.0);
+                assert!(!read.trace.capped, "{what}: laid");
+                assert_one_thread(what, &read, &[path], !text.starts_with('ע'));
+                let pairs = read.pairs(0..read.inks.len());
+                level += usize::from(assert_even(what, &pairs, points, read.space(text)).is_some());
+            }
+        }
+    }
+    assert!(level > 30, "letters lie level in {level} of them");
+}
+
+/// An emoji of several characters among letters, whose picture has no
+/// outline to read: every copy is laid whole, and no two neighbors' cells
+/// leave a hole, round a ring and along a line.
+///
+/// Control: a part of the laid glyphs left out, of the ring's and then of
+/// the line's, red ("two neighbors stand").
+#[test]
+fn test_flow_letters_an_emoji_leaves_no_hole() {
+    // Whatever face draws the emoji, its cell is read from the run.
+    let _any = crate::util::test_faces::any_face();
+    let points = 12.0;
+    for text in ["a season 👩\u{200d}👩\u{200d}👧 ", "a👩\u{200d}👩\u{200d}👧"] {
+        let rect = Rect::new(Vec2::ZERO, Vec2::new(240.0, 150.0));
+        let radius = Percent::new(60);
+        let ring_ = Ring {
+            what: format!("{text:?} round"),
+            text,
+            points,
+            spacing: 0.0,
+            sharp: false,
+            outline: outline(rect, Shape::Rectangle { radius }),
+        };
+        let round = ring(&ring_, TOP, Direction::Clockwise);
+        let bent = level_ended(Vec2::new(480.0, -150.0));
+        let line = along(text, points, &[bent], 0.0);
+        for (what, read, closed) in [("round", &round, true), ("along a line", &line, false)] {
+            assert!(
+                !read.trace.capped && !read.placed.truncated,
+                "{text:?} {what}: laid"
+            );
+            let cell = |of: &PlacedGlyph| {
+                let glyph = &read.run.glyphs[of.glyph as usize];
+                let size = Vec2::new(glyph.advance, read.run.line_height);
+                let white = text[glyph.bytes.clone()].trim().is_empty();
+                (!white && glyph.advance > 0.0).then_some((of.pos, of.pos + size))
+            };
+            let mut cells: Vec<_> = read.placed.glyphs.iter().filter_map(cell).collect();
+            assert!(cells.len() > 20, "{text:?} {what}: {} glyphs", cells.len());
+            if closed {
+                // Its two lines lie one after the other: read all round.
+                let angle = |cell: &(Vec2, Vec2)| (center(*cell) - rect.center()).to_angle();
+                cells.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
+                cells.push(cells[0]);
+            }
+            for two in cells.windows(2) {
+                let apart = gap(two[0], two[1]);
+                assert!(
+                    apart < read.space(text) + 0.5 * points,
+                    "{text:?} {what}: two neighbors stand {apart} apart at {}",
+                    two[0].0
+                );
+            }
+        }
+    }
 }

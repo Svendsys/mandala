@@ -1,7 +1,8 @@
 //! The `repeat` placement of a pattern that holds letters (ruling B63.1):
 //! round an outline, whole copies on its two halves, each read rightward
 //! or down, one letter gap all round; along an open path, whole copies
-//! and then whole words, each stretch read rightward or down.
+//! or else whole words, one thread from its left end to its right end,
+//! parted at a word where the path runs back for longer than one.
 
 use super::*;
 
@@ -745,14 +746,15 @@ pub(in crate::flow::place) fn place_letter_ring(
 }
 
 /// `run`, which holds letters, repeated along an open path, at most `cap`
-/// glyphs, its work within a placement's budget: each stretch of it that
-/// is read one way holds whole copies and then whole words, at the font's
-/// own gap and `spacing`, and the next goes on with the word after.
-/// `None` where no letter of it is drawn.
+/// glyphs, its work within a placement's budget: one thread, read from its
+/// left end to its right end, parted where the path runs back for longer
+/// than a word ([`LetterLine::stretches`]). Each part holds whole copies,
+/// or else whole words, at the font's own gap and `spacing`, and the next
+/// goes on with the word after. `None` where no letter of it is drawn.
 ///
-/// Cost: an inking of the run, the path's tables, a lay of two words a
-/// stretch ([`LetterLine::stretches`]), and O(glyphs laid) a lay: one to
-/// find how many a stretch holds, and a gap's solve or two.
+/// Cost: an inking of the run, the path's tables, a lay or two of the
+/// longest words for each stretch that may turn, and O(glyphs laid) a lay:
+/// one to find how many a stretch holds, and a gap's solve or two.
 #[allow(clippy::too_many_arguments)] // The placement's inputs, the cap and the trace.
 pub(in crate::flow::place) fn place_letter_line(
     run: &ShapedRun,
@@ -785,8 +787,6 @@ pub(in crate::flow::place) fn place_letter_line(
     let back = ahead.reversed();
     let wanted = letters_of(&pattern.words).map_or(0.0, |(_, gap)| gap.max(0.0)) + spacing;
     let length = ahead.length();
-    let readings = readings(&ahead, run.line_height);
-    work.walked(readings.len());
     let line = LetterLine {
         run: &drawn,
         copy: pattern.copy(),
@@ -824,7 +824,7 @@ pub(in crate::flow::place) fn place_letter_line(
         };
         let mut placed = Vec::new();
         let mut next = 0;
-        for stretch in line.stretches(readings, length, holds) {
+        for stretch in line.stretches(&ahead, run.line_height, holds) {
             let (path, stretch) = turned(&stretch);
             let walk = line_walk(path, &drawn, false);
             let laid;
@@ -853,47 +853,74 @@ pub(in crate::flow::place) fn place_letter_line(
     Some(placed)
 }
 
-/// The stretches of `path` by the way each is read, and whether that is
-/// back along it: leftward, or upward where it is steep all along.
-fn readings(path: &ArcPath, line_height: f32) -> Vec<(Range<f32>, bool)> {
+/// How far `path` moves in each of the equal steps a line of letters is
+/// read by, a quarter of a line height each or, on a long path, more.
+///
+/// Cost: at most 513 path lookups; one `Vec`.
+fn steps_along(path: &ArcPath, line_height: f32) -> Vec<Vec2> {
     let length = path.length();
-    let count = ((length / (0.5 * line_height)).ceil() as usize).clamp(1, 512);
-    let step = length / count as f32;
-    let steps: Vec<Stepped> = (0..count)
-        .map(|i| Stepped {
-            first: i,
-            end: i + 1,
-            s: i as f32 * step,
-            step,
-            dir: path.at((i as f32 + 0.5) * step).1,
-            advance: step,
-            corner: Vec2::ZERO,
-            reading: (0, 0),
-            word_break: true,
-            letter: true,
+    let count = ((4.0 * length / line_height).ceil() as usize).clamp(1, 512);
+    let at = |i: usize| path.at(i as f32 * length / count as f32).0;
+    let mut from = at(0);
+    (1..=count)
+        .map(|i| {
+            let to = at(i);
+            to - std::mem::replace(&mut from, to)
         })
-        .collect();
-    let walk = PathWalk {
-        path,
-        memo: None,
-        work: None,
-        line_height,
-        outward: false,
-        limit: length,
-        level: false,
-        ornament: false,
-        baseline: 0.0,
-        pins: &[],
-    };
-    let mut parts: Vec<(Range<f32>, bool)> = Vec::new();
-    for (step, travel) in steps.iter().zip(walk.travels(&steps, line_height)) {
-        let backward = travel.is_backward();
-        match parts.last_mut() {
-            Some((range, was)) if *was == backward => range.end = step.s + step.step,
-            _ => parts.push((step.s..step.s + step.step, backward)),
+        .collect()
+}
+
+/// A run of a line's steps that goes one way along its axis for as long as
+/// a word, but for less than one back, from its first step that moves on
+/// to its last.
+struct Course {
+    steps: Range<usize>,
+    backward: bool,
+    /// How far it goes.
+    long: f32,
+}
+
+/// The courses of steps that move `on` along an axis, each at least `least`
+/// long. Each goes the other way than the one before it.
+///
+/// Cost: O(steps).
+fn courses(on: &[f32], least: f32) -> Vec<Course> {
+    // How far back and how far on the steps have come, and after how many:
+    // where a course on begins, and where one back does.
+    let (mut low, mut high) = ((0.0, 0), (0.0, 0));
+    let mut total = 0.0;
+    let mut courses: Vec<Course> = Vec::new();
+    for (i, step) in on.iter().enumerate() {
+        total += step;
+        let here = (total, i + 1);
+        if total < low.0 {
+            low = here;
+        }
+        if total > high.0 {
+            high = here;
+        }
+        let was = courses.last().map(|course| course.backward);
+        let course = |backward: bool, steps: Range<usize>| Course {
+            steps,
+            backward,
+            long: 0.0,
+        };
+        if was != Some(false) && total - low.0 >= least {
+            high = here;
+            courses.push(course(false, low.1..high.1));
+        } else if was != Some(true) && high.0 - total >= least {
+            low = here;
+            courses.push(course(true, high.1..low.1));
+        }
+        if let Some(course) = courses.last_mut() {
+            course.steps.end = if course.backward { low.1 } else { high.1 };
+            course.long = high.0 - low.0;
         }
     }
-    parts
+    for Course { steps, .. } in &mut courses {
+        steps.start += on[steps.clone()].iter().take_while(|&&step| step == 0.0).count();
+    }
+    courses
 }
 
 /// A stretch of a line that is read one way.
@@ -928,6 +955,10 @@ struct LetterLine<'a> {
     loss: Cell<Option<RingLoss>>,
     capped: Cell<bool>,
 }
+
+/// How far apart, a point of its letters' size, the ends of a line lie one
+/// above the other at most: such a line is read from its upper end.
+const PLUMB: f32 = 0.05;
 
 /// How many distances from a turn [`LetterLine::clear`] tries, and how far
 /// apart they lie, as a share of the size.
@@ -969,59 +1000,142 @@ impl LetterLine<'_> {
         laid
     }
 
-    /// The stretches a line `length` long is read in, from what each part
-    /// of its path reads as: one that `holds` no whole word is read as its
-    /// neighbors are, the shortest first, so that a line does not turn
-    /// about for a letter or two, and none is read backward for longer
-    /// than a word.
+    /// The stretches the line along `path` is read in, in the order they are
+    /// read, from its [`steps_along`]: one, its loss told, once the budget
+    /// is spent.
     ///
-    /// Cost: `holds` once a part, and once for each two that are joined.
-    fn stretches(
-        &self,
-        readings: Vec<(Range<f32>, bool)>,
-        length: f32,
-        holds: impl Fn(&Stretch) -> bool,
-    ) -> Vec<Stretch> {
-        let read = |range: Range<f32>, backward: bool| {
-            let turns = [range.start > 0.0, range.end < length];
-            let stretch = Stretch {
-                range,
-                backward,
-                turns,
-            };
-            let holds = holds(&stretch);
-            (stretch, holds)
+    /// The line is one thread, read from its left end to its right end, its
+    /// climbs and falls with it. Only a stretch that goes leftward for as
+    /// long as the pattern's longest word is read its own way, and a climb
+    /// or a fall between two that read opposite ways goes with the one that
+    /// reads it downward. A line nowhere level for two letters is read from
+    /// its top to its bottom by the same rule.
+    ///
+    /// Cost: O(steps) and one `holds` a stretch, and that again for each
+    /// stretch that turns out not to hold the word.
+    fn stretches(&self, path: &ArcPath, line_height: f32, holds: impl Fn(&Stretch) -> bool) -> Vec<Stretch> {
+        let length = path.length();
+        let spent = |backward: bool| {
+            self.spent(0).then(|| {
+                self.lost(RingLoss::Short);
+                vec![Stretch {
+                    range: 0.0..length,
+                    backward,
+                    turns: [false; 2],
+                }]
+            })
         };
-        let mut parts: Vec<(Stretch, bool)> = Vec::new();
-        for (range, backward) in readings {
-            parts.push(read(range, backward));
+        if let Some(whole) = spent(false) {
+            return whole;
         }
-        while parts.len() > 1 {
-            self.work.walked(parts.len());
-            let long = |k: usize| parts[k].0.range.end - parts[k].0.range.start;
-            let short = (0..parts.len()).filter(|&k| !parts[k].1);
-            let Some(k) = short.min_by(|&a, &b| long(a).total_cmp(&long(b))) else {
-                break;
-            };
-            let (from, to) = (k.saturating_sub(1), (k + 2).min(parts.len()));
-            let range = parts[from].0.range.start..parts[to - 1].0.range.end;
-            let one = read(range, !parts[k].0.backward);
-            parts.splice(from..to, [one]);
+        let steps = steps_along(path, line_height);
+        self.work.walked(steps.len());
+        let ends: Vec2 = steps.iter().sum();
+        let level = |step: &Vec2| if step.x.abs() > step.y.abs() { step.x } else { 0.0 };
+        let runs = steps
+            .iter()
+            .map(level)
+            .fold((0.0, Vec2::ZERO), |(at, reach), on| {
+                let at: f32 = at + on;
+                (at, Vec2::new(reach.x.min(at), reach.y.max(at)))
+            });
+        let lies = runs.1.y - runs.1.x >= 2.0 * (self.ink.x + self.wanted);
+        let (along, across) = if lies { (ends.x, ends.y) } else { (ends.y, ends.x) };
+        // Ends one above the other: from the upper to the lower.
+        let plumb = along.abs() < PLUMB * self.pattern.size;
+        let thread = if plumb { across < 0.0 } else { along < 0.0 };
+        // Any step rightward goes with the thread; one leftward goes against
+        // it only where it is level, for a climb or a fall goes along.
+        let on = |step: &Vec2| {
+            if (step.x < 0.0) == thread {
+                step.x
+            } else {
+                level(step)
+            }
+        };
+        // How far each step goes along the axis the line is read by, and
+        // how far down, or for one read downward, how far right.
+        let (on, off): (Vec<f32>, Vec<f32>) = if lies {
+            steps.iter().map(|step| (on(step), step.y)).unzip()
+        } else {
+            steps.iter().map(|step| (step.y, step.x)).unzip()
+        };
+        let mut least = self.longest(if lies { Vec2::X } else { Vec2::Y });
+        let at = |step: usize| length * step as f32 / steps.len() as f32;
+        // Whether the line may begin and end with the thread itself, before
+        // and after the stretches that turn.
+        let mut led = [true; 2];
+        loop {
+            if let Some(whole) = spent(thread) {
+                return whole;
+            }
+            self.work.walked(2 * steps.len());
+            let mut courses = courses(&on, least);
+            for (end, step) in [0, steps.len()].into_iter().enumerate() {
+                let there = if end == 0 { courses.first() } else { courses.last() };
+                if there.is_none_or(|course| led[end] && course.backward != thread) {
+                    let course = Course {
+                        steps: step..step,
+                        backward: thread,
+                        long: 0.0,
+                    };
+                    courses.insert(if end == 0 { 0 } else { courses.len() }, course);
+                }
+            }
+            // Where each begins: what lies between two is read by the one
+            // that reads most of it downward.
+            let mut starts = vec![0];
+            for pair in courses.windows(2) {
+                let sign = if pair[0].backward { -1.0 } else { 1.0 };
+                let (mut start, mut most, mut down) = (pair[0].steps.end, 0.0, 0.0);
+                for step in pair[0].steps.end..pair[1].steps.start {
+                    down += sign * off[step];
+                    if down > most {
+                        (start, most) = (step + 1, down);
+                    }
+                }
+                starts.push(start);
+            }
+            let ends = starts.iter().skip(1).copied().chain([steps.len()]);
+            let mut stretches: Vec<Stretch> = starts
+                .iter()
+                .zip(ends)
+                .zip(&courses)
+                .map(|((&start, end), course)| Stretch {
+                    range: at(start)..at(end),
+                    backward: course.backward,
+                    turns: [start > 0, end < steps.len()],
+                })
+                .collect();
+            let short = (0..stretches.len()).find(|&k| stretches.len() > 1 && !holds(&stretches[k]));
+            match short {
+                None => {
+                    if thread {
+                        stretches.reverse();
+                    }
+                    return stretches;
+                }
+                Some(k) if courses[k].long > 0.0 => least = courses[k].long.next_up(),
+                Some(k) => led[usize::from(k > 0)] = false,
+            }
         }
-        parts.into_iter().map(|(stretch, _)| stretch).collect()
     }
 
-    /// Whether `stretch` is read its own way: along the path where it has
-    /// room for a word of the pattern, and back along it only where it has
-    /// room for the longest.
+    /// Whether `stretch` has room for the pattern's longest word.
     fn holds(&self, walk: &PathWalk<'_>, stretch: &Stretch, cap: usize) -> bool {
-        let [short, long] = &self.words;
-        let fits = |word: &Range<usize>| self.fits(walk, stretch, word, cap);
-        if stretch.backward {
-            long.iter().all(fits)
-        } else {
-            short.iter().any(fits)
-        }
+        let mut long = self.words[1].iter();
+        long.all(|word| self.fits(walk, stretch, word, cap))
+    }
+
+    /// How long the pattern's longest word is along `way`, an axis, with
+    /// half a space at either end.
+    fn longest(&self, way: Vec2) -> f32 {
+        let gap = self.wanted + self.band.air(way, self.wanted);
+        let long = |word: &Range<usize>| -> f32 {
+            let inks = self.copy[word.clone()].iter().filter_map(|c| c.ink);
+            inks.map(|ink| (ink.max - ink.min).dot(way) + gap).sum()
+        };
+        self.words[1].iter().map(long).fold(0.0, f32::max) + self.space
     }
 
     /// The first cluster of the pattern's shortest word, where `stretch`

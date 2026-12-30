@@ -719,3 +719,33 @@ fn test_flow_ring_budget_a_ring_holds_back_the_run_on_its_walk_leaves() {
         laid.spent
     );
 }
+
+/// A copy of thousands of words, each longer than a half of a small ring,
+/// is cut to what the ring holds by work that its budget bounds and that
+/// grows as the copy does: twice the copy takes about twice the steps.
+/// Before review 5094045786 every word looked through every cluster of the
+/// copy, and none of it was counted.
+///
+/// Control: the clusters each word looks through counted as they were, red
+/// ("steps for twice the copy").
+#[test]
+fn test_flow_ring_budget_a_copy_of_long_words_is_parted_in_step_with_it() {
+    let small = outline(Rect::new(Vec2::ZERO, Vec2::new(40.0, 30.0)), Shape::Ellipse);
+    let [once, twice] = [4_000, 8_000].map(|words| {
+        let laid = ring(&"wonderful ".repeat(words), &small, true, None, MAX_PLACED_GLYPHS);
+        let what = format!("{words} words");
+        assert!(laid.placed.truncated, "{what}: the ring holds the whole copy");
+        assert!(!laid.placed.glyphs.is_empty(), "{what}: nothing is laid");
+        assert!(
+            laid.spent <= laid.budget,
+            "{what}: {} steps of a budget of {}",
+            laid.spent,
+            laid.budget
+        );
+        laid.spent
+    });
+    assert!(
+        twice < once * 5 / 2,
+        "{twice} steps for twice the copy, against {once}"
+    );
+}

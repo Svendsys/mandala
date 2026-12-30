@@ -304,10 +304,11 @@ const LONG_FIT_BUDGETS: std::ops::RangeInclusive<usize> = 500..=4_000;
 /// the run on not held back, red (142 faults, 115 of them over the phase
 /// 2 hold); with `once_text` reporting no `Short`, red (silent, 313);
 /// with a `Fit`'s measure as read unguarded, red (4: 2 crossed, 2 past
-/// the bound); with open placements unbudgeted, red at the first
-/// precondition (none stopped). Phase 2's solves not reading the budget
-/// stays green, as #313's pull request found: its spread is the plain
-/// solve.
+/// the bound); with the stretches of a line of letters sought whatever is
+/// spent (#425), red (4 past the bound); with open placements unbudgeted,
+/// red at the first precondition (none stopped). Phase 2's solves not
+/// reading the budget stays green, as #313's pull request found: its spread
+/// is the plain solve.
 #[test]
 fn test_flow_open_budget_a_placement_past_its_budget_takes_its_overshoot_at_most() {
     let cases = grid();

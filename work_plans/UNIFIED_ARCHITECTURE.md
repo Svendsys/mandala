@@ -982,13 +982,17 @@ stands what stands between two copies. A half too short for a copy parts
 one between two words round the ring, and a shorter ring holds the words it
 can. Letters one above another have a least gap of their own
 (`STACKED_AIR`), which text rings do not: it would move the rings of maps
-that are drawn. Along a connector or a link the same line is laid on each
-stretch, whole copies opened out to its ends by at most a third of the
-size (`MOST_OPENED`), else whole words; the next stretch goes on with the
-next word, a space from it where the path turns. No letters run backward
-for longer than a word: a stretch with no room for the pattern's longest
-is read as its neighbors are, any other its own way, however long the
-pattern is. Each solve is under the budget of
+that are drawn. Along a connector or a link the same line is one thread,
+read from its left end to its right end (`LetterLine::stretches`), whole
+copies opened out to its ends by at most a third of the size
+(`MOST_OPENED`), else whole words. Its climbs and falls go along at any
+height, so that nothing flips while a node is dragged. A stretch that runs
+leftward against the thread with room for the pattern's longest word is
+read its own way: the line parts at a word there, and goes on with the
+next, a space from it. A climb between two stretches that read opposite
+ways goes with the one that reads it downward, and a line nowhere level for
+two letters is read downward. For a pattern read leftward all of it is
+mirrored. Each solve is under the budget of
 the paragraphs below, and `start` and `direction` say nothing of it.
 
 A ring's work is budgeted as a frame's is (#310): `max(TRACK_BUDGET,

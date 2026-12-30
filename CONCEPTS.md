@@ -1793,19 +1793,19 @@ element.
     stretch's last to first, each stretch in its own part of the path,
     borrowing room only from a neighbor read its way. A tight turn
     through vertical makes no stretch of its own (a hysteresis). A
-    `Repeat` of letters is laid stretch by stretch too, as lines of whole
-    words that go on from one to the next; a stretch too short for a
-    word is read as its neighbors are (ruling B63.1). An ornament, with no letter or digit, has no
-    reading direction and is placed as walked, each glyph stepped by
-    its ink, not a line-high box, and set as far from the last glyph's
-    ink as a line would set them, so a ring's gaps are even where its
-    outline runs steep and round its corners (ruling R31). Two marks the
-    font sets touching, as it does `──`, keep a beat instead: as far
-    from center to center as in a row, plus the spacing, all the way
-    round, and never nearer than where their inks just touch (ruling
-    B52.5, `kept_gap`). The one exception to
-    keeping the walk's glyphs:
-    with no slack and a zero gap, the end is cut — filler copies or
+    `Repeat` of letters is [one
+    thread](format/schema.md#rings-of-letters) of whole words, read from
+    its left end to its right end, parted only where the path runs back
+    for longer than a word (ruling B63.1). An ornament, with no letter
+    or digit, has no reading direction and is placed as walked, each
+    glyph stepped by its ink, not a line-high box, and set as far from
+    the last glyph's ink as a line would set them, so a ring's gaps are
+    even where its outline runs steep and round its corners (ruling
+    R31). Two marks the font sets touching, as it does `──`, keep a beat
+    instead: as far from center to center as in a row, plus the spacing,
+    all the way round, and never nearer than where their inks just touch
+    (ruling B52.5, `kept_gap`). The one exception to keeping the walk's
+    glyphs: with no slack and a zero gap, the end is cut — filler copies or
     repeat clusters first.
 
   - **A directional ring** (#324; `flow/place/directional.rs`,
