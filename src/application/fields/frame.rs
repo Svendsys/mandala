@@ -470,23 +470,22 @@ pub(crate) struct RingFields {
 pub(crate) fn set_ring(doc: &MindMapDocument, index: usize, fields: &RingFields) -> Steps {
     let rings = rings_at(doc, index)?;
     let d = doc.doc();
-    let mut steps = match &fields.text {
-        Some(text) => {
-            let mut steps = compose::replace_spans(d, &rings, &plain(text)).map_err(|e| e.to_string())?;
-            let boxed: Vec<NodeId> = rings
-                .iter()
-                .copied()
-                .filter(|&ring| set_of(d, ring).is_some())
-                .collect();
-            let follows = CYCLE.iter().find(|set| set.level == text);
-            steps.extend(
-                compose::set(d, DocKind::Ring, directional_ops(follows), &boxed)
-                    .map_err(|e| e.to_string())?,
-            );
-            steps
-        }
-        None => Vec::new(),
-    };
+    // The color is the whole ring's text's ([`super::text`]), and is given
+    // before a new text takes the spans it clears.
+    let mut steps = super::text::restyle(d, &rings, fields.color, &super::style::Font::default())
+        .map_err(|e| e.to_string())?;
+    if let Some(text) = &fields.text {
+        steps.extend(compose::replace_spans(d, &rings, &plain(text)).map_err(|e| e.to_string())?);
+        let boxed: Vec<NodeId> = rings
+            .iter()
+            .copied()
+            .filter(|&ring| set_of(d, ring).is_some())
+            .collect();
+        let follows = CYCLE.iter().find(|set| set.level == text);
+        steps.extend(
+            compose::set(d, DocKind::Ring, directional_ops(follows), &boxed).map_err(|e| e.to_string())?,
+        );
+    }
     let mut ops = Vec::new();
     ops.extend(
         fields
@@ -494,7 +493,6 @@ pub(crate) fn set_ring(doc: &MindMapDocument, index: usize, fields: &RingFields)
             .map(|size| RingOp::Text(TextOp::SetSize(size.map(FontSize::Rel)))),
     );
     ops.extend(fields.fit.clone().map(RingOp::SetFit));
-    ops.extend(fields.color.map(|color| RingOp::Text(TextOp::SetColor(color))));
     let ops = ops.into_iter().map(DocMutation::Ring).collect();
     steps.extend(compose::set(d, DocKind::Ring, ops, &rings).map_err(|e| e.to_string())?);
     if steps.is_empty() {

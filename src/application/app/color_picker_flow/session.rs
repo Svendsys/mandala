@@ -19,6 +19,14 @@
 //!   selection as it stood at the opening, on its axis
 //!   (`fields::style::color_of`) — when it differs from the one staged.
 //!   Under load the stage runs every `n`th frame, as a drag's does.
+//!   **The color it opened on is no pick**: until another is shown
+//!   nothing is staged, and when it is shown again — a hover left the
+//!   wheel with nothing picked — the stage is taken back, so a text of
+//!   several colors keeps them ([`OpenPicker::is_seed`]).
+//! - **The first color goes into the transaction's base**, and each one
+//!   after it is staged on top: what the parts of a text gave up for the
+//!   first stays given up, and a later frame changes only the elements
+//!   the color itself is on.
 //! - **Commit** ([`commit`]) stages the *picked* color — what a click
 //!   on the wheel or a nudge set, not the one under the pointer — and
 //!   commits it, as on `main`: a picker opened and committed without a
@@ -31,9 +39,6 @@
 //! while it floats, the map is edited as ever, and its ☸ click applies
 //! the picked color to the selection as one `apply` ([`commit`]).
 
-use baumhard::arena::NodeId;
-use baumhard::document::element::DocKind;
-use baumhard::document::resolve::resolve_text;
 use baumhard::document::values::{ColorRef, Rgba};
 use baumhard::document::writer::transaction::TransactionKind;
 use baumhard::document::writer::{ChangeSource, EditRequest};
@@ -46,7 +51,6 @@ use super::key::{apply_picker_nudge, picker_decline_reason, picker_op_for, Picke
 use super::open::{open_color_picker_standalone, open_picker_inner};
 use super::rebuild::rebuild_color_picker_overlay;
 use crate::application::color_picker::{ColorPickerState, OpenPicker, PickerMode, PickerTarget};
-use crate::application::document::selection::kind_of;
 use crate::application::document::{Interaction, MindMapDocument, Selection};
 use crate::application::fields::style;
 use crate::application::keybinds::{Action, ColorAxis};
@@ -87,23 +91,15 @@ fn steps(
     style::color_of(doc.doc(), &target.selection, target.axis, Some(color_of(hsv)))
 }
 
-/// The color the picker opens on for `axis` of `selection`: the first
-/// selected element's own, as the map resolves it — a node's frame for
-/// its border color — with the presentation layer set aside, so the
-/// wheel opens on the map's color, never a frame of a performance.
+/// The color the picker opens on for `axis` of `selection`: the one it
+/// is seen in ([`style::color_seen`]) with the presentation layer set
+/// aside, so the wheel opens on the map's color, never a frame of a
+/// performance.
 fn seed_of(doc: &mut MindMapDocument, selection: &Selection, axis: ColorAxis) -> (f32, f32, f32) {
     let map = doc.suspended();
-    let d = map.doc();
-    let Some(first) = selection.iter().next() else {
+    let Some(Rgba([r, g, b, _])) = style::color_seen(map.doc(), selection, axis) else {
         return (0.0, 1.0, 1.0);
     };
-    let owner: NodeId = match (kind_of(d, first), axis) {
-        (Some(DocKind::Node), ColorAxis::Border | ColorAxis::Ring) => {
-            style::frame_of(d, first).unwrap_or(first)
-        }
-        _ => first,
-    };
-    let [r, g, b, _] = resolve_text(d.tree(), owner, &mut ()).color.0;
     rgb_to_hsv(f32::from(r) / 255.0, f32::from(g) / 255.0, f32::from(b) / 255.0)
 }
 
@@ -184,7 +180,8 @@ pub(in crate::application::app) fn follow_window(
 /// The frame's drain: for a contextual picker whose transaction is
 /// open, stage the color the wheel shows on its target when it differs
 /// from the one staged and the frame is due — always when `throttled` is
-/// false (a virtual clock). A contextual picker whose transaction was
+/// false (a virtual clock) — or take the stage back when it shows the
+/// color it opened on. A contextual picker whose transaction was
 /// closed under it — an undo canceled it — closes. Returns when it
 /// staged, for the throttle to be told what the frame cost.
 pub(in crate::application::app) fn drain(
@@ -204,20 +201,48 @@ pub(in crate::application::app) fn drain(
         return None;
     }
     let started = std::time::Instant::now();
-    stage(doc, picker, shown);
+    if picker.is_seed(shown) {
+        unstage(doc, picker);
+    } else {
+        stage(doc, picker, shown);
+    }
     Some(started)
 }
 
-/// Stage `hsv` on `picker`'s target, and remember it staged. A refusal
-/// is reported by [`MindMapDocument::stage`]; the stage before it stands.
+/// Take back everything `picker` staged: its transaction is canceled and
+/// begun again, so its target is as it was when it opened. Should the
+/// writer refuse the second, which reports itself, the next frame closes
+/// the picker. Cost: a revert of the base and the stage.
+fn unstage(doc: &mut MindMapDocument, picker: &mut OpenPicker) {
+    picker.staged = None;
+    doc.cancel(Interaction::ColorPicker);
+    doc.begin(
+        ChangeSource::Input,
+        TransactionKind::Interactive,
+        Interaction::ColorPicker,
+    );
+}
+
+/// Stage `hsv` on `picker`'s target, and remember it staged: the first
+/// color in the transaction's base ([module docs](self)), a later one on
+/// top of it. Each is the whole request, so that it is right whatever
+/// became of the one before. A refusal is reported by
+/// [`MindMapDocument::stage`]; what stood before it stands.
+///
+/// Cost: a walk of the target's parts; the journal keeps those that
+/// changed.
 fn stage(doc: &mut MindMapDocument, picker: &mut OpenPicker, hsv: (f32, f32, f32)) {
-    picker.staged = Some(hsv);
+    let first = picker.staged.replace(hsv).is_none();
     let Some(target) = picker.target() else {
         return;
     };
     match steps(doc, target, hsv) {
         Ok(steps) => {
-            let _ = doc.stage(Interaction::ColorPicker, EditRequest::new(steps, LABEL));
+            let request = EditRequest::new(steps, LABEL);
+            let _ = match first {
+                true => doc.apply_in(Interaction::ColorPicker, request),
+                false => doc.stage(Interaction::ColorPicker, request),
+            };
         }
         Err(why) => log::debug!("color picker: not staged: {why}"),
     }
@@ -237,22 +262,19 @@ pub(in crate::application::app) fn commit(ctx: &mut InputHandlerContext<'_>) -> 
         return false;
     };
     let picked = (picker.hue_deg, picker.sat, picker.val);
-    let seed = match &picker.mode {
-        PickerMode::Contextual { seed_hsv, .. } => Some(*seed_hsv),
-        PickerMode::Standalone => None,
-    };
-    let changed = match seed {
-        Some(seed) if bits(picked) == bits(seed) => {
+    let contextual = picker.target().is_some();
+    let changed = match contextual {
+        true if picker.is_seed(picked) => {
             doc.cancel(Interaction::ColorPicker);
             false
         }
-        Some(_) => {
+        true => {
             if picker.staged != Some(picked) {
                 stage(doc, picker, picked);
             }
             doc.commit(Interaction::ColorPicker).is_some()
         }
-        None => {
+        false => {
             let target = PickerTarget {
                 axis: ColorAxis::Text,
                 selection: doc.selection.clone(),
@@ -272,7 +294,7 @@ pub(in crate::application::app) fn commit(ctx: &mut InputHandlerContext<'_>) -> 
             applied
         }
     };
-    if seed.is_some() {
+    if contextual {
         *ctx.color_picker_state = ColorPickerState::Closed;
     }
     finish(ctx);
@@ -331,12 +353,6 @@ pub(in crate::application::app) fn picking(
 ) -> Option<(ColorAxis, &[baumhard::arena::NodeId])> {
     let target = state.as_open()?.target()?;
     Some((target.axis, target.selection.items()))
-}
-
-/// An HSV triple bit for bit, so a picker that was never moved compares
-/// equal to its seed even where `==` on floats is fragile. O(1).
-fn bits(hsv: (f32, f32, f32)) -> (u32, u32, u32) {
-    (hsv.0.to_bits(), hsv.1.to_bits(), hsv.2.to_bits())
 }
 
 /// The picker's Actions: `OpenColorPicker` (the standalone palette),

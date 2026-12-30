@@ -3,16 +3,20 @@
 //! `color text=… border=… ring=…` — the colors of every selected
 //! element, whatever its kind, on the one writer (V1-C5, #246): one line
 //! is one request, so one undo entry. `text` is a node's, section's or
-//! label's text and a path's or cap's one color; `border`
-//! is a node's frame, which its rings inherit (and a path's color, as on
-//! `main`); `ring` is each ring's own (`crate::application::fields::style`).
+//! label's text and a path's or cap's; `border` is a node's frame, which
+//! its rings inherit (and a path's text, as on `main`); `ring` is each
+//! ring's (`crate::application::fields::style`). **What it sets is the
+//! whole text's** (#440, `crate::application::fields::text`): a section
+//! or a span inside with a color of its own gives it up, in the same
+//! entry, unless it is itself selected.
 //! A node draws no fill (D12), so `main`'s `bg` is gone.
 //!
 //! A color is spelled as the file spells one — `#rrggbb`, `#rrggbbaa`,
 //! `var(name)` of the map's theme, `palette(frame|text|title)` — or
-//! `reset`, which clears the element's own so it inherits. A selected
-//! range of a section's text takes `text` on the spans in it; any other
-//! part of a section's text is the `range` verb's.
+//! `reset`, which clears the element's own and those inside it, so the
+//! whole text inherits. A selected range of a section's text takes `text`
+//! on the spans in it, and nothing beside them; any other part of a
+//! section's text is the `range` verb's.
 //!
 //! The axis subverbs open the glyph-wheel picker on the selection:
 //! `color text` and `color border` on that axis, `color pick` on the text

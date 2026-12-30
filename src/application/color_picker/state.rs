@@ -148,8 +148,9 @@ pub struct OpenPicker {
     /// The wheel's glyphs and what they last drew: what the next change
     /// is told apart from. `None` until the first rebuild.
     pub drawn: Option<Drawn>,
-    /// The HSV a contextual picker last staged on its target, `None`
-    /// before its first stage: the frame's drain stages again only when
+    /// The HSV a contextual picker has staged on its target, `None`
+    /// while nothing is — before the first pick, and once the wheel shows
+    /// the color it opened on again: the frame's drain writes only when
     /// the color it shows differs (`app::color_picker_flow`).
     pub staged: Option<(f32, f32, f32)>,
     /// Paces that drain under load, as a drag's is (`frame_throttle`).
@@ -202,14 +203,28 @@ impl OpenPicker {
         }
     }
 
+    /// Whether `hsv` is the color a contextual picker opened on, bit for
+    /// bit: nothing is picked then, and its target is left as it was.
+    /// Never for the standalone palette. O(1).
+    pub fn is_seed(&self, hsv: (f32, f32, f32)) -> bool {
+        let bits = |(h, s, v): (f32, f32, f32)| (h.to_bits(), s.to_bits(), v.to_bits());
+        matches!(&self.mode, PickerMode::Contextual { seed_hsv, .. } if bits(*seed_hsv) == bits(hsv))
+    }
+
     /// Whether a contextual picker owes its target a stage: the color it
-    /// shows is not the one it last staged — a hover the frame has not
-    /// staged yet, or one a throttled frame held back. What keeps the
+    /// shows is not the one it has staged — a hover the frame has not
+    /// staged yet, or one a throttled frame held back — or it shows the
+    /// one it opened on, and has a stage to take back. What keeps the
     /// loop running until it is staged, as a drag's owed stage does
     /// (`app::heartbeat::needs_continuation`). Never for the standalone
     /// palette, which stages nothing. O(1).
     pub fn owes_stage(&self) -> bool {
-        self.target().is_some() && self.staged != Some(self.shown_hsv())
+        let shown = self.shown_hsv();
+        match self.staged {
+            _ if self.target().is_none() => false,
+            Some(staged) => staged != shown,
+            None => !self.is_seed(shown),
+        }
     }
 }
 

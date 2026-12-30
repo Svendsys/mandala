@@ -29,6 +29,11 @@
 //! keeps what it holds — its spans, caps and label — and whether it is
 //! drawn, whether it is drawn as a far line and the zoom it draws in,
 //! which are `path visible=`, `path far` and `zoom`'s.
+//!
+//! **A size and a color are the whole text's** ([`text`]):
+//! a span of the path with a color of its own gives it up, and a size
+//! keeps the proportions its spans have. Its caps and its label are texts
+//! of their own.
 
 use baumhard::arena::NodeId;
 use baumhard::document::element::{CapData, DocElement, DocKind, LabelData, LabelStyle, SpanData};
@@ -39,7 +44,8 @@ use baumhard::document::values::{Anchor, ColorRef, FitMode};
 use baumhard::engine::structure::Subtree;
 
 use super::section::plain;
-use super::{Groups, Steps};
+use super::style::Font;
+use super::{text, Groups, Steps};
 use crate::application::document::selection::kind_of;
 use crate::application::document::MindMapDocument;
 use crate::application::view::handles::{is_path, path_data};
@@ -85,14 +91,13 @@ pub(crate) struct PathFields {
 }
 
 impl PathFields {
-    /// The ops it makes, in the order its fields are listed.
+    /// The ops it makes on the path itself, in the order its fields are
+    /// listed: every field but the size and the color, its text's.
     fn ops(&self) -> Vec<DocMutation> {
         let mut ops = Vec::new();
         ops.extend(self.content.clone().map(PathOp::SetContent));
         ops.extend(self.fit.clone().map(PathOp::SetFit));
         ops.extend(self.spacing.map(PathOp::SetSpacing));
-        ops.extend(self.size.map(PathOp::SetSize));
-        ops.extend(self.color.map(PathOp::SetColor));
         ops.extend(self.anchors.map(|(from, to)| PathOp::SetAnchors(from, to)));
         ops.extend(self.visible.map(PathOp::SetVisible));
         ops.into_iter().map(DocMutation::Path).collect()
@@ -105,10 +110,28 @@ pub(crate) fn set(doc: &MindMapDocument, fields: &PathFields) -> Steps {
         return Err("path: give the text it draws, or `none` to inherit".to_string());
     }
     let ops = fields.ops();
-    if ops.is_empty() {
+    if ops.is_empty() && fields.size.is_none() && fields.color.is_none() {
         return Err("path: give content=, fit=, spacing=, size=, color=, anchors= or visible=".to_string());
     }
-    on_paths(doc.doc(), &paths(doc, "path")?, ops)
+    let paths = paths(doc, "path")?;
+    let mut steps = on_paths(doc.doc(), &paths, ops)?;
+    steps.extend(on_texts(doc.doc(), &paths, fields.size, fields.color)?);
+    Ok(steps)
+}
+
+/// The steps that give the whole text of every one of `paths` the size
+/// and the color given ([`text::restyle`]).
+fn on_texts(
+    doc: &Document,
+    paths: &[NodeId],
+    size: Option<Option<f32>>,
+    color: Option<Option<ColorRef>>,
+) -> Steps {
+    let font = Font {
+        size,
+        ..Font::default()
+    };
+    text::restyle(doc, paths, color, &font).map_err(|e| e.to_string())
 }
 
 /// What [`geometry`] makes of a path's shape.
@@ -121,13 +144,14 @@ pub(crate) enum Geometry {
     /// points.
     Curve,
     /// Every field it inherits inherited again, its geometry the default
-    /// curve and both anchors `auto`; its spans, caps, label, `visible`,
-    /// `far` and zoom kept.
+    /// curve and both anchors `auto`; its text's words, its caps, label,
+    /// `visible`, `far` and zoom kept.
     Reset,
 }
 
 impl Geometry {
-    /// The ops it makes.
+    /// The ops it makes on the path itself; [`geometry`] clears its
+    /// text's size and color.
     fn ops(self) -> Vec<DocMutation> {
         let curve = [PathOp::SetControlPoints(Vec::new()), PathOp::SetStraight(false)];
         let ops: Vec<PathOp> = match self {
@@ -137,8 +161,6 @@ impl Geometry {
                 PathOp::SetContent(None),
                 PathOp::SetFit(None),
                 PathOp::SetSpacing(None),
-                PathOp::SetSize(None),
-                PathOp::SetColor(None),
                 PathOp::SetAnchors(Anchor::Auto, Anchor::Auto),
             ]
             .into_iter()
@@ -152,7 +174,12 @@ impl Geometry {
 /// The steps that make `what` of every selected connector and
 /// link: straight, the default curve, or its defaults back.
 pub(crate) fn geometry(doc: &MindMapDocument, what: Geometry) -> Steps {
-    on_paths(doc.doc(), &paths(doc, "path")?, what.ops())
+    let paths = paths(doc, "path")?;
+    let mut steps = on_paths(doc.doc(), &paths, what.ops())?;
+    if what == Geometry::Reset {
+        steps.extend(on_texts(doc.doc(), &paths, Some(None), Some(None))?);
+    }
+    Ok(steps)
 }
 
 /// The steps that draw every selected connector and link as a far line

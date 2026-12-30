@@ -1923,13 +1923,16 @@ commits the console line. Modifiers are those the OS reports.
 
 One finger event, as `WindowEvent::Touch`, through the native touch
 path: the touch-gesture recognizer (tap, long-press, one-finger pan,
-pinch), with one exception. A finger that *starts a gesture* on a
+pinch), with two exceptions. A finger that *starts a gesture* on a
 resize handle in Resize mode drives the handle drag instead, as the
 left button would, until it lifts (#160): its moves stage the resize,
-`ended` or `canceled` commits it as one history entry, and it never
-reaches the
-recognizer, so it does not pan. Another finger landing meanwhile is
-ignored. The recognizer measures time on the real clock, so a
+`ended` commits it as one history entry and `canceled` drops it, and it
+never reaches the recognizer, so it does not pan. A finger that starts
+one on the open color wheel picks, slides or moves the wheel as the left
+button would, and commits where it lifts on the heart; `canceled` leaves
+the wheel open with its last color (#439). While either holds, another
+finger landing is ignored. Beside a contextual wheel a tap is the click
+there, which cancels it. The recognizer measures time on the real clock, so a
 long-press is a `started`, a wait, and the finger's next event.
 
 | param | type | required | meaning |
