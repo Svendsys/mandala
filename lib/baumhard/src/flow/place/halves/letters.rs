@@ -5,6 +5,16 @@
 
 use super::*;
 
+/// The least two letters one straight above the other are set apart, a
+/// point of their size: about a quarter of an x-height ([`Band::air`]).
+const STACKED_AIR: f32 = 0.16;
+
+/// How much further apart than it asks for a line along a path sets its
+/// letters to end with a whole copy, a point of their size: about a third
+/// of the size with the font's own gap. A line that would open further
+/// ends with whole words.
+const MOST_OPENED: f32 = 0.33;
+
 /// A pattern parted into its words and what stands between two copies of
 /// it: a gap, or marks with their spaces.
 struct Pattern {
@@ -21,12 +31,28 @@ struct Pattern {
     /// lines meet and both hold; or, with none there, the gap two lines
     /// meet with: the advance of its spaces, and how many they are.
     meeting: Option<(f32, usize)>,
+    /// The largest size its letters are set at.
+    size: f32,
+    /// Whether it is read right to left, as most of its letters are: its
+    /// clusters stand here in reading order, last glyph first.
+    leftward: bool,
 }
 
 impl Pattern {
     /// `None` for a pattern with no letter drawn.
     fn of(run: &ShapedRun) -> Option<Pattern> {
-        let clusters = clusters_of(&run.glyphs, 0..run.glyphs.len());
+        let mut clusters = clusters_of(&run.glyphs, 0..run.glyphs.len());
+        let letters = || {
+            run.glyphs
+                .iter()
+                .zip(run.layout_glyphs())
+                .filter(|(g, _)| g.letter)
+        };
+        let leftward = 2 * letters().filter(|(_, l)| l.level.is_rtl()).count() > letters().count();
+        if leftward {
+            clusters.reverse();
+        }
+        let size = letters().map(|(g, _)| g.size).fold(0.0, f32::max);
         let letter = |c: &Cluster| c.letter && inks(c);
         let first = clusters.iter().position(letter)?;
         let last = clusters.iter().rposition(letter)?;
@@ -70,6 +96,8 @@ impl Pattern {
             head,
             tail,
             meeting,
+            size,
+            leftward,
         })
     }
 
@@ -90,19 +118,28 @@ impl Pattern {
         [&self.words[..], &self.between].concat()
     }
 
-    /// How long a [`Pattern::copy`] is on a level line at gap `gap`.
-    fn long(&self, gap: f32) -> f32 {
+    /// How long a [`Pattern::copy`] is at gap `gap`, `across` measuring an
+    /// ink along the line.
+    fn long(&self, gap: f32, across: impl Fn(Vec2) -> f32) -> f32 {
         let owes = |c: &Cluster| {
             let gap = if inks(c) || c.blank { gap } else { 0.0 };
-            c.ink.map_or(c.advance, |ink| ink.max.x - ink.min.x) + gap
+            c.ink.map_or(c.advance, |ink| across(ink.max - ink.min)) + gap
         };
         self.copy().iter().map(owes).sum::<f32>().max(f32::MIN_POSITIVE)
     }
 
     /// What a line along a path leaves free at either end at gap `gap`: a
-    /// space, where copies are parted by one, and a letter's gap.
+    /// space, about as wide as a font's where the pattern holds none, and
+    /// a letter's gap.
     fn free(&self, gap: f32) -> f32 {
-        self.between.iter().find(|c| c.blank).map_or(0.0, |c| c.advance) + gap
+        let space = self.copy().iter().find(|c| c.blank).map(|c| c.advance);
+        space.unwrap_or(0.25 * self.size) + gap
+    }
+
+    /// The least two of its letters one above the other are set apart
+    /// ([`Band::stacked`]).
+    fn stacked(&self) -> f32 {
+        STACKED_AIR * self.size
     }
 
     /// `middle` as a line round an outline, from where the two lines meet
@@ -165,10 +202,15 @@ impl LetterRing<'_> {
         let halves = self.lay.halves;
         let walks = [0, 1].map(|k| self.lay.walk(k, self.run));
         let starts = [halves.junctions[0].0 + skew, halves.junctions[1].0 - skew];
-        let owed = self
-            .pattern
-            .meeting
-            .map(|(advance, blanks)| advance + (blanks + 1) as f32 * g);
+        // What stands between the two lines' inks where they meet, the
+        // outline running there as steep as it does.
+        let meet = |s: f32| {
+            let dir = halves.path(0).at(s).1;
+            let air = self.lay.band().air(dir, g);
+            let (advance, blanks) = self.pattern.meeting?;
+            Some(advance + (blanks + 1) as f32 * g + air)
+        };
+        let owed = meet(starts[0]);
         let apart = owed.map_or(0.0, |owed| {
             // Each line's first ink moved on from where they meet, by as
             // much as sets the two that far apart.
@@ -212,7 +254,7 @@ impl LetterRing<'_> {
             )
         });
         let short = laid[0].short + laid[1].short;
-        let over = match (owed, laid[0].ends, laid[1].ends) {
+        let over = match (meet(halves.junctions[0].1), laid[0].ends, laid[1].ends) {
             (Some(owed), Some(a), Some(b)) if short > 0.0 => box_gap(a.1, b.1) - owed,
             (Some(owed), ..) => short - owed,
             _ => short,
@@ -356,6 +398,27 @@ impl LetterRing<'_> {
     }
 }
 
+/// `placed` mirrored left and right, a cluster's glyphs keeping their
+/// order, about half of `twice`: a pattern read leftward is laid as one
+/// read rightward along the mirrored path, and turned back.
+///
+/// Cost: O(glyphs).
+fn mirror(placed: &mut [PlacedGlyph], run: &ShapedRun, twice: f32) {
+    let mut middles = vec![0.0; run.glyphs.len()];
+    for cluster in clusters_of(&run.glyphs, 0..run.glyphs.len()) {
+        let middle = cluster
+            .ink
+            .map_or(0.5 * cluster.advance, |ink| 0.5 * (ink.min.x + ink.max.x));
+        for glyph in cluster.glyphs.clone() {
+            // How far right of the glyph the cluster's middle lies.
+            middles[glyph] = middle - (run.glyphs[glyph].x - cluster.left);
+        }
+    }
+    for glyph in placed {
+        glyph.pos.x = twice - glyph.pos.x - 2.0 * middles[glyph.glyph as usize];
+    }
+}
+
 /// `run`, which holds letters, repeated round `outline`: `None` where the
 /// ring holds no two words of it, or its halves cannot be told apart.
 #[allow(clippy::too_many_arguments)]
@@ -378,7 +441,10 @@ pub(in crate::flow::place) fn place_letter_ring(
     let least = letters_of(&pattern.words)?.1;
     let least = least.max(0.0);
     let ring = LetterRing {
-        lay: Layout::new(&halves, outward, work, centers),
+        lay: Layout {
+            stacked: pattern.stacked(),
+            ..Layout::new(&halves, outward, work, centers)
+        },
         run: &drawn,
         pattern,
         least,
@@ -424,6 +490,10 @@ pub(in crate::flow::place) fn place_letter_ring(
         };
         let line = &lines.clusters[1];
         placed.extend_from_slice(&second[shared(line.first())..second.len() - shared(line.last())]);
+        if ring.pattern.leftward {
+            let rect = outline.rect();
+            mirror(&mut placed, &drawn, rect.origin.x + rect.max().x);
+        }
         Some(PlacedRun {
             glyphs: placed,
             truncated,
@@ -443,8 +513,20 @@ pub(in crate::flow::place) fn place_letter_line(
     fs: &mut FontSystemLease,
     cap: usize,
 ) -> Option<PlacedRun> {
+    let (drawn, centers) = inked_with_bands(run, fs.fonts());
+    let centers: Rc<[f32]> = centers.into();
+    let pattern = Pattern::of(&drawn)?;
+    let turned = |p: Vec2| if pattern.leftward { Vec2::new(-p.x, p.y) } else { p };
+    let curves: Vec<Curve> = curves
+        .iter()
+        .map(|curve| match *curve {
+            Curve::Line(a, b) => Curve::Line(turned(a), turned(b)),
+            Curve::Quadratic(a, b, c) => Curve::Quadratic(turned(a), turned(b), turned(c)),
+            Curve::Cubic(a, b, c, d) => Curve::Cubic(turned(a), turned(b), turned(c), turned(d)),
+        })
+        .collect();
     let table = table_spacing(run, &FitMode::Repeat, flow);
-    let ahead = ArcPath::open(curves, table);
+    let ahead = ArcPath::open(&curves, table);
     if ahead.too_long() {
         return None;
     }
@@ -458,13 +540,11 @@ pub(in crate::flow::place) fn place_letter_line(
         })
         .collect();
     let back = ArcPath::open(&back, table);
-    let drawn = inked(run, fs.fonts());
-    let pattern = Pattern::of(&drawn)?;
     let gap = letters_of(&pattern.words)?.1.max(0.0) + spacing;
     let length = ahead.length();
     let parts = joined(
         readings(&ahead, run.line_height),
-        2.0 * (pattern.long(gap) + pattern.free(gap)),
+        2.0 * (pattern.long(gap, |ink| ink.x) + pattern.free(gap)),
     );
     fs.unlocked(|| {
         let mut placed = Vec::new();
@@ -477,9 +557,13 @@ pub(in crate::flow::place) fn place_letter_line(
             let walk = line_walk(path, &drawn, false);
             let band = Band {
                 offset: 0.0,
-                centers: Vec::new().into(),
+                centers: centers.clone(),
+                stacked: pattern.stacked(),
             };
             placed.extend(lay_stretch(&walk, &drawn, &pattern, (from, to), gap, &band, cap));
+        }
+        if pattern.leftward {
+            mirror(&mut placed, &drawn, 0.0);
         }
         (!placed.is_empty()).then_some(PlacedRun {
             glyphs: placed,
@@ -551,9 +635,11 @@ fn joined(mut parts: Vec<(Range<f32>, bool)>, least: f32) -> Vec<(Range<f32>, bo
     parts
 }
 
-/// One stretch: the pattern's words, as many as it holds at `wanted`,
-/// opened out evenly to its end, with what stands between two words left
-/// free at either end. A single letter stands in its middle.
+/// One stretch: whole copies of the pattern, as many as it holds at
+/// `wanted`, opened out evenly to its end with a space left free at either
+/// ([`Pattern::free`]); where that would set the letters further apart than
+/// [`MOST_OPENED`], as many whole words as it holds. A single ink stands in
+/// its middle.
 fn lay_stretch(
     walk: &PathWalk<'_>,
     run: &ShapedRun,
@@ -565,17 +651,13 @@ fn lay_stretch(
 ) -> Vec<PlacedGlyph> {
     let copy = pattern.copy();
     let size: usize = copy.iter().map(|c| c.glyphs.len()).sum();
-    let free = pattern.free(wanted);
-    let (from, to) = (from + free, to - free);
+    let free = |s: f32| pattern.free(wanted) + band.air(walk.path.at(s).1, wanted);
+    let (from, to) = (from + free(from), to - free(to));
     let lay = |clusters: &[Cluster], s: f32, gap: f32| {
         track(walk, &run.glyphs, clusters, (s, to), gap, band.clone())
     };
     // Half an ink's reach along the path, where the first or last stands.
-    let reach = |b: InkBox, s: f32| {
-        let dir = walk.path.at(s).1.abs();
-        let half = (b.1 - b.0) * 0.5;
-        half.dot(dir * dir)
-    };
+    let reach = |b: InkBox, s: f32| ((b.1 - b.0) * 0.5).dot(walk.path.at(s).1.abs());
     let first = copy.iter().position(inks).unwrap_or(0);
     let Some((a, _)) = lay(&copy[first..=first], from, wanted).ends else {
         return Vec::new();
@@ -583,29 +665,40 @@ fn lay_stretch(
     let start = from + reach(a, from);
     // Under none where the line runs past the stretch's end.
     let left = |laid: &Tracked| laid.ends.map_or(0.0, |(_, b)| laid.short - reach(b, to));
-    let copies =
-        (((to - from) / pattern.long(wanted)).ceil().max(0.0) as usize + 1).min(cap / size.max(1) + 1);
+    // No fewer than it holds, however steep it runs.
+    let least = pattern.long(wanted, Vec2::min_element);
+    let copies = (((to - from) / least).ceil().max(0.0) as usize + 1).min(cap / size.max(1) + 1);
     let all: Vec<Cluster> = std::iter::repeat_n(&copy, copies).flatten().cloned().collect();
-    let ends: Vec<usize> = (1..=all.len())
+    let held = |ends: &[usize]| {
+        let held = ends.partition_point(|&end| left(&lay(&all[..end], start, wanted)) >= -0.05);
+        held.checked_sub(1).map(|last| &all[..ends[last]])
+    };
+    // `line` opened out to the stretch's end, and the gap that takes.
+    let opened = |line: &[Cluster]| {
+        let (_, steps) = gaps_of(line);
+        if steps == 0 {
+            return (wanted, lay(line, 0.5 * (from + to), wanted));
+        }
+        solve_tracking(
+            |gap| lay(line, start, gap),
+            left,
+            steps,
+            to,
+            Some(wanted.max(0.1)),
+            &|| false,
+        )
+    };
+    let whole: Vec<usize> = (0..copies)
+        .map(|n| n * copy.len() + pattern.words.len())
+        .collect();
+    if let Some(line) = held(&whole) {
+        let (gap, laid) = opened(line);
+        if gap <= wanted + MOST_OPENED * pattern.size {
+            return laid.glyphs;
+        }
+    }
+    let words: Vec<usize> = (1..=all.len())
         .filter(|&i| !all[i - 1].blank && (i == all.len() || all[i].blank || i % copy.len() == 0))
         .collect();
-    let held = ends.partition_point(|&end| left(&lay(&all[..end], start, wanted)) >= -0.05);
-    if held == 0 {
-        return Vec::new();
-    }
-    let line = &all[..ends[held - 1]];
-    let (_, steps) = gaps_of(line);
-    if steps == 0 {
-        return lay(line, 0.5 * (from + to), wanted).glyphs;
-    }
-    solve_tracking(
-        |gap| lay(line, start, gap),
-        left,
-        steps,
-        to,
-        Some(wanted.max(0.1)),
-        &|| false,
-    )
-    .1
-    .glyphs
+    held(&words).map_or_else(Vec::new, |line| opened(line).1.glyphs)
 }

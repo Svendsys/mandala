@@ -2058,9 +2058,27 @@ struct Band {
     /// Each span's band center below its baseline (negative above it),
     /// a point of its size, by span ([`GlyphMetrics::span`]).
     centers: Rc<[f32]>,
+    /// The least two inks one straight above the other are set apart, in
+    /// points: nothing for a frame of text, set for a pattern of letters
+    /// that repeats ([`Band::air`]).
+    stacked: f32,
 }
 
 impl Band {
+    /// How much further than the gap `g` the next ink is set where the
+    /// line moves along `moves`: letters one above another read as closer
+    /// than letters side by side at the same gap, so the gap has a floor,
+    /// nothing on the level and [`stacked`](Self::stacked) upright,
+    /// growing with the square of how steep the line runs.
+    fn air(&self, moves: Vec2, g: f32) -> f32 {
+        let long = moves.length_squared();
+        if self.stacked > 0.0 && long > 0.0 {
+            (self.stacked * moves.y * moves.y / long - g).max(0.0)
+        } else {
+            0.0
+        }
+    }
+
     /// How far below its baseline (negative above it) the anchor of a
     /// cluster whose first glyph is `glyph` and whose ink is `ink` lies:
     /// its span's band center at its size; a side ornament's ink center;
@@ -2192,6 +2210,10 @@ impl<'w> InkLay<'w> {
         let half = size * 0.5;
         // Its ink's center below its anchor (#308).
         let rise = 0.5 * (ink.min.y + ink.max.y) - self.band.anchor(&self.glyphs[cluster.glyphs.start], ink);
+        let owed = match self.last {
+            Some(before) => (self.owed + self.band.air(before.moves, g)).max(0.0),
+            None => 0.0,
+        };
         // A model lay's letter, where its form sets it.
         let modeled = match (self.modeled, self.last) {
             (true, Some(before)) => {
@@ -2199,11 +2221,11 @@ impl<'w> InkLay<'w> {
                 // coarse for any, or more of them read from the path than
                 // a few ends of forms round corners take: the lay stops
                 // rather than read them from the path.
-                if resolution_at(&before, before.half + half, self.owed).is_none() {
+                if resolution_at(&before, before.half + half, owed).is_none() {
                     self.abandoned = true;
                     return;
                 }
-                let set = self.model_letter(&before, (half, rise), g);
+                let set = self.model_letter(&before, (half, rise), owed, g);
                 if set.is_some() {
                     self.formed.0 += 1;
                 } else {
@@ -2224,7 +2246,6 @@ impl<'w> InkLay<'w> {
                 set
             }
             (Some(before), None) => {
-                let owed = self.owed.max(0.0);
                 let straight = along(Vec2::ZERO, before.moves, before.half + half, owed);
                 // The first center tried: its root on the band curve's
                 // form at the last ink, aimed at what is owed ([`osculating`];
@@ -2342,14 +2363,13 @@ impl<'w> InkLay<'w> {
     }
 
     /// The letter of half size `half`, its center `rise` below its anchor,
-    /// a model lay sets after `before` ([`modeled`](Self::modeled)): where
+    /// a model lay sets `owed` after `before` ([`modeled`](Self::modeled)): where
     /// the band curve's form puts it ([`model_set`]), if that is clear of
     /// the inks before its neighbor by `g` — and past touching — as the
     /// rule holds it; else `None`, and the rule sets it from the path.
     ///
     /// Cost: [`model_set`]'s, no path lookup.
-    fn model_letter(&self, before: &Set, letter: (Vec2, f32), g: f32) -> Option<Set> {
-        let owed = self.owed.max(0.0);
+    fn model_letter(&self, before: &Set, letter: (Vec2, f32), owed: f32, g: f32) -> Option<Set> {
         let set = model_set(
             self.walk.path,
             before,
@@ -3525,6 +3545,9 @@ struct Line {
 struct Layout<'a> {
     halves: &'a Halves,
     outward: bool,
+    /// The least two inks one above another are set apart
+    /// ([`Band::stacked`]).
+    stacked: f32,
     /// The work the frame has taken, and the most it may take.
     work: Work,
     /// The offset off the outline of the frame's one band curve, which
@@ -3974,6 +3997,7 @@ impl<'a> Layout<'a> {
             work,
             offset: Cell::new(0.0),
             offset_bound: Cell::new(f32::INFINITY),
+            stacked: 0.0,
             centers: std::cell::RefCell::new(centers.into()),
             sides: std::cell::RefCell::new(None),
             sides_crowded: Cell::new(false),
@@ -3989,6 +4013,7 @@ impl Layout<'_> {
         Band {
             offset: self.offset.get(),
             centers: self.centers.borrow().clone(),
+            stacked: self.stacked,
         }
     }
 
@@ -8919,6 +8944,7 @@ pub(crate) fn pair_seam(
     let band = Band {
         offset,
         centers: Rc::from(Vec::new()),
+        stacked: 0.0,
     };
     let lay = InkLay::new(&walk, &[], earlier, owed, band);
     let (e, l) = (lay.set_at(earlier, before, 0.0), lay.set_at(last, before, 0.0));
