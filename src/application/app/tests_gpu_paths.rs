@@ -20,7 +20,6 @@ use super::ipc_target::IpcCommandTarget;
 use super::run_native_init::InitState;
 use super::step::Beat;
 use crate::application::document::MindMapDocument;
-use crate::application::fields::path::LINK_KIND_ON_A_CONNECTOR;
 use crate::application::ipc::run_attached;
 use crate::application::view::inspect::children_of_kind;
 
@@ -83,14 +82,11 @@ fn select(init: &mut InitState, kind: DocKind, idents: &[u32]) {
 }
 
 /// **The path family through `act.action` and `act.console`, one entry
-/// each, and a connector's link kind refused with its reason.** A
-/// content for three links by Action is one entry, and so is a path
-/// line by console; `Undo` takes each back to the fixture's bytes.
-/// `SetLinkKind` on a connector answers `unhandled` with the reason the
-/// status line shows, and changes nothing.
+/// each.** A content for three links by Action is one entry, and so are
+/// a path line by console and `ToggleFar` on a connector and a link at
+/// once; `Undo` takes each back to the fixture's bytes.
 ///
-/// Controls: the same `SetLinkKind` on a link is handled; each edit does
-/// change the bytes before its undo.
+/// Control: each edit does change the bytes before its undo.
 #[test]
 fn test_the_path_family_runs_through_both_funnels() {
     let Some(mut app) = headless_app(&fixture()) else {
@@ -123,20 +119,17 @@ fn test_the_path_family_runs_through_both_funnels() {
     assert_eq!(act(init, json!("Undo")).0, "handled");
     assert_eq!(bytes(init), fixture_bytes);
 
-    let (outcome, reason) = act(init, json!({"SetLinkKind": "portal"}));
+    select(init, DocKind::Link, &[3]);
+    let link = document(init).selection.first().expect("node 3's link");
+    select(init, DocKind::Connector, &[2]);
+    init.document.as_mut().expect("a document").selection.toggle(link);
+    assert_eq!(act(init, json!("ToggleFar")).0, "handled");
+    assert_eq!(entries(init), before + 1, "a connector and a link, one entry");
     assert_eq!(
-        (outcome.as_str(), reason),
-        ("unhandled", json!(LINK_KIND_ON_A_CONNECTOR)),
-        "a connector is always a line"
+        bytes(init).matches(r#""far": true"#).count(),
+        fixture_bytes.matches(r#""far": true"#).count() + 2,
+        "each of the two"
     );
-    assert_eq!(bytes(init), fixture_bytes, "nothing changed");
-    assert_eq!(entries(init), before);
-
-    select(init, DocKind::Link, &[1]);
-    assert_eq!(
-        act(init, json!({"SetLinkKind": "portal"})).0,
-        "handled",
-        "control: a link takes it"
-    );
-    assert_eq!(entries(init), before + 1);
+    assert_eq!(act(init, json!("Undo")).0, "handled");
+    assert_eq!(bytes(init), fixture_bytes);
 }

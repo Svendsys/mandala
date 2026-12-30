@@ -10,7 +10,7 @@ use crate::document::format::load;
 use crate::document::tests::format_support::{fixture, node, same_document, written, FIXTURES};
 use crate::document::tests::format_text::map_of;
 use crate::document::tests::test_support::{example, path_data, DocumentBuilder};
-use crate::document::values::{LinkKind, Rgba};
+use crate::document::values::Rgba;
 use serde_json::Value;
 
 /// The position of each `"key":` at `indent` spaces in `text`, after
@@ -96,7 +96,6 @@ fn test_the_saver_writes_keys_in_the_order_the_schema_lists_them() {
         "connector",
         "link",
         "label",
-        "portal_end",
         "span",
     ];
     assert_eq!(key_positions(text, 4, &defaults).len(), defaults.len());
@@ -187,14 +186,12 @@ fn test_the_saver_leaves_out_what_the_file_would_say_by_default() {
     }
     assert!(!has(&value, &[], "edits") && !has(&value, &[], "verbs") && !has(&value, &[], "defaults"));
     assert!(!has(&value, &[], "presentations"));
-    // The portal link's two default ends are not written; the line link's
-    // untouched path is just its content.
+    // The far link writes `far` and its label; the other link's
+    // untouched path is just its content, with no `far`.
     let links = &value["nodes"][0]["links"];
-    assert_eq!(links[1]["kind"], "portal");
-    assert!(
-        links[1].get("ends").is_some(),
-        "this portal's source end has a marker and a label"
-    );
+    assert_eq!(links[1]["far"], true);
+    assert!(links[1].get("label").is_some());
+    assert!(links[0].get("far").is_none(), "the default is not written");
     // A section with nothing set but its spans writes only the spans.
     assert_eq!(
         value["nodes"][0]["sections"][0]
@@ -229,61 +226,6 @@ fn test_the_saver_leaves_out_what_the_file_would_say_by_default() {
             "`{derived}` is derived and never written"
         );
     }
-}
-
-#[test]
-fn test_a_portal_link_with_default_ends_is_written_with_none() {
-    // The example's portal has a marker and a label on its source end,
-    // so its ends are written.
-    let (mut builder, _) = example();
-    builder.theme(ThemeData {
-        variables: Vec::new(),
-        variants: vec![ThemeVariant {
-            name: "d".to_string(),
-            values: Vec::new(),
-        }],
-        active: 0,
-    });
-    let text = written(&builder.build().unwrap());
-    assert!(
-        text.contains(r#""ends""#),
-        "the example's source end has a marker"
-    );
-
-    // A fresh portal made by the builder has two default ends.
-    let mut builder = DocumentBuilder::new();
-    builder.theme(ThemeData {
-        variables: Vec::new(),
-        variants: vec![ThemeVariant {
-            name: "d".to_string(),
-            values: Vec::new(),
-        }],
-        active: 0,
-    });
-    let root = builder.root();
-    let a = builder.node(root);
-    let b = builder.node(root);
-    builder.link(a, b, LinkKind::Portal);
-    let text = written(&builder.build().unwrap());
-    assert!(text.contains(r#""kind": "portal""#));
-    assert!(
-        !text.contains(r#""ends""#),
-        "default ends are not written:\n{text}"
-    );
-    // Loaded back, the two ends are there.
-    let back = load(&text).unwrap();
-    let (a, _) = node(&back, 1);
-    let link =
-        crate::document::tests::format_support::kid(&back, a, crate::document::element::DocKind::Link, 0).0;
-    assert_eq!(
-        crate::document::tests::format_support::kids(
-            &back,
-            link,
-            crate::document::element::DocKind::PortalEnd
-        )
-        .len(),
-        2
-    );
 }
 
 #[test]
@@ -402,12 +344,11 @@ fn test_a_connector_the_file_writes_loads_back_to_its_fields() {
             },
         }),
     );
-    let link = builder.link(a, b, LinkKind::Line);
+    let link = builder.link(a, b);
     builder.set(
         link,
         DocElement::Link(LinkData {
             to: b,
-            kind: LinkKind::Line,
             path: PathData {
                 visible: false,
                 ..path_data()

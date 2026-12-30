@@ -670,8 +670,8 @@ fn glyph_instances(doc: &Document) -> impl Iterator<Item = InstanceInfo<'_>> + '
 
 /// The runs `element` itself is drawn as: a section's box, a ring's
 /// run, a connector's or a link's body, a label. The projector keeps a
-/// unit's runs under the unit, so a label's is found under its path, or
-/// under the link its portal end belongs to. None for an element that
+/// unit's runs under the unit, so a label's is found under its path.
+/// None for an element that
 /// draws no run of its own, or is not drawn. O(the unit's slots, and at
 /// most two steps up).
 fn runs_drawn_for(doc: &Document, projector: &Projector, element: NodeId) -> Vec<Run> {

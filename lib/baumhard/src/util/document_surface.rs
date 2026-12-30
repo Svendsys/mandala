@@ -76,7 +76,6 @@ const ALLOWED_STRINGS: &[&str] = &[
     "LinkTarget::Url.0",
     "MapData.name",
     "PaletteData.name",
-    "PortalEndStyle.content",
     "Sides::On.content",
     "SpanData.text",
     "ThemeData.variables",
@@ -180,7 +179,7 @@ const MAY_EDIT: &[&str] = &["tests/test_support.rs"];
 /// - `spelled` derives a spelling enum and its conversions.
 /// - `forward_methods` and `forward_scalars` forward a deserializer's
 ///   methods to the one it wraps, on a type private to `format`.
-/// - `text_in`, `frame_in`, `layout_in`, `flow_in` and `portal_in`
+/// - `text_in`, `frame_in`, `layout_in` and `flow_in`
 ///   build a style from a DTO's fields, in a body, as an expression.
 const ALLOWED_MACROS: &[(&str, Option<&str>)] = &[
     ("macro_rules", None),
@@ -192,7 +191,6 @@ const ALLOWED_MACROS: &[(&str, Option<&str>)] = &[
     ("frame_in", Some("format/macros.rs")),
     ("layout_in", Some("format/macros.rs")),
     ("flow_in", Some("format/macros.rs")),
-    ("portal_in", Some("format/macros.rs")),
 ];
 
 /// The macros of `std`, `core`, `alloc` and `log` that `document/` may
@@ -2277,10 +2275,10 @@ hidden_items!();
         use crate::document::element::PathData;
         use crate::document::element::{
             ConnectorData, DefaultsData, DirectionalGlyphs, DocElement, FlowStyle, FrameData, FrameStyle,
-            LinkData, MapData, PaletteData, PortalEndData, PortalEndStyle, RingData, RingLayoutStyle,
-            RingStyle, SpanData, ThemeData, ThemeVariant,
+            LinkData, MapData, PaletteData, RingData, RingLayoutStyle, RingStyle, SpanData, ThemeData,
+            ThemeVariant,
         };
-        use crate::document::values::{Anchor, FitMode, LinkKind, LinkTarget, Sides};
+        use crate::document::values::{Anchor, FitMode, LinkTarget, Sides};
         use crate::document::writer::budget::text_bytes;
 
         const TEXT: &str = "seven b";
@@ -2312,13 +2310,7 @@ hidden_items!();
             edit(&mut defaults);
             DocElement::Defaults(Box::new(defaults))
         };
-        let link = |path| {
-            DocElement::Link(LinkData {
-                to: somewhere,
-                kind: LinkKind::Line,
-                path,
-            })
-        };
+        let link = |path| DocElement::Link(LinkData { to: somewhere, path });
         let fixtures = |field: &str| -> Vec<DocElement> {
             match field {
                 "FitMode::Once.filler" => vec![
@@ -2416,19 +2408,6 @@ hidden_items!();
                     name: crate::document::keyed::name(TEXT),
                     groups: Vec::new(),
                 })],
-                "PortalEndStyle.content" => {
-                    let style = PortalEndStyle {
-                        content: Some(TEXT.to_string()),
-                        ..PortalEndStyle::default()
-                    };
-                    vec![
-                        DocElement::PortalEnd(PortalEndData {
-                            end: 0,
-                            style: style.clone(),
-                        }),
-                        defaults(&|d| d.portal_end = style.clone()),
-                    ]
-                }
                 "Sides::On.content" => {
                     let layout = || RingLayoutStyle {
                         sides: Some(Sides::On {

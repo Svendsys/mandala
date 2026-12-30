@@ -15,16 +15,16 @@ use crate::document::element::{
 use crate::document::ids::{Definitions, Document, NodeIdent, VerbDef};
 use crate::document::mutation::error::{MutationError, StructureRule};
 use crate::document::mutation::ops::{
-    DefaultsOp, DocMutation, DocMutatorTree, FrameOp, LabelOp, LayoutOp, LinkOp, MapOp, NodeOp, PaletteOp,
-    PathOp, PortalEndOp, RingOp, SectionOp, SpanOp, TextOp, ThemeOp,
+    DefaultsOp, DocMutation, DocMutatorTree, FrameOp, LabelOp, LayoutOp, MapOp, NodeOp, PaletteOp, PathOp,
+    RingOp, SectionOp, SpanOp, TextOp, ThemeOp,
 };
 use crate::document::mutation::step::{DocStep, DocWalk};
 use crate::document::mutation::validate::{validate, validate_applied, validate_for_presentation};
 use crate::document::shape::ShapeError;
 use crate::document::tests::test_support::{example, node_data, palette_group, path_data, Example};
 use crate::document::values::{
-    ColorRef, Edge, FitMode, FontSize, LinkKind, LinkTarget, PaletteId, PlainColor, Rgba, Sides, StartPoint,
-    VarId, VerbId, ZoomWindow,
+    ColorRef, Edge, FitMode, FontSize, LinkTarget, PaletteId, PlainColor, Rgba, Sides, StartPoint, VarId,
+    VerbId, ZoomWindow,
 };
 use crate::engine::anchor::Anchors;
 use crate::engine::journal::JournalBuilder;
@@ -106,18 +106,15 @@ pub fn do_document_validate_refuses_a_payload_of_another_kind() {
     );
     assert_eq!(validate(&below_node(DocKind::Node, opacity), &doc), Ok(()));
     for kind in [DocKind::Connector, DocKind::Link] {
-        let mutation = DocMutation::Path(PathOp::SetVisible(false));
-        assert_eq!(validate(&at_root(kind, mutation), &doc), Ok(()), "{kind:?}");
+        for op in [PathOp::SetVisible(false), PathOp::SetFar(true)] {
+            let mutation = DocMutation::Path(op);
+            assert_eq!(validate(&at_root(kind, mutation), &doc), Ok(()), "{kind:?}");
+        }
     }
     for kind in [DocKind::CapStart, DocKind::CapEnd] {
         let mutation = DocMutation::Cap(TextOp::SetItalic(Some(true)));
         assert_eq!(validate(&at_root(kind, mutation), &doc), Ok(()), "{kind:?}");
     }
-    let mutation = DocMutation::Link(LinkOp::SetKind(LinkKind::Line));
-    assert!(matches!(
-        validate(&at_root(DocKind::Connector, mutation), &doc),
-        Err(MutationError::PayloadKind { payload: "Link", .. })
-    ));
 }
 
 #[test]
@@ -190,9 +187,6 @@ pub fn do_document_validate_refuses_every_literal_out_of_bounds() {
         (DocKind::Connector, DocMutation::Path(PathOp::SetZoom(zoom(Some(2.0), Some(1.0)))), DocMutation::Path(PathOp::SetZoom(zoom(Some(1.0), Some(2.0)))), "path.zoom"),
         (DocKind::Label, DocMutation::Label(LabelOp::SetT(Some(-0.1))), DocMutation::Label(LabelOp::SetT(Some(0.0))), "label.t"),
         (DocKind::Label, DocMutation::Label(LabelOp::SetOffset(Some(f32::INFINITY))), DocMutation::Label(LabelOp::SetOffset(Some(-3.0))), "label.offset"),
-        (DocKind::PortalEnd, DocMutation::PortalEnd(PortalEndOp::SetBorderT(Some(2.0))), DocMutation::PortalEnd(PortalEndOp::SetBorderT(Some(1.0))), "portal_end.border_t"),
-        (DocKind::PortalEnd, DocMutation::PortalEnd(PortalEndOp::SetOffset(Some(-2.0e9))), DocMutation::PortalEnd(PortalEndOp::SetOffset(Some(0.0))), "portal_end.offset"),
-        (DocKind::PortalEnd, DocMutation::PortalEnd(PortalEndOp::SetSize(Some(0.1))), DocMutation::PortalEnd(PortalEndOp::SetSize(Some(50.0))), "portal_end.size"),
     ];
     for (kind, refused, accepted, field) in cases {
         assert_eq!(
@@ -227,12 +221,12 @@ pub fn do_document_validate_refuses_every_literal_out_of_bounds() {
         (0.0, false),
         (f32::MAX, false),
     ] {
-        defaults.portal_beyond = Some(distance);
+        defaults.far_beyond = Some(distance);
         let validated = validate(&at_root(DocKind::Defaults, replace(&defaults)), &doc);
         if refused {
             assert_eq!(
                 bound_field(validated),
-                ("defaults.portal_beyond", vec![]),
+                ("defaults.far_beyond", vec![]),
                 "{distance}"
             );
         } else {
@@ -576,7 +570,6 @@ pub fn do_document_validate_holds_structure_to_the_document_s_rules() {
     let link = |to| {
         DocElement::Link(LinkData {
             to,
-            kind: LinkKind::Line,
             path: path_data(),
         })
     };
@@ -611,55 +604,6 @@ pub fn do_document_validate_refuses_positional_and_spatial_instructions() {
         key,
     ));
     assert_eq!(validate(&repeat, &doc), Ok(()));
-}
-
-#[test]
-fn test_document_validate_refuses_a_bare_kind_switch() {
-    do_document_validate_refuses_a_bare_kind_switch();
-}
-
-/// `SetKind(Portal)` needs a `Remove` of the spans, caps and label as
-/// children of its mutator; `SetKind(Line)` one of both portal ends. A
-/// switch with none, or missing one, is refused; with all, it passes.
-pub fn do_document_validate_refuses_a_bare_kind_switch() {
-    let (doc, _) = document();
-    let switch = |kind, removes: &[BranchKey<DocKind>]| {
-        let mut tree = at_root(DocKind::Link, DocMutation::Link(LinkOp::SetKind(kind)));
-        let root = tree.root();
-        for &key in removes {
-            tree.insert_child(
-                root,
-                Mutator::new_structure(StructOp::Remove, key),
-                Placement::Last,
-            )
-            .unwrap();
-        }
-        validate(&tree, &doc)
-    };
-    let line_children = [
-        BranchKey::new(DocKind::Span, 0),
-        BranchKey::new(DocKind::CapStart, 0),
-        BranchKey::new(DocKind::CapEnd, 0),
-        BranchKey::new(DocKind::Label, 0),
-    ];
-    let ends = [
-        BranchKey::new(DocKind::PortalEnd, 0),
-        BranchKey::new(DocKind::PortalEnd, 1),
-    ];
-    let bare = |kind| {
-        Err(MutationError::BareKindSwitch {
-            at: Default::default(),
-            kind,
-        })
-    };
-    assert_eq!(switch(LinkKind::Portal, &[]), bare(LinkKind::Portal));
-    assert_eq!(
-        switch(LinkKind::Portal, &line_children[..3]),
-        bare(LinkKind::Portal)
-    );
-    assert_eq!(switch(LinkKind::Portal, &line_children), Ok(()));
-    assert_eq!(switch(LinkKind::Line, &ends[..1]), bare(LinkKind::Line));
-    assert_eq!(switch(LinkKind::Line, &ends), Ok(()));
 }
 
 #[test]
@@ -711,7 +655,7 @@ fn test_document_validate_applied_judges_what_the_steps_did() {
 }
 
 /// After the steps: a node left without its connector, a root moved
-/// under a node without one, a link switched to a portal with no ends, a
+/// under a node without one, a
 /// link inserted to its own node or to a node a later step removed, and a
 /// size in the unit its place does not take are each refused; the
 /// nearest change that keeps the rules passes.
@@ -758,30 +702,12 @@ pub fn do_document_validate_applied_judges_what_the_steps_did() {
         Ok(())
     );
 
-    let (mut doc, _) = document();
-    let mut switch = at_root(
-        DocKind::Link,
-        DocMutation::Link(LinkOp::SetKind(LinkKind::Portal)),
-    );
-    let root = switch.root();
-    for kind in [DocKind::Span, DocKind::CapStart, DocKind::CapEnd, DocKind::Label] {
-        switch
-            .insert_child(
-                root,
-                Mutator::new_structure(StructOp::Remove, BranchKey::new(kind, 0)),
-                Placement::Last,
-            )
-            .unwrap();
-    }
-    assert_eq!(shape(applied(&mut doc, vec![(switch, vec![ids.line])])), ids.line);
-
     let link = |to| {
         command(
             DocKind::Node,
             StructOp::Insert {
                 subtree: Subtree::leaf(DocElement::Link(LinkData {
                     to,
-                    kind: LinkKind::Line,
                     path: path_data(),
                 })),
                 at: Placement::Last,
@@ -1167,7 +1093,6 @@ pub fn do_document_validate_applied_judges_nested_links() {
                         Subtree::leaf(connector()),
                         Subtree::leaf(DocElement::Link(LinkData {
                             to,
-                            kind: LinkKind::Line,
                             path: path_data(),
                         })),
                     ],

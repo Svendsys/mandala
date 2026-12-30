@@ -43,9 +43,9 @@ pub(crate) fn content_bounds<'r>(runs: impl IntoIterator<Item = &'r GlyphRunData
 
 impl Renderer {
     /// Pan the camera so `target` (canvas coordinates) is centered
-    /// on the viewport at the current zoom. Used by the portal
-    /// double-click handler to jump to the other side of a portal
-    /// edge. Pure pan — no dirty flag raised; the shader transform
+    /// on the viewport at the current zoom. Used by a
+    /// double-click on a far line's trail or words, which goes to the
+    /// line's other node. Pure pan — no dirty flag raised; the shader transform
     /// and the glyph-run pass's per-run cull handle the new view.
     pub fn set_camera_center(&mut self, target: Vec2) {
         self.camera

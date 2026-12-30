@@ -51,8 +51,7 @@
 
 use crate::document::bounds::{self, BoundError};
 use crate::document::element::{
-    DocElement, FlowStyle, FrameStyle, LabelStyle, NodeStyle, PathData, PortalEndStyle, RingLayoutStyle,
-    RingStyle, TextStyle,
+    DocElement, FlowStyle, FrameStyle, LabelStyle, NodeStyle, PathData, RingLayoutStyle, RingStyle, TextStyle,
 };
 use crate::document::format::context::EXCERPT_BYTES;
 use crate::document::format::{
@@ -635,10 +634,9 @@ fn element_bounds(element: &DocElement) -> Result<(), String> {
             flow_style(&defaults.connector)?;
             flow_style(&defaults.link)?;
             label_style(&defaults.label)?;
-            portal_end_style(&defaults.portal_end)?;
             text_style(&defaults.span)?;
-            match defaults.portal_beyond {
-                Some(distance) => named("portal_beyond", bounds::check_non_negative(distance)),
+            match defaults.far_beyond {
+                Some(distance) => named("far_beyond", bounds::check_non_negative(distance)),
                 None => Ok(()),
             }
         }
@@ -671,7 +669,6 @@ fn element_bounds(element: &DocElement) -> Result<(), String> {
         DocElement::Link(link) => path(&link.path),
         DocElement::CapStart(cap) | DocElement::CapEnd(cap) => text_style(&cap.text),
         DocElement::Label(label) => label_style(&label.style),
-        DocElement::PortalEnd(end) => portal_end_style(&end.style),
     }
 }
 
@@ -796,19 +793,6 @@ fn label_style(style: &LabelStyle) -> Result<(), String> {
     text_style(&style.text)
 }
 
-fn portal_end_style(style: &PortalEndStyle) -> Result<(), String> {
-    if let Some(at) = style.border_t {
-        named("border_t", bounds::check_unit_interval(at))?;
-    }
-    if let Some(offset) = style.offset {
-        coordinates("offset", &[offset])?;
-    }
-    match style.size {
-        Some(size) => named("size", bounds::check_font_size_pt(size)),
-        None => Ok(()),
-    }
-}
-
 // ── The structure-aware target ────────────────────────────────────
 
 /// The largest id a node may have (`MAX_NODE_IDENT`), as the model's
@@ -842,8 +826,8 @@ pub struct NodeSpec {
     /// read past (sections and spans of hostile text, frames, a
     /// connector on a node with a parent).
     pub content: Vec<(String, String)>,
-    /// Each link's keys after `to` and `kind`, as JSON text that starts
-    /// with a `,` or is empty: a label, a portal kind.
+    /// Each link's keys after `to`, as JSON text that starts with a `,`
+    /// or is empty: a label, `far`.
     pub link_tails: Vec<String>,
 }
 
@@ -1042,7 +1026,7 @@ fn rows(choices: &mut crate::util::tests::choices::Choices<'_>, most: u32) -> u3
 ///    but the root linking somewhere (the root, its parent, the bottom);
 /// 2. a fan: one root and that many children;
 /// 3. one node holding rows of empty sections, of empty rings and of
-///    portal links to a second node, as many as the next choices say;
+///    far links to a second node, as many as the next choices say;
 /// 4. a random tree as large as the next choices say (sized as `rows` sizes one, up
 ///    to 1024 nodes).
 ///
@@ -1086,16 +1070,16 @@ pub fn generate(choices: &mut crate::util::tests::choices::Choices<'_>, most: u3
             let empty = |count: u32| vec!["{}"; count as usize].join(", ");
             let sections = rows(choices, most);
             let rings = rows(choices, most);
-            let portals = rows(choices, most);
+            let far = rows(choices, most);
             dense
                 .content
                 .push(("sections".to_string(), format!("[{}]", empty(sections))));
             dense
                 .content
                 .push(("frame".to_string(), format!(r#"{{"rings": [{}]}}"#, empty(rings))));
-            for _ in 0..portals {
+            for _ in 0..far {
                 dense.links.push(2);
-                dense.link_tails.push(r#", "kind": "portal""#.to_string());
+                dense.link_tails.push(r#", "far": true"#.to_string());
             }
             vec![dense, plain(2, None)]
         }
@@ -1252,7 +1236,7 @@ fn add_content(choices: &mut crate::util::tests::choices::Choices<'_>, nodes: &m
             }
             node.links.push(to);
             node.link_tails.push(match choices.below(3) {
-                1 => r#", "kind": "portal""#.to_string(),
+                1 => r#", "far": true"#.to_string(),
                 2 => {
                     let count = 1 + choices.below(2);
                     format!(r#", "label": {{"spans": {}}}"#, spans(choices, count, false))
@@ -1585,13 +1569,13 @@ const ORNAMENT: Bounded = Bounded::Length {
 
 /// Every bounded field of a node, a section, a span (under each kind of
 /// parent, whose unit it reads), a frame and its rings, a connector, its
-/// caps and its label, a line link and a portal link's ends, and of each style of the header's `defaults`: each
+/// caps and its label, a link, and of each style of the header's `defaults`: each
 /// number of `format/schema.md`'s bounds table a map can hold below its
 /// header's counts (the ids, parents, channels and link targets are the
 /// structure's, which `corrupt` drives; the counts of palettes, theme
 /// variables and variants, verbs, edits and presentations are left to
 /// load_raw).
-pub static BOUNDED_FIELDS: [BoundedField; 116] = [
+pub static BOUNDED_FIELDS: [BoundedField; 108] = [
     BoundedField {
         name: "position x",
         needs: Needs::Nothing,
@@ -2070,30 +2054,6 @@ pub static BOUNDED_FIELDS: [BoundedField; 116] = [
         value: POINTS_COUNT,
     },
     BoundedField {
-        name: "border_t",
-        needs: Needs::Other,
-        key: "",
-        template: r#", "kind": "portal", "ends": [{"border_t": #}, {}]"#,
-        path: ".ends[0].border_t",
-        value: float(UNIT, unit),
-    },
-    BoundedField {
-        name: "portal end offset",
-        needs: Needs::Other,
-        key: "",
-        template: r#", "kind": "portal", "ends": [{}, {"offset": #}]"#,
-        path: ".ends[1].offset",
-        value: float(COORD, canvas),
-    },
-    BoundedField {
-        name: "portal end size",
-        needs: Needs::Other,
-        key: "",
-        template: r#", "kind": "portal", "ends": [{"size": #}, {}]"#,
-        path: ".ends[0].size",
-        value: float(POINTS, points),
-    },
-    BoundedField {
         name: "link span size",
         needs: Needs::Other,
         key: "",
@@ -2107,22 +2067,6 @@ pub static BOUNDED_FIELDS: [BoundedField; 116] = [
         key: "",
         template: r#", "spans": [{"text": "a", "weight": #}]"#,
         path: ".spans[0].weight",
-        value: WEIGHT,
-    },
-    BoundedField {
-        name: "portal end span size",
-        needs: Needs::Other,
-        key: "",
-        template: r#", "kind": "portal", "ends": [{"spans": [{"text": "a", "size": #}]}, {}]"#,
-        path: ".ends[0].spans[0].size",
-        value: float(POINTS, points),
-    },
-    BoundedField {
-        name: "portal end span weight",
-        needs: Needs::Other,
-        key: "",
-        template: r#", "kind": "portal", "ends": [{"spans": [{"text": "a", "weight": #}]}, {}]"#,
-        path: ".ends[0].spans[0].weight",
         value: WEIGHT,
     },
     BoundedField {
@@ -2350,30 +2294,6 @@ pub static BOUNDED_FIELDS: [BoundedField; 116] = [
         value: WEIGHT,
     },
     BoundedField {
-        name: "defaults portal_end border_t",
-        needs: Needs::Defaults,
-        key: "portal_end",
-        template: r#"{"border_t": #}"#,
-        path: ".portal_end.border_t",
-        value: float(UNIT, unit),
-    },
-    BoundedField {
-        name: "defaults portal_end offset",
-        needs: Needs::Defaults,
-        key: "portal_end",
-        template: r#"{"offset": #}"#,
-        path: ".portal_end.offset",
-        value: float(COORD, canvas),
-    },
-    BoundedField {
-        name: "defaults portal_end size",
-        needs: Needs::Defaults,
-        key: "portal_end",
-        template: r#"{"size": #}"#,
-        path: ".portal_end.size",
-        value: float(POINTS, points),
-    },
-    BoundedField {
         name: "defaults span size",
         needs: Needs::Defaults,
         key: "span",
@@ -2520,11 +2440,11 @@ pub static BOUNDED_FIELDS: [BoundedField; 116] = [
         value: ORNAMENT,
     },
     BoundedField {
-        name: "defaults portal_beyond",
+        name: "defaults far_beyond",
         needs: Needs::Defaults,
-        key: "portal_beyond",
+        key: "far_beyond",
         template: "#",
-        path: ".portal_beyond",
+        path: ".far_beyond",
         value: float([0.0, f32::MAX], non_negative),
     },
 ];
@@ -2745,14 +2665,7 @@ pub fn render(spec: &MapSpec, order: u32) -> String {
                     .links
                     .iter()
                     .zip(&node.link_tails)
-                    .map(|(to, tail)| {
-                        let kind = if tail.contains(r#""kind""#) {
-                            ""
-                        } else {
-                            r#", "kind": "line""#
-                        };
-                        format!(r#"{{"to": {to}{kind}{tail}}}"#)
-                    })
+                    .map(|(to, tail)| format!(r#"{{"to": {to}{tail}}}"#))
                     .collect();
                 keys.push(format!(r#""links": [{}]"#, links.join(", ")));
             }

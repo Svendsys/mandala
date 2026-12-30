@@ -17,8 +17,7 @@ use crate::document::element::{DocElement, DocKind, SectionData, SpanData, TextS
 use crate::document::ids::{Document, NodeIdent};
 use crate::document::mutation::compose::{
     add_section, connect, create_child, create_root, delete, delete_text, insert, insert_text, merge_steps,
-    remove, remove_links, reparent, replace_spans, set, set_link_kind, split_section, style_range,
-    tops_counting,
+    remove, remove_links, reparent, replace_spans, set, split_section, style_range, tops_counting,
 };
 use crate::document::mutation::error::MutationError;
 use crate::document::mutation::ops::{DocMutation, FrameOp, SectionOp, TextOp};
@@ -26,7 +25,7 @@ use crate::document::mutation::step::DocStep;
 use crate::document::mutation::validate::validate_applied;
 use crate::document::shape::validate_shape;
 use crate::document::tests::test_support::{example, DocumentBuilder, Example};
-use crate::document::values::{LinkKind, LinkTarget};
+use crate::document::values::LinkTarget;
 use crate::engine::journal::{Journal, JournalBuilder};
 use crate::engine::membership::Membership;
 use crate::engine::tree::{Tree, TreeError};
@@ -184,9 +183,9 @@ pub fn do_document_compose_deletes_nodes_and_links() {
     let (mut doc, ids) = built();
     let mut steps = delete(&doc, &[ids.c, ids.b, ids.d, ids.b]).unwrap();
     assert_eq!(steps.len(), 1);
-    steps.push(remove_links(vec![ids.portal, ids.line]));
+    steps.push(remove_links(vec![ids.far, ids.line]));
     apply(&mut doc, steps);
-    for gone in [ids.b, ids.c, ids.d, ids.portal, ids.line] {
+    for gone in [ids.b, ids.c, ids.d, ids.far, ids.line] {
         assert!(!doc.tree().contains(gone), "{gone} is removed");
     }
     assert!(doc.tree().contains(ids.a));
@@ -195,7 +194,7 @@ pub fn do_document_compose_deletes_nodes_and_links() {
     // builds nothing.
     let (mut doc, ids) = built();
     let mut steps = delete(&doc, &[ids.a]).unwrap();
-    steps.push(remove_links(vec![ids.line, ids.portal]));
+    steps.push(remove_links(vec![ids.line, ids.far]));
     apply(&mut doc, steps);
     assert!(!doc.tree().contains(ids.line));
 
@@ -255,7 +254,7 @@ fn test_document_compose_removes_elements() {
 
 /// `remove` takes sections, links and labels out with their subtrees, one
 /// step per kind, an element named twice once. What the shape rules need
-/// stays: a connector or a portal end removed fails the request. A node
+/// stays: a connector removed fails the request. A node
 /// is `delete`'s, and an element of another kind than the one named is
 /// refused.
 pub fn do_document_compose_removes_elements() {
@@ -263,7 +262,7 @@ pub fn do_document_compose_removes_elements() {
     let mut steps = remove(&doc, DocKind::Label, &[ids.b_label, ids.line_label, ids.b_label]).unwrap();
     assert_eq!(steps.len(), 1, "one step for the kind");
     steps.extend(remove(&doc, DocKind::Section, &[ids.a_title]).unwrap());
-    steps.extend(remove(&doc, DocKind::Link, &[ids.line, ids.portal]).unwrap());
+    steps.extend(remove(&doc, DocKind::Link, &[ids.line, ids.far]).unwrap());
     apply(&mut doc, steps);
     for gone in [
         ids.b_label,
@@ -271,7 +270,7 @@ pub fn do_document_compose_removes_elements() {
         ids.a_title,
         ids.a_title_span,
         ids.line,
-        ids.portal,
+        ids.far,
     ] {
         assert!(!doc.tree().contains(gone), "{gone} is removed");
     }
@@ -286,18 +285,13 @@ pub fn do_document_compose_removes_elements() {
     apply(&mut doc, steps);
     assert!(children_of(&doc, ids.a, DocKind::Section).is_empty());
 
-    for (kind, element) in [
-        (DocKind::Connector, ids.c_connector),
-        (DocKind::PortalEnd, ids.portal_target),
-    ] {
-        // Judged once the request has run; the writer undoes it.
-        let (mut doc, _) = built();
-        let steps = remove(&doc, kind, &[element]).unwrap();
-        assert!(
-            matches!(run(&mut doc, steps), Err(MutationError::Shape(_))),
-            "a {kind:?} its parent needs is refused"
-        );
-    }
+    // Judged once the request has run; the writer undoes it.
+    let (mut doc, _) = built();
+    let steps = remove(&doc, DocKind::Connector, &[ids.c_connector]).unwrap();
+    assert!(
+        matches!(run(&mut doc, steps), Err(MutationError::Shape(_))),
+        "a connector its node needs is refused"
+    );
 
     let (doc, ids) = built();
     assert!(matches!(
@@ -320,25 +314,23 @@ fn test_document_compose_connects() {
     do_document_compose_connects();
 }
 
-/// The line links from `from` to `to`.
+/// The links from `from` to `to`.
 fn lines_to(doc: &Document, from: NodeId, to: NodeId) -> usize {
     children_of(doc, from, DocKind::Link)
         .into_iter()
-        .filter(|&l| {
-            matches!(doc.get(l), Some(DocElement::Link(link)) if link.to == to && link.kind == LinkKind::Line)
-        })
+        .filter(|&l| matches!(doc.get(l), Some(DocElement::Link(link)) if link.to == to))
         .count()
 }
 
-/// `connect` gives each source a line link to the target, with nothing
+/// `connect` gives each source a link to the target, with nothing
 /// set, after its other links. The target among the sources is skipped,
-/// and so is a source that already holds a line link to it: `a` has one
+/// and so is a source that already holds a link to it: `a` has one
 /// to `c`, so of `a`, `b`, `d` and `c` itself only `b` and `d` get one,
-/// and connecting again adds nothing. A portal to the target is not a
-/// line link: `a`'s portal to `d` does not stop a line from `a` to `d`.
+/// and connecting again adds nothing. A far link is a link: `a`'s far
+/// link to `d` is the one it keeps.
 pub fn do_document_compose_connects() {
     let (mut doc, ids) = built();
-    let steps = connect(&doc, &[ids.a, ids.b, ids.d, ids.c, ids.b], ids.c).unwrap();
+    let steps = connect(&doc, &[ids.a, ids.b, ids.d, ids.c, ids.b], ids.c, false).unwrap();
     assert_eq!(steps.len(), 1);
     apply(&mut doc, steps);
     assert_eq!(lines_to(&doc, ids.a, ids.c), 1, "a's own line, not a second");
@@ -352,23 +344,24 @@ pub fn do_document_compose_connects() {
     assert!(doc.children(new).next().is_none(), "no spans, caps or label");
 
     assert!(
-        connect(&doc, &[ids.b, ids.d, ids.c], ids.c).unwrap().is_empty(),
+        connect(&doc, &[ids.b, ids.d, ids.c], ids.c, false)
+            .unwrap()
+            .is_empty(),
         "nothing twice"
     );
 
-    let steps = connect(&doc, &[ids.a], ids.d).unwrap();
-    apply(&mut doc, steps);
-    assert_eq!(lines_to(&doc, ids.a, ids.d), 1, "beside the portal to d");
+    assert!(connect(&doc, &[ids.a], ids.d, false).unwrap().is_empty());
+    assert_eq!(lines_to(&doc, ids.a, ids.d), 1, "the far link stays the only one");
 
     assert!(matches!(
-        connect(&doc, &[ids.a], ids.a_title),
+        connect(&doc, &[ids.a], ids.a_title, false),
         Err(MutationError::NotA {
             expected: "a node",
             ..
         })
     ));
     assert!(matches!(
-        connect(&doc, &[ids.line], ids.c),
+        connect(&doc, &[ids.line], ids.c, false),
         Err(MutationError::NotA {
             expected: "a node",
             ..
@@ -424,7 +417,7 @@ pub fn do_document_compose_replaces_spans() {
         replace_spans(&doc, &[ids.a_body, ids.b_label], &new),
         Err(MutationError::NotA { .. })
     ));
-    for owner in [ids.a, ids.portal] {
+    for owner in [ids.a, ids.frame] {
         assert!(
             matches!(
                 replace_spans(&doc, &[owner], &new),
@@ -441,69 +434,6 @@ pub fn do_document_compose_replaces_spans() {
         "control: labels do"
     );
     assert!(replace_spans(&doc, &[], &new).unwrap().is_empty());
-}
-
-#[test]
-fn test_document_compose_switches_link_kind() {
-    do_document_compose_switches_link_kind();
-}
-
-/// A line link becomes a portal with its two ends and nothing of a
-/// line's; a portal becomes a line without its ends; a link already of
-/// the kind takes no step. A slice of both kinds switches only the ones
-/// that differ, in the same number of steps as one link, each a walk
-/// anchored at every switching link.
-pub fn do_document_compose_switches_link_kind() {
-    let (mut doc, ids) = built();
-    let kinds_under = |doc: &Document, link| -> Vec<DocKind> {
-        doc.children(link)
-            .filter_map(|c| doc.get(c).map(DocElement::kind))
-            .collect()
-    };
-    let kind_of = |doc: &Document, link| match doc.get(link) {
-        Some(DocElement::Link(l)) => Some(l.kind),
-        _ => None,
-    };
-    let steps = set_link_kind(&doc, &[ids.line, ids.portal], LinkKind::Portal).unwrap();
-    assert_eq!(steps.len(), 3, "two ends, then the switch");
-    let mut probe = doc.clone();
-    let both = set_link_kind(&probe, &[ids.line, ids.portal], LinkKind::Portal).unwrap();
-    let mixed = run(&mut probe, both);
-    assert!(
-        mixed.is_ok(),
-        "a selection of both kinds is one valid request, the portal left as it is: {mixed:?}"
-    );
-    apply(&mut doc, steps);
-    assert_eq!(
-        kinds_under(&doc, ids.line),
-        vec![DocKind::PortalEnd, DocKind::PortalEnd]
-    );
-    assert_eq!(kind_of(&doc, ids.line), Some(LinkKind::Portal));
-    assert_eq!(
-        kinds_under(&doc, ids.portal),
-        vec![DocKind::PortalEnd, DocKind::PortalEnd],
-        "the portal already of the kind keeps its two ends, not four"
-    );
-
-    let steps = set_link_kind(&doc, &[ids.line, ids.portal], LinkKind::Line).unwrap();
-    assert_eq!(steps.len(), 1, "one switch for both");
-    apply(&mut doc, steps);
-    for link in [ids.line, ids.portal] {
-        assert!(doc.children(link).next().is_none(), "a line holds no ends");
-        assert_eq!(kind_of(&doc, link), Some(LinkKind::Line));
-    }
-
-    assert!(set_link_kind(&doc, &[ids.portal, ids.line], LinkKind::Line)
-        .unwrap()
-        .is_empty());
-    assert!(set_link_kind(&doc, &[], LinkKind::Portal).unwrap().is_empty());
-    assert!(
-        matches!(
-            set_link_kind(&doc, &[ids.line, ids.b_connector], LinkKind::Portal),
-            Err(MutationError::NotA { element, .. }) if element == ids.b_connector
-        ),
-        "a connector among the links is refused, naming it"
-    );
 }
 
 #[test]

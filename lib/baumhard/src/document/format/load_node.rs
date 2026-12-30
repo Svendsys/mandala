@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Nodes and everything a node holds: sections and their spans, the
-//! frame and its rings, the connector, the links, and the caps, labels
-//! and portal ends of the paths.
+//! frame and its rings, the connector, the links, and the caps and
+//! labels of the paths.
 //!
 //! Each function adds its element, then its children in the order of
 //! the document's kinds (a node's sections, frame, connector, links; a
@@ -12,7 +12,7 @@
 //! rings must be listed in ascending channel order
 //! ([`Builder::each_ascending`]), so every insert is an append.
 //!
-//! A node's own content nests at most 9 levels of JSON below the node
+//! A node's own content nests at most 7 levels of JSON below the node
 //! (design B.7), so the recursion here is bounded by the schema, never
 //! by the tree.
 
@@ -20,18 +20,18 @@ use crate::arena::NodeId;
 use crate::document::bounds;
 use crate::document::element::{
     CapData, ConnectorData, DirectionalGlyphs, DocElement, DocKind, FrameData, LabelData, LinkData, NodeData,
-    NodeStyle, PathData, PortalEndData, RingData, RingStyle, SectionData, SpanData, TextStyle, Triggers,
+    NodeStyle, PathData, RingData, RingStyle, SectionData, SpanData, TextStyle, Triggers,
 };
 use crate::document::format::dto::{
-    AnchorDto, CapDto, FrameDto, LabelDto, LinkDto, LinkTargetDto, NodeDto, PathDto, PortalEndDto, RingDto,
-    SectionDto, SpanDto,
+    AnchorDto, CapDto, FrameDto, LabelDto, LinkDto, LinkTargetDto, NodeDto, PathDto, RingDto, SectionDto,
+    SpanDto,
 };
 use crate::document::format::error::{LoadErrorKind, Seg};
 use crate::document::format::from_dto::{Builder, Keep, LoadResult, PendingLink};
 use crate::document::format::rows::Rows;
 use crate::document::ids::NodeIdent;
 use crate::document::place::{sizes_its_own_text, Unit};
-use crate::document::values::{check_link_url, Align, Anchor, LinkKind, LinkRefusal, LinkTarget, PaletteId};
+use crate::document::values::{check_link_url, Align, Anchor, LinkRefusal, LinkTarget, PaletteId};
 use glam::Vec2;
 
 /// The anchors a path with none written has.
@@ -40,9 +40,6 @@ const AUTO_ANCHORS: (Anchor, Anchor) = (Anchor::Auto, Anchor::Auto);
 /// The reason a span has no `size` inside a ring.
 const SPAN_SIZE_IN_RING: &str =
     "a ring's text is sized by the ring, as a fraction of its node; a span inside a ring has no size of its own";
-
-/// The reason a portal link has no path keys.
-const PORTAL_HAS_NO_PATH: &str = "a portal link draws no path, only its two ends";
 
 impl Builder {
     /// The node element itself, appended under `under` (the map's root
@@ -321,7 +318,7 @@ impl Builder {
         .map(|_| ())
     }
 
-    /// The path a connector or a line link draws.
+    /// The path a connector or a link draws.
     fn path_data(
         &mut self,
         flow: crate::document::format::load_style::FlowIn<'_>,
@@ -407,41 +404,22 @@ impl Builder {
     }
 
     /// The link at `links[at]` of `node`, listed at `owner.0` with the
-    /// id `owner.1`: a line, or a portal with its two ends.
+    /// id `owner.1`.
     fn link(&mut self, node: NodeId, owner: (usize, u32), at: usize, dto: &LinkDto) -> LoadResult<()> {
         let to = self.link_target(dto.to)?;
-        let kind = LinkKind::from(dto.kind);
-        let path = match kind {
-            LinkKind::Line => {
-                if dto.ends.is_some() {
-                    return Err(self.error_at(
-                        "ends",
-                        LoadErrorKind::KeyNotAllowed {
-                            key: "ends",
-                            reason: "only a portal link has ends",
-                        },
-                    ));
-                }
-                self.path_data(
-                    flow_in!(dto),
-                    dto.anchors,
-                    &dto.control_points,
-                    (dto.straight, dto.far),
-                    dto.visible,
-                    dto.zoom.as_ref(),
-                )?
-            }
-            LinkKind::Portal => {
-                self.refuse_path_keys(dto)?;
-                default_path()
-            }
-        };
+        let path = self.path_data(
+            flow_in!(dto),
+            dto.anchors,
+            &dto.control_points,
+            (dto.straight, dto.far),
+            dto.visible,
+            dto.zoom.as_ref(),
+        )?;
         // `to` waits: the node it names may come later in the file. The
         // root stands in until `resolve_links`.
         let placeholder = self.tree.root();
         let data = DocElement::Link(LinkData {
             to: placeholder,
-            kind,
             path,
         });
         self.element(node, data, |b, link| {
@@ -455,76 +433,13 @@ impl Builder {
                     at,
                 });
             }
-            match kind {
-                LinkKind::Line => b.on_path(
-                    link,
-                    &dto.spans,
-                    dto.cap_start.as_ref(),
-                    dto.cap_end.as_ref(),
-                    dto.label.as_ref(),
-                ),
-                LinkKind::Portal => match &dto.ends {
-                    Some([source, target]) => b.key("ends", |b| {
-                        b.at(Seg::Index(0), |b| b.portal_end(link, 0, source))?;
-                        b.at(Seg::Index(1), |b| b.portal_end(link, 1, target))
-                    }),
-                    None => {
-                        for end in 0..2 {
-                            let data = DocElement::PortalEnd(PortalEndData {
-                                end,
-                                ..PortalEndData::default()
-                            });
-                            b.element(link, data, |_, _| Ok(()))?;
-                        }
-                        Ok(())
-                    }
-                },
-            }
-        })
-        .map(|_| ())
-    }
-
-    /// Refuse any key of a line that a portal link was given.
-    fn refuse_path_keys(&self, dto: &LinkDto) -> LoadResult<()> {
-        let present = [
-            ("fit", dto.fit.is_some()),
-            ("spacing", dto.spacing.is_some()),
-            ("size", dto.size.is_some()),
-            ("color", dto.color.is_some()),
-            ("content", dto.content.is_some()),
-            ("anchors", dto.anchors.is_some()),
-            ("control_points", !dto.control_points.is_empty()),
-            ("straight", dto.straight.is_some()),
-            ("far", dto.far.is_some()),
-            ("visible", dto.visible.is_some()),
-            ("zoom", dto.zoom.is_some()),
-            ("spans", !dto.spans.is_empty()),
-            ("cap_start", dto.cap_start.is_some()),
-            ("cap_end", dto.cap_end.is_some()),
-            ("label", dto.label.is_some()),
-        ];
-        match present.into_iter().find(|(_, present)| *present) {
-            Some((key, _)) => Err(self.error_at(
-                key,
-                LoadErrorKind::KeyNotAllowed {
-                    key,
-                    reason: PORTAL_HAS_NO_PATH,
-                },
-            )),
-            None => Ok(()),
-        }
-    }
-
-    /// One end of a portal link, and its marker spans and label.
-    fn portal_end(&mut self, link: NodeId, end: u8, dto: &PortalEndDto) -> LoadResult<()> {
-        let style = self.portal_end_style(portal_in!(dto))?;
-        let data = DocElement::PortalEnd(PortalEndData { end, style });
-        self.element(link, data, |b, id| {
-            b.spans(id, &dto.spans)?;
-            if let Some(label) = &dto.label {
-                b.key("label", |b| b.label(id, label))?;
-            }
-            Ok(())
+            b.on_path(
+                link,
+                &dto.spans,
+                dto.cap_start.as_ref(),
+                dto.cap_end.as_ref(),
+                dto.label.as_ref(),
+            )
         })
         .map(|_| ())
     }

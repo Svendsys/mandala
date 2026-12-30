@@ -6,7 +6,7 @@
       "id": 1,
       "position": [0.0, 0.0],
       "sections": [{"spans": [{"text": "Root"}]}],
-      "links": [{"to": 5, "kind": "portal", "ends": [{"label": {"spans": [{"text": "far"}]}}, {}]}]
+      "links": [{"to": 5, "far": true, "label": {"spans": [{"text": "far"}]}}]
     },
     {
       "id": 2,
@@ -26,7 +26,7 @@
       "id": 3,
       "position": [0.0, 300.0],
       "sections": [{"spans": [{"text": "Other"}]}],
-      "links": [{"to": 2, "kind": "line", "content": "-", "control_points": [[0.0, -40.0]]}]
+      "links": [{"to": 2, "content": "-", "control_points": [[0.0, -40.0]]}]
     },
     {
       "id": 5,

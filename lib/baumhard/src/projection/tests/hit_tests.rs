@@ -300,63 +300,6 @@ fn test_projection_node_at_reads_the_bodies_and_not_the_glyphs() {
     );
 }
 
-/// What `node_at` is for: a glyph drawn **over** a node's body that is
-/// another node's. Node 1 sits inside node 2, and its portal link to node 3
-/// sets its end's marker just outside node 1's outline, facing node 3 —
-/// over 2's body. A portal end, unlike a path's glyph (#332), is never
-/// hidden behind a node. So on the marker the hit is the portal end — the
-/// layers come first — and `node_at` is 2, the body under it. A `node_at`
-/// written as `hit`'s node would answer 1, the link's owner.
-#[test]
-fn test_projection_node_at_is_the_body_under_a_portal_end_drawn_over_it() {
-    let doc = load_map(json!({"nodes": [
-        node(1, None, json!({
-            "sections": [{"spans": [{"text": "from"}]}],
-            "links": [{"to": 3, "kind": "portal"}]
-        })),
-        node(2, None, json!({
-            "position": [-100.0, -100.0],
-            "min_size": [500.0, 250.0],
-            "sections": [{"spans": [{"text": "under"}]}]
-        })),
-        node(3, None, json!({
-            "position": [1400.0, 0.0],
-            "sections": [{"spans": [{"text": "to"}]}]
-        })),
-    ]}));
-    let (one, two) = (ident(&doc, 1), ident(&doc, 2));
-    let mut p = Projected::new(doc);
-    let rect = p.projector.node_rect(two).expect("the node is drawn");
-    let inner = p.projector.node_rect(one).expect("the node is drawn");
-    let mut over = None;
-    'scan: for x in (rect.origin.x as i32)..(rect.max().x as i32) {
-        for y in (rect.origin.y as i32)..(rect.max().y as i32) {
-            let point = Vec2::new(x as f32, y as f32);
-            let outside_one = point.x > inner.max().x
-                || point.y > inner.max().y
-                || point.x < inner.origin.x
-                || point.y < inner.origin.y;
-            if outside_one
-                && p.projector.hit(&mut p.layers, point).is_some_and(|hit| {
-                    p.doc
-                        .get(hit.element)
-                        .is_some_and(|e| e.kind() == DocKind::PortalEnd)
-                })
-            {
-                over = Some(point);
-                break 'scan;
-            }
-        }
-    }
-    let point = over.expect("precondition: the portal end's marker is drawn inside 2's body, outside 1's");
-    assert_eq!(
-        p.projector.hit(&mut p.layers, point).map(|h| h.node),
-        Some(one),
-        "the hit is the link's"
-    );
-    assert_eq!(p.projector.node_at(point), Some(two), "the body under it is 2");
-}
-
 #[test]
 fn test_projection_a_click_inside_a_nested_body_hits_the_innermost_node() {
     // Node 2, node 1's child, has its body wholly inside its parent's.

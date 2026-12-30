@@ -47,6 +47,7 @@ use super::edits::{run_map_edit, Drawn};
 use crate::application::document::selection::selectable;
 use crate::application::document::{Hover, MindMapDocument};
 use crate::application::edits::EditRegistry;
+use crate::application::fields::node_named;
 
 /// What a verb runs against: the open map, where it is drawn (an edit
 /// handler reads it), and the edits' funnel.
@@ -365,11 +366,4 @@ pub(in crate::application::app) fn run_named(
     (Host { doc, drawn, edits })
         .invoke(id, on, false, now_ms)
         .map(drop)
-}
-
-/// The node `ident` names, for a caller outside the map (the console,
-/// IPC), or a refusal worded for it.
-pub(in crate::application) fn node_named(doc: &Document, ident: u32) -> Result<NodeId, String> {
-    doc.node_by_ident(NodeIdent(ident))
-        .ok_or_else(|| format!("no node has the id {ident}"))
 }

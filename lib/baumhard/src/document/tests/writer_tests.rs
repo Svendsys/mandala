@@ -21,16 +21,15 @@ use crate::document::format::{load, Limits, WASM32_BYTES_PER_ELEMENT, WASM32_BYT
 use crate::document::ids::{Document, NodeIdent};
 use crate::document::mutation::compose::{
     add_section, create_child, create_root, delete, delete_text, insert_text, remove_links, reparent,
-    set_link_kind, split_section, style_range,
+    split_section, style_range,
 };
 use crate::document::mutation::error::MutationError;
-use crate::document::mutation::ops::{DocMutation, DocMutatorTree, NodeOp, TextOp};
+use crate::document::mutation::ops::{DocMutation, DocMutatorTree, NodeOp, PathOp, TextOp};
 use crate::document::mutation::step::{DocStep, DocWalk};
 use crate::document::tests::test_support::{node_data, path_data, DocumentBuilder};
 use crate::document::tests::writer_support::{
     assert_consistent, built, children_of, fade, ident, place, position, request, saved, single,
 };
-use crate::document::values::LinkKind;
 use crate::document::writer::error::ApplyError;
 use crate::document::writer::feed::ElementAddress;
 use crate::document::writer::{Budget, ChangeSource, Derived, EditRequest, Revision};
@@ -42,7 +41,7 @@ use crate::engine::structure::{StructOp, Subtree};
 use crate::engine::tree::{Placement, TreeError};
 use glam::Vec2;
 
-/// The span of the example's line link.
+/// The span of the example's link.
 fn line_span(doc: &Document, line: NodeId) -> NodeId {
     children_of(doc, line, DocKind::Span)[0]
 }
@@ -148,8 +147,8 @@ type Builder = fn(&Document, &crate::document::tests::test_support::Example) -> 
 
 /// Every composite builder of V1-B3, each with arguments that change
 /// the example: both kinds of create, a delete that takes a link with
-/// it and one that takes a portal, both kinds of reparent, both kind
-/// switches, the four text builders, both forms of a new section, and
+/// it and one that takes a far link, both kinds of reparent, the four
+/// text builders, both forms of a new section, and
 /// the link removal.
 fn builders() -> Vec<(&'static str, Builder)> {
     vec![
@@ -166,12 +165,6 @@ fn builders() -> Vec<(&'static str, Builder)> {
         }),
         ("reparent to the map", |doc, ids| {
             reparent(doc, &[ids.b], doc.root()).unwrap()
-        }),
-        ("line to portal", |doc, ids| {
-            set_link_kind(doc, &[ids.line], LinkKind::Portal).unwrap()
-        }),
-        ("portal to line", |doc, ids| {
-            set_link_kind(doc, &[ids.portal], LinkKind::Line).unwrap()
         }),
         ("style_range", |doc, ids| {
             style_range(doc, ids.a_title, 1, 3, vec![TextOp::SetItalic(Some(true))]).unwrap()
@@ -465,10 +458,10 @@ fn test_writer_removes_the_links_into_what_a_request_removes() {
     do_writer_removes_the_links_into_what_a_request_removes();
 }
 
-/// Deleting `b` removes `c` with it, and the line link from `a` that
+/// Deleting `b` removes `c` with it, and the link from `a` that
 /// leads to `c` goes in the same entry; the undo puts the link back with
 /// its own id, and the redo takes it again. Deleting `d` takes the
-/// portal to it. A request that inserts a link to `c` and then deletes
+/// far link to it. A request that inserts a link to `c` and then deletes
 /// `c` leaves no link behind: the link it inserted is found too, though
 /// the index has not seen it yet. The index is held to a count from
 /// scratch at every step.
@@ -502,17 +495,13 @@ pub fn do_writer_removes_the_links_into_what_a_request_removes() {
     let steps = delete(&doc, &[ids.d]).unwrap();
     doc.apply(EditRequest::new(steps, "delete d"), ChangeSource::Action)
         .unwrap();
-    assert!(
-        !doc.tree().contains(ids.portal),
-        "the portal to d is gone with it"
-    );
+    assert!(!doc.tree().contains(ids.far), "the far link to d is gone with it");
     assert_consistent(&doc, "after deleting d");
     doc.undo().unwrap();
 
-    // One request: a new line link from d to c, then c deleted.
+    // One request: a new link from d to c, then c deleted.
     let link = DocElement::Link(LinkData {
         to: ids.c,
-        kind: LinkKind::Line,
         path: path_data(),
     });
     let insert = DocStep::fixed(DocWalk::new(
@@ -702,33 +691,33 @@ pub fn do_writer_feed_names_what_each_change_touched() {
         Some(ElementAddress {
             node: d_ident,
             kind: DocKind::Node,
-            path: [None; 4],
+            path: [None; 3],
             palette: None,
         }),
         "d, named by its id"
     );
     assert_eq!(
-        address(ids.portal),
+        address(ids.far),
         Some(ElementAddress {
             node: a_ident,
             kind: DocKind::Link,
             path: path_of(&[(DocKind::Link, 1)]),
             palette: None,
         }),
-        "the portal, a's second link"
+        "the far link, a's second"
     );
     assert_eq!(
-        address(ids.portal_target),
+        address(ids.far_label),
         Some(ElementAddress {
             node: a_ident,
-            kind: DocKind::PortalEnd,
-            path: path_of(&[(DocKind::Link, 1), (DocKind::PortalEnd, 1)]),
+            kind: DocKind::Label,
+            path: path_of(&[(DocKind::Link, 1), (DocKind::Label, 0)]),
             palette: None,
         }),
-        "inside it, the target end"
+        "inside it, the label"
     );
     assert!(
-        records[0].touched.contains(&(ids.portal, Touch::Removed)),
+        records[0].touched.contains(&(ids.far, Touch::Removed)),
         "the removal is a touch too"
     );
 
@@ -737,7 +726,7 @@ pub fn do_writer_feed_names_what_each_change_touched() {
     assert_eq!(records[0].source, ChangeSource::Undo);
     assert_eq!(records[0].revision, Revision(3));
     assert!(
-        records[0].touched.contains(&(ids.portal, Touch::Inserted)),
+        records[0].touched.contains(&(ids.far, Touch::Inserted)),
         "back in"
     );
     assert!(
@@ -764,16 +753,16 @@ pub fn do_writer_feed_names_what_each_change_touched() {
         Some(ElementAddress {
             node: new_ident,
             kind: DocKind::Node,
-            path: [None; 4],
+            path: [None; 3],
             palette: None,
         }),
         "the undone node, named by its id"
     );
 
     // Both of a's links in one request: each is ranked where it stood
-    // before the request — the portal behind the line, which left first.
+    // before the request — the far link behind the line, which left first.
     doc.apply(
-        EditRequest::new(vec![remove_links(vec![ids.line, ids.portal])], "unlink"),
+        EditRequest::new(vec![remove_links(vec![ids.line, ids.far])], "unlink"),
         ChangeSource::Action,
     )
     .unwrap();
@@ -786,15 +775,15 @@ pub fn do_writer_feed_names_what_each_change_touched() {
             .and_then(|(_, address)| address.path[0])
     };
     assert_eq!(
-        (rank(ids.line), rank(ids.portal)),
+        (rank(ids.line), rank(ids.far)),
         (Some((DocKind::Link, 0)), Some((DocKind::Link, 1))),
         "the ranks the links had before either left"
     );
 }
 
 /// The path of an address: `steps`, from the node down.
-fn path_of(steps: &[(DocKind, u32)]) -> [Option<(DocKind, u32)>; 4] {
-    let mut path = [None; 4];
+fn path_of(steps: &[(DocKind, u32)]) -> [Option<(DocKind, u32)>; 3] {
+    let mut path = [None; 3];
     for (slot, step) in path.iter_mut().zip(steps) {
         *slot = Some(*step);
     }
@@ -1077,12 +1066,12 @@ fn random_request(doc: &Document, rng: &mut Lcg) -> Option<EditRequest> {
         }
         _ => {
             let link = *children_of(doc, node, DocKind::Link).first()?;
-            let kind = if rng.below(2) == 0 {
-                LinkKind::Line
-            } else {
-                LinkKind::Portal
-            };
-            set_link_kind(doc, &[link], kind).ok()?
+            let far = PathOp::SetFar(rng.below(2) == 0);
+            let mutator = DocMutatorTree::new_with(Mutator::new(
+                DocMutation::Path(far),
+                BranchKey::new(DocKind::Link, 0),
+            ));
+            vec![DocStep::fixed(DocWalk::new(mutator, Anchors::Nodes(vec![link])))]
         }
     };
     Some(EditRequest::new(steps, "random"))
@@ -1213,9 +1202,9 @@ pub fn do_writer_session_of_edits_undos_and_transactions_stays_exact() {
                     3 => {
                         let revision = doc.revision();
                         let answer = if rng.below(2) == 0 { doc.undo() } else { doc.redo() };
-                        // A change the saved text cannot show — a portal's
-                        // kept path — still counts as one the cancel took
-                        // back, so only a visible one decides the answer.
+                        // A change the saved text cannot show still counts
+                        // as one the cancel took back, so only a visible one
+                        // decides the answer.
                         if holds {
                             assert_eq!(
                                 answer,

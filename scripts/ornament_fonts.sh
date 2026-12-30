@@ -64,8 +64,7 @@ DEJAVU_SHA256=ae7b7855e115a5966d8b1b3f80f254ccc117ec86f9965e202ee2940453837280
 NOTO_EMOJI_SHA256=93cdc4ee9aa40e2afceecc63da0ca05ec7aab4bec991ece51a6b52389f48a477
 FONTTOOLS_VERSION=4.68.0
 
-# ∙ ◈ ✦ ❦: the ornaments of the demo maps' sides, rings and connectors,
-# and the built-in portal-end glyph (`document::defaults::BUILT_IN`);
+# ∙ ◈ ✦ ❦: the ornaments of the demo maps' sides, rings and connectors;
 # ─ ━ │ ┃ ╭ ╮ ╯ ╰: the console's frame and testament's custom sides;
 # ┌ ┐ └ ┘ ┏ ┓ ┗ ┛: the corners of the maps' directional rings (#324);
 # ║ ╔ ╗ ╝ ╚: the double box the app's frame cycle sets (#338), beside its

@@ -53,15 +53,15 @@ pub struct EditBuffer {
 }
 
 impl EditBuffer {
-    /// The spans of `owner` — a section, a ring, a cap, a label, a portal
-    /// end, a connector or a line link — as a buffer, normalized.
+    /// The spans of `owner` — a section, a ring, a cap, a label, a
+    /// connector or a link — as a buffer, normalized.
     ///
     /// Errors: [`MutationError::NotA`] when `owner` is not an element
-    /// that holds spans by the shape rules (a node, a frame, a portal
-    /// link, or an id the document does not hold).
+    /// that holds spans by the shape rules (a node, a frame,
+    /// or an id the document does not hold).
     ///
     /// Cost: O(the owner's children and their text), and the inherited
-    /// state's fold (`inherited_seed`, at most five elements).
+    /// state's fold (`inherited_seed`, at most three elements).
     pub fn from_owner(doc: &Document, owner: NodeId) -> Result<Self, MutationError> {
         let element = match doc.get(owner) {
             Some(element) if cardinality(element, false, DocKind::Span).is_some() => element,

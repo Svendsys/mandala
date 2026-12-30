@@ -305,7 +305,7 @@ impl Scene {
     /// anywhere on screen", this answers "what did the user click
     /// *within this component*" — the shape a caller wants when the
     /// surrounding priority ladder already decided which component
-    /// owns the click (e.g. the app resolving a portal-marker click
+    /// owns the click (e.g. the app resolving a frame click
     /// before falling through to the connection paths beneath).
     ///
     /// # Costs

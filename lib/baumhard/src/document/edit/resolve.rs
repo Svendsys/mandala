@@ -15,10 +15,10 @@ use crate::document::bounds::{self, BoundError};
 use crate::document::defaults::{FIT_MAX, FIT_MIN};
 use crate::document::edit::EditError;
 use crate::document::element::{DocElement, DocKind};
-use crate::document::format::dto::{AnchorDto, LinkKindDto, LinkTargetDto, ZoomDto};
+use crate::document::format::dto::{AnchorDto, LinkTargetDto, ZoomDto};
 use crate::document::format::edits::{
     FieldDto, FilterDto, FrameOpDto, InstructionDto, LabelOpDto, LayoutOpDto, MutationDto, MutatorDto,
-    NodeOpDto, PathOpDto, PortalEndOpDto, RingOpDto, SectionOpDto, SpanOpDto, TextOpDto,
+    NodeOpDto, PathOpDto, RingOpDto, SectionOpDto, SpanOpDto, TextOpDto,
 };
 use crate::document::format::spelling::{
     ColorDto, FitDto, LineSpanDto, ShapeDto, SidesDto, StartDto, WeightDto,
@@ -26,13 +26,12 @@ use crate::document::format::spelling::{
 use crate::document::ids::Document;
 use crate::document::inspect::DocField;
 use crate::document::mutation::ops::{
-    DocMutation, FrameOp, LabelOp, LayoutOp, NodeOp, PathOp, PortalEndOp, RingOp, SectionOp, SpanOp, TextOp,
+    DocMutation, FrameOp, LabelOp, LayoutOp, NodeOp, PathOp, RingOp, SectionOp, SpanOp, TextOp,
 };
 use crate::document::place::{FamilyFault, Unit};
 use crate::document::values::{
-    check_link_url, Anchor, ColorRef, FitMode, FontRef, FontSize, LineSpan, LinkKind, LinkRefusal,
-    LinkTarget, PaletteId, Percent, PlainColor, Rgba, Shape, Sides, StartPoint, VarId, VerbId, Weight,
-    ZoomWindow,
+    check_link_url, Anchor, ColorRef, FitMode, FontRef, FontSize, LineSpan, LinkRefusal, LinkTarget,
+    PaletteId, Percent, PlainColor, Rgba, Shape, Sides, StartPoint, VarId, VerbId, Weight, ZoomWindow,
 };
 use crate::engine::builder::{InstructionSpec, MutationListSrc, MutationSrc, MutatorNode};
 use crate::engine::predicate::Predicate;
@@ -170,15 +169,6 @@ pub(crate) fn mutation(dto: &MutationDto, names: Names<'_>) -> Resolved<DocMutat
             LabelOpDto::SetOffset(offset) => LabelOp::SetOffset(*offset),
             LabelOpDto::Text(op) => LabelOp::Text(text_op(op, DocKind::Label, names)?),
         }),
-        MutationDto::PortalEnd(op) => DocMutation::PortalEnd(match op {
-            PortalEndOpDto::SetBorderT(t) => PortalEndOp::SetBorderT(*t),
-            PortalEndOpDto::SetOffset(offset) => PortalEndOp::SetOffset(*offset),
-            PortalEndOpDto::SetColor(color) => {
-                PortalEndOp::SetColor(opt(color, |c| self::color("set_color", c, names))?)
-            }
-            PortalEndOpDto::SetSize(size) => PortalEndOp::SetSize(*size),
-            PortalEndOpDto::SetContent(content) => PortalEndOp::SetContent(content.clone()),
-        }),
     })
 }
 
@@ -288,10 +278,8 @@ fn field(dto: &FieldDto, names: Names<'_>) -> Resolved<DocField> {
         F::Spacing(value) => DocField::Spacing(*value),
         F::AnchorFrom(anchor) => DocField::AnchorFrom((*anchor).into()),
         F::AnchorTo(anchor) => DocField::AnchorTo((*anchor).into()),
-        F::LinkKind(kind) => DocField::LinkKind((*kind).into()),
         F::LabelT(value) => DocField::LabelT(*value),
         F::Offset(value) => DocField::Offset(*value),
-        F::BorderT(value) => DocField::BorderT(*value),
     })
 }
 
@@ -423,6 +411,7 @@ fn path_op(dto: &PathOpDto, names: Names<'_>) -> Resolved<PathOp> {
             index: *index,
             to: Vec2::from(*to),
         },
+        PathOpDto::SetFar(value) => PathOp::SetFar(*value),
         PathOpDto::SetVisible(value) => PathOp::SetVisible(*value),
         PathOpDto::SetZoom(value) => PathOp::SetZoom(opt(value, zoom)?),
     })
@@ -610,15 +599,6 @@ impl From<AnchorDto> for Anchor {
             AnchorDto::Right => Anchor::Right,
             AnchorDto::Bottom => Anchor::Bottom,
             AnchorDto::Left => Anchor::Left,
-        }
-    }
-}
-
-impl From<LinkKindDto> for LinkKind {
-    fn from(dto: LinkKindDto) -> Self {
-        match dto {
-            LinkKindDto::Line => LinkKind::Line,
-            LinkKindDto::Portal => LinkKind::Portal,
         }
     }
 }

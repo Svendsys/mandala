@@ -203,10 +203,10 @@ impl Projected {
             if a != b {
                 return Err(format!("the curve of {id:?} is kept as {a:?}, in full {b:?}"));
             }
-            let (a, b) = (self.projector.portal_marks(id), full.portal_marks(id));
+            let (a, b) = (self.projector.far_marks(id), full.far_marks(id));
             if a != b {
                 return Err(format!(
-                    "the portals of {id:?} are kept at {a:?}, in full at {b:?}"
+                    "the voices of {id:?} are kept at {a:?}, in full at {b:?}"
                 ));
             }
             let a = self.projector.section_box(id).map(|(o, b)| (o, b.size));

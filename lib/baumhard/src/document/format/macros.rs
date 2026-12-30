@@ -4,7 +4,7 @@
 //!
 //! The same five text-style keys sit on a node, a section, a span, a
 //! frame, a ring, a cap, a label and six of the defaults, and a few
-//! other groups of keys (a frame's, a path's, a portal end's) sit on
+//! other groups of keys (a frame's, a path's) sit on
 //! both an element and its defaults. The DTOs repeat them because they
 //! cannot be shared (`flatten` would hide an unknown key), but the
 //! conversion to element data is written once, over a view of the
@@ -88,20 +88,6 @@ macro_rules! flow_in {
             spacing: $dto.spacing,
             size: $dto.size,
             color: $dto.color.as_ref(),
-            content: $dto.content.as_deref(),
-        }
-    };
-}
-
-/// A [`PortalIn`](crate::document::format::load_style::PortalIn) of
-/// `$dto`'s portal-end style keys.
-macro_rules! portal_in {
-    ($dto:expr) => {
-        $crate::document::format::load_style::PortalIn {
-            border_t: $dto.border_t,
-            offset: $dto.offset,
-            color: $dto.color.as_ref(),
-            size: $dto.size,
             content: $dto.content.as_deref(),
         }
     };

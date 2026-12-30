@@ -147,7 +147,7 @@ pub fn drawn_text(shape: &str) -> String {
         other => panic!("no drawn shape is named {other}"),
     };
     let defaults = match shape {
-        "far_tree" => r#""defaults":{"portal_beyond":1},"#,
+        "far_tree" => r#""defaults":{"far_beyond":1},"#,
         _ => "",
     };
     format!(r#"{{"format":1,"name":"m",{defaults}"nodes":[{nodes}]}}"#)

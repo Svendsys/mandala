@@ -35,15 +35,15 @@
 use crate::arena::NodeId;
 use crate::document::defaults::DEFAULT_OPACITY;
 use crate::document::element::{
-    ConnectorData, DocElement, DocKind, LinkData, NodeData, NodeStyle, PathData, PortalEndData, SectionData,
-    SpanData, Triggers,
+    ConnectorData, DocElement, DocKind, LinkData, NodeData, NodeStyle, PathData, SectionData, SpanData,
+    Triggers,
 };
 use crate::document::ids::{Document, NodeIdent};
 use crate::document::mutation::error::MutationError;
-use crate::document::mutation::ops::{DocMutation, DocMutatorTree, LinkOp, SpanOp, TextOp};
+use crate::document::mutation::ops::{DocMutation, DocMutatorTree, PathOp, SpanOp, TextOp};
 use crate::document::mutation::step::{DocStep, DocWalk};
 use crate::document::shape::cardinality;
-use crate::document::values::{Anchor, LinkKind};
+use crate::document::values::Anchor;
 use crate::engine::anchor::Anchors;
 use crate::engine::key::BranchKey;
 use crate::engine::mutator::Mutator;
@@ -328,7 +328,7 @@ pub fn reparent(doc: &Document, nodes: &[NodeId], new_parent: NodeId) -> Result<
 /// [`delete`]'s, which trims a nested selection and lets the writer take
 /// the links into it; no element of the kinds this removes holds
 /// another of its own kind. Whether what is left keeps its shape — a
-/// connector is the line to its parent, a portal keeps two ends — is
+/// connector is the line to its parent — is
 /// judged once the request has run. An element named twice is walked
 /// once, as every anchor list is.
 ///
@@ -416,35 +416,57 @@ pub fn insert(
     Ok(vec![DocStep::fixed(walk_at(insert, parents.to_vec()))])
 }
 
-/// Insert a line link from each of `sources` to `target`, after their
+/// Insert a link from each of `sources` to `target`, after their
 /// other links, every style field inherited. A source that is the target
 /// is skipped (a link never leads to its own node), and so is one that
-/// already holds a line link to it, so connecting twice adds nothing. A
+/// already holds a link to it, so connecting twice adds nothing. A
 /// source named twice is walked once, as every anchor list is.
 ///
+/// With `far` each link is drawn as a far line ([`PathData::far`]): the
+/// links inserted, and those the sources already hold to `target`.
+///
 /// Errors: [`MutationError::NotA`] when a source or `target` is not a
-/// node. One step, or none when every source is skipped.
+/// node. No step when there is nothing to change.
 ///
 /// Cost: O(the sources' children), for the links they already hold.
-pub fn connect(doc: &Document, sources: &[NodeId], target: NodeId) -> Result<Vec<DocStep>, MutationError> {
+pub fn connect(
+    doc: &Document,
+    sources: &[NodeId],
+    target: NodeId,
+    far: bool,
+) -> Result<Vec<DocStep>, MutationError> {
     require(doc, target, DocKind::Node, "a node")?;
     let mut from = Vec::with_capacity(sources.len());
+    let mut near = Vec::new();
     for &source in sources {
         require(doc, source, DocKind::Node, "a node")?;
-        let linked = doc.children(source).any(|child| {
-            matches!(doc.get(child), Some(DocElement::Link(link)) if link.to == target && link.kind == LinkKind::Line)
-        });
+        let mut linked = false;
+        for child in doc.children(source) {
+            if let Some(DocElement::Link(link)) = doc.get(child) {
+                if link.to == target {
+                    linked = true;
+                    if far && !link.path.far {
+                        near.push(child);
+                    }
+                }
+            }
+        }
         if source != target && !linked {
             from.push(source);
         }
     }
+    let mut steps = set(
+        doc,
+        DocKind::Link,
+        vec![DocMutation::Path(PathOp::SetFar(true))],
+        &near,
+    )?;
     if from.is_empty() {
-        return Ok(Vec::new());
+        return Ok(steps);
     }
     let link = DocElement::Link(LinkData {
         to: target,
-        kind: LinkKind::Line,
-        path: new_path(),
+        path: PathData { far, ..new_path() },
     });
     let insert = command(
         StructOp::Insert {
@@ -453,80 +475,8 @@ pub fn connect(doc: &Document, sources: &[NodeId], target: NodeId) -> Result<Vec
         },
         DocKind::Node,
     );
-    Ok(vec![DocStep::fixed(walk_at(insert, from))])
-}
-
-/// Switch every one of `links` to `kind`, with the children the new
-/// kind holds: a portal gets two portal ends with nothing set and loses
-/// its spans, caps and label; a line loses its portal ends (with their
-/// markers and labels). A link already of `kind` is left as it is, so a
-/// selection of both kinds switches only the ones that differ. A link
-/// named twice is walked once, as every anchor list is.
-///
-/// Errors: [`MutationError::NotA`] when one of `links` is not a link.
-/// No step when every link already is of `kind`; one to a line; three to
-/// a portal — each end is its own insert, then the switch with the
-/// removals — however many links switch, each step one walk anchored at
-/// all of them.
-///
-/// Cost: O(links).
-pub fn set_link_kind(
-    doc: &Document,
-    links: &[NodeId],
-    kind: LinkKind,
-) -> Result<Vec<DocStep>, MutationError> {
-    let mut switching = Vec::with_capacity(links.len());
-    for &link in links {
-        require(doc, link, DocKind::Link, "a link")?;
-        if matches!(doc.get(link), Some(DocElement::Link(data)) if data.kind != kind) {
-            switching.push(link);
-        }
-    }
-    if switching.is_empty() {
-        return Ok(Vec::new());
-    }
-    let switch = single(DocMutation::Link(LinkOp::SetKind(kind)), DocKind::Link);
-    match kind {
-        LinkKind::Line => {
-            let switch = removing(
-                switch,
-                &[
-                    BranchKey::new(DocKind::PortalEnd, 0),
-                    BranchKey::new(DocKind::PortalEnd, 1),
-                ],
-            )?;
-            Ok(vec![DocStep::fixed(walk_at(switch, switching))])
-        }
-        LinkKind::Portal => {
-            let end = |end: u8, at: Vec<NodeId>| {
-                let insert = command(
-                    StructOp::Insert {
-                        subtree: Subtree::leaf(DocElement::PortalEnd(PortalEndData {
-                            end,
-                            ..PortalEndData::default()
-                        })),
-                        at: Placement::Last,
-                    },
-                    DocKind::Link,
-                );
-                DocStep::fixed(walk_at(insert, at))
-            };
-            let switch = removing(
-                switch,
-                &[
-                    BranchKey::new(DocKind::Span, 0),
-                    BranchKey::new(DocKind::CapStart, 0),
-                    BranchKey::new(DocKind::CapEnd, 0),
-                    BranchKey::new(DocKind::Label, 0),
-                ],
-            )?;
-            Ok(vec![
-                end(0, switching.clone()),
-                end(1, switching.clone()),
-                DocStep::fixed(walk_at(switch, switching)),
-            ])
-        }
-    }
+    steps.push(DocStep::fixed(walk_at(insert, from)));
+    Ok(steps)
 }
 
 /// The spans of `section` with the cluster range each covers in the
@@ -762,8 +712,8 @@ pub fn delete_text(
 /// empty one leaves the owners with no text.
 ///
 /// Errors: [`MutationError::NotA`] when the first owner holds no spans by
-/// the shape rules (a section, ring, path, cap, label or portal end does;
-/// a node or a portal link does not), or another owner is not of its
+/// the shape rules (a section, ring, path, cap or label does; a node
+/// does not), or another owner is not of its
 /// kind. One step for the removal and one per span; none for no owners.
 ///
 /// Cost: O(the owners' children) for the removal, and one walk per span.
@@ -775,8 +725,7 @@ pub fn replace_spans(
     let Some(&first) = owners.first() else {
         return Ok(Vec::new());
     };
-    // The shape rules say which kinds hold spans: a portal link holds
-    // none, a line link does.
+    // The shape rules say which kinds hold spans.
     let kind = match doc.get(first) {
         Some(element) if cardinality(element, false, DocKind::Span).is_some() => element.kind(),
         _ => {

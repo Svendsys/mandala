@@ -328,21 +328,17 @@ mod modes {
         })
     }
 
-    /// A line link from each of `sources` to `target`, as one request;
-    /// the selection becomes the line links between them.
+    /// A link from each of `sources` to `target`, as one request; the
+    /// selection becomes the links between them.
     fn connect(doc: &mut MindMapDocument, sources: &[NodeId], target: NodeId) -> Ran {
-        if !apply(doc, compose::connect(doc.doc(), sources, target), "connect")? {
+        if !apply(
+            doc,
+            compose::connect(doc.doc(), sources, target, false),
+            "connect",
+        )? {
             return Ok(false);
         }
-        let d = doc.doc();
-        let links: Vec<NodeId> = sources
-            .iter()
-            .flat_map(|&source| d.children(source))
-            .filter(|&id| {
-                matches!(d.get(id), Some(baumhard::document::element::DocElement::Link(link))
-                    if link.to == target && link.kind == baumhard::document::values::LinkKind::Line)
-            })
-            .collect();
+        let links = crate::application::fields::path::links_to(doc.doc(), sources, target);
         doc.selection.set(links);
         Ok(true)
     }

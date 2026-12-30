@@ -17,11 +17,11 @@ use std::fmt;
 use baumhard::arena::NodeId;
 use baumhard::document::element::{
     CapData, ConnectorData, DirectionalGlyphs, DocElement, DocKind, FlowStyle, FrameData, FrameStyle,
-    LabelData, LabelStyle, LinkData, NodeData, NodeStyle, PathData, PortalEndData, PortalEndStyle, RingData,
-    RingLayoutStyle, RingStyle, SectionData, SpanData, TextStyle, Triggers,
+    LabelData, LabelStyle, LinkData, NodeData, NodeStyle, PathData, RingData, RingLayoutStyle, RingStyle,
+    SectionData, SpanData, TextStyle, Triggers,
 };
 use baumhard::document::ids::Document;
-use baumhard::document::values::{FitMode, LinkKind, LinkTarget, Sides};
+use baumhard::document::values::{FitMode, LinkTarget, Sides};
 
 /// The nodes of a document in depth-first pre-order — the order the file
 /// lists them — each with its depth: `0` for a top-level node.
@@ -145,7 +145,7 @@ pub enum Place {
     Frame,
     /// `frame.rings[n]`.
     Ring(usize),
-    /// A connector or a line link.
+    /// A connector or a link.
     Path(PathAt),
     /// `<path>.cap_start`.
     CapStart(PathAt),
@@ -153,20 +153,6 @@ pub enum Place {
     CapEnd(PathAt),
     /// `<path>.label`.
     Label(PathAt),
-    /// `links[link].ends[end]`.
-    PortalEnd {
-        /// The link's place among the node's links.
-        link: usize,
-        /// `0` for the source end, `1` for the target end.
-        end: u8,
-    },
-    /// `links[link].ends[end].label`.
-    PortalEndLabel {
-        /// The link's place among the node's links.
-        link: usize,
-        /// `0` for the source end, `1` for the target end.
-        end: u8,
-    },
 }
 
 impl fmt::Display for Place {
@@ -179,8 +165,6 @@ impl fmt::Display for Place {
             Place::CapStart(path) => write!(f, "{path}.cap_start"),
             Place::CapEnd(path) => write!(f, "{path}.cap_end"),
             Place::Label(path) => write!(f, "{path}.label"),
-            Place::PortalEnd { link, end } => write!(f, "links[{link}].ends[{end}]"),
-            Place::PortalEndLabel { link, end } => write!(f, "links[{link}].ends[{end}].label"),
         }
     }
 }
@@ -189,7 +173,7 @@ impl fmt::Display for Place {
 /// spells its key below the element.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Field {
-    /// `.content`: what a path or portal end draws with no spans.
+    /// `.content`: what a path draws with no spans.
     Content,
     /// `.fit.once.filler`: what a `once` fit repeats after the text.
     Filler,
@@ -232,7 +216,7 @@ pub enum Found<'d> {
 /// Call `f` with every text `node` holds, in the order the saved file
 /// lists it: each element's string fields in key order and its spans,
 /// for the sections, the frame and its rings, the connector and each
-/// link with their caps and labels, and each portal end and its label.
+/// link with their caps and labels.
 /// The node's child nodes are not visited.
 ///
 /// **Every string field is named here.** Each element's data, and each
@@ -314,8 +298,7 @@ pub fn walk<'d>(doc: &'d Document, node: NodeId, mut f: impl FnMut(Place, Found<
                             | DocElement::Section(_)
                             | DocElement::Frame(_)
                             | DocElement::Connector(_)
-                            | DocElement::Link(_)
-                            | DocElement::PortalEnd(_),
+                            | DocElement::Link(_),
                         )
                         | None => {}
                     }
@@ -324,13 +307,8 @@ pub fn walk<'d>(doc: &'d Document, node: NodeId, mut f: impl FnMut(Place, Found<
             Some(DocElement::Connector(ConnectorData { path })) => {
                 walk_path(doc, id, path, PathAt::Connector, &mut f);
             }
-            Some(DocElement::Link(LinkData { to: _, kind, path })) => {
-                match kind {
-                    LinkKind::Line => walk_path(doc, id, path, PathAt::Link(link), &mut f),
-                    // A portal link takes no path keys (the loader refuses
-                    // them), so its `path` holds nothing drawn; its ends do.
-                    LinkKind::Portal => walk_portal(doc, id, link, &mut f),
-                }
+            Some(DocElement::Link(LinkData { to: _, path })) => {
+                walk_path(doc, id, path, PathAt::Link(link), &mut f);
                 link += 1;
             }
             // A child node is walked by `Nodes`; the other kinds never sit
@@ -345,8 +323,7 @@ pub fn walk<'d>(doc: &'d Document, node: NodeId, mut f: impl FnMut(Place, Found<
                 | DocElement::Ring(_)
                 | DocElement::CapStart(_)
                 | DocElement::CapEnd(_)
-                | DocElement::Label(_)
-                | DocElement::PortalEnd(_),
+                | DocElement::Label(_),
             )
             | None => {}
         }
@@ -376,9 +353,9 @@ fn spans<'d>(doc: &'d Document, owner: NodeId, at: Place, f: &mut impl FnMut(Pla
                     Some(LinkTarget::Url(_)) | Some(LinkTarget::Verb(_)) | None => {}
                 }
             }
-            // A path's caps and label, and a portal end's label, are its
-            // caller's to walk; no other kind sits under an element that
-            // holds spans. Named, so a new kind fails here.
+            // A path's caps and label are its caller's to walk; no other
+            // kind sits under an element that holds spans. Named, so a new
+            // kind fails here.
             Some(
                 DocElement::CapStart(_)
                 | DocElement::CapEnd(_)
@@ -392,8 +369,7 @@ fn spans<'d>(doc: &'d Document, owner: NodeId, at: Place, f: &mut impl FnMut(Pla
                 | DocElement::Frame(_)
                 | DocElement::Ring(_)
                 | DocElement::Connector(_)
-                | DocElement::Link(_)
-                | DocElement::PortalEnd(_),
+                | DocElement::Link(_),
             )
             | None => {}
         }
@@ -533,96 +509,7 @@ fn walk_path<'d>(
                 | DocElement::Frame(_)
                 | DocElement::Ring(_)
                 | DocElement::Connector(_)
-                | DocElement::Link(_)
-                | DocElement::PortalEnd(_),
-            )
-            | None => {}
-        }
-    }
-}
-
-/// A portal link's ends, each its content, its spans and its label.
-fn walk_portal<'d>(doc: &'d Document, portal: NodeId, link: usize, f: &mut impl FnMut(Place, Found<'d>)) {
-    for id in doc.children(portal) {
-        match doc.get(id) {
-            Some(DocElement::PortalEnd(PortalEndData {
-                end,
-                style:
-                    PortalEndStyle {
-                        border_t: _,
-                        offset: _,
-                        color: _,
-                        size: _,
-                        content,
-                    },
-            })) => walk_portal_end(doc, id, link, *end, content, f),
-            // No other kind sits under a portal link. Named, so a new kind
-            // fails here.
-            Some(
-                DocElement::Span(_)
-                | DocElement::CapStart(_)
-                | DocElement::CapEnd(_)
-                | DocElement::Label(_)
-                | DocElement::Node(_)
-                | DocElement::Map(_)
-                | DocElement::Theme(_)
-                | DocElement::Palette(_)
-                | DocElement::Defaults(_)
-                | DocElement::Section(_)
-                | DocElement::Frame(_)
-                | DocElement::Ring(_)
-                | DocElement::Connector(_)
                 | DocElement::Link(_),
-            )
-            | None => {}
-        }
-    }
-}
-
-/// A portal end: its content, its spans, then its label.
-fn walk_portal_end<'d>(
-    doc: &'d Document,
-    id: NodeId,
-    link: usize,
-    end: u8,
-    content: &'d Option<String>,
-    f: &mut impl FnMut(Place, Found<'d>),
-) {
-    let at = Place::PortalEnd { link, end };
-    if let Some(content) = content {
-        f(at, Found::Field(Field::Content, content));
-    }
-    spans(doc, id, at, f);
-    for label in doc.children(id) {
-        match doc.get(label) {
-            Some(DocElement::Label(LabelData {
-                style:
-                    LabelStyle {
-                        t: _,
-                        offset: _,
-                        text,
-                    },
-            })) => {
-                no_strings(text);
-                spans(doc, label, Place::PortalEndLabel { link, end }, f);
-            }
-            // The end's own spans were visited above; no other kind sits
-            // under a portal end. Named, so a new kind fails here.
-            Some(
-                DocElement::Span(_)
-                | DocElement::CapStart(_)
-                | DocElement::CapEnd(_)
-                | DocElement::Node(_)
-                | DocElement::Map(_)
-                | DocElement::Theme(_)
-                | DocElement::Palette(_)
-                | DocElement::Defaults(_)
-                | DocElement::Section(_)
-                | DocElement::Frame(_)
-                | DocElement::Ring(_)
-                | DocElement::Connector(_)
-                | DocElement::Link(_)
-                | DocElement::PortalEnd(_),
             )
             | None => {}
         }

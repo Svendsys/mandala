@@ -29,9 +29,7 @@ impl PresentationDef {
     ///
     /// A presentation's mutations are written on its target's elements
     /// and on nothing below them — it has no mutator — and a load holds
-    /// each to the target's kind. So one that reveals plays on nodes,
-    /// and none gives a portal end a marker: no target is a portal end,
-    /// and [`Shows::marks_portal_ends`] is never set for one that read.
+    /// each to the target's kind. So one that reveals plays on nodes.
     /// Which nodes it plays on is decided when it starts, by the nodes
     /// it is started on, and is not narrowed here.
     ///

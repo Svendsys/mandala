@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Far voices (#421): what a line drawn as portals draws at each of its
+//! Far voices (#421): what a far line draws at each of its
 //! ends — its trail, and past it the first words of the node it leads to
 //! — read from the drawn runs, and held to a full projection by the
 //! oracle after every edit.
@@ -23,7 +23,7 @@ use crate::projection::tests::maps::{ident, kid, load_map, merged, node, text_se
 use crate::projection::tests::support::Projected;
 use crate::projection::voice::{FACING_AIR, LOOKED, MOST_TRIES};
 
-/// One end of a line drawn as portals, as its runs draw it.
+/// One end of a far line, as its runs draw it.
 #[derive(Clone, Debug)]
 struct Voice {
     /// Each beat of its trail left drawn, from its node out: its ink, and
@@ -72,7 +72,7 @@ fn inks(run: &GlyphRunData) -> Vec<(Rect, Rgba)> {
     placed.glyphs.iter().filter_map(of).collect()
 }
 
-/// What `path`, a line drawn as portals, draws at each end: read from its
+/// What `path`, a far line, draws at each end: read from its
 /// elements' runs, so what its hide stage leaves out is not there.
 fn voices(p: &Projected, path: NodeId) -> [Voice; 2] {
     let slots = &p.projector.units[&path].slots;
@@ -82,13 +82,13 @@ fn voices(p: &Projected, path: NodeId) -> [Voice; 2] {
         let run = tree.get(slot.glyph?)?.get().glyph_run()?;
         (run.shaped().glyph_count() > 0).then_some(run)
     };
-    let far = line(p, path).far.as_ref().expect("drawn as portals");
+    let far = line(p, path).far.as_ref().expect("a far line");
     [0, 1].map(|k| Voice {
         beats: run(4 + k).map_or_else(Vec::new, inks),
         words: run(2 * k).map(|r| {
             let drawn = inks(r);
             let all = drawn.iter().map(|d| d.0).reduce(|a, b| a.union(&b));
-            let flow = far.end[k].marker.flow.as_ref().expect("the words' run");
+            let flow = far.end[k].words.flow.as_ref().expect("the words' run");
             let all = all.expect("words draw ink");
             (flow.key.spans[0].0.clone(), text_of(all), drawn[0].1)
         }),
@@ -141,11 +141,11 @@ fn facing(p: &Projected, path: NodeId) -> f32 {
 }
 
 /// Node 1, saying `one`, and node 2 at `at`, saying `two`, joined by the
-/// line link `link` from node 1; every line of the map far that is longer
+/// link `link` from node 1; every line of the map far that is longer
 /// than `beyond`.
 fn pair(at: Vec2, beyond: f32, [one, two]: [&str; 2], link: Value) -> Value {
-    let link = merged(json!({"to": 2, "kind": "line"}), link);
-    json!({"defaults": {"portal_beyond": beyond}, "nodes": [
+    let link = merged(json!({"to": 2}), link);
+    json!({"defaults": {"far_beyond": beyond}, "nodes": [
         node(1, None, json!({"links": [link], "sections": [text_section(one)]})),
         node(2, None, json!({"position": [at.x, at.y], "sections": [text_section(two)]})),
     ]})
@@ -281,7 +281,7 @@ fn test_voice_follows_the_node_it_names() {
     let of_node = |op| single(DocKind::Node, DocMutation::Node(op));
     let face = |p: &Projected| {
         let far = line(p, path).far.as_ref().expect("far");
-        let flow = far.end[0].marker.flow.as_ref().expect("its words");
+        let flow = far.end[0].words.flow.as_ref().expect("its words");
         flow.key.spans[0].1.font.clone()
     };
     let steps = [
@@ -323,10 +323,7 @@ fn test_voice_follows_the_node_it_names() {
         (text(" "), spans[1], ""),
     ];
     for (i, (mutation, at, want)) in steps.into_iter().enumerate() {
-        let before = p
-            .projector
-            .portal_marks(path)
-            .map(|_| (voices(&p, path), face(&p)));
+        let before = p.projector.far_marks(path).map(|_| (voices(&p, path), face(&p)));
         p.apply(request(mutation, vec![at], "edit")).unwrap();
         for turn in ["done", "undone", "redone"] {
             match turn {
@@ -337,7 +334,7 @@ fn test_voice_follows_the_node_it_names() {
             p.sync_and_discard();
             p.check().unwrap_or_else(|e| panic!("step {i} {turn}: {e}"));
         }
-        let drawn = p.projector.portal_marks(path).is_some();
+        let drawn = p.projector.far_marks(path).is_some();
         assert_eq!(drawn, i != 7, "step {i}: drawn while its node is");
         if !drawn {
             continue;
@@ -464,7 +461,7 @@ fn test_voice_keeps_the_words_that_fit() {
             "font": "Galatia SIL", "size": size, "spans": [{"text": text}]}])
     };
     for (x, body, size, spacing) in [(-1_500.0, "∙", 24.0, 10.0), (-1_750.0, "❦", 30.0, 6.0)] {
-        let map = json!({"defaults": {"portal_beyond": 800.0}, "nodes": [
+        let map = json!({"defaults": {"far_beyond": 800.0}, "nodes": [
             {"id": 1, "position": [-255.0, -117.5], "min_size": [510.0, 235.0], "shape": "ellipse",
                 "sections": said("To every thing\nthere is a season", 60.0, 510.0, 48.0),
                 "frame": ring("and a time to every purpose under the heaven: ", 0.1617)},
@@ -493,9 +490,9 @@ fn test_voice_keeps_the_words_that_fit() {
 fn test_voice_turned_aside_keeps_its_half_of_the_way() {
     let mut turned = 0;
     for way in [Vec2::X, Vec2::Y, Vec2::new(0.8, 0.6), Vec2::new(-0.5, 0.87)] {
-        let links = vec![json!({"to": 2, "kind": "line", "size": 20.0, "spacing": 4.0}); 10];
+        let links = vec![json!({"to": 2, "size": 20.0, "spacing": 4.0}); 10];
         let texts = ["a time to break down", "a time to cast away stones, and more"];
-        let map = json!({"defaults": {"portal_beyond": 0.0}, "nodes": [
+        let map = json!({"defaults": {"far_beyond": 0.0}, "nodes": [
             node(1, None, json!({"links": links, "sections": [text_section(texts[0])]})),
             node(2, None, json!({"position": [2_000.0, 0.0], "sections": [text_section(texts[1])]})),
         ]});
@@ -608,7 +605,7 @@ fn test_voice_a_short_line_keeps_its_marks() {
 /// Control, seen red: a voice with no trail left out.
 #[test]
 fn test_voice_of_a_blank_line_has_its_words() {
-    let link = json!({"kind": "line", "spans": [{"text": " "}], "label": {"spans": [{"text": "why"}]}});
+    let link = json!({"spans": [{"text": " "}], "label": {"spans": [{"text": "why"}]}});
     let mut p = Projected::new(load_map(pair(Vec2::new(900.0, 0.0), 300.0, ["one", "two"], link)));
     let path = self::link(&p);
     for at in [
@@ -646,7 +643,7 @@ fn test_voice_of_a_blank_line_has_its_words() {
 fn test_voice_several_at_one_node_keep_apart() {
     let to = |k: u32| Vec2::from_angle(k as f32 * 0.17 - 0.7) * (2_000.0 + 100.0 * k as f32);
     let mut links: Vec<Value> = (0..11)
-        .map(|k| json!({"to": 10 + k, "kind": "line", "size": 16.0, "spacing": 4.0}))
+        .map(|k| json!({"to": 10 + k, "size": 16.0, "spacing": 4.0}))
         .collect();
     links.push(links[4].clone());
     links[2]["label"] = json!({"spans": [{"text": "and"}]});
@@ -663,7 +660,7 @@ fn test_voice_several_at_one_node_keep_apart() {
         )
     }));
     let mut p = Projected::new(load_map(
-        json!({"defaults": {"portal_beyond": 500.0}, "nodes": nodes}),
+        json!({"defaults": {"far_beyond": 500.0}, "nodes": nodes}),
     ));
     let hub = ident(&p.doc, 1);
     let own = p.projector.reach(hub).expect("placed");
@@ -765,8 +762,8 @@ fn test_voice_goes_behind_a_node_in_its_way() {
 #[test]
 fn test_voice_a_crowd_is_bounded() {
     let crowd = |lines: usize| {
-        let links = vec![json!({"to": 2, "kind": "line"}); lines];
-        let map = json!({"defaults": {"portal_beyond": 500.0}, "nodes": [
+        let links = vec![json!({"to": 2}); lines];
+        let map = json!({"defaults": {"far_beyond": 500.0}, "nodes": [
             node(1, None, json!({"links": links, "sections": [text_section("one")]})),
             node(2, None, json!({"position": [9_000.0, 0.0], "sections": [text_section(&"w ".repeat(40))]})),
         ]});
@@ -824,4 +821,67 @@ fn test_voice_near_lines_hold_no_more_than_their_place() {
         let holds = |b: &Rect| (b.union(&ink).size - b.size).max_element() <= 1e-3;
         assert!(boxes[0].iter().any(holds), "{on} lies in none");
     }
+}
+
+/// Whether every whole place from `from` to `to` along x at `y` lies in
+/// one of `boxes`.
+fn boxed(boxes: &[Rect], from: f32, to: f32, y: f32) -> bool {
+    (from as i32..=to as i32).all(|x| {
+        let on = Vec2::new(x as f32, y);
+        boxes
+            .iter()
+            .any(|b| on.cmpge(b.origin - 1e-3).all() && on.cmple(b.max() + 1e-3).all())
+    })
+}
+
+/// A path of one `curve`, 1 wide either side.
+fn thin(curve: Curve) -> [Leaving; 1] {
+    [Leaving {
+        curves: vec![curve],
+        radius: 1.0,
+    }]
+}
+
+/// **A path as long as a lay draws is boxed where it runs along the
+/// node**: a line 2 above a node 50 wide, running from `-1e13` to `1e13`,
+/// is boxed all along it, as one from `-1e3` to `1e3` is — the halvings
+/// reach down to the piece next to the node.
+///
+/// Control: 24 halvings at most, not 64, is red.
+#[test]
+fn test_boxes_along_reach_along_a_path_as_long_as_a_lay_draws() {
+    let own = Rect::new(Vec2::ZERO, Vec2::new(50.0, 20.0));
+    for far in [1e3_f32, 1e13] {
+        let path = thin(Curve::Line(Vec2::new(-far, -2.0), Vec2::new(far, -2.0)));
+        let boxes = boxes_along(&path, own, 20.0);
+        assert!(boxed(&boxes, 0.0, 50.0, -2.0), "{far}: {} boxes", boxes.len());
+    }
+}
+
+/// **One path is boxed at no more than `NEAR_SAMPLE_CAP` points**: a line
+/// along a node 100,000 wide is boxed from its start for more than a
+/// thousand steps, and not halfway along.
+///
+/// Control: a cap of 2²⁰ points is red at the second assertion.
+#[test]
+fn test_boxes_along_stop_at_the_sample_cap() {
+    let own = Rect::new(Vec2::ZERO, Vec2::new(100_000.0, 20.0));
+    let path = thin(Curve::Line(Vec2::new(0.0, -2.0), Vec2::new(100_000.0, -2.0)));
+    let boxes = boxes_along(&path, own, 20.0);
+    assert!(boxed(&boxes, 0.0, 1_000.0, -2.0), "{} boxes", boxes.len());
+    assert!(!boxed(&boxes, 50_000.0, 50_000.0, -2.0), "{} boxes", boxes.len());
+}
+
+/// **A curve with no finite speed bound is halved, not passed over**: a
+/// quadratic from a node's right side through `(3e38, 10)` to
+/// `(-3e38, 10)` — legs past the largest `f32` — is boxed where it leaves.
+///
+/// Control: such a piece passed over is red.
+#[test]
+fn test_boxes_along_halve_a_curve_with_no_finite_speed_bound() {
+    let own = Rect::new(Vec2::ZERO, Vec2::new(50.0, 20.0));
+    let on = |x: f32| Vec2::new(x, 10.0);
+    let path = thin(Curve::Quadratic(on(50.0), on(3e38), on(-3e38)));
+    let boxes = boxes_along(&path, own, 20.0);
+    assert!(boxed(&boxes, 50.0, 50.0, 10.0), "{boxes:?}");
 }

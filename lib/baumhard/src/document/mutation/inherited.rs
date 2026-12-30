@@ -19,8 +19,8 @@
 //!   unchanged: nothing on the walk reads the tree.
 //! - **The nearest size the owners set**, within the handing element's
 //!   own flow: a section's or its node's for the section's spans; a
-//!   ring's or its frame's; a cap's or its path's; a label's; a path's;
-//!   a portal end's. It resets at every flow boundary, which is what
+//!   ring's or its frame's; a cap's or its path's; a label's; a path's.
+//!   It resets at every flow boundary, which is what
 //!   keeps a frame's size from ever being the node's points (amendment 2
 //!   on #237) and a connector's, cap's or label's size from ever being
 //!   the node's text (R4 on #235). A child node never takes its parent
@@ -63,11 +63,8 @@ enum Handing {
     Path(DocKind),
     /// A cap of a connector or a link (the path's kind): its spans.
     Cap(DocKind),
-    /// A label on a connector, a link or a portal end (the host's
-    /// kind): its spans.
+    /// A label on a connector or a link (the host's kind): its spans.
     Label(DocKind),
-    /// A portal end: its spans and its label.
-    PortalEnd,
     /// An element whose children hold no text of their own: a span, the
     /// theme, a palette, the defaults.
     Leaf,
@@ -91,16 +88,12 @@ struct Tails {
     ring: FontSize,
     /// A connector's spans and caps: `Defaults.connector`.
     connector: FontSize,
-    /// A line link's spans and caps: `Defaults.link`.
+    /// A link's spans and caps: `Defaults.link`.
     link: FontSize,
     /// A label on a connector: `Defaults.label`.
     label_on_connector: FontSize,
-    /// A label on a line link: `Defaults.label`.
+    /// A label on a link: `Defaults.label`.
     label_on_link: FontSize,
-    /// A label beside a portal end: `Defaults.label`.
-    label_on_portal_end: FontSize,
-    /// A portal end's spans: `Defaults.portal_end`.
-    portal_end: FontSize,
 }
 
 impl Tails {
@@ -126,8 +119,6 @@ impl Tails {
             link: points(|d| d.link.size).unwrap_or(BUILT_IN.link.text.size),
             label_on_connector: label.unwrap_or(BUILT_IN.label.on_connector.size),
             label_on_link: label.unwrap_or(BUILT_IN.label.on_link.size),
-            label_on_portal_end: label.unwrap_or(BUILT_IN.label.on_portal_end.size),
-            portal_end: points(|d| d.portal_end.size).unwrap_or(BUILT_IN.portal_end.text.size),
         }
     }
 
@@ -144,7 +135,6 @@ impl Tails {
     fn label(&self, host: DocKind) -> FontSize {
         match host {
             DocKind::Link => self.label_on_link,
-            DocKind::PortalEnd => self.label_on_portal_end,
             _ => self.label_on_connector,
         }
     }
@@ -208,7 +198,6 @@ impl DocInherited {
             },
             DocKind::Label => match self.handing {
                 Handing::Path(DocKind::Link) => tails.label(DocKind::Link),
-                Handing::PortalEnd => tails.label(DocKind::PortalEnd),
                 _ => tails.label(DocKind::Connector),
             },
             DocKind::Span => match self.handing {
@@ -216,7 +205,6 @@ impl DocInherited {
                 Handing::Ring => self.near.unwrap_or(tails.ring),
                 Handing::Path(path) | Handing::Cap(path) => self.near.unwrap_or(tails.path(path)),
                 Handing::Label(host) => self.near.unwrap_or(tails.label(host)),
-                Handing::PortalEnd => self.near.unwrap_or(tails.portal_end),
                 _ => tails.section_span,
             },
             _ => tails.section,
@@ -277,12 +265,10 @@ pub(crate) fn inherit(element: &DocElement, parent: &DocInherited) -> DocInherit
         DocElement::Label(label) => {
             let host = match parent.handing {
                 Handing::Path(DocKind::Link) => DocKind::Link,
-                Handing::PortalEnd => DocKind::PortalEnd,
                 _ => DocKind::Connector,
             };
             (Handing::Label(host), label.style.text.size, false)
         }
-        DocElement::PortalEnd(end) => (Handing::PortalEnd, end.style.size.map(FontSize::Pt), false),
     };
     state.handing = handing;
     state.near = near;
@@ -304,7 +290,7 @@ pub(crate) fn inherit(element: &DocElement, parent: &DocInherited) -> DocInherit
 /// can pass it while it holds the tree mutably for the walk.
 ///
 /// Cost: O(depth below the nearest node) to fold, which the shape rules
-/// keep at five elements at most, plus the defaults look-up, O(palettes).
+/// keep at three elements at most, plus the defaults look-up, O(palettes).
 /// Never a climb to the root: a node's state depends on nothing above
 /// it but the defaults (§20 rule 11). One `Vec` as long as the fold.
 pub fn inherited_seed(tree: &Tree<DocElement>, node: NodeId) -> DocInherited {

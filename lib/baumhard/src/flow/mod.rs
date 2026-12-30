@@ -9,7 +9,7 @@
 //! D5) — [`shape_box`](crate::flow::shape_box). Everything else is a
 //! **path** flow: a frame's rings run around the node's
 //! [outline](crate::flow::outline()), a connector's or link's content
-//! along its [curve](crate::flow::Curve), a portal marker at a point. A
+//! along its [curve](crate::flow::Curve), a far line's words at a point. A
 //! path flow is shaped once as a single line
 //! ([`shape_run`](crate::flow::shape_run)) and then placed
 //! ([`place_on_closed`](crate::flow::place_on_closed),
@@ -53,8 +53,8 @@ mod span;
 pub use curve::{chain_point, Curve};
 pub use outline::{offset, offset_keeping_corners, outline, ring_offset, Outline, Rect};
 /// The arc-length walk, for the projection's single-point questions — a
-/// label at a fraction of its curve, a portal end at a fraction of its
-/// outline (V1-B7) — answered by the walk placement itself uses.
+/// label at a fraction of its curve, a voice's start at a fraction of its
+/// node's outline — answered by the walk placement itself uses.
 pub(crate) use path::ArcPath;
 /// A curve in its own frame, in `f64`: what a path's distances are
 /// measured on, its table's and the projection's samples' (#313, #356).

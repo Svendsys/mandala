@@ -3599,7 +3599,7 @@ pub(crate) mod identity {
     }
 }
 
-/// Place `run` as one line centered on `center`: a portal marker.
+/// Place `run` as one line centered on `center`: a far line's words.
 /// Glyphs sit at their pen positions as shaped, the line as wide as its
 /// advances, all on one baseline; nothing is cut. A `center` that is
 /// not finite is read as the origin, so no position is `NaN`.

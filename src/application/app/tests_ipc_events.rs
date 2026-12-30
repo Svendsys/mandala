@@ -203,7 +203,7 @@ fn test_a_theme_switch_lists_the_theme() {
 #[test]
 fn test_a_delete_lists_the_removed_elements_by_the_addresses_they_had() {
     let mut stage = Stage::new(testament());
-    // Every node with all it holds, one at a time: portals, spans and
+    // Every node with all it holds, one at a time: links, spans and
     // several channels among them.
     let mut checked = 0;
     let tops: Vec<NodeId> = {

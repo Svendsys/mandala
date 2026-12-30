@@ -153,8 +153,8 @@ fn test_layers_equivalent_tells_another_tree_shape_apart() {
     let difference = layers_equivalent(&a, &b).unwrap_err();
     assert_eq!(difference.layer, Layer::Labels, "{difference}");
     let (a, mut b, _) = twice();
-    let run = first_run(&b, Layer::Portals);
-    b.portals
+    let run = first_run(&b, Layer::Voices);
+    b.voices
         .update(run, |e| {
             if let GfxElement::GlyphRun { channel, .. } = e {
                 *channel = 7;
@@ -163,7 +163,7 @@ fn test_layers_equivalent_tells_another_tree_shape_apart() {
         .unwrap();
     // A run moved to another channel sorts among its siblings by it, so
     // the walk meets the difference where the rows part.
-    assert_eq!(layers_equivalent(&a, &b).unwrap_err().layer, Layer::Portals);
+    assert_eq!(layers_equivalent(&a, &b).unwrap_err().layer, Layer::Voices);
 }
 
 #[test]

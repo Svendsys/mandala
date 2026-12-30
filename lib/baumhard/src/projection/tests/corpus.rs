@@ -13,12 +13,12 @@ use crate::document::ids::Document;
 use crate::document::mutation::compose;
 use crate::document::mutation::ops::{
     DefaultsOp, DocMutation, DocMutatorTree, FrameOp, LabelOp, LayoutOp, MapOp, NodeOp, PaletteOp, PathOp,
-    PortalEndOp, RingOp, SectionOp, SpanOp, TextOp, ThemeOp,
+    RingOp, SectionOp, SpanOp, TextOp, ThemeOp,
 };
 use crate::document::mutation::step::{DocStep, DocWalk};
 use crate::document::values::{
-    Align, Anchor, ColorRef, Direction, Edge, FitMode, FontSize, LineSpan, LinkKind, LinkTarget,
-    PaletteField, PaletteId, Percent, PlainColor, Rgba, Shape, Sides, StartPoint, VarId, Weight, ZoomWindow,
+    Align, Anchor, ColorRef, Direction, Edge, FitMode, FontSize, LineSpan, LinkTarget, PaletteField,
+    PaletteId, Percent, PlainColor, Rgba, Shape, Sides, StartPoint, VarId, Weight, ZoomWindow,
 };
 use crate::document::writer::EditRequest;
 use crate::engine::anchor::Anchors;
@@ -240,7 +240,7 @@ fn node_record(c: &mut Choices, i: usize, parent: Option<usize>) -> Value {
 
 /// A generated map of fifty nodes or more: a random forest of nodes with
 /// sections of spans, frames of relative rings, connectors with caps and
-/// labels, line and portal links, two palettes bound here and there,
+/// labels, near and far links, two palettes bound here and there,
 /// theme variables, hidden, folded and faded nodes. Written as a
 /// `.mandala.json` — its nodes in the depth-first pre-order the flat list
 /// takes (D30) — and loaded.
@@ -258,16 +258,13 @@ pub fn generated(c: &mut Choices) -> Document {
         if to == i {
             continue;
         }
-        let link = if c.one_in(3) {
-            let mut end = json!({});
-            if c.one_in(2) {
-                end["label"] = json!({"spans": [{"text": "to"}]});
-            }
-            json!({"to": to + 1, "kind": "portal", "ends": [end, {}]})
-        } else {
-            let mut link = json!({"to": to + 1, "kind": "line"});
+        let link = {
+            let mut link = json!({"to": to + 1});
             if c.one_in(2) {
                 link["spans"] = json!([{"text": "~"}]);
+            }
+            if c.one_in(3) {
+                link["far"] = json!(true);
             }
             if c.one_in(3) {
                 link["cap_start"] = json!({"spans": [{"text": "◆"}]});
@@ -311,9 +308,9 @@ pub fn generated(c: &mut Choices) -> Document {
         map["defaults"] = json!({"connector": {"content": "─"}});
     }
     if c.one_in(4) {
-        // Inside the generated positions, so some lines draw as portals
+        // Inside the generated positions, so some lines are far
         // (#316) and a move takes one across.
-        map["defaults"]["portal_beyond"] = json!(200 + 200 * c.below(5));
+        map["defaults"]["far_beyond"] = json!(200 + 200 * c.below(5));
     }
     load_map(map)
 }
@@ -451,7 +448,7 @@ pub fn edit_named(
             defaults.label.t = Some(0.75);
             defaults.section.color = Some(ColorRef::Var(VarId(0)));
             defaults.frame.fit = Some(FitMode::Repeat);
-            defaults.portal_beyond = [None, Some(0.0), Some(400.0), Some(1.0e6)][c.below(4) as usize];
+            defaults.far_beyond = [None, Some(0.0), Some(400.0), Some(1.0e6)][c.below(4) as usize];
             single(
                 K::Defaults,
                 DocMutation::Defaults(DefaultsOp::Replace(Box::new(defaults))),
@@ -602,6 +599,7 @@ pub fn edit_named(
                     to: Vec2::new(c.below(80) as f32, 20.0),
                 },
                 "Path::SetVisible" => PathOp::SetVisible(c.one_in(2)),
+                "Path::SetFar" => PathOp::SetFar(c.one_in(2)),
                 _ => PathOp::SetZoom(Some(ZoomWindow {
                     min: None,
                     max: Some(4.0),
@@ -622,19 +620,6 @@ pub fn edit_named(
                 _ => LabelOp::Text(text_op(c, false).1),
             };
             single(K::Label, DocMutation::Label(op), vec![label])
-        }
-        n if n.starts_with("PortalEnd::") => {
-            let end = pick(c, doc, K::PortalEnd)?;
-            let op = match n {
-                "PortalEnd::SetBorderT" => {
-                    PortalEndOp::SetBorderT(c.one_in(3).then(|| c.below(4) as f32 * 0.25))
-                }
-                "PortalEnd::SetOffset" => PortalEndOp::SetOffset(Some(c.below(10) as f32)),
-                "PortalEnd::SetColor" => PortalEndOp::SetColor(Some(color(c))),
-                "PortalEnd::SetSize" => PortalEndOp::SetSize(Some(10.0 + c.below(10) as f32)),
-                _ => PortalEndOp::SetContent(Some("◈".into())),
-            };
-            single(K::PortalEnd, DocMutation::PortalEnd(op), vec![end])
         }
         "Node::SetPalette near the root" => {
             // A root node, or a child of one: a rebinding whose carried
@@ -684,14 +669,6 @@ pub fn edit_named(
             let node = pick(c, doc, K::Node)?;
             let to = pick(c, doc, K::Node)?;
             EditRequest::new(compose::reparent(doc, &[node], to).ok()?, name)
-        }
-        "compose::set_link_kind" => {
-            let link = pick(c, doc, K::Link)?;
-            let kind = match doc.get(link) {
-                Some(DocElement::Link(l)) if l.kind == LinkKind::Line => LinkKind::Portal,
-                _ => LinkKind::Line,
-            };
-            EditRequest::new(compose::set_link_kind(doc, &[link], kind).ok()?, name)
         }
         "compose::style_range" => {
             let section = pick(c, doc, K::Section)?;
@@ -808,18 +785,6 @@ pub fn edit_named(
                 name,
             )
         }
-        "multi::drag a marker and change its content" => {
-            let end = pick(c, doc, K::PortalEnd)?;
-            many(
-                K::PortalEnd,
-                vec![
-                    DocMutation::PortalEnd(PortalEndOp::SetBorderT(Some(c.below(4) as f32 * 0.25))),
-                    DocMutation::PortalEnd(PortalEndOp::SetContent(Some("◆".into()))),
-                ],
-                end,
-                name,
-            )
-        }
         "multi::bend and show or hide a path" => {
             let kind = if c.one_in(2) { K::Connector } else { K::Link };
             let path = pick(c, doc, kind)?;
@@ -862,8 +827,7 @@ fn layout_op(c: &mut Choices) -> LayoutOp {
 /// named per owner, its seven text ops drawn within it — each
 /// composite builder, a ring inserted inside another and a ring removed
 /// (`structure::`: no op or builder adds or takes one ring), and
-/// requests of several steps on one element (`multi::`). `LinkOp::SetKind` is drawn as
-/// `compose::set_link_kind`, the one shape the validator lets it take.
+/// requests of several steps on one element (`multi::`).
 pub const EDITS: &[&str] = &[
     "Map::SetName",
     "Map::SetBackground",
@@ -920,22 +884,17 @@ pub const EDITS: &[&str] = &[
     "Path::SetControlPoints",
     "Path::MoveControlPoint",
     "Path::SetVisible",
+    "Path::SetFar",
     "Path::SetZoom",
     "Cap::Text",
     "Label::SetT",
     "Label::SetOffset",
     "Label::Text",
-    "PortalEnd::SetBorderT",
-    "PortalEnd::SetOffset",
-    "PortalEnd::SetColor",
-    "PortalEnd::SetSize",
-    "PortalEnd::SetContent",
     "compose::create_child",
     "compose::create_root",
     "compose::delete",
     "compose::remove_links",
     "compose::reparent",
-    "compose::set_link_kind",
     "compose::style_range",
     "compose::insert_text",
     "compose::delete_text",
@@ -947,6 +906,5 @@ pub const EDITS: &[&str] = &[
     "multi::move and resize",
     "multi::nudge, align and restyle a section",
     "multi::drag and restyle a label",
-    "multi::drag a marker and change its content",
     "multi::bend and show or hide a path",
 ];

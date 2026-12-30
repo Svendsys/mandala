@@ -22,8 +22,8 @@
 //!   is the count of line breaks before it, and its place on that line the
 //!   first glyph at or after it (the end of the line past the last);
 //! - a **label** (a box run) the same way, from the run the labels or
-//!   portals layer holds for it;
-//! - a **ring, a cap, a portal end, a path's content** (path runs): the
+//!   voices layer holds for it;
+//! - a **ring, a cap, a path's content** (path runs): the
 //!   placed glyphs, in text order. The caret sits between the boxes of the
 //!   glyphs before and after it — the midpoint of their centers — so it
 //!   follows the path whichever way a stretch is laid (D33's readable
@@ -35,7 +35,7 @@
 //! the way the editor counts them (span by span); a filler or a `content`
 //! glyph maps to none. An owner that draws no glyph of its own text — an
 //! empty label, a path with no spans — puts the caret where the owner is
-//! drawn: a label's center, a path's middle, a portal end's marker.
+//! drawn: a label's center, a path's middle.
 //!
 //! **The selected range** is the same mapping run the other way: the
 //! placed glyphs whose graphemes fall in it, which the view's
@@ -84,7 +84,7 @@ const CARET_CHANNEL: usize = 0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EditorFocus {
     /// The element whose spans are edited: a section, a ring, a cap, a
-    /// label, a portal end, a connector or a line link.
+    /// label, a connector or a link.
     pub(crate) owner: NodeId,
     /// The node or path the selection names for it, on which the
     /// selection tint stands down while the editor is open: what is
@@ -238,14 +238,13 @@ pub(crate) fn caret_place(
 }
 
 /// The run `owner` draws, as its layer holds it, with where it is. A
-/// section, a ring and a path are units of their own, but a label, a cap
-/// and a portal end's text and label are slots of their path's or their
-/// portal's unit, which `Projector::glyphs_of` answers for the unit
+/// section, a ring and a path are units of their own, but a label and a
+/// cap are slots of their path's unit, which `Projector::glyphs_of` answers for the unit
 /// alone, every slot of it — so the run is looked for among the slots of
 /// the owner and of its ancestors, and is the one the projector says
 /// draws the owner (`Projector::element_of`), never a sibling slot's.
 ///
-/// Cost: O(the depth to the unit, at most three × its slots).
+/// Cost: O(the depth to the unit, at most two × its slots).
 fn owner_run<'l>(
     doc: &Document,
     projector: &Projector,
@@ -253,7 +252,7 @@ fn owner_run<'l>(
     owner: NodeId,
 ) -> Option<(Layer, NodeId, &'l GlyphRunData)> {
     std::iter::successors(Some(owner), |&at| doc.parent(at))
-        .take(4)
+        .take(3)
         .find_map(|unit| {
             projector.glyphs_of(unit).into_iter().find_map(|(layer, glyph)| {
                 if projector.element_of(layer, glyph) != Some(owner) {
@@ -266,22 +265,20 @@ fn owner_run<'l>(
 }
 
 /// Where an owner that draws no glyph of its own text puts the caret:
-/// where it is drawn — a label's center, a path's middle, a portal end's
-/// marker; for a line too long to follow, which has no path (#421), the
-/// words at its start, and at its end for its end's cap. `None` for an
+/// where it is drawn — a label's center, a path's middle;
+/// for a far line, which has no path (#421), the words at its start, and at its end for its end's cap. `None` for an
 /// owner not drawn.
 fn fallback_place(doc: &Document, projector: &Projector, owner: NodeId) -> Option<(Vec2, f32)> {
     let on_path = |path: NodeId, t: f32, end: usize| {
         projector
             .point_along(path, t)
-            .or_else(|| Some(projector.portal_marks(path)?[end]))
+            .or_else(|| Some(projector.far_marks(path)?[end]))
     };
     let at = match kind_of(doc, owner)? {
         DocKind::Label => projector.label_pos(owner)?,
         DocKind::Connector | DocKind::Link => on_path(owner, 0.5, 0)?,
         DocKind::CapStart => on_path(doc.parent(owner)?, 0.0, 0)?,
         DocKind::CapEnd => on_path(doc.parent(owner)?, 1.0, 1)?,
-        DocKind::PortalEnd => projector.portal_end_pos(doc, owner)?,
         DocKind::Ring => projector.node_rect(doc.parent(doc.parent(owner)?)?)?.origin,
         _ => return None,
     };
@@ -348,8 +345,7 @@ fn box_caret(
 /// its caps read their curve, near `at`; a ring reads the side of its
 /// node's rectangle it sits beside, the one it lies furthest out from or
 /// nearest within: level along the top and the bottom, steep along the
-/// left and the right ([`beside_upright_side`]); a portal end's text is
-/// laid at a point, level. O(the curve samples, 64) for a path; O(1)
+/// left and the right ([`beside_upright_side`]). O(the curve samples, 64) for a path; O(1)
 /// otherwise.
 fn steep_at(doc: &Document, projector: &Projector, owner: NodeId, at: Vec2) -> bool {
     let steep = |tangent: Vec2| {

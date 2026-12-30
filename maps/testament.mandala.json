@@ -367,7 +367,7 @@
       "min_size": [790.5091, 245.44214],
       "sections": [{"spans": [{"text": "“You are free to eat from any tree in the garden;\nbut you must not eat from\"", "size": 55.0, "color": "#ffffff", "weight": "bold", "italic": true}]}],
       "connector": {"color": "#e24271"},
-      "links": [{"to": 234, "kind": "line", "color": "#858088"}]
+      "links": [{"to": 234, "color": "#858088"}]
     },
     {
       "id": 4,
@@ -391,7 +391,7 @@
       "min_size": [416.61185, 476.8306],
       "palette": "sweet",
       "sections": [{"spans": [{"text": "Adam & Eve", "size": 22.0, "color": "#ffffff", "weight": "bold"}, {"text": "\nMan and Woman\n\nAdam: Of the Earth / grounded\nEve: Mother of the living / Life giver\n\nAfter Adam and Eve eats the fruit of\n\nThe tree of knowing good and evil\n \nBanished from paradise\nTo mortality\n\nThen they have children ", "size": 22.0, "color": "#ffffff"}]}],
-      "links": [{"to": 235, "kind": "line", "color": "#cecf4d"}]
+      "links": [{"to": 235, "color": "#cecf4d"}]
     },
     {
       "id": 7,
@@ -441,7 +441,7 @@
       "min_size": [989.8541, 402.31287],
       "sections": [{"spans": [{"text": "Lamech (לֶמֶךְ)", "size": 24.0, "color": "#ffffff", "weight": "bold"}, {"text": "\nP", "size": 24.0, "color": "#ffffff"}, {"text": "ossible decompositions:\n\n\"Br", "size": 24.0, "color": "#ffffff", "italic": true}, {"text": "ought low\" — ", "size": 24.0, "color": "#ffffff", "weight": "bold", "italic": true}, {"text": "from מוך (mukh), to be poor or diminished, with a ל- prefix\n\n\"Powerful one\" — cognate with Arabic lamaka, to be strong\n\n\"To w", "size": 24.0, "color": "#ffffff", "italic": true}, {"text": "hat purpose?\" — fr", "size": 24.0, "color": "#ffffff", "weight": "bold", "italic": true}, {"text": "om למה (lamah), \"why?", "size": 24.0, "color": "#ffffff", "italic": true}, {"text": "\", the", "size": 24.0, "color": "#ffffff", "weight": "bold", "italic": true}, {"text": " q", "size": 24.0, "color": "#ffffff", "italic": true}, {"text": "uestioning/despairing one\n\n\"Pr", "size": 22.0, "color": "#ffffff", "italic": true}, {"text": "iestly servant\" — possibly from Sumerian/Akkadian lumakku, a cultic office", "size": 24.0, "color": "#ffffff", "italic": true}]}],
       "connector": {"color": "#c4752d"},
-      "links": [{"to": 237, "kind": "line", "color": "#d89580", "label": {"color": "#d07021", "spans": [{"text": "Father of"}]}}, {"to": 239, "kind": "line", "color": "#d89580", "label": {"color": "#d07021", "spans": [{"text": "Father of"}]}}]
+      "links": [{"to": 237, "color": "#d89580", "label": {"color": "#d07021", "spans": [{"text": "Father of"}]}}, {"to": 239, "color": "#d89580", "label": {"color": "#d07021", "spans": [{"text": "Father of"}]}}]
     },
     {
       "id": 13,
@@ -750,7 +750,7 @@
       "min_size": [475.9004, 378.94727],
       "sections": [{"spans": [{"text": "Isaac", "size": 22.0, "color": "#ffffff", "weight": "bold"}, {"text": "\n\"He laughs\"\n\nAbram and Sarah laughs when God \ntells them to have another child, due to \ntheir old age. God tells them to name him\n\nYitzhak — \"he laughs.\"\n\n\"God has made laughter for me. \nEveryone who hears will laugh with me.\"", "size": 22.0, "color": "#ffffff"}]}],
       "connector": {"color": "#ab8d31", "control_points": [[-172.1, -92.8]], "label": {"color": "#ab8d31", "spans": [{"text": "Abram is 100\nSarah is 90"}]}},
-      "links": [{"to": 85, "kind": "line", "color": "#2fd8a7", "anchors": ["auto", "top"], "control_points": [[642.1, 27.0], [727.5, -292.1], [192.9, -271.2], [308.3, -45.3], [73.7, -19.4], [-615.9, 6.6]]}]
+      "links": [{"to": 85, "color": "#2fd8a7", "anchors": ["auto", "top"], "control_points": [[642.1, 27.0], [727.5, -292.1], [192.9, -271.2], [308.3, -45.3], [73.7, -19.4], [-615.9, 6.6]]}]
     },
     {
       "id": 51,
@@ -928,7 +928,7 @@
       "min_size": [82.65173, 42.10547],
       "sections": [{"spans": [{"text": "Nahor", "size": 22.0, "color": "#ffffff", "weight": "bold"}]}],
       "connector": {"color": "#e0ab64"},
-      "links": [{"to": 74, "kind": "line", "color": "#ae5077", "label": {"color": "#e0ab64", "spans": [{"text": "Fathers her\nSons"}]}}]
+      "links": [{"to": 74, "color": "#ae5077", "label": {"color": "#e0ab64", "spans": [{"text": "Fathers her\nSons"}]}}]
     },
     {
       "id": 73,
@@ -1043,7 +1043,7 @@
       "min_size": [70.4646, 42.10547],
       "sections": [{"spans": [{"text": "Esau", "size": 22.0, "color": "#ffffff", "weight": "bold"}]}],
       "connector": {"color": "#39ac69", "control_points": [[-78.4, -111.4], [-58.9, -55.9]]},
-      "links": [{"to": 92, "kind": "line", "color": "#20562a", "label": {"color": "#858088", "spans": [{"text": "Twins"}]}}]
+      "links": [{"to": 92, "color": "#20562a", "label": {"color": "#858088", "spans": [{"text": "Twins"}]}}]
     },
     {
       "id": 87,
@@ -1140,7 +1140,7 @@
       "min_size": [112.46069, 75.78906],
       "sections": [{"spans": [{"text": "Amram", "size": 22.0, "color": "#ffffff", "weight": "bold"}, {"text": "\n\"Exalted\"", "size": 22.0, "color": "#ffffff"}]}],
       "connector": {"color": "#58254c"},
-      "links": [{"to": 101, "kind": "line", "color": "#be4781", "label": {"color": "#ac64b9", "spans": [{"text": "Fathers her \nchildren"}]}}]
+      "links": [{"to": 101, "color": "#be4781", "label": {"color": "#ac64b9", "spans": [{"text": "Fathers her \nchildren"}]}}]
     },
     {
       "id": 99,
@@ -2298,7 +2298,7 @@
       "palette": "navy-v3",
       "sections": [{"spans": [{"text": "Tubal-cain", "size": 22.0, "color": "#ffffff", "weight": "bold"}, {"text": "\nCraftsman\nTeacher of Artisans", "size": 22.0, "color": "#ffffff"}]}],
       "connector": {"color": "#e24271", "label": {"color": "#2f77da", "spans": [{"text": "Mother of"}]}},
-      "links": [{"to": 12, "kind": "line", "color": "#2175b1", "anchors": ["bottom", "auto"], "label": {"color": "#2f77da", "spans": [{"text": "Father of"}]}}]
+      "links": [{"to": 12, "color": "#2175b1", "anchors": ["bottom", "auto"], "label": {"color": "#2f77da", "spans": [{"text": "Father of"}]}}]
     },
     {
       "id": 243,
@@ -2308,7 +2308,7 @@
       "palette": "stars-v3",
       "sections": [{"spans": [{"text": "Naamah", "size": 22.0, "color": "#ffffff", "weight": "bold"}, {"text": "\n(Pleasant / To be agreeable /\nShe who is pleasant)\nF", "size": 22.0, "color": "#ffffff"}]}],
       "connector": {"color": "#e24271", "control_points": [[-117.8, -149.1], [-190.8, -222.3]], "label": {"color": "#30b082", "spans": [{"text": "Mother of"}]}},
-      "links": [{"to": 12, "kind": "line", "color": "#26cc20", "anchors": ["bottom", "auto"], "label": {"color": "#30b082", "spans": [{"text": "Father of"}]}}]
+      "links": [{"to": 12, "color": "#26cc20", "anchors": ["bottom", "auto"], "label": {"color": "#30b082", "spans": [{"text": "Father of"}]}}]
     },
     {
       "id": 244,

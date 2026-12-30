@@ -44,7 +44,7 @@ fn ascending_map() -> String {
     let first = node_of(
         1,
         &format!(
-            r#","channel":1,"sections":[{sections}],"frame":{{"rings":[{rings}]}},"links":[{{"to":2,"kind":"line"}}]"#
+            r#","channel":1,"sections":[{sections}],"frame":{{"rings":[{rings}]}},"links":[{{"to":2}}]"#
         ),
     );
     let rest: Vec<String> = (1..SIBLINGS)

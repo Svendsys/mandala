@@ -18,7 +18,7 @@ pub enum ProjectionInput {
     /// Where an element is drawn, as projection state holds it: a node's
     /// drawn rectangle and outline, a section's box within its node, a
     /// ring's placed line height (what the rings outside it clear), a
-    /// path's curve, a portal end's marker.
+    /// path's curve.
     ///
     /// A ring's is its extent, what the ring just outside it clears.
     Geometry(NodeId),
@@ -53,8 +53,8 @@ pub enum ProjectionInput {
     /// a ring's ink box changed, or a ring left; a node with no ring marks
     /// its [`Self::Geometry`] instead, which the paths read too.
     Reach(NodeId),
-    /// The text of a section's spans (#421): read by the lines drawn as
-    /// portals that quote it, at their other nodes. Marked for the unit of
+    /// The text of a section's spans (#421): read by the far
+    /// lines that quote it, at their other nodes. Marked for the unit of
     /// every span touched; a span that comes, goes or moves marks its
     /// section's row, and a span's style is its own input.
     Text(NodeId),
@@ -109,13 +109,12 @@ pub enum Stage {
     Shape,
     /// A flow's placement.
     Place,
-    /// The placement of the portal ends of a portal link, or of the
-    /// two ends of a line too long to follow (#316, #421), once the
-    /// junctions of the portal ends are fanned: a line is judged when it is laid, before
+    /// The placement of a far line's two voices (#316, #421), once those at
+    /// its nodes are leaned apart: a line is judged when it is laid, before
     /// them. It records no reads of its own: whatever it reads, the path's
     /// `Place` or `Geometry` reads, and each queues it.
     Ends,
-    /// Which of a connector's or line link's placed glyphs are left out:
+    /// Which of a connector's or link's placed glyphs are left out:
     /// those the nodes it does not end at hide (#332), and those within
     /// its gap of its own drawn label (#340). A view decision over its
     /// placement, run after every path is laid. It records no reads: a node

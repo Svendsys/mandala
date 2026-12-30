@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Hit testing (#241 §6, ruling B7.1): the layers top-down — portals,
+//! Hit testing (#241 §6, ruling B7.1): the layers top-down — voices,
 //! labels, connections, frames, sections — through each layer's glyph
 //! BVH, then the visible nodes' bodies by their shape. Only a point
 //! outside every node and every glyph is no hit.
@@ -22,8 +22,8 @@ pub struct Hit {
     /// The node whose element was hit: the node that owns it, or the node
     /// whose body holds the point.
     pub node: NodeId,
-    /// The element hit: a section, ring, connector, link, cap, label or
-    /// portal end — or the node itself, for its body.
+    /// The element hit: a section, ring, connector, link, cap or label —
+    /// or the node itself, for its body.
     pub element: NodeId,
     /// The span of the glyph hit, when it has one: a filler glyph and a
     /// `content` text have none.

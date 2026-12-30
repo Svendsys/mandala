@@ -279,16 +279,6 @@ pub enum Anchor {
     Left,
 }
 
-/// What a [`Link`](crate::document::element::DocKind::Link) draws.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LinkKind {
-    /// A path from its node to the target, like a connector.
-    Line,
-    /// Two portal ends, one beside each node, and no path.
-    Portal,
-}
-
 /// A font weight, `100..=900` in steps of 100. Built only through
 /// [`Weight::new`], so a `Weight` is always one of the nine.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

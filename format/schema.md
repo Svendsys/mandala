@@ -66,7 +66,7 @@ the depth of the tree:
    below, then each node is read on its own from its place in the text
    and appended to the tree, so only one node is being read at a time.
    A node's rows (its sections and links, a frame's rings, the spans of
-   a section, a ring, a path, a cap, a label or a portal end) are read
+   a section, a ring, a path, a cap or a label) are read
    one item at a time as each is appended, however many a node holds.
    Links are resolved last, because a link may name a node that comes
    later in the list.
@@ -232,7 +232,7 @@ the list.)
     index that is not a variant, and a variant with a different number
     of values than the theme has variables;
   - a link that leads to something that is not a node, or to its own
-    node, and a portal link without exactly two ends;
+    node;
   - everything the loader would refuse in the file it would write: a
     number outside its [bound](#bounds), a `channel` past `MAX_CHANNEL`,
     and so on. The saver hands what it would write, node by node, to the
@@ -241,11 +241,6 @@ the list.)
   no variables and no variants saves without one, and a file without one
   loads as that theme. A `theme` that is present has at least one
   variant.
-- **One exception to "a saved map loads back as the same document":** a
-  portal link keeps the fields of a path within a session, so that a link
-  can switch between line and portal without losing them, and the file
-  does not save them (the path keys belong to line links). A portal link
-  reloads with the default path.
 
 ## Objects
 
@@ -288,8 +283,8 @@ keys in the file.
 
 The map's one background (V1-B12): the color the whole canvas is
 cleared to, behind everything the map draws. A map draws every other
-color with glyphs — text, frames, rings, connectors, links, labels,
-portal ends and ornaments — and nothing draws a shaped fill behind a
+color with glyphs — text, frames, rings, connectors, links, labels
+and ornaments — and nothing draws a shaped fill behind a
 node, a section or anything else.
 
 | Spelling | Meaning |
@@ -343,9 +338,8 @@ one field of an element never copies a default into it.
 | `connector` | [path defaults](#path-defaults) | no | nothing set | Connector defaults. |
 | `link` | [path defaults](#path-defaults) | no | nothing set | Line-link defaults. |
 | `label` | [label defaults](#label-defaults) | no | nothing set | Label defaults. |
-| `portal_end` | [portal-end defaults](#portal-end-defaults) | no | nothing set | Portal-end defaults. |
 | `span` | [text style](#text-style) | no | nothing set | Span defaults (points). |
-| `portal_beyond` | number | no | `50000` | How far apart a connector's or line link's two ends may be, in canvas units and straight from end to end, before it draws as a short trail at each end, toward the other, instead of along its path ([Far lines](#far-lines)). A default of the whole map: no path sets its own. |
+| `far_beyond` | number | no | `50000` | How far apart a connector's or link's two ends may be, in canvas units and straight from end to end, before it draws as a short trail at each end, toward the other, instead of along its path ([Far lines](#far-lines)). A default of the whole map: no path sets its own. |
 
 ### Node defaults
 
@@ -438,18 +432,6 @@ of: the ring's, its frame's, `defaults.ring`'s, `defaults.frame`'s.
 | `color` | [color](#colors) | no | unset | |
 | `weight` | [weight](#weight) | no | unset | |
 | `italic` | boolean | no | unset | |
-
-### Portal-end defaults
-
-`defaults.portal_end`.
-
-| Key | Type | Required | Default | Meaning |
-|---|---|---|---|---|
-| `border_t` | number, `0` to `1` | no | unset | |
-| `offset` | number | no | unset | |
-| `color` | [color](#colors) | no | unset | |
-| `size` | number | no | unset | Points. |
-| `content` | string | no | unset | |
 
 ### Node
 
@@ -584,9 +566,7 @@ key is unset when absent; the built-in values that then apply are
 
 ### Connector
 
-The line to a node's parent, and the shape of a line link's path keys.
-A connector is always a line (D22): a parent-child relation shown as a
-portal is a connector with `visible: false` plus a portal link. A
+The line to a node's parent, and the shape of a link's path keys. A
 connector too long to follow, or with `far: true`, is drawn at its two
 ends alone ([far lines](#far-lines)).
 
@@ -610,41 +590,38 @@ ends alone ([far lines](#far-lines)).
 
 ### Link
 
-A cross-link or portal from a node to another node. `to` must name
-another existing node: a link to the node that holds it is an error. It
-may name a node that comes later in the file. The path keys belong to a
-line link only; naming one on a portal link is an error, and so is
-`ends` on a line link.
+A cross-link from a node to another node, drawn as a line. `to` must
+name another existing node: a link to the node that holds it is an
+error. It may name a node that comes later in the file. Every other key
+is a path key, as for a [connector](#connector).
 
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
 | `to` | integer | yes | | The `id` of the node it leads to. |
-| `kind` | `"line"` or `"portal"` | yes | | Whether it draws a path or two portal ends. |
-| `fit` | [fit](#fit) | no | unset | Line only. The path keys, as for a [connector](#connector). |
-| `spacing` | number `0` to `1e9` | no | unset | Line only. |
-| `size` | number | no | unset | Line only. Points. |
-| `color` | [color](#colors) | no | unset | Line only. |
-| `content` | string | no | unset | Line only. |
-| `anchors` | `[from, to]` | no | `["auto", "auto"]` | Line only. |
-| `control_points` | array of `[x, y]` | no | `[]` | Line only. At most 8, and none when straight. |
-| `straight` | boolean | no | `false` | Line only. |
-| `far` | boolean | no | `false` | Line only. |
-| `visible` | boolean | no | `true` | Line only. |
-| `zoom` | [zoom](#zoom) | no | none | Line only. |
-| `spans` | array of [spans](#span) | no | `[]` | Line only. |
-| `cap_start` | [cap](#cap) | no | none | Line only. |
-| `cap_end` | [cap](#cap) | no | none | Line only. |
-| `label` | [label](#label) | no | none | Line only. |
-| `ends` | array of exactly two [portal ends](#portal-end) | no | two ends with every field unset | Portal only. The source end (beside the link's node), then the target end. |
+| `fit` | [fit](#fit) | no | unset |  |
+| `spacing` | number `0` to `1e9` | no | unset | |
+| `size` | number | no | unset | Points. |
+| `color` | [color](#colors) | no | unset | |
+| `content` | string | no | unset | |
+| `anchors` | `[from, to]` | no | `["auto", "auto"]` | |
+| `control_points` | array of `[x, y]` | no | `[]` | At most 8, and none when straight. |
+| `straight` | boolean | no | `false` | |
+| `far` | boolean | no | `false` | |
+| `visible` | boolean | no | `true` | |
+| `zoom` | [zoom](#zoom) | no | none | |
+| `spans` | array of [spans](#span) | no | `[]` | |
+| `cap_start` | [cap](#cap) | no | none | |
+| `cap_end` | [cap](#cap) | no | none | |
+| `label` | [label](#label) | no | none | |
 
 #### Far lines
 
-A connector or a line link that is far is drawn at its two ends alone,
+A connector or a link that is far is drawn at its two ends alone,
 instead of along its path. It is far:
 
 - when it says so with `far: true`, or
 - when its two ends, as laid out, lie further apart than
-  [`defaults.portal_beyond`](#defaults), measured straight from the one
+  [`defaults.far_beyond`](#defaults), measured straight from the one
   to the other, or
 - when its text needs more than 16,384 glyphs to fill the path
   (`MAX_LINE_GLYPHS`).
@@ -678,8 +655,7 @@ line drawn at the same node. Where the two nodes are too near for all of it, the
 label is left out at the target first, then the words at both, and then
 the two trails grow shorter, evenly: air stays between them, and neither
 turns so far aside that it would reach past its half. All of it goes behind a node in its way, as a line does. The line's caps and
-its control points are not drawn. None of [`defaults.portal_end`](#defaults) applies: that is for
-portal links.
+its control points are not drawn.
 
 ### Cap
 
@@ -696,7 +672,7 @@ The glyphs at a path's start or end: text-style keys and spans.
 
 ### Label
 
-Text along a path, or beside a portal end.
+Text along a path.
 
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
@@ -708,20 +684,6 @@ Text along a path, or beside a portal end.
 | `weight` | [weight](#weight) | no | unset | |
 | `italic` | boolean | no | unset | |
 | `spans` | array of [spans](#span) | no | `[]` | |
-
-### Portal end
-
-One end of a portal link.
-
-| Key | Type | Required | Default | Meaning |
-|---|---|---|---|---|
-| `border_t` | number, `0` to `1` | no | unset (faces the other end) | The position around the node's outline. |
-| `offset` | number | no | unset | The distance out from where the marker stands on its own: its ink clear of the marks of the node's rings, or of its outline where it has none, by its own gap or a quarter of its size, whichever is more. |
-| `color` | [color](#colors) | no | unset | The marker color. |
-| `size` | number | no | unset | The marker size, points. |
-| `content` | string | no | unset | The marker drawn when the end has no spans. |
-| `spans` | array of [spans](#span) | no | `[]` | The marker, as text. |
-| `label` | [label](#label) | no | none | |
 
 ## Values
 
@@ -1103,12 +1065,12 @@ its path.
 
 | Value | Bound |
 |---|---|
-| Canvas coordinates: `position`, `offset`, control points, a label's or portal end's `offset`, either part of a `min_size` | magnitude at most 1e9 (a `min_size` also `>= 0`) |
+| Canvas coordinates: `position`, `offset`, control points, a label's `offset`, either part of a `min_size` | magnitude at most 1e9 (a `min_size` also `>= 0`) |
 | Font size in points | `0.5` to `4096` |
 | Font size as a fraction (inside a frame) | above `0`, at most `1` |
 | `opacity`, a label's `t`, `border_t`, a start point's `at`, a numeric `span` | `0` to `1` |
 | `gap`, `inset`, `spacing` (on a frame, a ring, a connector or a link, and in `defaults`) | `0` to 1e9, the canvas bound, as a `min_size` |
-| `defaults.portal_beyond` | `0` or above, finite; no maximum |
+| `defaults.far_beyond` | `0` or above, finite; no maximum |
 | A [sides](#sides) `content`, and a `once` `filler` | something to draw, at most 256 bytes |
 | A `zoom` bound | above `0`, and `min` not above `max` (the bound the mutations hold an edit to) |
 | `fit` bounds | `0 < min <= max` |
@@ -1199,7 +1161,7 @@ would have had in the file.
 | The length of the text | What a map needs is known only once it is read. So in a browser a text over 357,913,941 bytes (`MAX_MAP_BYTES`), which the same 2 GiB could not even read, is refused before it is parsed (`TooLarge`). |
 | The tree's depth | **None.** Every walk is iterative. |
 | The number of nodes | None beyond the ids there are and, in a browser, the limit above. |
-| A node's JSON nesting | At most 9 levels below the node object, by the schema: a portal end's label's span's link target is the deepest. The JSON reader allows 128, and reads each node on its own, so a valid file never comes near it; a text that does is refused, never a crash. |
+| A node's JSON nesting | At most 7 levels below the node object, by the schema: a label's span's link target is the deepest. The JSON reader allows 128, and reads each node on its own, so a valid file never comes near it; a text that does is refused, never a crash. |
 | Counts an index addresses | Palettes, theme variables and variants, verbs, edits, presentations: at most 65,536 each. |
 | A definition's nesting | An edit's `mutator` nests at most 32 levels and has at most 65,536 parts ([`edits.md`](./edits.md#bounds)). Inside `edits` a text nesting deeper than any such definition can is refused as too deep a definition, before the JSON reader's own limit. |
 | Rows | No bound on sections, spans, rings or links per element. |
@@ -1218,7 +1180,7 @@ format that holds an index.
 
 A small map, exactly as the saver writes it (it is the fixture
 `tree.mandala.json`): two top-level nodes, three levels, two node
-channels and two section channels, a line link and a portal link that
+channels and two section channels, a link and a far link that
 both name later nodes, a verb named from a node's `on` and from a span's
 `link`, a palette, two theme variants, a background that names one of
 their variables, and a default. The ids are
@@ -1280,14 +1242,14 @@ node 5 was made after node 3 but sits under node 2.
       "on": {"click": "reveal-days"},
       "sections": [{"spans": [{"text": "In the beginning", "size": 24.0, "weight": "bold"}]}, {"channel": 1, "offset": [0.0, 40.0], "spans": [{"text": "Genesis 1:1"}]}],
       "frame": {"fit": "fit", "rings": [{"spans": [{"text": "And the earth was without form, and void; "}]}]},
-      "links": [{"to": 6, "kind": "portal"}]
+      "links": [{"to": 6, "far": true}]
     },
     {
       "id": 2,
       "parent": 1,
       "position": [320.0, -80.0],
       "sections": [{"spans": [{"text": "the heaven"}]}],
-      "links": [{"to": 4, "kind": "line", "control_points": [[0.0, -40.0]]}]
+      "links": [{"to": 4, "control_points": [[0.0, -40.0]]}]
     },
     {
       "id": 5,

@@ -118,7 +118,7 @@ fn test_the_depth_test_goes_red_on_a_walk_that_recurses() {
 /// per link would count millions of ancestor steps.
 const LINKED_DEPTH: u32 = 2_000;
 
-/// A chain `depth` nodes deep in which every node holds one line link:
+/// A chain `depth` nodes deep in which every node holds one link:
 /// node 1's names the leaf, every other node's names node 1, so every
 /// link but the first is resolved to a node above it.
 fn linked_chain_text(depth: u32) -> String {
@@ -133,7 +133,7 @@ fn linked_chain_text(depth: u32) -> String {
         }
         let to = if id == 1 { depth } else { 1 };
         text.push_str(&format!(
-            "      \"position\": [0.0, 0.0],\n      \"links\": [{{\"to\": {to}, \"kind\": \"line\"}}]\n    }}"
+            "      \"position\": [0.0, 0.0],\n      \"links\": [{{\"to\": {to}}}]\n    }}"
         ));
     }
     text.push_str("\n  ]\n}\n");

@@ -6,7 +6,7 @@
       "id": 1,
       "position": [0.0, 0.0],
       "sections": [{"spans": [{"text": "One"}]}],
-      "links": [{"to": 3, "kind": "line"}, {"to": 4, "kind": "line", "content": "─", "label": {"spans": [{"text": "see"}]}}, {"to": 4, "kind": "portal"}]
+      "links": [{"to": 3}, {"to": 4, "content": "─", "label": {"spans": [{"text": "see"}]}}, {"to": 4, "far": true}]
     },
     {
       "id": 2,
@@ -19,13 +19,13 @@
       "id": 3,
       "position": [0.0, 300.0],
       "sections": [{"spans": [{"text": "Three"}]}],
-      "links": [{"to": 2, "kind": "line", "color": "#00ff00", "straight": true, "visible": false}]
+      "links": [{"to": 2, "color": "#00ff00", "straight": true, "visible": false}]
     },
     {
       "id": 4,
       "position": [300.0, 300.0],
       "sections": [{"spans": [{"text": "Four"}]}],
-      "links": [{"to": 1, "kind": "line", "fit": "repeat", "spacing": 2.0, "size": 9.0, "anchors": ["top", "left"], "control_points": [[0.0, -30.0]], "zoom": {"min": 0.5}, "spans": [{"text": "~"}]}]
+      "links": [{"to": 1, "fit": "repeat", "spacing": 2.0, "size": 9.0, "anchors": ["top", "left"], "control_points": [[0.0, -30.0]], "zoom": {"min": 0.5}, "spans": [{"text": "~"}]}]
     }
   ]
 }

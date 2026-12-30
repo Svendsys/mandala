@@ -12,7 +12,7 @@
 //! depth-first pre-order, and each node names its parent by `id`. No
 //! node has a `children` key, so the JSON nesting of a file does not
 //! grow with the depth of its tree: a node's own content nests at most
-//! 9 levels, and the tree may be as deep as memory allows (D30, R13).
+//! 7 levels, and the tree may be as deep as memory allows (D30, R13).
 //! Every walk here — the load, the save, [`check_savable`] — is
 //! iterative and linear in the size of the map, whatever its depth.
 //!
@@ -85,7 +85,7 @@ pub(crate) mod verbs;
 mod writer;
 
 pub use error::{LoadError, LoadErrorKind, NodeContext, SaveError, SaveErrorKind, TextPosition};
-pub use read::{align, anchor, direction, edge, fit, line_span, link_kind, shape, sides, start, weight};
+pub use read::{align, anchor, direction, edge, fit, line_span, shape, sides, start, weight};
 
 use crate::document::format::context::{dto_excerpt, offset_in, peek_excerpt, peek_id, position_at};
 use crate::document::format::dto::{MapHeaderDto, NodeDto};
@@ -515,11 +515,6 @@ fn not_loadable(error: LoadError) -> SaveError {
 /// [`MAX_CHANNEL`](crate::document::bounds::MAX_CHANNEL) and every other
 /// rule the loader holds, at the same path. The saver therefore cannot
 /// disagree with the loader about what a loadable file is: it asks it.
-///
-/// The one exception to "the same document" is deliberate and stated in
-/// `format/schema.md`: a portal link keeps the path it had as a line link
-/// within a session, so that it can switch kind without losing it, and the
-/// file never saves it.
 ///
 /// B3's mutations and B4's editor call this, or the parts of it they
 /// need, when they apply an edit. [`save`] runs it itself.

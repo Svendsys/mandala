@@ -28,9 +28,9 @@ const ORACLE: &str = r##"{"format":1,"name":"oracle",
   {"channel":0,"spans":[{"text":"a"}]},
   {"channel":1,"spans":[{"text":"b"},{"text":"c","weight":"bold"}]},
   {"channel":2,"spans":[{"text":"d"}]}],
-  "links":[{"to":2,"kind":"line"},{"to":5,"kind":"line"}]},
- {"id":2,"position":[300,0],"sections":[{"channel":0,"spans":[{"text":"x"}]},{"channel":0,"spans":[{"text":"y"}]}],"links":[{"to":1,"kind":"line"}]},
- {"id":3,"parent":2,"position":[600,0],"sections":[{"channel":3,"spans":[{"text":"x"}]}],"links":[{"to":1,"kind":"line"},{"to":2,"kind":"line"}]},
+  "links":[{"to":2},{"to":5}]},
+ {"id":2,"position":[300,0],"sections":[{"channel":0,"spans":[{"text":"x"}]},{"channel":0,"spans":[{"text":"y"}]}],"links":[{"to":1}]},
+ {"id":3,"parent":2,"position":[600,0],"sections":[{"channel":3,"spans":[{"text":"x"}]}],"links":[{"to":1},{"to":2}]},
  {"id":5,"position":[900,0],"sections":[{"spans":[{"text":"five"}]}]}
 ]}"##;
 
@@ -114,7 +114,12 @@ fn edit(doc: &Document, last: &Committed, random: &mut Random) -> Option<EditReq
         5 => section(SectionOp::SetChannel(random.below(10)), random.one_of(&sections)?),
         6 => compose::add_section(doc, random.one_of(&nodes)?, None, &[]),
         7 => compose::remove(doc, DocKind::Link, &[random.one_of(&of(DocKind::Link))?]),
-        8 => compose::connect(doc, &[random.one_of(&nodes)?], random.one_of(&nodes)?),
+        8 => compose::connect(
+            doc,
+            &[random.one_of(&nodes)?],
+            random.one_of(&nodes)?,
+            random.below(2) == 0,
+        ),
         9 if nodes.len() > 3 => compose::delete(doc, &[random.one_of(&nodes)?]),
         10 => compose::create_child(doc, random.one_of(&nodes)?, Vec2::ZERO),
         _ => compose::reparent(doc, &[random.one_of(&nodes)?], random.one_of(&nodes)?),

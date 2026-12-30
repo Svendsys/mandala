@@ -458,7 +458,7 @@ impl Builder {
         // A check frees a row's item once it is judged: a node may hold
         // any number of sections, links, rings or spans, and the check
         // holds one at a time. The rows that bound how many their parent
-        // holds (a frame, a connector, a cap, a label, a portal end) stay
+        // holds (a frame, a connector, a cap, a label) stay
         // until their parent is judged; a row of any number is never
         // counted in its parent's judgment.
         if self.keep == Keep::OneNode

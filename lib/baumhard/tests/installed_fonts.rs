@@ -227,7 +227,7 @@ fn test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned() {
         };
         println!("REPORT missing {:?}", names(&doc));
         println!("REPORT before {:?}", drawn(&text));
-        // A line link and a portal drawn in the planted family, whose
+        // A link and a far one drawn in the planted family, whose
         // target is hidden across the rescan and shown after it: a path not
         // drawn reads no text, so the rescan does not reach it, and it must
         // shape anew when it is drawn again.
@@ -439,7 +439,7 @@ fn test_a_missing_family_draws_in_the_stand_in_until_installed_and_rescanned() {
     assert_eq!(
         link.len(),
         8,
-        "precondition: every Hebrew glyph of both links is read, the line's body and the portal's marker and label ({link:?})"
+        "precondition: every Hebrew glyph of both links is read, the line's body, and the far one's trail and label ({link:?})"
     );
     let stale: Vec<&String> = link
         .iter()
@@ -526,12 +526,12 @@ fn test_the_first_open_at_launch_rescans_nothing_the_build_just_scanned() {
 }
 
 /// A map of two nodes and two links from the first to the second, each
-/// in the planted family: a line link whose body is four Hebrew letters,
-/// and a portal whose source end's marker and label are two each.
+/// in the planted family: one whose body is four Hebrew letters, and a
+/// far one whose trail and label are two each.
 fn link_map() -> String {
     let font = serde_json::json!(PLANTED);
     format!(
-        r#"{{"format":1,"name":"link","nodes":[{{"id":1,"position":[0.0,0.0],"sections":[{{"spans":[{{"text":"a"}}]}}],"links":[{{"to":2,"kind":"line","spans":[{{"text":"שלום","font":{font}}}]}},{{"to":2,"kind":"portal","ends":[{{"spans":[{{"text":"בג","font":{font}}}],"label":{{"spans":[{{"text":"דה","font":{font}}}]}}}},{{}}]}}]}},{{"id":2,"position":[600.0,0.0],"sections":[{{"spans":[{{"text":"b"}}]}}]}}]}}"#
+        r#"{{"format":1,"name":"link","nodes":[{{"id":1,"position":[0.0,0.0],"sections":[{{"spans":[{{"text":"a"}}]}}],"links":[{{"to":2,"spans":[{{"text":"שלום","font":{font}}}]}},{{"to":2,"far":true,"spans":[{{"text":"בג","font":{font}}}],"label":{{"spans":[{{"text":"דה","font":{font}}}]}}}}]}},{{"id":2,"position":[600.0,0.0],"sections":[{{"spans":[{{"text":"b"}}]}}]}}]}}"#
     )
 }
 

@@ -10,8 +10,8 @@
 //! of the arena (a row is kept sorted by kind and channel); numbers are
 //! serde_json's shortest round-trip form of the stored `f32`. A key
 //! equal to its inherited `None`, a default value, an empty array, a
-//! child node's default connector, a portal link's default ends and an
-//! empty theme are left out. Nothing derived is written: no fitted size,
+//! child node's default connector, and an empty
+//! theme are left out. Nothing derived is written: no fitted size,
 //! no depth, no resolved color.
 //!
 //! **Names, never indices.** A theme variable, a palette, a font and a
@@ -23,7 +23,7 @@
 //! does not check, things the file has no spelling for: a size in the
 //! wrong unit (points on a ring, a fraction on a section), the fallback
 //! face as an explicit font, an index into a table that has no such
-//! entry, two palettes of one name, a portal link with one end. Writing
+//! entry, or two palettes of one name. Writing
 //! any of them would give a file that does not load, or loads as
 //! something else (a fraction `0.5` read back as `0.5` points would
 //! retarget silently). So the saver refuses with a [`SaveError`] naming
@@ -36,14 +36,14 @@ use crate::arena::NodeId;
 use crate::document::defaults::{DEFAULT_BACKGROUND, FIT_MAX, FIT_MIN};
 use crate::document::element::{
     CapData, DefaultsData, DocElement, DocKind, FlowStyle, FrameStyle, LabelStyle, NodeStyle, PathData,
-    PortalEndData, PortalEndStyle, RingLayoutStyle, RingStyle, TextStyle,
+    RingLayoutStyle, RingStyle, TextStyle,
 };
 use crate::document::format::context::tree_excerpt;
 use crate::document::format::dto::{
     AlignDto, AnchorDto, CapDto, DefaultsDto, DirectionDto, FlowDefaultsDto, FrameDefaultsDto, FrameDto,
-    LabelDefaultsDto, LabelDto, LinkDto, LinkKindDto, LinkTargetDto, MapHeaderDto, NodeDefaultsDto, NodeDto,
-    OnDto, PaletteGroupDto, PathDto, PortalEndDefaultsDto, PortalEndDto, RingDefaultsDto, RingDto,
-    SectionDto, SpanDto, TextDefaultsDto, ThemeDto, ZoomDto,
+    LabelDefaultsDto, LabelDto, LinkDto, LinkTargetDto, MapHeaderDto, NodeDefaultsDto, NodeDto, OnDto,
+    PaletteGroupDto, PathDto, RingDefaultsDto, RingDto, SectionDto, SpanDto, TextDefaultsDto, ThemeDto,
+    ZoomDto,
 };
 use crate::document::format::error::{render_path, NodeContext, SaveError, SaveErrorKind, Seg};
 use crate::document::format::index::FORMAT;
@@ -56,7 +56,7 @@ use crate::document::ids::{Document, VerbDef};
 use crate::document::keyed::{KeyedMap, KeyedSet};
 use crate::document::place::{nameable_font, sizes_its_own_text, Unit};
 use crate::document::values::{
-    Align, Anchor, ColorRef, Direction, Edge, FitMode, FontRef, FontSize, LinkKind, LinkTarget, PaletteField,
+    Align, Anchor, ColorRef, Direction, Edge, FitMode, FontRef, FontSize, LinkTarget, PaletteField,
     PlainColor, Shape, Sides, ZoomWindow,
 };
 use crate::font::fonts::{family_name_of, AppFont};
@@ -181,7 +181,7 @@ pub(crate) fn header_of(doc: &Document) -> SaveResult<MapHeaderDto<'_>> {
 /// follows parent and sibling links: no stack, no recursion, every
 /// element visited once, so O(elements) whatever the depth. A node's
 /// own content is turned into its DTO by a walk bounded by the schema
-/// (a node's content nests at most 9 levels), never by the tree.
+/// (a node's content nests at most 7 levels), never by the tree.
 pub(super) fn each_node<'a>(
     doc: &'a Document,
     mut each: impl FnMut(usize, NodeId, NodeDto<'a>) -> SaveResult<()>,
@@ -978,107 +978,24 @@ impl<'a> Saver<'a> {
         if link.to == owner {
             return Err(self.error_at("to", SaveErrorKind::SelfLink));
         }
-        let mut dto = LinkDto {
+        let flow = self.flow(&link.path.flow)?;
+        let (spans, cap_start, cap_end, label) = self.on_path(id)?;
+        Ok(LinkDto {
             to,
-            kind: match link.kind {
-                LinkKind::Line => LinkKindDto::Line,
-                LinkKind::Portal => LinkKindDto::Portal,
-            },
-            fit: None,
-            spacing: None,
-            size: None,
-            color: None,
-            content: None,
-            anchors: None,
-            control_points: Vec::new(),
-            straight: None,
-            far: None,
-            visible: None,
-            zoom: None,
-            spans: Rows::default(),
-            cap_start: None,
-            cap_end: None,
-            label: None,
-            ends: None,
-        };
-        match link.kind {
-            LinkKind::Line => {
-                let flow = self.flow(&link.path.flow)?;
-                let (spans, cap_start, cap_end, label) = self.on_path(id)?;
-                dto.fit = flow.fit;
-                dto.spacing = flow.spacing;
-                dto.size = flow.size;
-                dto.color = flow.color;
-                dto.content = flow.content;
-                dto.anchors = anchors(&link.path);
-                dto.control_points = control_points(&link.path);
-                dto.straight = link.path.straight.then_some(true);
-                dto.far = link.path.far.then_some(true);
-                dto.visible = (!link.path.visible).then_some(false);
-                dto.zoom = Self::zoom(link.path.zoom);
-                dto.spans = spans;
-                dto.cap_start = cap_start;
-                dto.cap_end = cap_end;
-                dto.label = label;
-            }
-            LinkKind::Portal => {
-                // The path a portal link retains (so that it can become a
-                // line link without losing it) is not saved: the file's
-                // path keys belong to line links.
-                let mut ends = Vec::with_capacity(2);
-                let mut default_ends = true;
-                let ends_of = || {
-                    self.children(id).filter_map(|(end_id, element)| match element {
-                        DocElement::PortalEnd(end) => Some((end_id, end)),
-                        _ => None,
-                    })
-                };
-                // Counted before any is held: a link has two ends, and a
-                // document that gave it more is refused without a list of
-                // them.
-                let count = ends_of().count();
-                if count != 2 {
-                    return Err(self.error(SaveErrorKind::PortalEnds { count }));
-                }
-                let found: Vec<(NodeId, &PortalEndData)> = ends_of().collect();
-                for (end_id, end) in found {
-                    default_ends &=
-                        *end == PortalEndData {
-                            end: end.end,
-                            style: PortalEndStyle::default(),
-                        } && self.children(end_id).next().is_none();
-                    let index = ends.len();
-                    let dto_end =
-                        self.key("ends", |s| s.at(Seg::Index(index), |s| s.portal_end(end_id, end)))?;
-                    ends.push(dto_end);
-                }
-                if !default_ends {
-                    if let Ok(ends) = <[PortalEndDto; 2]>::try_from(ends) {
-                        dto.ends = Some(ends);
-                    }
-                }
-            }
-        }
-        Ok(dto)
-    }
-
-    /// One end of a portal link.
-    fn portal_end(&mut self, id: NodeId, end: &'a PortalEndData) -> SaveResult<PortalEndDto<'a>> {
-        let style = &end.style;
-        let spans = self.spans(id)?;
-        let mut label = None;
-        for (child, element) in self.children(id) {
-            if let DocElement::Label(_) = element {
-                label = Some(self.key("label", |s| s.label(child))?);
-            }
-        }
-        Ok(PortalEndDto {
-            border_t: style.border_t,
-            offset: style.offset,
-            color: self.color("color", style.color)?,
-            size: style.size,
-            content: style.content.as_deref().map(Cow::Borrowed),
+            fit: flow.fit,
+            spacing: flow.spacing,
+            size: flow.size,
+            color: flow.color,
+            content: flow.content,
+            anchors: anchors(&link.path),
+            control_points: control_points(&link.path),
+            straight: link.path.straight.then_some(true),
+            far: link.path.far.then_some(true),
+            visible: (!link.path.visible).then_some(false),
+            zoom: Self::zoom(link.path.zoom),
             spans,
+            cap_start,
+            cap_end,
             label,
         })
     }
@@ -1098,7 +1015,6 @@ impl<'a> Saver<'a> {
         let connector = self.key("connector", |s| s.flow_defaults(&defaults.connector))?;
         let link = self.key("link", |s| s.flow_defaults(&defaults.link))?;
         let label = self.key("label", |s| s.label_defaults(&defaults.label))?;
-        let portal_end = self.key("portal_end", |s| s.portal_end_defaults(&defaults.portal_end))?;
         let span = self.key("span", |s| s.text_defaults(&defaults.span, DocKind::Span))?;
         Ok(Some(DefaultsDto {
             node,
@@ -1108,9 +1024,8 @@ impl<'a> Saver<'a> {
             connector,
             link,
             label,
-            portal_end,
             span,
-            portal_beyond: defaults.portal_beyond,
+            far_beyond: defaults.far_beyond,
         }))
     }
 
@@ -1218,22 +1133,6 @@ impl<'a> Saver<'a> {
             italic: text.italic,
         }))
     }
-
-    fn portal_end_defaults(
-        &mut self,
-        style: &'a PortalEndStyle,
-    ) -> SaveResult<Option<PortalEndDefaultsDto<'a>>> {
-        if *style == PortalEndStyle::default() {
-            return Ok(None);
-        }
-        Ok(Some(PortalEndDefaultsDto {
-            border_t: style.border_t,
-            offset: style.offset,
-            color: self.color("color", style.color)?,
-            size: style.size,
-            content: style.content.as_deref().map(Cow::Borrowed),
-        }))
-    }
 }
 
 /// A frame's style keys, as the file spells them.
@@ -1264,7 +1163,7 @@ struct FlowOut<'a> {
     content: Option<Cow<'a, str>>,
 }
 
-/// The path of a connector the file leaves out, and of a portal link.
+/// The path of a connector the file leaves out.
 fn default_path() -> PathData {
     PathData {
         flow: FlowStyle::default(),

@@ -26,8 +26,8 @@
 use crate::arena::NodeId;
 use crate::document::ids::Definitions;
 use crate::document::values::{
-    Align, Anchor, ColorRef, Direction, FitMode, FontRef, FontSize, LineSpan, LinkKind, LinkTarget,
-    PaletteId, PlainColor, Rgba, Shape, Sides, StartPoint, VerbId, Weight, ZoomWindow,
+    Align, Anchor, ColorRef, Direction, FitMode, FontRef, FontSize, LineSpan, LinkTarget, PaletteId,
+    PlainColor, Rgba, Shape, Sides, StartPoint, VerbId, Weight, ZoomWindow,
 };
 use crate::engine::element::TreeElement;
 use crate::util::grapheme_chad::split_off_graphemes;
@@ -79,19 +79,17 @@ pub enum DocKind {
     CapStart,
     /// The glyphs at a path's end.
     CapEnd,
-    /// Text placed along a path, or beside a portal end.
+    /// Text placed along a path.
     Label,
-    /// A path or a portal from a node to another node.
+    /// A path from a node to another node.
     Link,
-    /// One end of a portal link.
-    PortalEnd,
     /// A node.
     Node,
 }
 
 impl DocKind {
     /// Every kind, in declaration (and sibling) order.
-    pub const ALL: [DocKind; 15] = [
+    pub const ALL: [DocKind; 14] = [
         DocKind::Map,
         DocKind::Theme,
         DocKind::Palette,
@@ -105,7 +103,6 @@ impl DocKind {
         DocKind::CapEnd,
         DocKind::Label,
         DocKind::Link,
-        DocKind::PortalEnd,
         DocKind::Node,
     ];
 }
@@ -126,7 +123,7 @@ pub struct TextStyle {
     pub italic: Option<bool>,
 }
 
-/// The style of a path flow — a connector or a line link — and its
+/// The style of a path flow — a connector or a link — and its
 /// default content. Every field inherits when `None`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FlowStyle {
@@ -255,20 +252,18 @@ pub struct DefaultsData {
     pub ring: RingStyle,
     /// Connector defaults.
     pub connector: FlowStyle,
-    /// Line-link defaults.
+    /// Link defaults.
     pub link: FlowStyle,
     /// Label defaults.
     pub label: LabelStyle,
-    /// Portal-end defaults.
-    pub portal_end: PortalEndStyle,
     /// Span defaults.
     pub span: TextStyle,
     /// How far apart, in canvas units and straight from end to end, a
-    /// connector's or line link's two ends may be before it draws as a
+    /// connector's or link's two ends may be before it draws as a
     /// trail at each end instead of along its whole path (#316, #421), as
     /// one whose own `far` is set does at any distance. A map's own: no
     /// element sets it.
-    pub portal_beyond: Option<f32>,
+    pub far_beyond: Option<f32>,
 }
 
 /// A node's style. Every field inherits when `None`.
@@ -465,28 +460,19 @@ pub struct PathData {
     pub zoom: Option<ZoomWindow>,
 }
 
-/// The line from a node to its parent. A connector is always a line
-/// (D22); a portal between parent and child is a hidden connector plus
-/// a portal link.
+/// The line from a node to its parent.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConnectorData {
     /// The path.
     pub path: PathData,
 }
 
-/// A path or a portal from its node to another node.
+/// The line from its node to another node.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinkData {
     /// The node it leads to, by arena id (D3).
     pub to: NodeId,
-    /// Whether it draws a path or two portal ends.
-    pub kind: LinkKind,
-    /// The path of a line link. A portal link draws no path, but keeps
-    /// the fields within a session so that a link can switch kind
-    /// without losing them. **They are never saved for a portal link**:
-    /// the file's path keys belong to line links, so a portal link
-    /// reloads with the default path. That is the one thing a save and a
-    /// load do not carry over; everything else is the same document.
+    /// The path.
     pub path: PathData,
 }
 
@@ -508,38 +494,11 @@ pub struct LabelStyle {
     pub text: TextStyle,
 }
 
-/// Text along a path, or beside a portal end.
+/// Text along a path.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LabelData {
     /// Its style.
     pub style: LabelStyle,
-}
-
-/// A portal end's style. Every field inherits when `None`.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PortalEndStyle {
-    /// The position around the node's outline, `0.0..=1.0`; `None` all
-    /// the way down faces the other end.
-    pub border_t: Option<f32>,
-    /// The distance from the outline, in canvas units.
-    pub offset: Option<f32>,
-    /// The marker color.
-    pub color: Option<ColorRef>,
-    /// The marker size in points.
-    pub size: Option<f32>,
-    /// The marker drawn when the end has no span children; an end with
-    /// spans ignores it.
-    pub content: Option<String>,
-}
-
-/// One end of a portal link.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PortalEndData {
-    /// Which end: 0 is the source end, beside the link's node; 1 is the
-    /// target end, beside the node it leads to. It is the end's channel.
-    pub end: u8,
-    /// Its style.
-    pub style: PortalEndStyle,
 }
 
 /// One element of a document tree: a [`DocKind`] and its data.
@@ -575,8 +534,6 @@ pub enum DocElement {
     Label(LabelData),
     /// A link.
     Link(LinkData),
-    /// A portal end.
-    PortalEnd(PortalEndData),
     /// A node.
     Node(NodeData),
 }
@@ -598,20 +555,17 @@ impl DocElement {
             DocElement::CapEnd(_) => DocKind::CapEnd,
             DocElement::Label(_) => DocKind::Label,
             DocElement::Link(_) => DocKind::Link,
-            DocElement::PortalEnd(_) => DocKind::PortalEnd,
             DocElement::Node(_) => DocKind::Node,
         }
     }
 
     /// The element's channel within its kind: stored for a node, a
-    /// section and a ring; a portal end's [`end`](PortalEndData::end);
-    /// `0` for every other kind. O(1).
+    /// section and a ring; `0` for every other kind. O(1).
     pub fn channel(&self) -> usize {
         match self {
             DocElement::Node(node) => node.channel,
             DocElement::Section(section) => section.channel,
             DocElement::Ring(ring) => ring.channel,
-            DocElement::PortalEnd(end) => usize::from(end.end),
             _ => 0,
         }
     }
@@ -635,9 +589,8 @@ impl DocElement {
 
     /// The element's own text style, for the kinds that hold one: a
     /// node's `style.text`, a section's, a span's, a frame's, a ring's,
-    /// a cap's and a label's. `None` for every other kind — a path and a
-    /// portal end carry their text fields in their own style
-    /// ([`FlowStyle`], [`PortalEndStyle`]). O(1).
+    /// a cap's and a label's. `None` for every other kind — a path
+    /// carries its text fields in its own style ([`FlowStyle`]). O(1).
     pub fn text_style(&self) -> Option<&TextStyle> {
         match self {
             DocElement::Node(node) => Some(&node.style.text),

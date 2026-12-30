@@ -30,7 +30,7 @@ pub fn do_document_inspect_kind_and_channel() {
         .filter(|&c| is_node.test(tree.arena()[c].get()))
         .collect();
     assert_eq!(nodes, vec![ids.b]);
-    let target = tree.arena()[ids.portal_target].get();
+    let target = tree.arena()[ids.a_body].get();
     assert_eq!(
         target.test_field(&DocField::Channel(1), &Comparator::equals()),
         Some(true)
@@ -184,8 +184,7 @@ fn test_document_inspect_text_fields_across_kinds() {
 }
 
 /// `FontSize` and `Color` read a text style's fields, a path's flow
-/// size (in points) and color, and a portal end's; sizes order only
-/// within one unit.
+/// size (in points) and color; sizes order only within one unit.
 pub fn do_document_inspect_text_fields_across_kinds() {
     let (mut builder, ids) = example();
     builder.edit(ids.b_connector, |e| {
@@ -226,9 +225,9 @@ pub fn do_document_inspect_text_fields_across_kinds() {
         ring.test_field(&DocField::FontSize(FontSize::Pt(0.1)), &Comparator::not_equals()),
         Some(true)
     );
-    let end = tree.arena()[ids.portal_target].get();
+    let path = tree.arena()[ids.line].get();
     assert_eq!(
-        end.test_field(
+        path.test_field(
             &DocField::Color(ColorRef::Rgba(Rgba::opaque(0, 0, 0))),
             &Comparator::exists()
         ),
@@ -245,8 +244,8 @@ fn test_document_field_json_spelling() {
 /// predicate survives a round trip.
 pub fn do_document_field_json_spelling() {
     assert_eq!(
-        serde_json::to_string(&DocKind::PortalEnd).unwrap(),
-        "\"portal_end\""
+        serde_json::to_string(&DocKind::CapStart).unwrap(),
+        "\"cap_start\""
     );
     assert_eq!(
         serde_json::to_string(&DocField::Kind(DocKind::CapStart)).unwrap(),

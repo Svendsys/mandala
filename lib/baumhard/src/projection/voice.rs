@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! A far voice (#421): what a line drawn as portals draws at each of its
+//! A far voice (#421): what a far line draws at each of its
 //! ends. The line itself, for a few beats, growing smaller and fainter on
 //! its way to the other node — its *trail* — and past them, small and in
 //! its color, the first words of the node it leads to.

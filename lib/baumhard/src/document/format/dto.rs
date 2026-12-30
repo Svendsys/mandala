@@ -131,21 +131,6 @@ spelled!(
     ]
 );
 
-/// What a link draws: `"line"` or `"portal"`.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub(crate) enum LinkKindDto {
-    /// `"line"`.
-    Line,
-    /// `"portal"`.
-    Portal,
-}
-
-spelled!(
-    LinkKindDto,
-    "a link kind: `line` or `portal`",
-    [("line", LinkKindDto::Line), ("portal", LinkKindDto::Portal)]
-);
-
 /// Where a span leads: `{ "url": "…" }` or `{ "verb": "verb-id" }`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -581,47 +566,6 @@ pub(crate) struct LabelDefaultsDto<'a> {
     pub italic: Option<bool>,
 }
 
-/// `defaults.portal_end`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PortalEndDefaultsDto<'a> {
-    /// The position around the node's outline.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    pub border_t: Option<f32>,
-    /// The distance from the outline.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    pub offset: Option<f32>,
-    /// The marker color.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    pub color: Option<ColorDto<'a>>,
-    /// The marker size in points.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    pub size: Option<f32>,
-    /// The marker drawn when the end has no spans.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    pub content: Option<Cow<'a, str>>,
-}
-
 /// The map's defaults: one optional object per kind.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -661,7 +605,7 @@ pub(crate) struct DefaultsDto<'a> {
         deserialize_with = "present"
     )]
     pub connector: Option<FlowDefaultsDto<'a>>,
-    /// Line-link defaults.
+    /// Link defaults.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -675,13 +619,6 @@ pub(crate) struct DefaultsDto<'a> {
         deserialize_with = "present"
     )]
     pub label: Option<LabelDefaultsDto<'a>>,
-    /// Portal-end defaults.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    pub portal_end: Option<PortalEndDefaultsDto<'a>>,
     /// Span defaults.
     #[serde(
         default,
@@ -695,7 +632,7 @@ pub(crate) struct DefaultsDto<'a> {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
-    pub portal_beyond: Option<f32>,
+    pub far_beyond: Option<f32>,
 }
 
 /// A span: text with one style.
@@ -1053,7 +990,7 @@ pub(crate) struct CapDto<'a> {
     pub spans: Rows<'a, SpanDto<'a>>,
 }
 
-/// A label on a path or beside a portal end.
+/// A label on a path.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LabelDto<'a> {
@@ -1109,57 +1046,6 @@ pub(crate) struct LabelDto<'a> {
     /// Its spans.
     #[serde(borrow, default, skip_serializing_if = "Rows::is_empty")]
     pub spans: Rows<'a, SpanDto<'a>>,
-}
-
-/// One end of a portal link.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PortalEndDto<'a> {
-    /// The position around the node's outline.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    pub border_t: Option<f32>,
-    /// The distance from the outline.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    pub offset: Option<f32>,
-    /// The marker color.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    pub color: Option<ColorDto<'a>>,
-    /// The marker size in points.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    pub size: Option<f32>,
-    /// The marker drawn when the end has no spans.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    pub content: Option<Cow<'a, str>>,
-    /// Its spans, the marker.
-    #[serde(borrow, default, skip_serializing_if = "Rows::is_empty")]
-    pub spans: Rows<'a, SpanDto<'a>>,
-    /// Its label.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    pub label: Option<LabelDto<'a>>,
 }
 
 /// A node's connector: the line to its parent.
@@ -1272,8 +1158,6 @@ pub(crate) struct LinkDto<'a> {
     /// The `id` of the node it leads to, anywhere in the list. Read
     /// wider than an id may be, as a node's `id` is.
     pub to: u64,
-    /// Whether it draws a path or two portal ends.
-    pub kind: LinkKindDto,
     /// What the text does when it and the path differ in length.
     #[serde(
         default,
@@ -1371,13 +1255,6 @@ pub(crate) struct LinkDto<'a> {
         deserialize_with = "present"
     )]
     pub label: Option<LabelDto<'a>>,
-    /// The two ends of a portal link: the source end, then the target end.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
-    pub ends: Option<[PortalEndDto<'a>; 2]>,
 }
 
 /// A node.

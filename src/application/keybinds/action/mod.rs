@@ -29,11 +29,11 @@ use super::context::InputContext;
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum ColorAxis {
-    /// The text: a node's, a section's, a label's; a path's, a cap's
-    /// and a portal end's one color.
+    /// The text: a node's, a section's, a label's; a path's and
+    /// a cap's one color.
     Text,
-    /// A node's frame, which its rings inherit; a path's, a cap's and a
-    /// portal end's one color, as `text`.
+    /// A node's frame, which its rings inherit; a path's and a
+    /// cap's one color, as `text`.
     Border,
     /// Each ring of a node's frame, its own.
     Ring,
@@ -177,7 +177,7 @@ pub enum Action {
     #[action(context = Document, wasm = NativeOnly, destructive)]
     ReparentToTarget(Option<u32>),
     /// Confirm a connect onto a target node, whose integer id the
-    /// payload carries, and leave the mode: each source gets a line link
+    /// payload carries, and leave the mode: each source gets a link
     /// to it, unless it is the target or already has one (`None`: an
     /// empty-canvas click, which leaves connect mode with no link made).
     /// Destructive, as [`Self::ReparentToTarget`] is.
@@ -407,7 +407,7 @@ pub enum Action {
     // binding below can be bound to a gesture.
     // ─────────────────────────────────────────────────────────────
     /// What a double-click does to what it hit: edit a node's text or a
-    /// label's line, or follow a link to its other end. Default-bound
+    /// label's line, or follow a far line to its other node. Default-bound
     /// to `DoubleClick`; both targets resolve the gesture through this
     /// table (`cross_dispatch::pointer`).
     #[action(context = Document, wasm = NativeOnly, destructive)]
@@ -557,7 +557,7 @@ pub enum Action {
     TextEditCommit,
 
     // ── LabelEdit cursor primitives (LabelEdit context) ─────────
-    /// Move cursor one grapheme left in the label/portal-text editor.
+    /// Move cursor one grapheme left in the single-line editor.
     #[action(context = LabelEdit, wasm = NativeOnly)]
     LabelEditCursorLeft,
     /// Move cursor one grapheme right.
@@ -608,15 +608,15 @@ pub enum Action {
     // when dispatched. V1-C5 (#246) rebuilt the ones for nodes,
     // sections, frames and style across the selection
     // (`app::dispatch::families::field_nodes`), and V1-C6 (#247) the
-    // ones for connectors, links, labels and portal ends
+    // ones for connectors, links and labels
     // (`app::dispatch::families::field_paths`). Each value reads as the
     // console verb that sets the same field reads it.
-    /// Set where each selected connector and line link attaches, at its
+    /// Set where each selected connector and link attaches, at its
     /// start (`from`) and at its end (`to`): `auto|top|right|bottom|left`
     /// (`path anchors=<from>,<to>`).
     #[action(context = Document, wasm = Compatible)]
     SetPathAnchor { from: String, to: String },
-    /// Set the text each selected connector and line link draws when it
+    /// Set the text each selected connector and link draws when it
     /// has no spans: the text itself — `·` dots it, `━` makes it heavy
     /// (D8, D13) — or `none` to inherit (`path content=`).
     #[action(context = Document, wasm = Compatible)]
@@ -661,7 +661,7 @@ pub enum Action {
     /// Default-bound to nothing: `ExitMode` reverts it first.
     #[action(context = Document, wasm = Compatible)]
     CancelFramePreview,
-    /// Set the caps of each selected connector and line link, at its
+    /// Set the caps of each selected connector and link, at its
     /// start (`from`) and at its end (`to`): each the cap's text, one
     /// span, the cap inserted where there is none; `none` to remove it;
     /// or empty to leave that end as it is (`path cap start= end=`).
@@ -673,13 +673,13 @@ pub enum Action {
     /// `var(name)`, `palette(field)`), or `reset` to inherit.
     #[action(context = Document, wasm = Compatible)]
     SetColor { axis: ColorAxis, value: String },
-    /// Set how each selected link is drawn: `line`, or `portal`, a
-    /// marker at each end (`link kind=`). A connector is always a line
-    /// (D22): selected alone it is refused, with the reason on the
-    /// status line.
+    /// Draw each selected connector and link as a far line — a short
+    /// fading trail and the other node's words at each end — however near
+    /// its ends are, or, when all of them are, draw them whole again
+    /// (`path far toggle`). No payload, so one key toggles it.
     #[action(context = Document, wasm = Compatible)]
-    SetLinkKind(String),
-    /// Give each selected connector and line link back every field it
+    ToggleFar,
+    /// Give each selected connector and link back every field it
     /// inherits, the default curve and `auto` anchors, keeping its
     /// spans, caps, label, `visible` and zoom (`path reset`). No
     /// payload, so one key resets.
@@ -705,19 +705,19 @@ pub enum Action {
     /// points, the weight or the slant ([`FontSlot`]).
     #[action(context = Document, wasm = Compatible)]
     SetFont { slot: FontSlot, value: String },
-    /// Set the label text of each selected connector and line link, one
+    /// Set the label text of each selected connector and link, one
     /// span, giving a path with no label one (`label text=`); an empty
     /// payload removes the label (`label delete`).
     #[action(context = Document, wasm = Compatible)]
     SetLabelText(String),
-    /// Set where the label of each selected connector and line link
+    /// Set where the label of each selected connector and link
     /// sits: `t` along the path, from 0 to 1 or `start|middle|end`, and
     /// `offset`, its distance from the path (`label t= offset=`). Each is
     /// `reset` to inherit, or empty to leave it as it is.
     #[action(context = Document, wasm = Compatible)]
     SetLabelPosition { t: String, offset: String },
     /// Set the extra space between the glyphs of each selected connector
-    /// and line link: a number, or `reset` to inherit (`path
+    /// and link: a number, or `reset` to inherit (`path
     /// spacing=`).
     #[action(context = Document, wasm = Compatible)]
     SetPathSpacing(String),

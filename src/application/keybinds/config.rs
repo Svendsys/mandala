@@ -340,10 +340,13 @@ keybind_surface! {
         NewDocument => new_document = [],
         /// Drop both zoom clamps on the selection (`zoom clear`).
         ClearZoom => clear_zoom = [],
-        /// Give the selected connectors and line links back every field
+        /// Give the selected connectors and links back every field
         /// they inherit, the default curve and `auto` anchors
         /// (`path reset`).
         ResetPath => reset_path = [],
+        /// Draw the selected connectors and links as far lines, or whole
+        /// again when all of them are (`path far toggle`).
+        ToggleFar => toggle_far = [],
         /// Flip the selected section back to fill-parent
         /// (`section resize fill`).
         SetSectionSizeFillParent => set_section_size_fill_parent = [],
@@ -362,7 +365,7 @@ keybind_surface! {
     // ─────────────────────────────────────────────────────────────
     parametric {
         /// `args = [from, to]`, each `auto|top|right|bottom|left`:
-        /// `path anchors=<from>,<to>` on the selected connectors and line
+        /// `path anchors=<from>,<to>` on the selected connectors and
         /// links. Maps to [`Action::SetPathAnchor`].
         SetPathAnchor { from, to } => set_path_anchor,
         /// `args = [content]`: the text the selected paths draw when they
@@ -387,9 +390,6 @@ keybind_surface! {
         /// and `value` are as `frame preview <field>=<value>` names them.
         /// Maps to [`Action::SetFramePreview`].
         SetFramePreview { target_kind, field, value } => set_frame_preview,
-        /// `args = [kind]`, `line|portal`: how the selected links are
-        /// drawn (`link kind=`). Maps to [`Action::SetLinkKind`].
-        SetLinkKind(kind) => set_link_kind,
         /// `font family=<family>` on the current selection.
         SetFontFamily(family) => set_font_family,
         /// `args = [family, with]`: `font replace <family> <with>`,

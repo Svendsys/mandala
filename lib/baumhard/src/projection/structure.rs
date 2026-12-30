@@ -11,7 +11,7 @@ use crate::document::deps::InputKind;
 use crate::document::element::{DocElement, DocKind};
 use crate::document::ids::palettes;
 use crate::document::resolve::Input as DocInput;
-use crate::document::values::{LinkKind, PaletteId};
+use crate::document::values::PaletteId;
 use crate::document::writer::feed::ChangeRecord;
 use crate::engine::journal::Touch;
 use crate::engine::tree::Tree;
@@ -19,7 +19,7 @@ use crate::projection::input::{Dependent, ProjectionInput, Stage};
 use crate::projection::layers::{GlyphLayers, Layer, LayerBuilders};
 use crate::projection::stages::PhaseWork;
 use crate::projection::state::{
-    LineState, NodeState, OwnFields, Owner, PortalState, ProjectedUnit, RingState, SectionState, UnitBody,
+    NodeState, OwnFields, Owner, ProjectedUnit, RingState, SectionState, UnitBody,
 };
 use crate::projection::Projector;
 
@@ -93,8 +93,7 @@ pub(crate) fn units_in_order(tree: &Tree<DocElement>, node: NodeId) -> impl Iter
 }
 
 /// What a unit element is, freshly projected: `None` for an element
-/// that draws through another (a span, a cap, a label, a portal end, a
-/// frame) or nothing.
+/// that draws through another (a span, a cap, a label, a frame) or nothing.
 fn body_for(tree: &Tree<DocElement>, id: NodeId) -> Option<UnitBody> {
     Some(match element(tree, id)? {
         DocElement::Section(_) => UnitBody::Section(SectionState::default()),
@@ -102,11 +101,7 @@ fn body_for(tree: &Tree<DocElement>, id: NodeId) -> Option<UnitBody> {
             frame: tree.node(id)?.parent(),
             ..RingState::default()
         })),
-        DocElement::Connector(_) => UnitBody::Line(Box::default()),
-        DocElement::Link(link) => match link.kind {
-            LinkKind::Line => UnitBody::Line(Box::<LineState>::default()),
-            LinkKind::Portal => UnitBody::Portal(Box::<PortalState>::default()),
-        },
+        DocElement::Connector(_) | DocElement::Link(_) => UnitBody::Line(Box::default()),
         _ => return None,
     })
 }
@@ -293,14 +288,13 @@ impl Projector {
         for stage in [Stage::Geometry, Stage::Resolve, Stage::Shape, Stage::Place] {
             self.deps.clear(Dependent::new(id, stage));
         }
-        // The labels it projected, and no others: O(its labels).
-        let labels: [Option<NodeId>; 2] = match &unit.body {
-            UnitBody::Line(line) => [line.label.id, None],
-            UnitBody::Portal(portal) => [portal.end[0].label.id, portal.end[1].label.id],
-            _ => [None, None],
-        };
-        for label in labels.into_iter().flatten() {
-            if self.label_hosts.get(&label) == Some(&id) {
+        // The label it projected, and no other.
+        if let UnitBody::Line(line) = &unit.body {
+            if let Some(label) = line
+                .label
+                .id
+                .filter(|label| self.label_hosts.get(label) == Some(&id))
+            {
                 self.label_hosts.remove(&label);
             }
         }
@@ -560,21 +554,20 @@ impl Projector {
     /// are marked by the record. O(1).
     ///
     /// - A span's text is read by its unit's resolution: `Resolve`.
-    /// - A label's, a portal end's and a cap's own fields are all named
-    ///   by an input kind, and their placement fields are read when the
+    /// - A label's and a cap's own fields are all named by an input
+    ///   kind, and their placement fields are read when the
     ///   unit is placed: `Place`, so dragging one resolves no text.
     /// - The unit's own element: `Resolve` when the fields its resolution
     ///   read changed ([`OwnFields`]: a section's minimum size and
-    ///   alignment, a path's visibility, a link's target and kind);
+    ///   alignment, a path's visibility, a link's target);
     ///   otherwise what changed is geometry — a section's offset, read by
     ///   its box (`Geometry`); a line's anchors, read where it finds its
     ///   ends (`Geometry`), and its control points and zoom window, read
-    ///   when it is laid, which its ends queue; a portal's zoom window, read
-    ///   when it is placed (`Place`).
+    ///   when it is laid, which its ends queue.
     fn touch_stage(&self, el: &DocElement, id: NodeId, unit: NodeId) -> Stage {
         if id != unit {
             return match el.kind() {
-                DocKind::Label | DocKind::PortalEnd | DocKind::CapStart | DocKind::CapEnd => Stage::Place,
+                DocKind::Label | DocKind::CapStart | DocKind::CapEnd => Stage::Place,
                 _ => Stage::Resolve,
             };
         }
@@ -591,7 +584,7 @@ impl Projector {
     }
 
     /// The unit whose projection draws `id`: itself, or the nearest unit
-    /// above it within its node — a span's section, ring, path or portal,
+    /// above it within its node — a span's section, ring or path,
     /// a cap's path. A climb of at most the few levels a node's elements
     /// nest, never past its node. `None` for an element no unit draws.
     fn own_unit(&self, tree: &Tree<DocElement>, id: NodeId) -> Option<NodeId> {

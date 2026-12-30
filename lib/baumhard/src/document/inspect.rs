@@ -27,7 +27,7 @@
 
 use crate::document::element::{DocElement, DocKind, TextStyle};
 use crate::document::values::{
-    Align, Anchor, ColorRef, Direction, Edge, FitMode, FontRef, FontSize, LinkKind, PlainColor, Shape,
+    Align, Anchor, ColorRef, Direction, Edge, FitMode, FontRef, FontSize, PlainColor, Shape,
 };
 use crate::engine::predicate::{Comparator, Inspect};
 use serde::{Deserialize, Serialize};
@@ -85,10 +85,9 @@ pub enum DocField {
     /// The face of an element's text style: a node's, section's,
     /// span's, frame's, ring's, cap's or label's.
     Font(FontRef),
-    /// The text size: a text style's, a path's (in points) or a portal
-    /// end's (in points).
+    /// The text size: a text style's, a path's (in points).
     FontSize(FontSize),
-    /// The text color: a text style's, a path's or a portal end's.
+    /// The text color: a text style's or a path's.
     Color(ColorRef),
     /// The weight of an element's text style, `100..=900`.
     Weight(u16),
@@ -115,14 +114,10 @@ pub enum DocField {
     AnchorFrom(Anchor),
     /// Where a path attaches at its end.
     AnchorTo(Anchor),
-    /// Whether a link draws a path or a portal.
-    LinkKind(LinkKind),
     /// A label's position along its path.
     LabelT(f32),
-    /// A label's or a portal end's distance from its path or outline.
+    /// A label's distance from its path.
     Offset(f32),
-    /// A portal end's position around its node's outline.
-    BorderT(f32),
 }
 
 /// A stored value, as a comparison sees it.
@@ -225,10 +220,6 @@ impl Inspect for DocElement {
             DocElement::Frame(frame) => Some(&frame.style),
             _ => None,
         };
-        let portal_end = match self {
-            DocElement::PortalEnd(end) => Some(&end.style),
-            _ => None,
-        };
         let label = match self {
             DocElement::Label(label) => Some(&label.style),
             _ => None,
@@ -291,24 +282,18 @@ impl Inspect for DocElement {
             DocField::OffsetY(y) => number(stored(section.map(|s| Some(&s.offset.y))), *y, comparator),
             DocField::Align(align) => unordered(stored(section.map(|s| s.align.as_ref())), align, comparator),
             DocField::Font(font) => unordered(text(self, |t| t.font.as_ref()), font, comparator),
-            DocField::FontSize(size) => {
-                let flow_size = path.map(|p| p.flow.size).or_else(|| portal_end.map(|e| e.size));
-                match flow_size {
-                    Some(points) => font_size(
-                        Stored::Value(points.map(FontSize::Pt).as_ref()),
-                        *size,
-                        comparator,
-                    ),
-                    None => font_size(text(self, |t| t.size.as_ref()), *size, comparator),
-                }
-            }
-            DocField::Color(color) => {
-                let flow_color = path.map(|p| p.flow.color).or_else(|| portal_end.map(|e| e.color));
-                match flow_color {
-                    Some(stored_color) => unordered(Stored::Value(stored_color.as_ref()), color, comparator),
-                    None => unordered(text(self, |t| t.color.as_ref()), color, comparator),
-                }
-            }
+            DocField::FontSize(size) => match path.map(|p| p.flow.size) {
+                Some(points) => font_size(
+                    Stored::Value(points.map(FontSize::Pt).as_ref()),
+                    *size,
+                    comparator,
+                ),
+                None => font_size(text(self, |t| t.size.as_ref()), *size, comparator),
+            },
+            DocField::Color(color) => match path.map(|p| p.flow.color) {
+                Some(stored_color) => unordered(Stored::Value(stored_color.as_ref()), color, comparator),
+                None => unordered(text(self, |t| t.color.as_ref()), color, comparator),
+            },
             DocField::Weight(weight) => {
                 let stored_weight = self.text_style().map(|t| t.weight.map(|w| w.get()));
                 match stored_weight {
@@ -360,21 +345,8 @@ impl Inspect for DocElement {
             DocField::AnchorTo(anchor) => {
                 unordered(stored(path.map(|p| Some(&p.anchors.1))), anchor, comparator)
             }
-            DocField::LinkKind(kind) => {
-                let stored_kind = match self {
-                    DocElement::Link(link) => Some(Some(&link.kind)),
-                    _ => None,
-                };
-                unordered(stored(stored_kind), kind, comparator)
-            }
             DocField::LabelT(t) => number(stored(label.map(|l| l.t.as_ref())), *t, comparator),
-            DocField::Offset(offset) => {
-                let stored_offset = label
-                    .map(|l| l.offset.as_ref())
-                    .or_else(|| portal_end.map(|e| e.offset.as_ref()));
-                number(stored(stored_offset), *offset, comparator)
-            }
-            DocField::BorderT(t) => number(stored(portal_end.map(|e| e.border_t.as_ref())), *t, comparator),
+            DocField::Offset(offset) => number(stored(label.map(|l| l.offset.as_ref())), *offset, comparator),
         }
     }
 }

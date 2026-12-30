@@ -195,7 +195,7 @@ pub fn do_projection_a_hub_of_far_voices_moved() {
     use crate::projection::tests::maps::{ident, kids, load_map, node, text_section};
     use serde_json::json;
     let links: Vec<_> = (0..12)
-        .map(|k| json!({"to": 10 + k, "kind": "line", "size": 16.0, "spacing": 4.0}))
+        .map(|k| json!({"to": 10 + k, "size": 16.0, "spacing": 4.0}))
         .collect();
     let mut nodes = vec![node(
         1,
@@ -211,7 +211,7 @@ pub fn do_projection_a_hub_of_far_voices_moved() {
             json!({"position": [at.x, at.y], "sections": [said]}),
         )
     }));
-    let doc = load_map(json!({"defaults": {"portal_beyond": 500.0}, "nodes": nodes}));
+    let doc = load_map(json!({"defaults": {"far_beyond": 500.0}, "nodes": nodes}));
     let hub = ident(&doc, 1);
     let paths = kids(&doc, hub, DocKind::Link);
     let mut p = Projected::new(doc);
@@ -226,7 +226,7 @@ pub fn do_projection_a_hub_of_far_voices_moved() {
         };
         let far = line.far.as_ref().expect("too long to follow");
         for end in &far.end {
-            let words = end.marker.flow.as_ref().expect("its words");
+            let words = end.words.flow.as_ref().expect("its words");
             assert!(!words.shaped.glyphs.is_empty() && end.inked.is_some());
         }
     }

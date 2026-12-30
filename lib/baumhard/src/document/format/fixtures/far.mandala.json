@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "name": "Far lines",
+  "theme": {
+    "active": "default",
+    "variants": {
+      "default": {
+        "link": "#aa88cc"
+      }
+    }
+  },
+  "verbs": [
+    {
+      "id": "open",
+      "name": "Open",
+      "steps": []
+    }
+  ],
+  "nodes": [
+    {
+      "id": 1,
+      "position": [0.0, 0.0],
+      "sections": [{"spans": [{"text": "source"}]}],
+      "links": [{"to": 2, "far": true}, {"to": 3, "size": 30.0, "color": "var(link)", "content": "~", "far": true, "label": {"t": 0.5, "offset": 2.0, "spans": [{"text": "target", "link": {"verb": "open"}}]}}, {"to": 2, "anchors": ["right", "auto"], "far": true, "label": {"spans": [{"text": "a set side"}]}}]
+    },
+    {
+      "id": 2,
+      "parent": 1,
+      "position": [300.0, 0.0],
+      "sections": [{"spans": [{"text": "a child drawn far"}]}],
+      "connector": {"far": true, "label": {"spans": [{"text": "up"}]}},
+      "links": [{"to": 1, "spans": [{"text": "."}]}]
+    },
+    {
+      "id": 3,
+      "position": [0.0, 300.0],
+      "sections": [{"spans": [{"text": "far away"}]}]
+    }
+  ]
+}

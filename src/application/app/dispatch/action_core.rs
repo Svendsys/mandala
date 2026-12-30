@@ -38,7 +38,8 @@ use super::the_map::OnTheMap;
 ///
 /// `hit` carries the pointer-event-only payload (what the press landed
 /// on, where it landed in canvas space): `CreateOrphanNode` places its
-/// node there, and `DoubleClickActivate` edits what it landed on.
+/// node there, and `DoubleClickActivate` edits or follows what it landed
+/// on.
 pub(in crate::application::app) fn dispatch_compatible(
     action: &Action,
     core: &mut InputContextCore<'_>,

@@ -7,7 +7,7 @@
       "position": [0.0, 0.0],
       "sections": [{"spans": [{"text": "Head"}, {"text": "line", "weight": "bold"}]}, {"spans": [{"text": "Body"}]}],
       "frame": {"rings": [{"size": 0.1, "spans": [{"text": "a ring of words"}]}]},
-      "links": [{"to": 3, "kind": "line", "content": "─"}, {"to": 3, "kind": "portal", "ends": [{"spans": [{"text": "◆"}], "label": {"spans": [{"text": "far"}]}}, {}]}]
+      "links": [{"to": 3, "content": "─"}, {"to": 3, "far": true, "label": {"spans": [{"text": "far"}]}}]
     },
     {
       "id": 2,

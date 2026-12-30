@@ -88,7 +88,7 @@
       "position": [0.0, 300.0],
       "zoom": {"min": 0.25},
       "sections": [{"spans": [{"text": "plain"}]}],
-      "links": [{"to": 2, "kind": "line"}]
+      "links": [{"to": 2}]
     }
   ]
 }

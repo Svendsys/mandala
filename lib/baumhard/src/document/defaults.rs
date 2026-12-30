@@ -14,11 +14,11 @@
 //! `BUILT_IN` is fully resolved: no `Option`, no theme variable, no
 //! palette reference. It is keyed by **where text is drawn**, not by
 //! the kind of the element that holds it: a span in a section, in a
-//! ring, on a connector, on a link, in a portal marker, and in a label
-//! on each of the three label hosts falls back to its own text, because
+//! ring, on a connector, on a link, and in a label on either of the two
+//! label hosts falls back to its own text, because
 //! today those draw at different sizes and in different colors.
 
-use crate::document::resolve::{BorderPoint, ResolvedText};
+use crate::document::resolve::ResolvedText;
 use crate::document::values::{
     Direction, Edge, FitMode, FontRef, FontSize, LineSpan, Percent, Rgba, Shape, Sides, StartPoint, Weight,
 };
@@ -48,25 +48,21 @@ pub const FIT_MAX: f32 = 2.0;
 /// map draws as it did.
 const CONNECTOR_COLOR: Rgba = Rgba::opaque(0x88, 0x88, 0x88);
 
-/// The color of line-link and portal text: `#aa88cc`, the old model's
-/// cross-link and portal edge defaults (`default_cross_link_edge` (gone),
-/// `default_portal_edge` (gone)), kept so a converted map draws as it did.
+/// The color of link text: `#aa88cc`, the old model's cross-link edge
+/// default (`default_cross_link_edge` (gone)), kept so a converted map draws as it did.
 const LINK_COLOR: Rgba = Rgba::opaque(0xaa, 0x88, 0xcc);
-
-/// The size of a portal marker, in points (#235's table).
-pub const PORTAL_MARKER_SIZE_PT: f32 = 50.0;
 
 /// The size of connector and link text, in points: the old model's
 /// connection default (`default_connection_font_size` (gone)), kept so a
 /// converted map draws as it did.
 pub const PATH_TEXT_SIZE_PT: f32 = 12.0;
 
-/// How far apart a connector's or line link's two ends may be, in canvas
+/// How far apart a connector's or link's two ends may be, in canvas
 /// units, before it draws at its two ends alone (ruling B19.1 on
 /// #316, #421). About twice the longest line of any shipped map — 25,344
 /// units, in `maps/stress_long_edges.mandala.json` — so that none of
 /// them is drawn differently.
-pub const PORTAL_BEYOND: f32 = 50_000.0;
+pub const FAR_BEYOND: f32 = 50_000.0;
 
 /// How much larger a label's text is than its path's (#235's table).
 pub const LABEL_SIZE_FACTOR: f32 = 1.1;
@@ -145,23 +141,8 @@ pub struct BuiltInLabel {
     pub offset: f32,
     /// The text of a label on a connector.
     pub on_connector: ResolvedText,
-    /// The text of a label on a line link.
+    /// The text of a label on a link.
     pub on_link: ResolvedText,
-    /// The text of a label beside a portal end.
-    pub on_portal_end: ResolvedText,
-}
-
-/// [`BUILT_IN`]'s portal-end fields.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BuiltInPortalEnd {
-    /// The position around the outline.
-    pub border_t: BorderPoint,
-    /// The distance from the outline.
-    pub offset: f32,
-    /// The marker drawn when the end has no spans.
-    pub content: &'static str,
-    /// Marker text.
-    pub text: ResolvedText,
 }
 
 /// Every built-in default, by where it applies.
@@ -177,15 +158,13 @@ pub struct BuiltIn {
     pub ring: BuiltInRing,
     /// Connectors and their caps.
     pub connector: BuiltInPath,
-    /// Line links and their caps.
+    /// Links and their caps.
     pub link: BuiltInPath,
     /// Labels.
     pub label: BuiltInLabel,
-    /// Portal ends.
-    pub portal_end: BuiltInPortalEnd,
     /// The distance between a path's ends past which it draws at
-    /// its two ends alone ([`PORTAL_BEYOND`]).
-    pub portal_beyond: f32,
+    /// its two ends alone ([`FAR_BEYOND`]).
+    pub far_beyond: f32,
 }
 
 /// The built-in defaults: the last tier of every resolution. See the
@@ -260,19 +239,6 @@ pub const BUILT_IN: BuiltIn = BuiltIn {
             CONNECTOR_COLOR,
         ),
         on_link: text(FontSize::Pt(PATH_TEXT_SIZE_PT * LABEL_SIZE_FACTOR), LINK_COLOR),
-        // Beside a portal end: the marker's size and color at 1:1,
-        // without the label factor, on purpose (#235's table).
-        on_portal_end: text(FontSize::Pt(PORTAL_MARKER_SIZE_PT), LINK_COLOR),
     },
-    portal_end: BuiltInPortalEnd {
-        // Face the other end, as the old model's unset `border_t` (gone)
-        // did.
-        border_t: BorderPoint::Auto,
-        // Flush, as its unset `perpendicular_offset` (gone) was.
-        offset: 0.0,
-        // #235's table: the first portal glyph.
-        content: "\u{25C8}",
-        text: text(FontSize::Pt(PORTAL_MARKER_SIZE_PT), LINK_COLOR),
-    },
-    portal_beyond: PORTAL_BEYOND,
+    far_beyond: FAR_BEYOND,
 };

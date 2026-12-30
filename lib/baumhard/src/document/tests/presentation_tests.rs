@@ -45,14 +45,14 @@ fn refusal(json: &str) -> (String, LoadErrorKind) {
 }
 
 /// A map to play on. Node 1 (top level) has two sections — spans "a"
-/// (30 pt) and "b", and "c" — a frame with two rings, a line link to
+/// (30 pt) and "b", and "c" — a frame with two rings, a link to
 /// node 5, and children 2 and 3; node 2 has child 4; nodes 3 and 5 are
 /// on channel 1.
 const MAP: &str = r##"{"format":1,"name":"t","theme":{"active":"d","variants":{"d":{"accent":"#ff0000","bg":"#000000"}}},
 "nodes":[
 {"id":1,"position":[0,0],"size":20.0,"sections":[{"spans":[{"text":"a","size":30.0},{"text":"b"}]},{"channel":1,"spans":[{"text":"c"}]}],
  "frame":{"rings":[{"spans":[{"text":"r0"}]},{"channel":1,"spans":[{"text":"r1"}]}]},
- "links":[{"to":5,"kind":"line"}]},
+ "links":[{"to":5}]},
 {"id":2,"parent":1,"position":[300,0],"sections":[{"spans":[{"text":"two"}]}]},
 {"id":4,"parent":2,"position":[600,0],"sections":[{"spans":[{"text":"four"}]}]},
 {"id":3,"parent":1,"channel":1,"position":[300,200],"sections":[{"spans":[{"text":"three"}]}]},
@@ -1084,7 +1084,7 @@ fn test_own_is_the_maps_element_under_whatever_plays() {
 /// What a presentation says of the rest of the map: the verbs it names,
 /// in its filter and in its mutations, and that it can show a node when
 /// it writes `set_hidden: false` — which only one that plays on nodes
-/// can write, and nothing gives a portal end a marker: a load refuses a
+/// can write: a load refuses a
 /// mutation of another kind than the target's.
 ///
 /// Controls: with the filter not walked, `peek` is not named; with the
@@ -1133,11 +1133,11 @@ fn test_a_presentation_mentions_the_verbs_it_names_and_what_it_can_show() {
         ),
         (Vec::new(), nothing)
     );
-    // A node's `set_hidden` on another target, and a portal end's marker
-    // on any, are no presentation: neither reads.
+    // A node's `set_hidden` on another target is no presentation, nor is
+    // a label's on a link: neither reads.
     for (target, mutation) in [
         ("sections", r#"{"node":{"set_hidden":false}}"#),
-        ("links", r#"{"portal_end":{"set_content":"◆"}}"#),
+        ("links", r#"{"label":{"set_t":0.5}}"#),
     ] {
         let (path, _) = refusal(&format!(
             r#"{{"id":"p","name":"P","play":"hold","target":"{target}","mutations":[{mutation}]}}"#
@@ -2361,7 +2361,6 @@ fn test_a_load_accepts_hidden_and_opacity_and_refuses_structure() {
         r#"{"node":{"remove":true}}"#,
         r#"{"node":{"insert_child":{"id":9}}}"#,
         r#"{"node":{"move":{"to":1}}}"#,
-        r#"{"link":{"set_kind":"portal"}}"#,
         r#"{"structure":{"remove":true}}"#,
         r#"{"section":{"split":{"at":1}}}"#,
     ] {

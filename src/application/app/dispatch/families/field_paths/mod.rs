@@ -2,8 +2,8 @@
 
 //! Field editing II on the one writer (V1-C6, #247): the Actions that
 //! set the fields of the paths between nodes — connectors and links —
-//! their caps and labels, and a link's kind. `SetEdgeType` is gone: a
-//! connector is always a line, and a cross-link is a link (D22).
+//! their caps and labels, and whether they are drawn as far lines.
+//! `SetEdgeType` is gone: a cross-link is a link (D22).
 //!
 //! **One Action, one request, one undo entry**, whatever the selection
 //! holds: each body reads its payload as the console verb that sets the
@@ -12,17 +12,15 @@
 //! through [`MindMapDocument::apply`] as `ChangeSource::Action` — the
 //! keystroke, a macro step and IPC `act.action` alike. A value that does
 //! not read, or a selection the Action reaches nothing in, applies
-//! nothing and is logged; a refusal the user is told of — `SetLinkKind`
-//! on a connector, a label Action on a portal link, a D28 refusal — is
-//! the status line's, and `act.action`'s `reason`
-//! (`DispatchOutcome::Refused`, #194). Every Action here runs on both
+//! nothing and is logged; a D28 refusal is the status line's, and
+//! `act.action`'s `reason` (`DispatchOutcome::Refused`, #194). Every Action here runs on both
 //! targets.
 
 use baumhard::document::writer::ChangeSource;
 
 use crate::application::document::{MindMapDocument, TRANSACTION_OPEN_STATUS};
 use crate::application::fields::path::{self, Geometry, LabelFields, PathFields};
-use crate::application::fields::{self, values, Refused};
+use crate::application::fields::{self, values, Refused, Steps};
 use crate::application::keybinds::Action;
 
 use super::super::cross_dispatch::{view_ctx, DispatchOutcome};
@@ -57,8 +55,8 @@ pub(in crate::application::app) fn run(
 /// The steps of a one-request Action of this family, and the label its
 /// entry carries; `None` for any other Action. Its one match is the
 /// family's one list of Actions.
-fn steps(action: &Action, doc: &MindMapDocument) -> Option<(path::Built, &'static str)> {
-    let fields = |fields: Result<PathFields, String>| -> path::Built { Ok(path::set(doc, &fields?)?) };
+fn steps(action: &Action, doc: &MindMapDocument) -> Option<(Steps, &'static str)> {
+    let fields = |fields: Result<PathFields, String>| -> Steps { path::set(doc, &fields?) };
     Some(match action {
         Action::SetPathAnchor { from, to } => (
             fields(values::anchor(from).and_then(|from| {
@@ -94,21 +92,12 @@ fn steps(action: &Action, doc: &MindMapDocument) -> Option<(path::Built, &'stati
                     doc,
                     start.as_ref().map(Option::as_deref),
                     end.as_ref().map(Option::as_deref),
-                )
-                .map_err(Refused::from),
+                ),
                 "path cap",
             )
         }
-        Action::ResetPath => (
-            path::geometry(doc, Geometry::Reset).map_err(Refused::from),
-            "path reset",
-        ),
-        Action::SetLinkKind(kind) => (
-            values::link_kind(kind)
-                .map_err(Refused::from)
-                .and_then(|kind| path::link_kind(doc, kind)),
-            "link kind",
-        ),
+        Action::ResetPath => (path::geometry(doc, Geometry::Reset), "path reset"),
+        Action::ToggleFar => (path::far(doc, None), "path far"),
         Action::SetLabelText(text) if text.is_empty() => (path::delete_label(doc), "label delete"),
         Action::SetLabelText(text) => (
             path::label(
@@ -121,9 +110,7 @@ fn steps(action: &Action, doc: &MindMapDocument) -> Option<(path::Built, &'stati
             "label text",
         ),
         Action::SetLabelPosition { t, offset } => (
-            label_position(t, offset)
-                .map_err(Refused::from)
-                .and_then(|fields| path::label(doc, &fields)),
+            label_position(t, offset).and_then(|fields| path::label(doc, &fields)),
             "label position",
         ),
         _ => return None,
@@ -157,7 +144,6 @@ fn answer(result: Result<bool, Refused>) -> DispatchOutcome {
         Ok(true) => DispatchOutcome::Handled,
         Ok(false) => DispatchOutcome::Unhandled,
         Err(Refused::Busy) => DispatchOutcome::Refused(TRANSACTION_OPEN_STATUS),
-        Err(Refused::Declined(why)) => DispatchOutcome::Refused(why),
         Err(Refused::Because(why)) => {
             log::warn!("path edit: {why}");
             DispatchOutcome::Unhandled

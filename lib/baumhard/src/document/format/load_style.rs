@@ -10,9 +10,7 @@
 
 use crate::document::bounds;
 use crate::document::element::DocKind;
-use crate::document::element::{
-    FlowStyle, FrameStyle, LabelStyle, PortalEndStyle, RingLayoutStyle, TextStyle,
-};
+use crate::document::element::{FlowStyle, FrameStyle, LabelStyle, RingLayoutStyle, TextStyle};
 use crate::document::format::dto::DirectionDto;
 use crate::document::format::from_dto::{Builder, LoadResult};
 use crate::document::format::spelling::{ColorDto, FitDto, LineSpanDto, SidesDto, StartDto, WeightDto};
@@ -73,20 +71,6 @@ pub(crate) struct FlowIn<'a> {
     pub size: Option<f32>,
     /// `color`.
     pub color: Option<&'a ColorDto<'a>>,
-    /// `content`.
-    pub content: Option<&'a str>,
-}
-
-/// A view of a portal end's style keys.
-pub(crate) struct PortalIn<'a> {
-    /// `border_t`.
-    pub border_t: Option<f32>,
-    /// `offset`.
-    pub offset: Option<f32>,
-    /// `color`.
-    pub color: Option<&'a ColorDto<'a>>,
-    /// `size`.
-    pub size: Option<f32>,
     /// `content`.
     pub content: Option<&'a str>,
 }
@@ -201,20 +185,6 @@ impl Builder {
             t: self.opt_number("t", t, bounds::check_unit_interval)?,
             offset: self.opt_number("offset", offset, bounds::check_canvas_coord)?,
             text: self.text_style(text, Unit::of_tier(DocKind::Label))?,
-        })
-    }
-
-    /// A portal end's style. Its `size` is in points.
-    pub(super) fn portal_end_style(&mut self, end: PortalIn<'_>) -> LoadResult<PortalEndStyle> {
-        Ok(PortalEndStyle {
-            border_t: self.opt_number("border_t", end.border_t, bounds::check_unit_interval)?,
-            offset: self.opt_number("offset", end.offset, bounds::check_canvas_coord)?,
-            color: match end.color {
-                Some(color) => Some(self.color("color", color)?),
-                None => None,
-            },
-            size: self.opt_number("size", end.size, bounds::check_font_size_pt)?,
-            content: end.content.map(str::to_string),
         })
     }
 }

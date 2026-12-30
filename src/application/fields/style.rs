@@ -2,7 +2,7 @@
 
 //! Style across the selection: `color`, `font` and `zoom`, applied to
 //! every selected element whatever its kind — nodes, sections, paths
-//! (connectors and links), labels, caps and portal ends — and to a
+//! (connectors and links), labels and caps — and to a
 //! selected range of a section's text ([`Selection::range`]).
 //!
 //! | Selected | `text` color | `border` color | `ring` color | font | zoom |
@@ -12,9 +12,8 @@
 //! | a range of a section | the spans in it | — | — | the spans in it | — |
 //! | a connector or a link | its color | its color | — | size its own; face, weight, slant its spans' | its window |
 //! | a label or a cap | its text | its text | — | its text | — |
-//! | a portal end | its marker | its marker | — | size its own; the rest its spans' | — |
 //!
-//! `border` on a path, a label, a cap or a portal end is `text`, as on
+//! `border` on a path, a label or a cap is `text`, as on
 //! `main`, where each had one color. A key that reaches nothing selected
 //! is refused, naming the key.
 //!
@@ -25,7 +24,7 @@ use baumhard::document::element::{DocElement, DocKind};
 use baumhard::document::ids::Document;
 use baumhard::document::mutation::compose;
 use baumhard::document::mutation::ops::{
-    DocMutation, FrameOp, LabelOp, NodeOp, PathOp, PortalEndOp, RingOp, SectionOp, SpanOp, TextOp,
+    DocMutation, FrameOp, LabelOp, NodeOp, PathOp, RingOp, SectionOp, SpanOp, TextOp,
 };
 use baumhard::document::values::{ColorRef, FontRef, FontSize, Weight, ZoomWindow};
 
@@ -96,9 +95,6 @@ pub(crate) fn color_of(
             (DocKind::Connector | DocKind::Link, ColorAxis::Text | ColorAxis::Border) => {
                 groups.add(d, id, (), || vec![DocMutation::Path(PathOp::SetColor(color))])
             }
-            (DocKind::PortalEnd, ColorAxis::Text | ColorAxis::Border) => groups.add(d, id, (), || {
-                vec![DocMutation::PortalEnd(PortalEndOp::SetColor(color))]
-            }),
             (DocKind::Label | DocKind::CapStart | DocKind::CapEnd, ColorAxis::Text | ColorAxis::Border)
             | (DocKind::Node | DocKind::Section | DocKind::Span, ColorAxis::Text)
             | (DocKind::Frame | DocKind::Ring, ColorAxis::Border)
@@ -168,11 +164,8 @@ pub(crate) fn font(doc: &MindMapDocument, font: Font) -> Steps {
     for id in doc.selection.iter() {
         let Some(kind) = kind_of(d, id) else { continue };
         match kind {
-            DocKind::Connector | DocKind::Link | DocKind::PortalEnd => {
-                let size = font.size.map(|size| match kind {
-                    DocKind::PortalEnd => DocMutation::PortalEnd(PortalEndOp::SetSize(size)),
-                    _ => DocMutation::Path(PathOp::SetSize(size)),
-                });
+            DocKind::Connector | DocKind::Link => {
+                let size = font.size.map(|size| DocMutation::Path(PathOp::SetSize(size)));
                 groups.add(d, id, true, || size.into_iter().collect());
                 let spans: Vec<DocMutation> = font
                     .ops(false)

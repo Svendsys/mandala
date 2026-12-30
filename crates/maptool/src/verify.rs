@@ -56,20 +56,6 @@
 //!   `visible`, the map's defaults and the built-in value, and holds no
 //!   rings — it draws nothing. No edit can add a ring, so none can make it
 //!   draw something.
-//! - **A portal link whose ends both have no content**: each end has no
-//!   spans and no `content` of its own, and the content it resolves to
-//!   through the map's defaults is empty, so neither end draws a marker —
-//!   unless an edit gives one. Which ends an edit reaches is, in general,
-//!   decided when it runs, as above, so with an edit in the map that
-//!   writes a portal end's `set_content` to a non-empty marker no such
-//!   portal is reported. "Content" is judged two ways on purpose: an end
-//!   saved with its own `content: ""` is not reported, since an explicit
-//!   empty marker in the file is the author's choice; an edit counts only
-//!   if the marker it gives draws, so its `set_content: ""` (or `null`,
-//!   which inherits the defaults' empty content) does not. An edit cannot
-//!   give an end spans or change the defaults. A presentation cannot
-//!   mark a portal end at all: it has no mutator, and none of its
-//!   targets is a portal end.
 //! - **A name a map's own edit or presentation writes that the map does
 //!   not define**
 //!   (V1-B40, #359): a verb, a theme variable (`var(name)`, in any color
@@ -123,8 +109,7 @@
 //! the user's `edits.json`; `format/edits.md` "Where edits come from";
 //! and the presentations' likewise) also run on a map, and they are
 //! outside what a map file can be judged on: `verify` does not read
-//! them, and the hidden-node and portal warnings say "in the map" for
-//! that reason.
+//! them, and the hidden-node warning says "in the map" for that reason.
 //!
 //! Each warning names its place as `grep` does: `#<id>` and the path
 //! below the node, or a definition's path for a verb.
@@ -133,11 +118,11 @@ use baumhard::arena::NodeId;
 use baumhard::document::edit::{Mention, Named, Shows};
 use baumhard::document::element::{DocElement, DocKind, Triggers};
 use baumhard::document::ids::Document;
-use baumhard::document::resolve::{resolve_frame, resolve_portal_end, Content};
-use baumhard::document::values::{LinkKind, LinkTarget, VerbId};
+use baumhard::document::resolve::resolve_frame;
+use baumhard::document::values::{LinkTarget, VerbId};
 use baumhard::document::verb::Step;
 
-use crate::map::{ident, is, link, text_owners, Nodes};
+use crate::map::{ident, is, text_owners, Nodes};
 
 /// Every warning `doc` earns, in this order: the nodes' in pre-order —
 /// each node's own, then its frame's, then its links' — then the names
@@ -157,7 +142,7 @@ pub fn warnings(doc: &Document) -> Vec<String> {
     let mut out = Vec::new();
     let definitions = doc.definitions();
     let mut referenced = vec![false; definitions.verbs.len()];
-    let (mut reveals, mut marks_portal_ends) = (false, false);
+    let mut reveals = false;
     // What each definition names and can show, an edit or a
     // presentation: every field of `Shows` by name, so one added fails
     // to compile here instead of going uncounted.
@@ -200,13 +185,8 @@ pub fn warnings(doc: &Document) -> Vec<String> {
             }
         }));
     }
-    for Shows {
-        reveals: reveal,
-        marks_portal_ends: marks,
-    } in shown
-    {
+    for Shows { reveals: reveal } in shown {
         reveals |= reveal;
-        marks_portal_ends |= marks;
     }
     // What the verbs' steps name: the presentations they start and
     // stop, and the verbs they run. Every step kind by name, so one added
@@ -257,21 +237,9 @@ pub fn warnings(doc: &Document) -> Vec<String> {
                 }
             }
         });
-        let mut links = 0;
         for child in doc.children(node) {
             if is(doc, child, DocKind::Frame) && empty_frame(doc, child) {
                 out.push(format!("#{id} frame: visible with no rings"));
-            }
-            if let Some(link) = link(doc, child) {
-                if link.kind == LinkKind::Portal
-                    && !marks_portal_ends
-                    && doc.children(child).all(|end| empty_end(doc, end))
-                {
-                    out.push(format!(
-                        "#{id} links[{links}]: a portal whose ends both have no content, and no edit in the map gives one"
-                    ));
-                }
-                links += 1;
             }
         }
     }
@@ -316,17 +284,6 @@ pub fn warnings(doc: &Document) -> Vec<String> {
 fn empty_frame(doc: &Document, frame: NodeId) -> bool {
     resolve_frame(doc.tree(), frame, &mut ()).visible
         && !doc.children(frame).any(|id| is(doc, id, DocKind::Ring))
-}
-
-/// Whether the portal end `end` has no spans, no `content` of its own,
-/// and resolves to empty content.
-fn empty_end(doc: &Document, end: NodeId) -> bool {
-    let Some(DocElement::PortalEnd(data)) = doc.get(end) else {
-        return false;
-    };
-    data.style.content.is_none()
-        && !doc.children(end).any(|id| is(doc, id, DocKind::Span))
-        && matches!(resolve_portal_end(doc.tree(), end, &mut ()).content, Content::Text(text) if text.is_empty())
 }
 
 #[cfg(test)]
@@ -408,7 +365,7 @@ mod tests {
             warned(verbs, by_trigger),
             [r#"verbs[1] "stay": defined, and nothing refers to it"#]
         );
-        let by_span = r#"{"id": 1, "position": [0, 0], "links": [{"to": 2, "kind": "portal", "ends": [{}, {"label": {"spans": [{"text": "b", "link": {"verb": "go"}}]}}]}]},
+        let by_span = r#"{"id": 1, "position": [0, 0], "links": [{"to": 2, "far": true, "label": {"spans": [{"text": "b", "link": {"verb": "go"}}]}}]},
                          {"id": 2, "position": [0, 0]}"#;
         assert_eq!(
             warned(verbs, by_span),
@@ -475,35 +432,6 @@ mod tests {
             ["#2 frame: visible with no rings"]
         );
         assert!(warned("", &node(r#"{"rings": [{}]}"#)).is_empty());
-    }
-
-    /// A portal whose ends both draw nothing is reported by its place
-    /// among the node's links. Not reported: the same ends when the
-    /// defaults leave the content unset (the built-in marker applies), an
-    /// end with spans, and an end with `content` of its own.
-    ///
-    /// Control: testing one end in place of both (`any`) fails the case
-    /// where only the first end has spans; dropping the own-`content`
-    /// test fails the last case, whose own empty content resolves empty.
-    #[test]
-    fn test_verify_warns_of_a_portal_whose_ends_have_no_content() {
-        let empty = r#""defaults": {"portal_end": {"content": ""}},"#;
-        let nodes = |ends: &str| {
-            format!(
-                r#"{{"id": 1, "position": [0, 0], "links": [{{"to": 2, "kind": "line"}}, {{"to": 2, "kind": "portal", "ends": {ends}}}]}},
-                   {{"id": 2, "position": [0, 0]}}"#
-            )
-        };
-        assert_eq!(
-            warned(
-                empty,
-                &nodes(r#"[{}, {"label": {"spans": [{"text": "a label is not a marker"}]}}]"#)
-            ),
-            ["#1 links[1]: a portal whose ends both have no content, and no edit in the map gives one"]
-        );
-        assert!(warned("", &nodes("[{}, {}]")).is_empty());
-        assert!(warned(empty, &nodes(r#"[{"spans": [{"text": "x"}]}, {}]"#)).is_empty());
-        assert!(warned(empty, &nodes(r#"[{}, {"content": ""}]"#)).is_empty());
     }
 
     /// The map the ruling on #250 answers: one verb, `go`, which only an
@@ -613,35 +541,6 @@ mod tests {
         );
     }
 
-    /// A map with an edit that writes a portal end's `set_content` to a
-    /// marker reports no portal whose ends have none; one that writes it
-    /// empty, or to `null` (which inherits the defaults' empty content),
-    /// gives no marker, and the portal is reported.
-    ///
-    /// Control: dropping the `SetContent` arm fails the first assertion;
-    /// dropping its non-empty guard fails the second; counting `null` as a
-    /// marker fails the third. Not recursing into a mutator's children
-    /// also fails the first, since the portal end is reached from a
-    /// `void` link root.
-    #[test]
-    fn test_verify_counts_an_edit_that_marks_a_portal_end() {
-        let header = |content: &str| {
-            format!(
-                r#""defaults": {{"portal_end": {{"content": ""}}}},
-                   "edits": [{{"id": "e", "name": "E", "reach": "self", "target": "links",
-                     "mutator": {{"void": {{"kind": "link", "channel": 0, "children": [
-                       {{"macro": {{"kind": "portal_end", "channel": 0, "mutations": [{{"portal_end": {{"set_content": {content}}}}}]}}}}]}}}}}}],"#
-            )
-        };
-        let nodes = r#"{"id": 1, "position": [0, 0], "links": [{"to": 2, "kind": "portal"}]},
-                       {"id": 2, "position": [0, 0]}"#;
-        let warning =
-            ["#1 links[0]: a portal whose ends both have no content, and no edit in the map gives one"];
-        assert_eq!(warned(&header(r#""◆""#), nodes), Vec::<String>::new());
-        assert_eq!(warned(&header(r#""""#), nodes), warning);
-        assert_eq!(warned(&header("null"), nodes), warning);
-    }
-
     /// A presentation in the map refers to the verbs it names, as an
     /// edit does — in its mutations and in its filter — and to nothing
     /// else: `stay`, which nothing names, is still reported.
@@ -694,29 +593,22 @@ mod tests {
     }
 
     /// What one edit counts stays counted when later edits count
-    /// nothing: the first edit reveals and names `go`, the second marks a
-    /// portal end, and the third does neither. A hidden node, an empty
-    /// portal and `go` are then all unreported.
+    /// nothing: the first edit reveals and names `go`, and the second does
+    /// neither. A hidden node and `go` are then both unreported.
     ///
     /// Controls, each run: `reveals |= reveal` made `reveals = reveal`
-    /// reports node 1; `marks_portal_ends |= marks` made `=` reports the
-    /// portal; clearing `referenced` at the start of each edit
+    /// reports node 1; clearing `referenced` at the start of each edit
     /// reports `go`.
     #[test]
     fn test_verify_keeps_what_an_earlier_edit_counts() {
-        let header = r#""defaults": {"portal_end": {"content": ""}},
-            "verbs": [{"id": "go", "name": "Go", "steps": []}],
+        let header = r#""verbs": [{"id": "go", "name": "Go", "steps": []}],
             "edits": [
               {"id": "a", "name": "A", "reach": "self", "target": "node",
                "mutations": [{"node": {"set_hidden": false}}, {"node": {"set_click": "go"}}]},
-              {"id": "b", "name": "B", "reach": "self", "target": "links",
-               "mutator": {"void": {"kind": "link", "channel": 0, "children": [
-                 {"macro": {"kind": "portal_end", "channel": 0, "mutations": [{"portal_end": {"set_content": "◆"}}]}}]}}},
-              {"id": "c", "name": "C", "reach": "self", "target": "node",
+              {"id": "b", "name": "B", "reach": "self", "target": "node",
                "mutations": [{"node": {"set_folded": true}}]}
             ],"#;
-        let nodes = r#"{"id": 1, "position": [0, 0], "hidden": true, "links": [{"to": 2, "kind": "portal"}]},
-                       {"id": 2, "position": [0, 0]}"#;
+        let nodes = r#"{"id": 1, "position": [0, 0], "hidden": true}"#;
         assert_eq!(warned(header, nodes), Vec::<String>::new());
     }
 

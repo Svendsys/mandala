@@ -15,22 +15,20 @@
 use crate::document::bounds::{MAX_CANVAS_COORD, MAX_FONT_SIZE_PT, MIN_FONT_SIZE_PT, MIN_REL_SIZE};
 use crate::document::element::{
     CapData, ConnectorData, DefaultsData, DirectionalGlyphs, DocElement, FlowStyle, FrameData, FrameStyle,
-    LabelData, LabelStyle, LinkData, MapData, NodeData, NodeStyle, PaletteData, PathData, PortalEndData,
-    PortalEndStyle, RingData, RingLayoutStyle, RingStyle, SectionData, SpanData, TextStyle, ThemeData,
-    ThemeVariant, Triggers,
+    LabelData, LabelStyle, LinkData, MapData, NodeData, NodeStyle, PaletteData, PathData, RingData,
+    RingLayoutStyle, RingStyle, SectionData, SpanData, TextStyle, ThemeData, ThemeVariant, Triggers,
 };
 use crate::document::format::load;
 use crate::document::ids::NodeIdent;
 use crate::document::mutation::inherited::{inherited_seed, DocInherited};
 use crate::document::mutation::ops::{
-    DefaultsOp, DocMutation, FrameOp, LabelOp, LayoutOp, LinkOp, MapOp, NodeOp, PaletteOp, PathOp,
-    PortalEndOp, RingOp, SectionOp, SpanOp, TextOp, ThemeOp,
+    DefaultsOp, DocMutation, FrameOp, LabelOp, LayoutOp, MapOp, NodeOp, PaletteOp, PathOp, RingOp, SectionOp,
+    SpanOp, TextOp, ThemeOp,
 };
 use crate::document::tests::test_support::{example, palette_group};
 use crate::document::values::{
-    Align, Anchor, ColorRef, Direction, Edge, FamilyName, FitMode, FontRef, FontSize, LineSpan, LinkKind,
-    LinkTarget, PaletteId, Percent, PlainColor, Rgba, Shape, Sides, StartPoint, VarId, VerbId, Weight,
-    ZoomWindow,
+    Align, Anchor, ColorRef, Direction, Edge, FamilyName, FitMode, FontRef, FontSize, LineSpan, LinkTarget,
+    PaletteId, Percent, PlainColor, Rgba, Shape, Sides, StartPoint, VarId, VerbId, Weight, ZoomWindow,
 };
 use crate::engine::mutation::Mutation;
 use crate::font::fonts::AppFont;
@@ -165,7 +163,6 @@ fn rich_link() -> DocElement {
     let (_, ids) = example();
     DocElement::Link(LinkData {
         to: ids.c,
-        kind: LinkKind::Line,
         path: rich_path(),
     })
 }
@@ -182,19 +179,6 @@ fn rich_label() -> DocElement {
             t: Some(0.3),
             offset: Some(-4.0),
             text: rich_text(FontSize::Pt(11.0)),
-        },
-    })
-}
-
-fn rich_portal_end() -> DocElement {
-    DocElement::PortalEnd(PortalEndData {
-        end: 1,
-        style: PortalEndStyle {
-            border_t: Some(0.6),
-            offset: Some(3.0),
-            color: Some(ColorRef::Rgba(Rgba::opaque(5, 5, 5))),
-            size: Some(40.0),
-            content: Some("*".to_string()),
         },
     })
 }
@@ -306,13 +290,6 @@ fn label_style(e: &mut DocElement) -> &mut LabelStyle {
     match e {
         DocElement::Label(l) => &mut l.style,
         other => panic!("not a label: {other:?}"),
-    }
-}
-
-fn end_style(e: &mut DocElement) -> &mut PortalEndStyle {
-    match e {
-        DocElement::PortalEnd(p) => &mut p.style,
-        other => panic!("not a portal end: {other:?}"),
     }
 }
 
@@ -856,6 +833,9 @@ pub fn do_document_path_ops_write_their_field() {
             &s,
             |e| path(e).visible = false,
         );
+        case("SetFar", &p, DocMutation::Path(PathOp::SetFar(true)), &s, |e| {
+            path(e).far = true
+        });
         let zoom = Some(ZoomWindow {
             min: Some(1.0),
             max: Some(2.0),
@@ -864,26 +844,15 @@ pub fn do_document_path_ops_write_their_field() {
             path(e).zoom = zoom
         });
     }
-    case(
-        "SetKind",
-        &rich_link(),
-        DocMutation::Link(LinkOp::SetKind(LinkKind::Portal)),
-        &s,
-        |e| match e {
-            DocElement::Link(l) => l.kind = LinkKind::Portal,
-            _ => unreachable!(),
-        },
-    );
 }
 
 #[test]
-fn test_document_cap_label_and_portal_end_ops_write_their_field() {
-    do_document_cap_label_and_portal_end_ops_write_their_field();
+fn test_document_cap_and_label_ops_write_their_field() {
+    do_document_cap_and_label_ops_write_their_field();
 }
 
-/// Every `TextOp` that sets a field, on a cap; every `LabelOp` and
-/// `PortalEndOp`.
-pub fn do_document_cap_label_and_portal_end_ops_write_their_field() {
+/// Every `TextOp` that sets a field, on a cap; every `LabelOp`.
+pub fn do_document_cap_and_label_ops_write_their_field() {
     let s = outside();
     let cap = rich_cap();
     let color = Some(ColorRef::Palette(crate::document::values::PaletteField::Text));
@@ -926,43 +895,6 @@ pub fn do_document_cap_label_and_portal_end_ops_write_their_field() {
         DocMutation::Label(LabelOp::Text(TextOp::SetItalic(Some(true)))),
         &s,
         |e| label_style(e).text.italic = Some(true),
-    );
-
-    let end = rich_portal_end();
-    case(
-        "SetBorderT",
-        &end,
-        DocMutation::PortalEnd(PortalEndOp::SetBorderT(None)),
-        &s,
-        |e| end_style(e).border_t = None,
-    );
-    case(
-        "SetOffset",
-        &end,
-        DocMutation::PortalEnd(PortalEndOp::SetOffset(Some(1.0))),
-        &s,
-        |e| end_style(e).offset = Some(1.0),
-    );
-    case(
-        "SetColor",
-        &end,
-        DocMutation::PortalEnd(PortalEndOp::SetColor(None)),
-        &s,
-        |e| end_style(e).color = None,
-    );
-    case(
-        "SetSize",
-        &end,
-        DocMutation::PortalEnd(PortalEndOp::SetSize(Some(60.0))),
-        &s,
-        |e| end_style(e).size = Some(60.0),
-    );
-    case(
-        "SetContent",
-        &end,
-        DocMutation::PortalEnd(PortalEndOp::SetContent(None)),
-        &s,
-        |e| end_style(e).content = None,
     );
 }
 

@@ -274,7 +274,7 @@ pub const MAX_UNITS: usize = 2048;
 /// The most samples `untangle` may take in one check of a map, every
 /// projection of the check together: past it the check is abandoned and
 /// the map counted as cut short (see the module docs). Chosen from
-/// counts: the two seeds this bound was made for, each a line link beside
+/// counts: the two seeds this bound was made for, each a link beside
 /// a connector (`line_link_beside_connector_*`), take 769,760 and 461,832
 /// in a check and are projected where a face draws the first's keycap a
 /// color emoji wide (its node is narrower where none does, and its check
@@ -404,7 +404,6 @@ pub fn within_bound(doc: &Document) -> bool {
             DocElement::Connector(c) => c.path.control_points.iter().all(|&p| near(p)),
             DocElement::Link(l) => l.path.control_points.iter().all(|&p| near(p)),
             DocElement::Label(label) => label.style.offset.is_none_or(|o| o.abs() <= EXTENT),
-            DocElement::PortalEnd(end) => end.style.offset.is_none_or(|o| o.abs() <= EXTENT),
             DocElement::Frame(_) => {
                 outline_near(tree, id) && repeat_rings_fit(tree, id) && text_frames_fit(tree, id)
             }
@@ -1795,7 +1794,7 @@ pub(crate) fn count_lays_afresh() {
 /// And no `repeat` ring's lays in search of its push took more steps
 /// together than [`RING_SEARCH_STEPS`] (`flow::MOST_RING_SEARCH`, #400).
 ///
-/// And every connector's and line link's body laid along its open path,
+/// And every connector's and link's body laid along its open path,
 /// as the projection laid them since `flow::MOST_OPEN_LAY` was last
 /// cleared, which it is wherever `MOST_RING_LAY` is: no body's lay took
 /// more steps than the most any body of the map may take
@@ -1932,9 +1931,9 @@ pub(crate) fn rings_clear_their_outlines(p: &Projected) -> Result<usize, String>
     Ok(held)
 }
 
-/// Whether every connector and line link of `p` is held to what a line may
+/// Whether every connector and link of `p` is held to what a line may
 /// be drawn with (#316): a body of at most `flow::MAX_LINE_GLYPHS`, and
-/// one drawn as portals, or too far apart to be laid, with nothing laid
+/// a far one, or one too far apart to be laid, with nothing laid
 /// along a path. O(its lines).
 fn lines_within_their_limits(p: &Projected) -> Result<(), String> {
     use crate::flow::MAX_LINE_GLYPHS;
@@ -1964,12 +1963,12 @@ fn lines_within_their_limits(p: &Projected) -> Result<(), String> {
 /// allows it past the outline: the sums that place it and read it back.
 const CLEAR_STEPS: f32 = 16.0;
 
-/// The most glyph steps any connector's or line link's body in `p` laid
+/// The most glyph steps any connector's or link's body in `p` laid
 /// along its open path may take (#387): `flow::open_work_steps` of each,
 /// read as the projector holds it — its input as shaped, its resolved fit,
 /// spacing and style, and its curves as its stage built and placed them,
 /// whose tables it builds again as the placement does — the largest of
-/// them. One whose lay stopped at its glyph limit is drawn as portals and
+/// them. One whose lay stopped at its glyph limit is a far line and
 /// keeps no curves (#316), so they are built again as its stage built
 /// them. A body laid as whole glyphs (`stages::laid_pitched`, the stage's
 /// own test) is not laid along its path, and counts nothing; nor does one
@@ -2227,11 +2226,10 @@ pub fn sweep(
         if !updated(p).map_err(|e| at(name, e))? {
             return Ok(());
         }
-        // A link's switch of kind always: only its undo marks a path that
-        // is still the other kind (the review of #419), and one edit in
-        // three of one in eighty rarely met it on a link that holds what
-        // the switch takes.
-        if name == "compose::set_link_kind" || c.one_in(3) {
+        // Turning a line far, or whole again, always: its undo gives a
+        // voice's place back to the line, and one edit in three of one in
+        // eighty rarely meets it on a line another voice stands by.
+        if name.ends_with("::SetFar") || c.one_in(3) {
             p.doc.undo();
             if !updated(p).map_err(|e| at(&format!("undo of {name}"), e))? {
                 return Ok(());

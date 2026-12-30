@@ -351,8 +351,7 @@ fn test_pan_leaves_zoom_and_viewport_size_untouched() {
     assert_eq!(cam.viewport_size, initial_viewport);
 }
 
-/// `SetPosition` (used by `set_camera_center` for portal double-click
-/// pan-to) must also leave zoom / viewport_size alone.
+/// `SetPosition` (used by `set_camera_center` to jump to a node) must also leave zoom / viewport_size alone.
 #[test]
 fn test_set_position_leaves_zoom_and_viewport_size_untouched() {
     let mut cam = Camera2D::new(800, 600);

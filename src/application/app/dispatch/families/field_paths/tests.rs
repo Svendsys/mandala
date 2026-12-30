@@ -7,9 +7,9 @@
 //! `execute_console_line` and IPC `act.console` run before they sync).
 //!
 //! The fixture: node 1 links to node 3 (a bare line), to node 4 (a line
-//! drawn `─`, with a label) and to node 4 again (a portal); node 2,
+//! drawn `─`, with a label) and to node 4 again (a far line); node 2,
 //! node 1's child, has a connector drawn `─` with an end cap and a
-//! label; node 3's line link is straight, colored and hidden; node 4's
+//! label; node 3's link is straight, colored and hidden; node 4's
 //! passes through one control point, draws in a zoom window and holds a
 //! span. The built-in content of a connector and a link is `·`.
 //!
@@ -33,7 +33,6 @@ use crate::application::app::dispatch::families::projected::Projected;
 use crate::application::console::parser::{parse, Args, ParseResult};
 use crate::application::console::{ConsoleEffects, ExecResult};
 use crate::application::document::MindMapDocument;
-use crate::application::fields::path::{LABEL_ON_A_PORTAL, LINK_KIND_ON_A_CONNECTOR};
 use crate::application::keybinds::Action;
 use crate::application::view::inspect::children_of_kind;
 
@@ -66,15 +65,15 @@ enum PathRef {
 
 /// Node 2's connector.
 const C2: PathRef = PathRef::Connector(2);
-/// Node 1's bare line link to node 3.
+/// Node 1's bare link to node 3.
 const L13: PathRef = PathRef::Link(1, 0);
-/// Node 1's labeled line link to node 4.
+/// Node 1's labeled link to node 4.
 const L14: PathRef = PathRef::Link(1, 1);
-/// Node 1's portal link to node 4.
-const P14: PathRef = PathRef::Link(1, 2);
-/// Node 3's straight, hidden line link.
+/// Node 1's far link to node 4.
+const F14: PathRef = PathRef::Link(1, 2);
+/// Node 3's straight, hidden link.
 const L32: PathRef = PathRef::Link(3, 0);
-/// Node 4's line link through one control point.
+/// Node 4's link through one control point.
 const L41: PathRef = PathRef::Link(4, 0);
 
 /// The element `path` names.
@@ -160,15 +159,14 @@ struct Case {
 
 /// The fixture's spellings of its paths.
 const C2_TEXT: &str = r#""connector": {"content": "─", "cap_end": {"spans": [{"text": ">"}]}, "label": {"t": 0.5, "spans": [{"text": "child"}]}}"#;
-const L13_TEXT: &str = r#"{"to": 3, "kind": "line"}"#;
-const L14_TEXT: &str = r#"{"to": 4, "kind": "line", "content": "─", "label": {"spans": [{"text": "see"}]}}"#;
-const P14_TEXT: &str = r#"{"to": 4, "kind": "portal"}"#;
-const L32_TEXT: &str =
-    r##"{"to": 2, "kind": "line", "color": "#00ff00", "straight": true, "visible": false}"##;
-const L41_TEXT: &str = r#"{"to": 1, "kind": "line", "fit": "repeat", "spacing": 2.0, "size": 9.0, "anchors": ["top", "left"], "control_points": [[0.0, -30.0]], "zoom": {"min": 0.5}, "spans": [{"text": "~"}]}"#;
+const L13_TEXT: &str = r#"{"to": 3}"#;
+const L14_TEXT: &str = r#"{"to": 4, "content": "─", "label": {"spans": [{"text": "see"}]}}"#;
+const F14_TEXT: &str = r#"{"to": 4, "far": true}"#;
+const L32_TEXT: &str = r##"{"to": 2, "color": "#00ff00", "straight": true, "visible": false}"##;
+const L41_TEXT: &str = r#"{"to": 1, "fit": "repeat", "spacing": 2.0, "size": 9.0, "anchors": ["top", "left"], "control_points": [[0.0, -30.0]], "zoom": {"min": 0.5}, "spans": [{"text": "~"}]}"#;
 /// Node 4's link once reset: every field it inherits gone, the zoom
 /// window and the span kept.
-const L41_RESET: &str = r#"{"to": 1, "kind": "line", "zoom": {"min": 0.5}, "spans": [{"text": "~"}]}"#;
+const L41_RESET: &str = r#"{"to": 1, "zoom": {"min": 0.5}, "spans": [{"text": "~"}]}"#;
 
 /// Every console form and every Action of the family.
 const CASES: &[Case] = &[
@@ -197,26 +195,26 @@ const CASES: &[Case] = &[
         )],
     },
     Case {
-        name: "path fit and color on a line link",
+        name: "path fit and color on a link",
         select: &[L13],
         input: Input::Line("path fit=once:· color=palette(text)"),
         edits: &[(
             L13_TEXT,
-            r#"{"to": 3, "kind": "line", "fit": {"once": {"filler": "·"}}, "color": "palette(text)"}"#,
+            r#"{"to": 3, "fit": {"once": {"filler": "·"}}, "color": "palette(text)"}"#,
         )],
     },
     Case {
-        name: "path passes over a portal link beside a line link",
-        select: &[P14, L13],
+        name: "path size= on a far line",
+        select: &[F14],
         input: Input::Line("path size=9"),
-        edits: &[(L13_TEXT, r#"{"to": 3, "kind": "line", "size": 9.0}"#)],
+        edits: &[(F14_TEXT, r#"{"to": 4, "size": 9.0, "far": true}"#)],
     },
     Case {
         name: "SetPathContent on three links is one entry",
         select: &[L13, L32, L41],
         input: Input::Act(|| Action::SetPathContent("·".into())),
         edits: &[
-            (L13_TEXT, r#"{"to": 3, "kind": "line", "content": "·"}"#),
+            (L13_TEXT, r#"{"to": 3, "content": "·"}"#),
             (
                 r##""color": "#00ff00", "##,
                 r##""color": "#00ff00", "content": "·", "##,
@@ -248,10 +246,7 @@ const CASES: &[Case] = &[
             from: "left".into(),
             to: "auto".into(),
         }),
-        edits: &[(
-            L13_TEXT,
-            r#"{"to": 3, "kind": "line", "anchors": ["left", "auto"]}"#,
-        )],
+        edits: &[(L13_TEXT, r#"{"to": 3, "anchors": ["left", "auto"]}"#)],
     },
     Case {
         name: "SetPathSpacing",
@@ -283,7 +278,7 @@ const CASES: &[Case] = &[
         select: &[L32, L41],
         input: Input::Line("path reset"),
         edits: &[
-            (L32_TEXT, r#"{"to": 2, "kind": "line", "visible": false}"#),
+            (L32_TEXT, r#"{"to": 2, "visible": false}"#),
             (L41_TEXT, L41_RESET),
         ],
     },
@@ -293,7 +288,7 @@ const CASES: &[Case] = &[
         input: Input::Act(|| Action::ResetPath),
         edits: &[
             (r#"{"content": "─", "#, "{"),
-            (L32_TEXT, r#"{"to": 2, "kind": "line", "visible": false}"#),
+            (L32_TEXT, r#"{"to": 2, "visible": false}"#),
             (L41_TEXT, L41_RESET),
         ],
     },
@@ -323,10 +318,7 @@ const CASES: &[Case] = &[
             from: "o".into(),
             to: "".into(),
         }),
-        edits: &[(
-            L13_TEXT,
-            r#"{"to": 3, "kind": "line", "cap_start": {"spans": [{"text": "o"}]}}"#,
-        )],
+        edits: &[(L13_TEXT, r#"{"to": 3, "cap_start": {"spans": [{"text": "o"}]}}"#)],
     },
     // A connector that has caps beside a link that has none: one request
     // replaces the one and inserts the other (`give`'s two halves).
@@ -341,7 +333,7 @@ const CASES: &[Case] = &[
             ),
             (
                 L13_TEXT,
-                r#"{"to": 3, "kind": "line", "cap_start": {"spans": [{"text": "x"}]}, "cap_end": {"spans": [{"text": "y"}]}}"#,
+                r#"{"to": 3, "cap_start": {"spans": [{"text": "x"}]}, "cap_end": {"spans": [{"text": "y"}]}}"#,
             ),
         ],
     },
@@ -351,24 +343,45 @@ const CASES: &[Case] = &[
         input: Input::Line("path cap end=none"),
         edits: &[(r#", "cap_end": {"spans": [{"text": ">"}]}"#, "")],
     },
-    // ── link ──
+    // ── path far ──
     Case {
-        name: "link kind=portal",
-        select: &[L13],
-        input: Input::Line("link kind=portal"),
-        edits: &[(L13_TEXT, r#"{"to": 3, "kind": "portal"}"#)],
+        name: "path far on, a connector and a link",
+        select: &[C2, L13],
+        input: Input::Line("path far on"),
+        edits: &[
+            (
+                r#"{"content": "─", "cap_end""#,
+                r#"{"content": "─", "far": true, "cap_end""#,
+            ),
+            (L13_TEXT, r#"{"to": 3, "far": true}"#),
+        ],
     },
     Case {
-        name: "link kind=line passes over a connector beside the link",
-        select: &[C2, P14],
-        input: Input::Line("link kind=line"),
-        edits: &[(P14_TEXT, r#"{"to": 4, "kind": "line"}"#)],
+        name: "path far off",
+        select: &[F14],
+        input: Input::Line("path far off"),
+        edits: &[(F14_TEXT, r#"{"to": 4}"#)],
     },
     Case {
-        name: "SetLinkKind portal drops a line link's label",
+        name: "path far toggle of a far line and one drawn whole",
+        select: &[F14, L13],
+        input: Input::Line("path far toggle"),
+        edits: &[(L13_TEXT, r#"{"to": 3, "far": true}"#)],
+    },
+    Case {
+        name: "ToggleFar keeps a link's label and its path keys",
         select: &[L14],
-        input: Input::Act(|| Action::SetLinkKind("portal".into())),
-        edits: &[(L14_TEXT, r#"{"to": 4, "kind": "portal"}"#)],
+        input: Input::Act(|| Action::ToggleFar),
+        edits: &[(
+            L14_TEXT,
+            r#"{"to": 4, "content": "─", "far": true, "label": {"spans": [{"text": "see"}]}}"#,
+        )],
+    },
+    Case {
+        name: "ToggleFar draws a far line whole again",
+        select: &[F14],
+        input: Input::Act(|| Action::ToggleFar),
+        edits: &[(F14_TEXT, r#"{"to": 4}"#)],
     },
     // ── label ──
     Case {
@@ -383,7 +396,7 @@ const CASES: &[Case] = &[
         input: Input::Line("label text=\"a b\" t=end offset=6"),
         edits: &[(
             L13_TEXT,
-            r#"{"to": 3, "kind": "line", "label": {"t": 1.0, "offset": 6.0, "spans": [{"text": "a b"}]}}"#,
+            r#"{"to": 3, "label": {"t": 1.0, "offset": 6.0, "spans": [{"text": "a b"}]}}"#,
         )],
     },
     Case {
@@ -402,10 +415,7 @@ const CASES: &[Case] = &[
         name: "SetLabelText",
         select: &[L13],
         input: Input::Act(|| Action::SetLabelText("x".into())),
-        edits: &[(
-            L13_TEXT,
-            r#"{"to": 3, "kind": "line", "label": {"spans": [{"text": "x"}]}}"#,
-        )],
+        edits: &[(L13_TEXT, r#"{"to": 3, "label": {"spans": [{"text": "x"}]}}"#)],
     },
     Case {
         name: "SetLabelText empty removes the label",
@@ -444,7 +454,7 @@ const CASES: &[Case] = &[
             ),
             (
                 L13_TEXT,
-                r#"{"to": 3, "kind": "line", "label": {"t": 0.2, "spans": [{"text": "hey"}]}}"#,
+                r#"{"to": 3, "label": {"t": 0.2, "spans": [{"text": "hey"}]}}"#,
             ),
         ],
     },
@@ -453,25 +463,6 @@ const CASES: &[Case] = &[
         select: &[C2, L13],
         input: Input::Line("label delete"),
         edits: &[(r#", "label": {"t": 0.5, "spans": [{"text": "child"}]}"#, "")],
-    },
-    // ── portal ──
-    Case {
-        name: "portal end=0",
-        select: &[P14],
-        input: Input::Line("portal end=0 border_t=0.25 offset=8 content=◆ size=20 color=#0000ff"),
-        edits: &[(
-            P14_TEXT,
-            r##"{"to": 4, "kind": "portal", "ends": [{"border_t": 0.25, "offset": 8.0, "color": "#0000ff", "size": 20.0, "content": "◆"}, {}]}"##,
-        )],
-    },
-    Case {
-        name: "portal end=1",
-        select: &[P14],
-        input: Input::Line("portal end=1 content=none size=11"),
-        edits: &[(
-            P14_TEXT,
-            r#"{"to": 4, "kind": "portal", "ends": [{}, {"size": 11.0}]}"#,
-        )],
     },
 ];
 
@@ -486,7 +477,7 @@ fn test_every_path_edit_makes_its_expected_document_in_one_entry() {
         FIXTURE,
         "the fixture is in the saver's spelling"
     );
-    for text in [C2_TEXT, L13_TEXT, L14_TEXT, P14_TEXT, L32_TEXT, L41_TEXT] {
+    for text in [C2_TEXT, L13_TEXT, L14_TEXT, F14_TEXT, L32_TEXT, L41_TEXT] {
         assert_eq!(
             FIXTURE.matches(text).count(),
             1,
@@ -516,37 +507,20 @@ fn test_every_path_edit_makes_its_expected_document_in_one_entry() {
     }
 }
 
-/// **`link kind=portal` then `link kind=line` gives a bare line link
-/// back exactly**, its path fields kept while it was a portal (they are
-/// never saved for one); and a line link that held a label, made a
-/// portal, has lost it — which the undo of that switch gives back
-/// (`compose::set_link_kind`). Control: the portal's bytes do differ.
+/// **Turning a link into a far line and back gives its bytes back
+/// exactly**: `far` is one switch beside the path's others, and a far
+/// line keeps its label and all its path keys. Control: the far line
+/// saves otherwise.
 #[test]
-fn test_a_link_made_a_portal_and_a_line_again_round_trips() {
-    let mut doc = fixture();
-    select(&mut doc, &[L13]);
-    run_line(&mut doc, "path size=7").expect("a field to keep");
-    let sized = bytes(&doc);
-    run_line(&mut doc, "link kind=portal").expect("to a portal");
-    assert_ne!(bytes(&doc), sized, "control: the portal saves otherwise");
-    assert!(
-        bytes(&doc).contains(r#"{"to": 3, "kind": "portal"}"#),
-        "a portal saves no path keys"
-    );
-    run_line(&mut doc, "link kind=line").expect("back to a line");
-    assert_eq!(bytes(&doc), sized, "the round trip is exact");
-
-    let mut doc = fixture();
-    select(&mut doc, &[L14]);
-    run_line(&mut doc, "link kind=portal").expect("to a portal");
-    run_line(&mut doc, "link kind=line").expect("back to a line");
-    assert!(
-        bytes(&doc).contains(r#"{"to": 4, "kind": "line", "content": "─"}"#),
-        "the label is gone"
-    );
-    doc.undo();
-    doc.undo();
-    assert_eq!(bytes(&doc), FIXTURE, "the undo gives the label back");
+fn test_a_line_drawn_far_and_whole_again_round_trips() {
+    for path in [L13, L14, L41, C2] {
+        let mut doc = fixture();
+        select(&mut doc, &[path]);
+        run_line(&mut doc, "path far on").expect("far");
+        assert_ne!(bytes(&doc), FIXTURE, "control: a far line saves otherwise");
+        run_line(&mut doc, "path far off").expect("whole again");
+        assert_eq!(bytes(&doc), FIXTURE, "the round trip is exact");
+    }
 }
 
 /// **The family answers its own Actions and no other**: `steps`' one
@@ -575,7 +549,7 @@ fn test_the_family_claims_its_actions_and_no_other() {
             from: "x".into(),
             to: "".into(),
         },
-        Action::SetLinkKind("x".into()),
+        Action::ToggleFar,
         Action::ResetPath,
         Action::SetLabelText("x".into()),
         Action::SetLabelPosition {
@@ -588,95 +562,25 @@ fn test_the_family_claims_its_actions_and_no_other() {
     }
 }
 
-/// **`SetLinkKind` on a connector is refused, with the reason on the
-/// status line, and changes nothing.** Control: the same Action on a
-/// link is accepted.
-#[test]
-fn test_set_link_kind_on_a_connector_is_refused() {
-    let mut doc = fixture();
-    select(&mut doc, &[C2]);
-    let revision = doc.revision();
-    assert_eq!(
-        act(&Action::SetLinkKind("portal".into()), &mut doc),
-        DispatchOutcome::Refused(LINK_KIND_ON_A_CONNECTOR)
-    );
-    assert_eq!(
-        doc.status(),
-        Some(LINK_KIND_ON_A_CONNECTOR),
-        "the status line says why"
-    );
-    assert_eq!(doc.revision(), revision, "nothing changed");
-    assert_eq!(bytes(&doc), FIXTURE);
-
-    select(&mut doc, &[L13]);
-    assert_eq!(
-        act(&Action::SetLinkKind("portal".into()), &mut doc),
-        DispatchOutcome::Handled,
-        "control: a link takes it"
-    );
-}
-
-/// **A label on a portal link is refused, naming the double-click on an
-/// end's label as the way in** (ruling K4 on #249). Control: on a line
-/// link the same Action applies.
-#[test]
-fn test_a_label_on_a_portal_link_is_refused() {
-    let mut doc = fixture();
-    select(&mut doc, &[P14]);
-    assert_eq!(
-        act(&Action::SetLabelText("x".into()), &mut doc),
-        DispatchOutcome::Refused(LABEL_ON_A_PORTAL)
-    );
-    assert!(LABEL_ON_A_PORTAL.contains("double-click the label beside an end"));
-    assert_eq!(
-        run_line(&mut doc, "label delete"),
-        Err(LABEL_ON_A_PORTAL.to_string()),
-        "the console says the same"
-    );
-    assert_eq!(bytes(&doc), FIXTURE);
-    select(&mut doc, &[L13]);
-    assert_eq!(
-        act(&Action::SetLabelText("x".into()), &mut doc),
-        DispatchOutcome::Handled,
-        "control: a line link takes it"
-    );
-}
-
 /// **Each verb refuses with a clear message when nothing it edits is
-/// selected**, and changes nothing: a node alone, or — for `path` — a
-/// portal link alone, which draws no path. Control: the same lines on
+/// selected**, and changes nothing: a node alone. Control: the same lines on
 /// what they edit apply (the cases above).
 #[test]
 fn test_each_verb_refuses_naming_what_to_select() {
     let refusals: &[(&[PathRef], &str, &str)] = &[
-        (&[], "path content=x", "path: select a connector or a line link"),
-        (&[P14], "path content=x", "path: a portal link draws no path"),
-        (&[], "path straight", "path: select a connector or a line link"),
-        (
-            &[],
-            "path cap start=x",
-            "path cap: select a connector or a line link",
-        ),
+        (&[], "path content=x", "path: select a connector or a link"),
+        (&[], "path straight", "path: select a connector or a link"),
+        (&[], "path cap start=x", "path cap: select a connector or a link"),
         (&[C2], "path cap start=\"\"", "path cap: give a cap's text"),
-        (&[], "link kind=portal", "link: select a link"),
-        (&[C2], "link kind=portal", LINK_KIND_ON_A_CONNECTOR),
-        (&[L13], "link kind=cross_link", "'cross_link' is not a link kind"),
-        (&[], "label text=x", "label: select a connector or a line link"),
+        (&[], "path far on", "path far: select a connector or a link"),
+        (&[], "label text=x", "label: select a connector or a link"),
         (&[L13], "label t=0.5", "label: no selected path has a label"),
-        (&[], "portal end=0 size=3", "portal: select a portal link"),
-        (&[L13], "portal end=0 size=3", "portal: select a portal link"),
-        (&[P14], "portal size=3", "portal: give end=0"),
-        // Empty text is refused on all four text keys, each in its own
+        // Empty text is refused on all three text keys, each in its own
         // words.
         (
             &[C2],
             "path content=\"\"",
             "path: give the text it draws, or `none` to inherit",
-        ),
-        (
-            &[P14],
-            "portal end=0 content=\"\"",
-            "portal: give the marker's text, or `none` to inherit",
         ),
         (
             &[C2],

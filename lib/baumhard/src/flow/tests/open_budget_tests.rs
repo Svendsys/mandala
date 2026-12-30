@@ -882,7 +882,7 @@ fn test_flow_open_budget_a_once_with_a_filler_is_budgeted_by_its_copies() {
 }
 
 /// The connectors of the margin sweep: a line and a cubic at the origin,
-/// from 1,000 long to 200,000, as a map's connectors and line links run.
+/// from 1,000 long to 200,000, as a map's connectors and links run.
 fn sweep_paths() -> Vec<(String, Curve)> {
     let mut paths = Vec::new();
     for length in [1_000.0_f32, 10_000.0, 50_000.0, 200_000.0] {

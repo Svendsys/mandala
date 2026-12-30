@@ -9,7 +9,7 @@ use crate::document::bounds;
 use crate::document::element::DocKind;
 use crate::document::element::{
     DefaultsData, DocElement, FlowStyle, FrameStyle, LabelStyle, NodeStyle, PaletteData, PaletteGroup,
-    PortalEndStyle, RingStyle, TextStyle, ThemeData, ThemeVariant,
+    RingStyle, TextStyle, ThemeData, ThemeVariant,
 };
 use crate::document::format::dto::{
     DefaultsDto, FlowDefaultsDto, LabelDefaultsDto, MapHeaderDto, NodeDefaultsDto, PaletteGroupDto,
@@ -394,15 +394,11 @@ impl Builder {
                 Some(label) => self.key("label", |b| b.label_defaults(label))?,
                 None => LabelStyle::default(),
             },
-            portal_end: match &dto.portal_end {
-                Some(end) => self.key("portal_end", |b| b.portal_end_style(portal_in!(end)))?,
-                None => PortalEndStyle::default(),
-            },
             span: match &dto.span {
                 Some(text) => self.key("span", |b| b.text_defaults(text, DocKind::Span))?,
                 None => TextStyle::default(),
             },
-            portal_beyond: self.opt_number("portal_beyond", dto.portal_beyond, bounds::check_non_negative)?,
+            far_beyond: self.opt_number("far_beyond", dto.far_beyond, bounds::check_non_negative)?,
         })
     }
 

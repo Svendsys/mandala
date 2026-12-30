@@ -21,7 +21,7 @@
 //! what no resolver reads — a node's position and minimum size, a
 //! section's offset, a path's anchors and control points, a span's
 //! text. Moving or resizing a node therefore touches no input, and a
-//! label or portal-marker drag touches only `Placement`, which no text
+//! label drag touches only `Placement`, which no text
 //! resolution reads: a drag re-places geometry and reshapes nothing. The
 //! projection keeps to that on its side: a touch of an element seeds the
 //! stage its no-input fields feed, never its unit's resolution for a
@@ -29,7 +29,7 @@
 
 use crate::document::element::{
     CapData, ConnectorData, DocElement, FrameData, FrameStyle, LabelData, LabelStyle, LinkData, MapData,
-    NodeData, PathData, PortalEndData, PortalEndStyle, RingData, SectionData, SpanData,
+    NodeData, PathData, RingData, SectionData, SpanData,
 };
 use std::sync::Arc;
 
@@ -42,8 +42,7 @@ pub enum InputKind {
     /// `Input::Style` of the element: a field it draws with changed.
     Style,
     /// `Input::Placement` of the element: a field that says where it
-    /// sits changed — a label's `t` or `offset`, a portal end's
-    /// `border_t` or `offset`, a frame's `start`, `direction`, `gap` or
+    /// sits changed — a label's `t` or `offset`, a frame's `start`, `direction`, `gap` or
     /// `inset`.
     Placement,
     /// `Input::PaletteBinding` of the node: its `palette` changed.
@@ -247,7 +246,7 @@ fn classify(before: &DocElement, after: &DocElement) -> Touched {
         }
         E::Link(a) => {
             let E::Link(b) = after else { return Touched::ALL };
-            let LinkData { to: _, kind: _, path } = a;
+            let LinkData { to: _, path } = a;
             style(path_style_changed(path, &b.path))
         }
         E::CapStart(a) => {
@@ -268,24 +267,6 @@ fn classify(before: &DocElement, after: &DocElement) -> Touched {
             Touched {
                 style: text != &b.text,
                 placement: t != &b.t || offset != &b.offset,
-                ..Touched::default()
-            }
-        }
-        E::PortalEnd(a) => {
-            let E::PortalEnd(b) = after else { return Touched::ALL };
-            let PortalEndData { end, style: a } = a;
-            let PortalEndData { end: b_end, style: b } = b;
-            let PortalEndStyle {
-                border_t,
-                offset,
-                color,
-                size,
-                content,
-            } = a;
-            Touched {
-                style: color != &b.color || size != &b.size || content != &b.content,
-                placement: border_t != &b.border_t || offset != &b.offset,
-                row: end != b_end,
                 ..Touched::default()
             }
         }
