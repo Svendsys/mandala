@@ -442,14 +442,16 @@ pub(crate) fn path_through(
 
 /// The way of one line of a band (#438), `aside` from its `middle`, to the
 /// right of the way it runs: from the middle's first point along the way it
-/// leaves in, as far as it is held out, never past a quarter of the way to
-/// the other end; then over to its place and along it; and to the other end
-/// as it left the first. `ends` are how it leaves each: its way there, and
-/// its hold.
+/// leaves in, most of as far as it is held out ([`BESIDE_HOLD`]), never past
+/// a quarter of the way to the other end; then over to its place and along
+/// it; and to the other end as it left the first. `ends` are how it leaves
+/// each: its way there, and its hold.
 ///
 /// It comes to its place where its way out and its place meet, rounded: as
 /// far past the hold again as it was from there, but between one and three
-/// times as far as it still has to go over.
+/// times as far as it still has to go over. Where the middle bends there,
+/// the inner of two lines comes to its place sooner and the outer later,
+/// like the lanes of a road, so that neither cuts the corner of the other.
 ///
 /// Cost: O(1): the middle has at most three curves, read at a fixed number
 /// of points. A few allocations.
@@ -480,7 +482,7 @@ pub(crate) fn path_beside(middle: &[Curve], aside: f32, ends: [(Vec2, f32); 2]) 
     let leave = |k: usize| {
         let (way, hold) = ends[k];
         let hold = if hold.is_finite() {
-            hold.clamp(0.0, 0.25 * chord)
+            (BESIDE_HOLD * hold).clamp(0.0, 0.25 * chord)
         } else {
             0.0
         };
@@ -495,7 +497,12 @@ pub(crate) fn path_beside(middle: &[Curve], aside: f32, ends: [(Vec2, f32); 2]) 
             meet if meet > 0.0 => (2.0 * meet).clamp(left.abs(), 3.0 * left.abs()),
             _ => 3.0 * left.abs(),
         };
-        (from, s, over.max(0.5 * hold))
+        // In a bend, the outer of two lines comes to its place later.
+        let (_, on) = at(k, s + 3.0 * left.abs());
+        let half = std::f32::consts::FRAC_PI_4;
+        let outside = (-0.5 * along.angle_to(on)).clamp(-half, half);
+        let later = BESIDE_HOLD * own[k] * outside.tan();
+        (from, s, (over.max(0.5 * hold) + later).max(0.5 * left.abs()))
     };
     let (a, b) = (leave(0), leave(1));
     let share = ((length - a.1 - b.1) / (a.2 + b.2)).clamp(0.0, 1.0);
@@ -519,6 +526,13 @@ pub(crate) fn path_beside(middle: &[Curve], aside: f32, ends: [(Vec2, f32); 2]) 
     }
     curves
 }
+
+/// How much of its hold a line of a band keeps before it eases over, bent
+/// slowly at first; and how much of what a lane of a road goes further round
+/// a bend its outer lines wait. Chosen by the letters of two to four lines
+/// of words, and of words beside marks, between nodes all round: of a longer
+/// hold they meet where the lines ease over, of a shorter one at the node.
+const BESIDE_HOLD: f32 = 0.75;
 
 /// How many points of its middle [`path_beside`] reads the way of one of
 /// its lines from, about, and how many curves it draws it as.
@@ -703,6 +717,10 @@ impl Lane {
 /// certainty, and may take every round: all of them while they stay too
 /// near, fewer when a halving parts them.
 ///
+/// The lines of one band ([`Beside`]) are not too near each other, whatever
+/// is between them, which their places in it say; and they keep the least
+/// handles of any of them, as they bend together (#438).
+///
 /// Cost: at most [`UNTANGLE_ROUNDS`] rounds. The first samples every
 /// lane's curves, each to at most the sampling's cap (`sample`), and each
 /// after it those of the lanes it halved alone; each round grids them and
@@ -755,6 +773,7 @@ pub(crate) fn untangle(lanes: &[Lane], words: bool) -> Vec<f32> {
     // as clear, as they were ([`NearGrid`]).
     let mut grid = NearGrid::new(&widths);
     grid.bands = lanes.iter().map(|lane| lane.band.map(|b| b.id)).collect();
+    let bands = grid.bands.iter().flatten().max().map_or(0, |last| last + 1);
     for (k, points) in samples.iter().enumerate() {
         #[cfg(test)]
         UNTANGLE_GRIDDED.with(|count| count.set(count.get() + points.len()));
@@ -805,11 +824,17 @@ pub(crate) fn untangle(lanes: &[Lane], words: bool) -> Vec<f32> {
             *h = halved;
         }
         // The lines of a band turn as one, as soon as the soonest of them.
-        for k in 0..lanes.len() {
-            let mates = (0..lanes.len()).filter(|&j| j == k || grid.mates(j, k));
-            let least = mates.map(|j| handles[j]).fold(handles[k], f32::min);
-            fresh[k] |= least != handles[k];
-            handles[k] = least;
+        let mut least = vec![1.0_f32; bands];
+        for (band, h) in grid.bands.iter().zip(&handles) {
+            if let Some(b) = *band {
+                least[b] = least[b].min(*h);
+            }
+        }
+        for (k, band) in grid.bands.iter().enumerate() {
+            if let Some(b) = *band {
+                fresh[k] |= least[b] != handles[k];
+                handles[k] = least[b];
+            }
         }
     }
     best.1
@@ -820,7 +845,7 @@ pub(crate) fn untangle(lanes: &[Lane], words: bool) -> Vec<f32> {
 /// halving moves nearer another's such samples than [`CLEARANCE`] times
 /// the wider of their `widths` — a straight lane's every one, as it was
 /// `taken` in the first round and in each since, and a curved lane's
-/// `fixed_samples`. A round can keep fewer paths too near than this no
+/// `fixed_samples`; of a band's lane, none. A round can keep fewer paths too near than this no
 /// more than any other. O(the curved lanes' leads' samples, and the
 /// samples measured as a round measures them).
 fn always_near(lanes: &[Lane], widths: &[f32], taken: &[Vec<Vec2>]) -> usize {

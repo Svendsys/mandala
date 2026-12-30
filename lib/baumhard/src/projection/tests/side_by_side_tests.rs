@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Lines between the same two sides of two nodes run side by side, as one
+//! band (#438, ruling B68.1), whichever node each starts from. Read from
+//! the inks the projector placed and the ways its lines take.
+
+use glam::Vec2;
+use serde_json::{json, Value};
+
+use crate::arena::NodeId;
+use crate::document::element::DocKind;
+use crate::document::mutation::compose;
+use crate::document::mutation::ops::{DocMutation, SpanOp};
+use crate::document::tests::writer_support::{place, request, single};
+use crate::document::writer::EditRequest;
+use crate::projection::state::{LineState, UnitBody};
+use crate::projection::tests::maps::{ident, kid, kids, load_map, node};
+use crate::projection::tests::support::Projected;
+use crate::projection::tests::word_fan_tests::{inks, over};
+
+/// How two nodes stand to each other: where node 2 is from node 1, and the
+/// sides their lines leave node 1 and node 2 by.
+#[derive(Clone, Copy, Debug)]
+struct Stand {
+    at: Vec2,
+    sides: [&'static str; 2],
+}
+
+/// Two nodes that face each other all round at four distances, and two whose
+/// lines turn a corner, hook over, and go round one side.
+fn stands() -> Vec<Stand> {
+    let round = |k: usize| {
+        let far = [300.0, 420.0, 700.0, 1100.0][k % 4];
+        let at = Vec2::from_angle(k as f32 * 0.6) * far;
+        let sides = ["auto"; 2];
+        Stand { at, sides }
+    };
+    let bent = [
+        ([800.0, 700.0], ["right", "top"]),
+        ([600.0, -200.0], ["right", "bottom"]),
+        ([0.0, 400.0], ["right", "right"]),
+        ([-60.0, 600.0], ["left", "left"]),
+    ];
+    let bent = bent.map(|(at, sides)| Stand { at: at.into(), sides });
+    (0..12).map(round).chain(bent).collect()
+}
+
+/// What the lines hold, by turns.
+const TEXTS: [[&str; 2]; 4] = [
+    ["the first day ✦ ", "joy and gladness ✦ "],
+    ["light by day ✦ ", "· "],
+    ["every living thing ✦ ", "─"],
+    ["· ", "· "],
+];
+
+/// Lines between nodes 1 and 2: what each says, and whether it starts at
+/// node 1.
+#[derive(Clone, Debug)]
+struct Pair {
+    stand: Stand,
+    lines: Vec<(&'static str, bool)>,
+}
+
+impl Pair {
+    /// Every line a link, in the order given; `more` is one more, of node 1.
+    fn map(&self, more: Option<Value>) -> Value {
+        let ends = self.stand.sides;
+        let mut links = [Vec::new(), Vec::new()];
+        for &(text, onward) in &self.lines {
+            links[usize::from(!onward)].push(json!({
+                "size": 17.0,
+                "to": if onward { 2 } else { 1 },
+                "anchors": if onward { ends } else { [ends[1], ends[0]] },
+                "spans": [{"text": text}],
+            }));
+        }
+        links[0].extend(more);
+        let fields = |links: &Value, at: Vec2| json!({"min_size": [120.0, 80.0], "position": at.to_array(), "links": links});
+        json!({ "nodes": [
+            node(1, None, fields(&json!(links[0]), Vec2::ZERO)),
+            node(2, None, fields(&json!(links[1]), self.stand.at)),
+        ] })
+    }
+}
+
+/// Every link of nodes 1 and 2, node 1's first, and whether it is one of
+/// those.
+fn joined(p: &Projected) -> Vec<(NodeId, bool)> {
+    let of = |id: u32| kids(&p.doc, ident(&p.doc, id), DocKind::Link);
+    let onward = of(1).into_iter().map(|id| (id, true));
+    onward.chain(of(2).into_iter().map(|id| (id, false))).collect()
+}
+
+fn state(p: &Projected, id: NodeId) -> &LineState {
+    match p.projector.units.get(&id).map(|u| &u.body) {
+        Some(UnitBody::Line(state)) => state,
+        _ => panic!("a drawn line"),
+    }
+}
+
+/// The way a line takes from node 1 to node 2, as points a few units apart.
+fn way(p: &Projected, (id, onward): (NodeId, bool)) -> Vec<Vec2> {
+    let curves = &state(p, id).path;
+    let mut points: Vec<Vec2> = curves
+        .iter()
+        .flat_map(|c| (0..=16).map(move |k| c.point(k as f32 / 16.0)))
+        .collect();
+    if !onward {
+        points.reverse();
+    }
+    points
+}
+
+/// The point of a way nearest `from`.
+fn nearest(way: &[Vec2], from: Vec2) -> Vec2 {
+    let on = |leg: &[Vec2]| {
+        let along = leg[1] - leg[0];
+        let t = (from - leg[0]).dot(along) / along.length_squared().max(1e-9);
+        leg[0] + along * t.clamp(0.0, 1.0)
+    };
+    let near = |a: &Vec2, b: &Vec2| from.distance(*a).total_cmp(&from.distance(*b));
+    way.windows(2).map(on).min_by(near).expect("a way of two points")
+}
+
+/// The points of a way in the middle `share` of it.
+fn middle(way: &[Vec2], share: f32) -> Vec<Vec2> {
+    let whole: f32 = way.windows(2).map(|leg| leg[0].distance(leg[1])).sum();
+    let mut gone = 0.0;
+    let mut kept = Vec::new();
+    for leg in way.windows(2) {
+        gone += leg[0].distance(leg[1]);
+        if (gone / whole - 0.5).abs() < 0.5 * share {
+            kept.push(leg[1]);
+        }
+    }
+    kept
+}
+
+/// Whether two ways cross.
+fn cross(a: &[Vec2], b: &[Vec2]) -> bool {
+    let side = |leg: &[Vec2], q: Vec2| (leg[1] - leg[0]).perp_dot(q - leg[0]);
+    let apart = |leg: &[Vec2], by: &[Vec2]| side(leg, by[0]) * side(leg, by[1]) < 0.0;
+    a.windows(2)
+        .any(|one| b.windows(2).any(|two| apart(one, two) && apart(two, one)))
+}
+
+/// How tall the letters of `text` are on a level line; of marks, the greater
+/// of the height and the width of one, for they are read either way.
+fn tall(text: &'static str) -> f32 {
+    let stand = Stand {
+        at: Vec2::new(700.0, 0.0),
+        sides: ["auto"; 2],
+    };
+    let pair = Pair {
+        stand,
+        lines: vec![(text, true)],
+    };
+    let p = Projected::new_shared(load_map(pair.map(None)));
+    let inks = inks(&p, joined(&p)[0].0);
+    if !text.contains(char::is_alphabetic) {
+        return inks[0].size.max_element();
+    }
+    let low = inks.iter().map(|ink| ink.max().y).fold(f32::MIN, f32::max);
+    low - inks.iter().map(|ink| ink.origin.y).fold(f32::MAX, f32::min)
+}
+
+/// Two, three and four lines between the same two sides, of words, of words
+/// and marks, and of marks, level, slanted, bent and hooked, long and short,
+/// each started from either node: no two letters overlap and no two lines
+/// cross. Four lines of words between nodes 300 units apart have no room to
+/// come over, and are not asked for the letters. Where the nodes stand far enough apart for them to run on, there
+/// lies two to three times the height of their letters between each two
+/// neighbors, for marks of their own size up to four, which clear each other
+/// by their gap; and the band runs evenly about the way one line alone takes.
+#[test]
+fn test_projection_lines_between_two_sides_run_side_by_side() {
+    let talls = TEXTS.map(|texts| texts.map(tall));
+    let mut wrong = Vec::new();
+    let mut read = 0;
+    for (n, &stand) in stands().iter().enumerate() {
+        for (texts, talls) in TEXTS.iter().zip(talls) {
+            let lone = Pair {
+                stand,
+                lines: vec![(texts[0], true)],
+            };
+            let lone = Projected::new_shared(load_map(lone.map(None)));
+            let lone = way(&lone, joined(&lone)[0]);
+            for count in 2..=4 {
+                // By turns from either node, and all from one.
+                let onward = |k: usize| k % 2 == 0 || n % 3 == 2;
+                let said = |k: usize| (texts[k % 2], onward(k));
+                let pair = Pair {
+                    stand,
+                    lines: (0..count).map(said).collect(),
+                };
+                let p = Projected::new_shared(load_map(pair.map(None)));
+                let lines = joined(&p);
+                assert!(lines.is_sorted(), "in the order of their ids");
+                let mut own: Vec<usize> = (0..count).collect();
+                own.sort_by_key(|&k| !onward(k));
+                let own: Vec<f32> = own.iter().map(|k| talls[k % 2]).collect();
+                let ways: Vec<Vec<Vec2>> = lines.iter().map(|&l| way(&p, l)).collect();
+                let inks: Vec<_> = lines.iter().map(|l| inks(&p, l.0)).collect();
+                let mut fail = |what: String| wrong.push(format!("{stand:?} {count} of {texts:?}: {what}"));
+                for b in 1..count {
+                    for a in 0..b {
+                        let most = inks[a].iter().flat_map(|x| inks[b].iter().map(|y| over(x, y)));
+                        let most = most.fold(f32::MIN, f32::max);
+                        let crowded = count == 4 && stand.at.length() < 301.0 && own.iter().all(|&t| t > 8.0);
+                        if most > 0.0 && !crowded {
+                            fail(format!("letters of {a} and {b} by {most}"));
+                        }
+                        if cross(&ways[a], &ways[b]) {
+                            fail(format!("{a} and {b} cross"));
+                        }
+                    }
+                }
+                if stand.at.length() < 600.0 {
+                    continue;
+                }
+                for k in 1..count {
+                    let height = own[k - 1].max(own[k]);
+                    let most = if height < 5.0 { 4.0 } else { 3.0 };
+                    for q in middle(&ways[k], 0.3) {
+                        let apart = q.distance(nearest(&ways[k - 1], q));
+                        let air = (apart - 0.5 * (own[k - 1] + own[k])) / height;
+                        if !(1.9..=most).contains(&air) {
+                            fail(format!("{air} heights of air before {k}"));
+                        }
+                        read += 1;
+                    }
+                }
+                for q in middle(&ways[0], 0.3) {
+                    let over = nearest(&ways[count - 1], q);
+                    let out = (over - q).normalize();
+                    let edges = q - out * 0.5 * own[0] + over + out * 0.5 * own[count - 1];
+                    let off = (0.5 * edges).distance(nearest(&lone, 0.5 * edges));
+                    if off > 6.0 {
+                        fail(format!("{off} beside the way of one"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(read > 2000, "{read} places read");
+}
+
+/// The places of the lines in their band, in the order of [`joined`].
+fn places(p: &Projected) -> Vec<Option<f32>> {
+    let aside = |(id, _)| state(p, id).fans[0].band.map(|b| b.aside);
+    joined(p).into_iter().map(aside).collect()
+}
+
+/// A line with control points of its own, and a straight one, take a place
+/// in the fan and none in the band: the one still goes through its points,
+/// the other straight, neither across a line of the band or over its
+/// letters, and the band runs as it would alone.
+#[test]
+fn test_projection_a_line_with_a_way_of_its_own_joins_no_band() {
+    let stand = Stand {
+        at: Vec2::new(800.0, 0.0),
+        sides: ["right", "left"],
+    };
+    let pair = Pair {
+        stand,
+        lines: vec![("the first day ✦ ", true), ("joy and gladness ✦ ", false)],
+    };
+    // An offset from midway between the two nodes.
+    let point = Vec2::new(0.0, 290.0);
+    let ways = [
+        json!({"control_points": [point.to_array()]}),
+        json!({"control_points": [(-point).to_array()]}),
+        json!({"straight": true}),
+    ];
+    for own in ways {
+        let mut line = json!({"to": 2, "anchors": stand.sides, "spans": [{"text": "a new song ✦ "}]});
+        line.as_object_mut()
+            .unwrap()
+            .extend(own.as_object().unwrap().clone());
+        let p = Projected::new_shared(load_map(pair.map(Some(line))));
+        let (lines, at) = (joined(&p), places(&p));
+        assert_eq!(
+            at.iter().map(Option::is_some).collect::<Vec<_>>(),
+            [true, false, true]
+        );
+        let its = way(&p, lines[1]);
+        if let Some(offset) = own.get("control_points") {
+            let y = offset[0][1].as_f64().unwrap() as f32;
+            let through = Vec2::new(460.0, 40.0 + y);
+            assert!(nearest(&its, through).distance(through) < 1.0);
+            // On the side of the band it bends to, at both ends.
+            let turns = state(&p, lines[1].0).fans.map(|f| f.turn * y.signum());
+            assert!(turns[0] > 0.0 && turns[1] < 0.0, "{turns:?}");
+        } else {
+            assert_eq!(state(&p, lines[1].0).path.len(), 1, "straight");
+        }
+        for other in [lines[0], lines[2]] {
+            assert!(!cross(&its, &way(&p, other)), "{own} crosses");
+            let (a, b) = (inks(&p, lines[1].0), inks(&p, other.0));
+            let most = a.iter().flat_map(|x| b.iter().map(|y| over(x, y)));
+            assert!(most.fold(f32::MIN, f32::max) <= 0.0, "{own} meets letters");
+        }
+        let two = Projected::new_shared(load_map(pair.map(None)));
+        let alone = places(&two);
+        assert_eq!([at[0], at[2]], [alone[0], alone[1]]);
+    }
+}
+
+/// An edit in place equals a full projection when a line joins the band,
+/// turns round in it, holds something else, or leaves it, and when either
+/// node moves; and each moves the lines it should.
+#[test]
+fn test_projection_a_band_edited_in_place_equals_a_full_projection() {
+    let stand = Stand {
+        at: Vec2::new(640.0, 260.0),
+        sides: ["auto"; 2],
+    };
+    let pair = Pair {
+        stand,
+        lines: vec![
+            ("the first day ✦ ", true),
+            ("· ", true),
+            ("light by day ✦ ", true),
+        ],
+    };
+    let mut p = Projected::new_shared(load_map(pair.map(None)));
+    let (one, two) = (ident(&p.doc, 1), ident(&p.doc, 2));
+    let step = |p: &mut Projected, edit: EditRequest, lines: usize| {
+        let label = edit.label.clone();
+        let before = places(p);
+        let was = way(p, joined(p)[0]);
+        p.apply(edit).unwrap();
+        p.check().unwrap_or_else(|e| panic!("{label}: {e}"));
+        let now = places(p);
+        assert_eq!(now.len(), lines, "{label}");
+        assert!(now.iter().all(Option::is_some) || lines == 1, "{label}: {now:?}");
+        assert!(before != now || was != way(p, joined(p)[0]), "{label}");
+    };
+    let remove = |line: NodeId| vec![compose::remove_links(vec![line])];
+    let back = |p: &Projected| compose::connect(&p.doc, &[two], one, false).unwrap();
+    let steps = back(&p);
+    step(&mut p, EditRequest::new(steps, "a line joins"), 4);
+    let steps = remove(kid(&p.doc, two, DocKind::Link));
+    step(&mut p, EditRequest::new(steps, "it leaves"), 3);
+    let steps = [remove(joined(&p)[2].0), back(&p)]
+        .into_iter()
+        .flatten()
+        .collect();
+    step(&mut p, EditRequest::new(steps, "a line turns round"), 3);
+    let marks = joined(&p)[1].0;
+    let words = DocMutation::Span(SpanOp::SetText("joy and gladness ✦ ".into()));
+    let span = kid(&p.doc, marks, DocKind::Span);
+    step(
+        &mut p,
+        request(single(DocKind::Span, words), vec![span], "marks become words"),
+        3,
+    );
+    step(&mut p, place(vec![two], Vec2::new(700.0, -340.0)), 3);
+    step(&mut p, place(vec![one], Vec2::new(-90.0, 120.0)), 3);
+    for left in [2, 1] {
+        let steps = remove(joined(&p)[0].0);
+        step(&mut p, EditRequest::new(steps, "a line leaves"), left);
+    }
+    assert_eq!(places(&p), [None], "one alone is no band");
+}

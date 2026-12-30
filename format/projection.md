@@ -124,6 +124,21 @@ node to the node it leads to.
   side only the one on that side turns sooner; the other follows behind
   it. Five or more lines of words that all bend to one side within a few
   words' length may still touch where they turn.
+- **Lines side by side.** Two or more paths between the same two sides of
+  the same two nodes, whichever node each starts from, run as one band.
+  They leave each node fanned as above, in one order at the one and its
+  reverse at the other, so none crosses another; then each eases over to
+  its place beside the way a path alone would take, and keeps to it until
+  it nears the other node. The band lies evenly to both sides of that way.
+  Between two neighbors in it there is air of twice the height of the
+  taller one's letters, for a path of marks twice the greater side of one
+  mark, or the gap the two need to be told apart if that is more. In a
+  bend the inner path comes to its place sooner and the outer later. A
+  path with [control points](./schema.md#control-points) of its own, or a
+  straight one, takes its place in the fan and none in the band. Where the
+  nodes stand too near each other for a path to come all the way over, it
+  comes as near its place as it can: four lines of words between nodes
+  some 300 units apart may touch as they come over.
 - **Its glyphs.** A `repeat` path whose text has ink to measure — an
   ornament, `·` or `~` — holds a whole number of glyphs: as many as
   bring every gap between two inks, box to box, nearest the gap its font
