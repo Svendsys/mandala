@@ -1618,21 +1618,24 @@ fn test_the_wheel_opens_beside_the_node_it_colors_and_picks_where_it_is() {
         (picker.hue_deg, picker.sat, picker.val)
     };
     let near = |a: f32, b: f32, by: f32| (a - b).abs() < by;
-    for slot in [3, 11, 20] {
-        click_on_surface(init, alone.letter(slot, 0.0));
-        let (hue, _, _) = picked(init);
-        assert!(near(hue, slot as f32 * 15.0, 0.1), "letter {slot}: {hue}");
-    }
-    for (hue, sat) in [(100.0, 0.5), (217.0, 0.8), (331.0, 1.0)] {
-        click_on_surface(init, alone.rosette_point(hue, sat));
-        let got = picked(init);
-        assert!(
-            near(got.0, hue, 0.1) && near(got.1, sat, 0.01),
-            "{hue}, {sat}: {got:?}"
-        );
-    }
-    click_on_surface(init, alone.dot(12));
-    assert!(near(picked(init).2, 0.5, 0.01), "the trail: {:?}", picked(init));
+    let picks_where_it_is = |init: &mut InitState, wheel: crate::application::color_picker::Wheel| {
+        for slot in [3, 11, 20] {
+            click_on_surface(init, wheel.letter(slot, 0.0));
+            let (hue, _, _) = picked(init);
+            assert!(near(hue, slot as f32 * 15.0, 0.1), "letter {slot}: {hue}");
+        }
+        for (hue, sat) in [(100.0, 0.5), (217.0, 0.8), (331.0, 1.0)] {
+            click_on_surface(init, wheel.rosette_point(hue, sat));
+            let got = picked(init);
+            assert!(
+                near(got.0, hue, 0.1) && near(got.1, sat, 0.01),
+                "{hue}, {sat}: {got:?}"
+            );
+        }
+        click_on_surface(init, wheel.dot(12));
+        assert!(near(picked(init).2, 0.5, 0.01), "the trail: {:?}", picked(init));
+    };
+    picks_where_it_is(init, alone);
     tap(init, "Escape");
     frame(init);
 
@@ -1663,8 +1666,12 @@ fn test_the_wheel_opens_beside_the_node_it_colors_and_picks_where_it_is() {
     document_mut(init).selection.select_only(n2);
     open_picker(init);
     let open = wheel(init);
-    let corner = Vec2::new(1600.0, 900.0) - open.disc();
-    assert!(open.center.distance(corner) < 0.01, "{open:?}, not {corner}");
+    assert!(
+        (0.7..1.0).contains(&open.size_scale),
+        "smaller, to show node 2: {open:?}"
+    );
+    assert!(away(init, open.center) >= reach(init), "all of node 2 shows");
+    picks_where_it_is(init, open);
     init.resize_surface(1500, 640);
     let laid = wheel(init);
     assert!(
@@ -1774,7 +1781,7 @@ fn test_the_hush_changes_the_window_and_not_the_map() {
     // Aside and small, so that some of the map lies outside its edge.
     let picker = init.color_picker_state.as_open_mut().expect("open");
     picker.center_override = Some(Vec2::ZERO);
-    picker.size_scale = 0.4;
+    picker.size_scale = Some(0.4);
     frame(init);
     let wheel = wheel(init);
     assert_eq!(wheel.center, Vec2::ZERO, "precondition: laid out aside");

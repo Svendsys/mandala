@@ -388,7 +388,7 @@ mod tests {
             (0.0, *SIZE_SCALES.start()),
         ] {
             move_to(&mut state, out(times));
-            let now = picker(&state).size_scale;
+            let now = picker(&state).size_scale.expect("resized");
             assert!((now - scale).abs() < 1e-3, "{times} times out: {now}");
         }
         assert_eq!(picked(&state), was);
@@ -411,7 +411,7 @@ mod tests {
         let moved_in = Wheel::fit(window, Some(wheel.center - 60.0), 1.1);
         state.as_open_mut().expect("open").wheel = Some(moved_in);
         move_to(&mut state, out(&wheel, 1.9));
-        assert!((picker(&state).size_scale - 1.9).abs() < 1e-3);
+        assert!((picker(&state).size_scale.expect("resized") - 1.9).abs() < 1e-3);
         assert!(end_color_picker_gesture(&mut state));
 
         let drawn = Wheel::fit(window, None, 1.9);
@@ -419,7 +419,7 @@ mod tests {
         state.as_open_mut().expect("open").wheel = Some(drawn);
         press(&mut state, ground(&drawn), MouseButton::Right);
         move_to(&mut state, out(&drawn, 0.5));
-        let now = picker(&state).size_scale;
+        let now = picker(&state).size_scale.expect("resized");
         assert!((now - drawn.size_scale * 0.5).abs() < 1e-3, "{now}");
     }
 }

@@ -77,8 +77,12 @@ const LARGEST_PX: f32 = 780.0;
 /// window that has the room.
 const SMALLEST_PX: f32 = 300.0;
 
-/// How small and how large a resize drag makes the wheel, against its size
-/// when it opened. The window's shorter side ends its growth sooner where
+/// The `size_scale` the wheel opens at, at the least, to show what it
+/// colors ([`place`]).
+const OPENS_AT_LEAST: f32 = 0.7;
+
+/// How small and how large a resize drag makes the wheel, against the size
+/// it opens at where there is room. The window's shorter side ends its growth sooner where
 /// the disc would be larger than that ([`Wheel::fit`]).
 pub const SIZE_SCALES: std::ops::RangeInclusive<f32> = 0.4..=2.0;
 
@@ -114,8 +118,8 @@ pub struct Wheel {
     pub center: Vec2,
     /// Pixels to a unit.
     pub unit: f32,
-    /// Its size against the one it opens at: the `size_scale` it was laid
-    /// out for, as far as the window has the room.
+    /// Its size against the one it opens at where there is room: the
+    /// `size_scale` it was laid out for, as far as the window has the room.
     pub size_scale: f32,
     /// The innermost ring's radius, in pixels.
     gray: f32,
@@ -147,42 +151,66 @@ fn room(surface: Vec2, disc: f32) -> (Vec2, Vec2) {
     (least, surface - least)
 }
 
-/// Where a wheel of radius `disc` opens on a window of `surface` pixels,
-/// so that `target`, the box on the window of what it colors, is seen
-/// (ruling B67.3, #434). The whole disc is on the window wherever that is:
+/// Where a wheel opens on a window of `surface` pixels, and with what
+/// radius, so that `target`, the box on the window of what it colors, is
+/// seen (ruling B67.3, #434). Its radius is `full` where that leaves the
+/// target room, and never below `least`. The whole disc is on the window
+/// wherever it opens:
 ///
 /// - in the middle, when there is no target or neither the disc nor the
 ///   hush's fade round it ([`hush::EDGE`]) reaches it there;
 /// - otherwise at the place nearest to the middle where neither does;
-/// - where there is none, at the place that shows the most of the target:
-///   the corner of the room furthest from its middle. What a disc covers
-///   of a box shrinks along each axis as it leaves the box's middle, so no
-///   other place shows more.
+/// - where there is none, smaller, by just as much as makes one;
+/// - where `least` makes none, at `least` and the place that shows the most
+///   of the target: the corner of the room furthest from its middle. What a
+///   disc covers of a box shrinks along each axis as it leaves the box's
+///   middle, so no other place shows more.
 ///
 /// A pure function of the three. O(1).
-pub fn place(surface: Vec2, disc: f32, target: Option<Rect>) -> Vec2 {
+pub fn place(surface: Vec2, (least, full): (f32, f32), target: Option<Rect>) -> (Vec2, f32) {
     let middle = surface * 0.5;
     let Some(target) = target else {
-        return middle;
+        return (middle, full);
     };
-    let reach = disc * (1.0 + hush::EDGE);
     let (low, high) = (target.origin, target.max());
-    // A place at `reach` exactly is clear, whichever way it is rounded.
-    let clear = |at: Vec2| at.clamp(low, high).distance(at) >= reach - 0.01;
-    if clear(middle) {
-        return middle;
+    let reach = |disc: f32| disc * (1.0 + hush::EDGE);
+    // A place at its reach exactly is clear, whichever way it is rounded.
+    let clear = |at: Vec2, disc: f32| at.clamp(low, high).distance(at) >= reach(disc) - 0.01;
+    if clear(middle, full) {
+        return (middle, full);
     }
-    let (least, most) = room(surface, disc);
-    let furthest = Vec2::select(middle.cmple(target.center()), least, most);
-    if !clear(furthest) {
-        return furthest;
+    // Each axis is furthest from the target at one end of the room, so where
+    // this corner is not clear, no place is.
+    let furthest = |disc: f32| {
+        let (first, last) = room(surface, disc);
+        Vec2::select(middle.cmple(target.center()), first, last)
+    };
+    if !clear(furthest(least), least) {
+        return (furthest(least), least);
+    }
+    let mut disc = full;
+    if !clear(furthest(full), full) {
+        // The corner is clear up to one radius and beyond it never: halved
+        // to well under a hundredth of a pixel.
+        let mut too_large = full;
+        disc = least;
+        for _ in 0..20 {
+            let half = (disc + too_large) * 0.5;
+            if clear(furthest(half), half) {
+                disc = half;
+            } else {
+                too_large = half;
+            }
+        }
     }
     // The clear places nearest to the middle lie on the outline `reach`
     // round the target, a rectangle with rounded corners: straight out from
     // the middle to a side, on the line from a corner through the middle,
     // or where a rounded corner leaves the room.
+    let (first, last) = room(surface, disc);
+    let reach = reach(disc);
     let mut places = vec![
-        furthest,
+        furthest(disc),
         Vec2::new(low.x - reach, middle.y),
         Vec2::new(high.x + reach, middle.y),
         Vec2::new(middle.x, low.y - reach),
@@ -190,7 +218,7 @@ pub fn place(surface: Vec2, disc: f32, target: Option<Rect>) -> Vec2 {
     ];
     for corner in [low, high, Vec2::new(low.x, high.y), Vec2::new(high.x, low.y)] {
         places.push(corner + (middle - corner).normalize_or_zero() * reach);
-        for edge in [least, most] {
+        for edge in [first, last] {
             let across = |along: f32| (reach * reach - along * along).max(0.0).sqrt();
             let (up, side) = (across(edge.x - corner.x), across(edge.y - corner.y));
             places.extend([
@@ -201,23 +229,31 @@ pub fn place(surface: Vec2, disc: f32, target: Option<Rect>) -> Vec2 {
             ]);
         }
     }
-    places
+    let nearest = places
         .into_iter()
-        .filter(|&at| at.cmpge(least).all() && at.cmple(most).all() && clear(at))
-        .min_by(|a, b| a.distance_squared(middle).total_cmp(&b.distance_squared(middle)))
-        .unwrap_or(furthest)
+        // A place on the room's edge is in it, whichever way it is rounded.
+        .map(|at| at.clamp(first, last))
+        .filter(|&at| clear(at, disc))
+        .min_by(|a, b| a.distance_squared(middle).total_cmp(&b.distance_squared(middle)));
+    (nearest.unwrap_or(furthest(disc)), disc)
 }
 
 impl Wheel {
-    /// The wheel nobody has moved, on a window of `surface` pixels: where
-    /// it opened beside `target` ([`place`]), at `size_scale` of its size
-    /// there, and moved in from the window's edge as far as it has grown
-    /// past it. O(1).
-    pub fn beside(surface: Vec2, target: Option<Rect>, size_scale: f32) -> Self {
-        let opened = place(surface, Self::fit(surface, None, 1.0).disc(), target);
-        let disc = Self::fit(surface, None, size_scale).disc();
-        let (least, most) = room(surface, disc);
-        Self::fit(surface, Some(opened.clamp(least, most)), size_scale)
+    /// The wheel of an open picker, on a window of `surface` pixels. O(1).
+    ///
+    /// Until a person changes them, its place and its size are the ones it
+    /// opens with beside `target` ([`place`]). `size`, what a resize made
+    /// of its size, holds whatever the target; as it grows past the
+    /// window's edge it moves in from it. `moved` is where a move put its
+    /// center, which stays.
+    pub fn beside(surface: Vec2, target: Option<Rect>, moved: Option<Vec2>, size: Option<f32>) -> Self {
+        let disc_at = |size_scale: f32| Self::fit(surface, None, size_scale).disc();
+        let full = disc_at(1.0);
+        let (opened, disc) = place(surface, (disc_at(OPENS_AT_LEAST), full), target);
+        let size_scale = size.unwrap_or(disc / full);
+        let (first, last) = room(surface, disc_at(size_scale));
+        let center = moved.unwrap_or(opened.clamp(first, last));
+        Self::fit(surface, Some(center), size_scale)
     }
 
     /// The wheel on a window of `surface` pixels, about `center` or the

@@ -167,7 +167,7 @@ fn test_the_whole_figure_is_on_the_window_at_any_size() {
     for surface in WINDOWS.map(Vec2::from) {
         for scale in [0.4, 1.0, 1.19, 2.0] {
             for target in [None, Some(Rect::new(surface * 0.55, surface * 0.1))] {
-                let wheel = Wheel::beside(surface, target, scale);
+                let wheel = Wheel::beside(surface, target, None, Some(scale));
                 for choice in 0..SLOTS {
                     let mut shown = shown((slot_hue(choice), 1.0, choice as f32 / 23.0), GROUNDS[0]);
                     shown.wheel = wheel;
@@ -196,82 +196,123 @@ fn test_the_whole_figure_is_on_the_window_at_any_size() {
 }
 
 /// The share of `target` that a wheel at `at` hides or dims, over a grid
-/// of it: all of what is under the disc, less of what is under the fade,
-/// nothing beyond.
+/// of the part of it within reach: all of what is under the disc, less of
+/// what is under the fade, nothing beyond.
 fn hidden(at: Vec2, disc: f32, target: Rect) -> f32 {
     let fade = disc * hush::EDGE;
+    let low = target.origin.max(at - disc - fade);
+    let within = (target.max().min(at + disc + fade) - low).max(Vec2::ZERO);
     let mut hidden = 0.0;
     for x in 0..16 {
         for y in 0..16 {
-            let point = target.origin + target.size * (Vec2::new(x as f32, y as f32) + 0.5) / 16.0;
+            let point = low + within * (Vec2::new(x as f32, y as f32) + 0.5) / 16.0;
             hidden += 1.0 - ((point.distance(at) - disc) / fade).clamp(0.0, 1.0);
         }
     }
-    hidden / 256.0
+    hidden / 256.0 * within.element_product() / target.size.element_product()
 }
 
 /// **The wheel opens beside what it colors** (ruling B67.3, #434), held to
 /// a search of every place on a grid: in the middle when the target is
 /// clear of it there; otherwise where all of the target shows, no further
-/// from the middle than any place found that does; otherwise where no
-/// place found shows more. Always wholly on the window.
+/// from the middle than any place found that does; smaller only where no
+/// place does, and then at the largest size at which one does; otherwise
+/// at the least size, where no place found shows more. Always wholly on the
+/// window.
 ///
 /// Controls: the disc alone kept clear and not the fade; the furthest
-/// clear place taken for the nearest; the middle where no place is clear.
+/// clear place taken for the nearest; the full size kept where no place is
+/// clear; the least size taken at once.
 #[test]
 fn test_the_wheel_opens_beside_its_target() {
-    let mut met = [0; 3];
+    let mut met = [0; 4];
     for surface in WINDOWS.map(Vec2::from) {
         let middle = surface * 0.5;
-        assert_eq!(place(surface, 100.0, None), middle, "with no target");
+        assert_eq!(place(surface, (70.0, 100.0), None), (middle, 100.0), "no target");
         for scale in [0.4, 1.0, 2.0] {
-            let disc = Wheel::fit(surface, None, scale).disc();
-            let reach = disc * (1.0 + hush::EDGE);
+            let full = Wheel::fit(surface, None, scale).disc();
+            let least = full * 0.7;
             for (x, y, width, height) in targets() {
                 let target = Rect::new(
                     surface * Vec2::new(x, y),
                     surface * Vec2::new(width.min(1.0 - x), height.min(1.0 - y)),
                 );
-                let at = place(surface, disc, Some(target));
-                let what = format!("{surface}, disc {disc}, {target:?}: {at}");
+                let (at, disc) = place(surface, (least, full), Some(target));
+                let what = format!("{surface}, discs {least} to {full}, {target:?}: {disc} at {at}");
                 assert!(
                     at.cmpge(Vec2::splat(disc - 0.01)).all()
                         && at.cmple(surface - Vec2::splat(disc - 0.01)).all(),
                     "{what}: on the window"
                 );
+                let reach = |disc: f32| disc * (1.0 + hush::EDGE);
                 let away = |at: Vec2| at.clamp(target.origin, target.max()).distance(at);
-                if away(middle) >= reach {
+                if away(middle) >= reach(full) {
                     met[0] += 1;
-                    assert_eq!(at, middle, "{what}: it is clear in the middle");
+                    assert_eq!((at, disc), (middle, full), "{what}: it is clear in the middle");
                     continue;
                 }
-                let grid: Vec<Vec2> = (0..=40)
-                    .flat_map(|x| (0..=40).map(move |y| Vec2::new(x as f32, y as f32) / 40.0))
-                    .map(|part| disc + (surface - 2.0 * disc) * part)
-                    .collect();
-                let nearest = grid
-                    .iter()
-                    .filter(|&&found| away(found) >= reach)
-                    .map(|found| found.distance(middle))
-                    .min_by(f32::total_cmp);
-                if let Some(nearest) = nearest {
-                    met[1] += 1;
-                    assert!(away(at) >= reach - 0.02, "{what}: all of it shows");
-                    assert!(at.distance(middle) <= nearest + 0.02, "{what}: at {nearest}");
-                } else if away(at) < reach - 0.02 {
-                    met[2] += 1;
-                    let least = grid
-                        .iter()
+                let grid = |disc: f32| {
+                    (0..=40)
+                        .flat_map(|x| (0..=40).map(move |y| Vec2::new(x as f32, y as f32) / 40.0))
+                        .map(move |part| disc + (surface - 2.0 * disc) * part)
+                };
+                let nearest = |disc: f32| {
+                    grid(disc)
+                        .filter(|&found| away(found) >= reach(disc))
+                        .map(|found| found.distance(middle))
+                        .min_by(f32::total_cmp)
+                };
+                if away(at) >= reach(disc) - 0.02 {
+                    met[if disc == full { 1 } else { 2 }] += 1;
+                    if disc < full {
+                        assert_eq!(nearest((disc * 1.01).min(full)), None, "{what}: no larger");
+                    }
+                    if let Some(nearest) = nearest(disc) {
+                        assert!(at.distance(middle) <= nearest + 0.02, "{what}: at {nearest}");
+                    }
+                } else {
+                    met[3] += 1;
+                    assert_eq!(disc, least, "{what}: it hides some");
+                    assert_eq!(nearest(least), None, "{what}: a place shows all of it");
+                    let fewest = grid(least)
                         .step_by(4)
-                        .map(|&found| hidden(found, disc, target))
+                        .map(|found| hidden(found, least, target))
                         .fold(f32::MAX, f32::min);
-                    let here = hidden(at, disc, target);
-                    assert!(here <= least + 0.005, "{what}: hides {here}, not {least}");
+                    let here = hidden(at, least, target);
+                    assert!(here <= fewest + 0.005, "{what}: hides {here}, not {fewest}");
                 }
             }
         }
     }
     assert!(met.iter().all(|&met| met > 40), "every case was met: {met:?}");
+}
+
+/// A target in the middle of a common window makes the wheel open smaller,
+/// and only open so: a move keeps that size, a person's own size holds
+/// whatever the target, from where the wheel stands, and a window with the
+/// room has it at its full size.
+///
+/// Controls: the size a wheel opens at at full, once moved; a person's size
+/// left out; the place taken for the full size when a person has set one.
+#[test]
+fn test_a_wheel_that_opened_smaller_keeps_what_a_person_makes_of_it() {
+    let window = Vec2::new(1200.0, 700.0);
+    let target = Some(Rect::new(Vec2::new(510.0, 325.0), Vec2::new(180.0, 50.0)));
+    let open = Wheel::beside(window, target, None, None);
+    assert!((0.7..0.95).contains(&open.size_scale), "{open:?}");
+    let moved = Wheel::beside(window, target, Some(window * 0.5), None);
+    assert_eq!((moved.center, moved.disc()), (window * 0.5, open.disc()));
+    let held = Wheel::beside(window, target, None, Some(open.size_scale));
+    assert!(
+        held.center.distance(open.center) < 0.01,
+        "a resize starts as it stands: {held:?}"
+    );
+    for size in [0.6, 1.0, 1.1] {
+        let set = Wheel::beside(window, target, None, Some(size));
+        assert!((set.size_scale - size).abs() < 1e-3, "{size}: {set:?}");
+    }
+    let roomy = Wheel::beside(window * 3.0, target, None, None);
+    assert_eq!(roomy.size_scale, 1.0);
 }
 
 /// Boxes all over a window, small and large, wide and tall, as shares of

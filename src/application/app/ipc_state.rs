@@ -251,7 +251,8 @@ pub(super) fn console_to_ipc_json(state: &ConsoleState) -> Value {
 impl OpenPicker {
     /// An open picker as `query.editors` reports it. `hue_deg` is in
     /// `[0, 360)`, `sat` and `val` in `[0, 1]`: the HSV the wheel would
-    /// commit. `mode` is `Standalone` or `Contextual`.
+    /// commit. `mode` is `Standalone` or `Contextual`, and `size_scale` the
+    /// drawn wheel's ([`Wheel::size_scale`](crate::application::color_picker::Wheel::size_scale)).
     ///
     /// **Omitted by name:** the wheel's place in the window and what is
     /// drawn of it. That is all geometry.
@@ -274,7 +275,7 @@ impl OpenPicker {
             "hue_deg": f32_json(self.hue_deg),
             "sat": f32_json(self.sat),
             "val": f32_json(self.val),
-            "size_scale": f32_json(self.size_scale),
+            "size_scale": self.wheel.map(|wheel| f32_json(wheel.size_scale)),
             "gesture": gesture,
             "hover_preview": self.hover_preview.map(|(h, s, v)| json!({
                 "h": f32_json(h), "s": f32_json(s), "v": f32_json(v),

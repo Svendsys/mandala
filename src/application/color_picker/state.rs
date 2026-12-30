@@ -125,9 +125,10 @@ pub struct OpenPicker {
     /// Where a move has put the center, in window pixels; `None` leaves
     /// it where it opened.
     pub center_override: Option<Vec2>,
-    /// What a resize has made of the wheel's size on this window, 1 when
-    /// it opens.
-    pub size_scale: f32,
+    /// What a resize has made of the wheel's size, as a
+    /// [`Wheel::size_scale`]; `None` leaves it the one it opened at, which
+    /// is smaller where what it colors needs the room.
+    pub size_scale: Option<f32>,
     /// The gesture of a held button.
     pub gesture: Option<PickerGesture>,
     /// Whether the pointer is on the heart, which swells it a little.
@@ -175,7 +176,7 @@ impl OpenPicker {
             wheel: None,
             target_box: None,
             center_override: None,
-            size_scale: 1.0,
+            size_scale: None,
             gesture: None,
             on_heart: false,
             hover_preview: None,

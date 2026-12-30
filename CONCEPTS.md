@@ -3181,8 +3181,11 @@ turn the three, Enter commits and Esc cancels.
 
 The wheel opens in the middle of the window, unless what it colors would
 lie under it there, or under the [hush](#the-hush)'s fade round it: then
-it opens at the nearest place that shows all of the target, or, where no
-place does, in the corner that shows the most of it (`wheel.rs::place`).
+it opens at the nearest place that shows all of the target. Where no
+place does, it opens smaller, by just as much as makes one, down to 70% of
+its size; and where that is not enough, at 70% in the corner that shows
+the most of the target (`wheel.rs::place`). A size a person gives it by a
+resize holds, whatever it opened at.
 The box it keeps clear of is the target's as drawn, a node's ring with
 it; of several targets, the box of those in view. The camera does not
 move, and a wheel a person has moved stays where they put it. Its largest
