@@ -7,11 +7,16 @@
 //!
 //! | Selected | `text` color | `border` color | `ring` color | font | zoom |
 //! |---|---|---|---|---|---|
-//! | a node | its text | its frame's | each ring's own | its text | its window |
+//! | a node | its text | its frame's | each ring's | its text | its window |
 //! | a section | its text | — | — | its text | — |
 //! | a range of a section | the spans in it | — | — | the spans in it | — |
-//! | a connector or a link | its color | its color | — | size its own; face, weight, slant its spans' | its window |
+//! | a connector or a link | its text | its text | — | its text | its window |
 //! | a label or a cap | its text | its text | — | its text | — |
+//!
+//! **An element's text is the whole of it** ([`text`]):
+//! what is given to the element is what every part of its text then has,
+//! a part with a value of its own included, and a size keeps the text's
+//! proportions. A selected range takes exactly what is given.
 //!
 //! `border` on a path, a label or a cap is `text`, as on
 //! `main`, where each had one color. A key that reaches nothing selected
@@ -26,9 +31,10 @@ use baumhard::document::mutation::compose;
 use baumhard::document::mutation::ops::{
     DocMutation, FrameOp, LabelOp, NodeOp, PathOp, RingOp, SectionOp, SpanOp, TextOp,
 };
-use baumhard::document::values::{ColorRef, FontRef, FontSize, Weight, ZoomWindow};
+use baumhard::document::resolve::resolve_text;
+use baumhard::document::values::{ColorRef, FontRef, FontSize, Rgba, Weight, ZoomWindow};
 
-use super::{Groups, Steps};
+use super::{text, Groups, Steps};
 use crate::application::document::selection::kind_of;
 use crate::application::document::{MindMapDocument, Selection};
 use crate::application::keybinds::{ColorAxis, ZoomBound};
@@ -87,43 +93,60 @@ pub(crate) fn color_of(
         return compose::style_range(d, section, start, end, vec![TextOp::SetColor(color)])
             .map_err(|e| e.to_string());
     }
-    let mut groups = Groups::default();
-    let text = |kind| text_op(kind, TextOp::SetColor(color));
+    let mut reached = Vec::new();
     for id in selection.iter() {
         let Some(kind) = kind_of(d, id) else { continue };
         match (kind, axis) {
-            (DocKind::Connector | DocKind::Link, ColorAxis::Text | ColorAxis::Border) => {
-                groups.add(d, id, (), || vec![DocMutation::Path(PathOp::SetColor(color))])
-            }
-            (DocKind::Label | DocKind::CapStart | DocKind::CapEnd, ColorAxis::Text | ColorAxis::Border)
+            (
+                DocKind::Connector | DocKind::Link | DocKind::Label | DocKind::CapStart | DocKind::CapEnd,
+                ColorAxis::Text | ColorAxis::Border,
+            )
             | (DocKind::Node | DocKind::Section | DocKind::Span, ColorAxis::Text)
             | (DocKind::Frame | DocKind::Ring, ColorAxis::Border)
-            | (DocKind::Ring, ColorAxis::Ring) => groups.add(d, id, (), || text(kind).into_iter().collect()),
-            (DocKind::Node, ColorAxis::Border) => {
-                if let Some(frame) = frame_of(d, id) {
-                    groups.add(d, frame, (), || text(DocKind::Frame).into_iter().collect());
-                }
-            }
-            (DocKind::Node | DocKind::Frame, ColorAxis::Ring) => {
-                let frame = if kind == DocKind::Node {
-                    frame_of(d, id)
-                } else {
-                    Some(id)
-                };
-                for ring in frame
-                    .into_iter()
-                    .flat_map(|frame| children_of_kind(d, frame, DocKind::Ring))
-                {
-                    groups.add(d, ring, (), || text(DocKind::Ring).into_iter().collect());
-                }
-            }
+            | (DocKind::Ring, ColorAxis::Ring) => reached.push(id),
+            (DocKind::Node, ColorAxis::Border) => reached.extend(frame_of(d, id)),
+            (DocKind::Node | DocKind::Frame, ColorAxis::Ring) => reached.extend(rings_of(d, id)),
             _ => {}
         }
     }
-    if groups.is_empty() {
+    if reached.is_empty() {
         return Err(format!("color {key}: nothing selected takes a {key} color"));
     }
-    groups.steps(d)
+    text::restyle(d, &reached, Some(color), &Font::default()).map_err(|e| e.to_string())
+}
+
+/// The rings of `element`, a frame or a node with one.
+fn rings_of(d: &Document, element: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+    let frame = match kind_of(d, element) {
+        Some(DocKind::Node) => frame_of(d, element),
+        _ => Some(element),
+    };
+    frame
+        .into_iter()
+        .flat_map(|frame| children_of_kind(d, frame, DocKind::Ring))
+}
+
+/// The color `selection` is seen in on `axis`, as the document resolves
+/// it: the first selected element's text ([`text::seen`]), or that of
+/// the first letter of a selected range; a node's frame for its border,
+/// and its first ring for its rings. `None` for an empty selection.
+/// Read by the color picker alone, which the browser cannot open.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn color_seen(d: &Document, selection: &Selection, axis: ColorAxis) -> Option<Rgba> {
+    let first = selection.iter().next()?;
+    if let (ColorAxis::Text, Some((section, start, _))) = (axis, range_of(d, selection)) {
+        let at = compose::span_ranges(d, section)
+            .into_iter()
+            .find(|&(_, _, end)| start < end)
+            .map_or(section, |(span, _, _)| span);
+        return Some(resolve_text(d.tree(), at, &mut ()).color);
+    }
+    let owner = match (kind_of(d, first), axis) {
+        (Some(DocKind::Node), ColorAxis::Border) => frame_of(d, first),
+        (Some(DocKind::Node | DocKind::Frame), ColorAxis::Ring) => rings_of(d, first).next(),
+        _ => None,
+    };
+    Some(text::seen(d, owner.unwrap_or(first)).color)
 }
 
 /// What a `font` line or Action sets: each field given, `None` inside
@@ -138,14 +161,11 @@ pub(crate) struct Font {
 
 impl Font {
     /// The text ops it makes, size in points, in the order the fields
-    /// are listed. `with_size` leaves the size out, for the elements
-    /// whose size is not a text style's.
-    fn ops(&self, with_size: bool) -> Vec<TextOp> {
+    /// are listed.
+    pub(crate) fn ops(&self) -> Vec<TextOp> {
         let mut ops = Vec::new();
         ops.extend(self.family.clone().map(TextOp::SetFont));
-        if with_size {
-            ops.extend(self.size.map(|size| TextOp::SetSize(size.map(FontSize::Pt))));
-        }
+        ops.extend(self.size.map(|size| TextOp::SetSize(size.map(FontSize::Pt))));
         ops.extend(self.weight.map(TextOp::SetWeight));
         ops.extend(self.italic.map(TextOp::SetItalic));
         ops
@@ -156,46 +176,32 @@ impl Font {
 pub(crate) fn font(doc: &MindMapDocument, font: Font) -> Steps {
     let d = doc.doc();
     if let Some((section, start, end)) = range(doc) {
-        return compose::style_range(d, section, start, end, font.ops(true)).map_err(|e| e.to_string());
+        return compose::style_range(d, section, start, end, font.ops()).map_err(|e| e.to_string());
     }
-    // Keyed by `with_size` (`Font::ops`): whether the element's size is
-    // its text style's.
-    let mut groups = Groups::default();
-    for id in doc.selection.iter() {
-        let Some(kind) = kind_of(d, id) else { continue };
-        match kind {
-            DocKind::Connector | DocKind::Link => {
-                let size = font.size.map(|size| DocMutation::Path(PathOp::SetSize(size)));
-                groups.add(d, id, true, || size.into_iter().collect());
-                let spans: Vec<DocMutation> = font
-                    .ops(false)
-                    .into_iter()
-                    .filter_map(|op| text_op(DocKind::Span, op))
-                    .collect();
-                // A path's spans take no size and a selected span does:
-                // the key keeps them apart, whichever came first.
-                for span in children_of_kind(d, id, DocKind::Span) {
-                    groups.add(d, span, false, || spans.clone());
-                }
-            }
-            DocKind::Node
-            | DocKind::Section
-            | DocKind::Span
-            | DocKind::Label
-            | DocKind::CapStart
-            | DocKind::CapEnd => groups.add(d, id, true, || {
-                font.ops(true)
-                    .into_iter()
-                    .filter_map(|op| text_op(kind, op))
-                    .collect()
-            }),
-            _ => {}
-        }
-    }
-    if groups.is_empty() {
+    let reached: Vec<NodeId> = doc
+        .selection
+        .iter()
+        .filter(|&id| {
+            matches!(
+                kind_of(d, id),
+                Some(
+                    DocKind::Node
+                        | DocKind::Section
+                        | DocKind::Span
+                        | DocKind::Connector
+                        | DocKind::Link
+                        | DocKind::Label
+                        | DocKind::CapStart
+                        | DocKind::CapEnd
+                )
+            )
+        })
+        .collect();
+    let steps = text::restyle(d, &reached, None, &font).map_err(|e| e.to_string())?;
+    if steps.is_empty() {
         return Err("font: nothing selected takes these font fields".to_string());
     }
-    groups.steps(d)
+    Ok(steps)
 }
 
 /// The zoom window an element of `doc` holds now.

@@ -7,12 +7,15 @@
 //! - `path content=… fit=… spacing=… size=… color=… anchors=…
 //!   visible=…` sets those fields. Content is text (D8): `content="·"`
 //!   dots the line and `content="━"` makes it heavy (D13); `content=none`
-//!   inherits. `anchors=<from>,<to>` names where it attaches at each end;
+//!   inherits. `size=` and `color=` are the whole text's, as `font` and
+//!   `color` give them (`crate::application::fields::text`). `anchors=
+//!   <from>,<to>` names where it attaches at each end;
 //! - `path straight` makes each one straight segment, dropping its
 //!   control points; `path curve` makes it the default curve again;
 //! - `path reset` gives back every field it inherits, the default curve
-//!   and `auto` anchors, and keeps its spans, caps, label, visibility, `far`
-//!   and zoom;
+//!   and `auto` anchors: its spans keep their words, face, weight and
+//!   slant and give up a color or a size of their own. Its caps, label,
+//!   visibility, `far` and zoom stay;
 //! - `path cap start=… end=…` sets a cap's text, one span, or removes it
 //!   with `none`;
 //! - `path far on` draws each one as a far line — a short fading trail

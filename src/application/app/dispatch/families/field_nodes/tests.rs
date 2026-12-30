@@ -22,6 +22,7 @@ use baumhard::document::writer::DEFAULT_HISTORY_LIMIT;
 use super::run;
 use crate::application::app::dispatch::cross_dispatch::DispatchOutcome;
 use crate::application::app::dispatch::families::projected::Projected;
+use crate::application::clipboard;
 use crate::application::console::parser::{parse, Args, ParseResult};
 use crate::application::console::{ConsoleEffects, ExecResult};
 use crate::application::document::MindMapDocument;
@@ -1038,7 +1039,11 @@ fn test_a_field_edit_is_one_walk_per_distinct_value() {
     select(&mut doc, Select::Nodes(&[1, 3]));
     let red = Some(ColorRef::Rgba(Rgba::opaque(255, 0, 0)));
     let steps = style::color(&doc, ColorAxis::Text, red).expect("the color builds");
-    assert_eq!(steps.len(), 1, "two nodes, one color: one walk");
+    assert_eq!(
+        steps.len(),
+        3,
+        "two nodes, one color: a walk of the nodes, one of their sections, one of the spans"
+    );
     let steps = style::zoom(&doc, style::Zoom::bound(ZoomBound::Max, Some(4.0))).expect("the zoom builds");
     assert_eq!(
         steps.len(),
@@ -1408,4 +1413,384 @@ fn test_the_missing_font_notice_follows_edits_undo_and_redo() {
         "the edit the next one's begin committed is in the notice: {:?}",
         doc.font_notice()
     );
+}
+
+/// A map with a text of several styles on everything that holds one:
+/// node 1's two sections, with a ring of a color of its own; node 2's
+/// connector, its spans, its cap and its label.
+const STYLED: &str = r##"{"format": 1, "name": "t", "defaults": {"section": {"size": 14.0}}, "nodes": [
+    {"id": 1, "position": [0.0, 0.0], "min_size": [200.0, 100.0],
+     "frame": {"rings": [{"color": "#aa0000", "spans": [{"text": "·", "color": "#00aa00"}, {"text": "-"}]}]},
+     "sections": [
+        {"spans": [{"text": "Head", "size": 28.0, "color": "#111111", "weight": 700}, {"text": " and a body"}]},
+        {"size": 21.0, "color": "#222222", "italic": true, "spans": [{"text": "aside", "font": "LiberationMono"}]}
+     ]},
+    {"id": 2, "parent": 1, "position": [300.0, 0.0], "min_size": [100.0, 50.0], "sections": [{"spans": [{"text": "b"}]}],
+     "connector": {"color": "#333333", "spans": [{"text": "·"}, {"text": "-", "color": "#444444", "size": 24.0}],
+        "cap_end": {"color": "#555555", "spans": [{"text": ">", "color": "#666666"}]},
+        "label": {"color": "#777777", "spans": [{"text": "yes", "color": "#888888"}]}}}
+]}"##;
+
+/// [`STYLED`], loaded.
+fn styled() -> MindMapDocument {
+    MindMapDocument::from_json_str(STYLED, None, DEFAULT_HISTORY_LIMIT).expect("the map loads")
+}
+
+/// The size `id`'s text is drawn at, in points.
+fn size_of(doc: &MindMapDocument, id: NodeId) -> f32 {
+    use baumhard::document::values::FontSize;
+    match baumhard::document::resolve::resolve_text(doc.doc().tree(), id, &mut ()).size {
+        FontSize::Pt(size) | FontSize::Rel(size) => size,
+    }
+}
+
+/// The spans under `id`, in document order.
+fn spans(doc: &MindMapDocument, id: NodeId) -> Vec<NodeId> {
+    id.descendants(doc.doc().tree().arena())
+        .filter(|&id| doc.doc().get(id).map(|e| e.kind()) == Some(DocKind::Span))
+        .collect()
+}
+
+/// The color each span under `id` is drawn in, as hex.
+fn colors(doc: &MindMapDocument, id: NodeId) -> Vec<String> {
+    let of = |id| baumhard::document::resolve::resolve_text(doc.doc().tree(), id, &mut ()).color;
+    spans(doc, id).into_iter().map(|id| format::hex(of(id))).collect()
+}
+
+/// **A color given to an element is what its whole text then has**
+/// (#440): a span or a section inside it with a color of its own gives
+/// it up, in the one entry, and one undo brings each back — from the
+/// `color` line, `path color=`, `frame ring color=`, and `path reset`.
+/// The texts beside it keep theirs: a node's ring, a path's cap and its
+/// label.
+///
+/// Controls: without the parts inside, every first list keeps the color
+/// it had; every case's list is of several colors before.
+#[test]
+fn test_a_color_is_the_whole_texts_and_one_undo_brings_every_part_back() {
+    let red = "#ff0000".to_string();
+    let part = |doc: &MindMapDocument, what: &str| match what {
+        "ring" => children_of_kind(doc.doc(), child(doc, 1, DocKind::Frame, 0), DocKind::Ring)
+            .next()
+            .expect("the ring"),
+        "node" => child(doc, 1, DocKind::Section, 0),
+        "aside" => child(doc, 1, DocKind::Section, 1),
+        "cap" => children_of_kind(doc.doc(), child(doc, 2, DocKind::Connector, 0), DocKind::CapEnd)
+            .next()
+            .expect("the cap"),
+        "label" => children_of_kind(doc.doc(), child(doc, 2, DocKind::Connector, 0), DocKind::Label)
+            .next()
+            .expect("the label"),
+        _ => child(doc, 2, DocKind::Connector, 0),
+    };
+    let own = |doc: &MindMapDocument, what: &str| {
+        let id = part(doc, what);
+        let direct: Vec<NodeId> = children_of_kind(doc.doc(), id, DocKind::Span).collect();
+        direct
+            .into_iter()
+            .map(|id| {
+                format::hex(baumhard::document::resolve::resolve_text(doc.doc().tree(), id, &mut ()).color)
+            })
+            .collect::<Vec<_>>()
+    };
+    let all = ["ring", "node", "aside", "cap", "label", "path"];
+    // What is selected, the line, and the texts it colors.
+    let cases: [(&str, &str, &[&str]); 9] = [
+        ("whole node", "color text=#ff0000", &["node", "aside"]),
+        ("aside", "color text=#ff0000", &["aside"]),
+        ("whole node", "color ring=#ff0000", &["ring"]),
+        ("whole node", "frame ring 0 color=#ff0000", &["ring"]),
+        ("whole node", "color border=#ff0000", &[]),
+        ("path", "color text=#ff0000", &["path"]),
+        ("path", "path color=#ff0000", &["path"]),
+        ("label", "color text=#ff0000", &["label"]),
+        ("cap", "color text=#ff0000", &["cap"]),
+    ];
+    for (selected, line, reached) in cases {
+        let mut doc = styled();
+        let before = bytes(&doc);
+        let was: Vec<Vec<String>> = all.iter().map(|what| own(&doc, what)).collect();
+        let id = match selected {
+            "whole node" => node(&doc, 1),
+            other => part(&doc, other),
+        };
+        doc.selection.select_only(id);
+        run_line(&mut doc, line).expect(line);
+        for (what, was) in all.iter().zip(&was) {
+            let now = own(&doc, what);
+            match reached.contains(what) {
+                true => assert!(
+                    now.iter().all(|c| *c == red),
+                    "{selected}, {line}: {what} is {now:?}"
+                ),
+                false => assert_eq!(&now, was, "{selected}, {line}: {what} is a text of its own"),
+            }
+        }
+        assert_eq!(doc.doc().history().count(), 1, "{line}: one entry");
+        assert!(doc.undo().is_some(), "{line}: undone");
+        assert_eq!(bytes(&doc), before, "{line}: one undo brings every part back");
+    }
+
+    // Cleared, a text follows its theme, its parts included.
+    let mut doc = styled();
+    let plain = format::hex(
+        baumhard::document::resolve::resolve_text(doc.doc().tree(), node(&doc, 1), &mut ()).color,
+    );
+    let n1 = node(&doc, 1);
+    doc.selection.select_only(n1);
+    run_line(&mut doc, "color text=reset").expect("clears");
+    assert_eq!(own(&doc, "node"), [plain.clone(), plain.clone()]);
+    assert_eq!(own(&doc, "aside"), [plain]);
+    for line in ["path color=reset", "path reset"] {
+        let mut doc = styled();
+        let path = part(&doc, "path");
+        doc.selection.select_only(path);
+        run_line(&mut doc, line).expect(line);
+        let drawn = own(&doc, "path");
+        assert_eq!(drawn[0], drawn[1], "{line}: the parts are one color");
+        assert_ne!(drawn[0], "#333333", "{line}: and not the path's own");
+    }
+}
+
+/// **What a person has selected decides** (#440, rule 3): with a node
+/// and one section of it selected, both take the color; a span selected
+/// alone changes and the one beside it does not; and a selected range of
+/// a section changes only what is in it. A verb that sets the color on
+/// one element by its exact mutation does that and no more (rule 6).
+///
+/// Control: the last assertion is the rule put into the mutation itself.
+#[test]
+fn test_only_the_selected_part_of_a_text_is_colored() {
+    use baumhard::document::mutation::compose;
+    use baumhard::document::mutation::ops::{DocMutation, NodeOp, TextOp};
+    use baumhard::document::values::{ColorRef, Rgba};
+    let mut doc = styled();
+    let section = child(&doc, 1, DocKind::Section, 0);
+    let n1 = node(&doc, 1);
+    let was = colors(&doc, n1);
+    doc.selection.set(vec![n1, section]);
+    run_line(&mut doc, "color text=#ff0000").expect("colors");
+    assert_eq!(
+        colors(&doc, n1)[..3],
+        ["#ff0000", "#ff0000", "#ff0000"].map(String::from)
+    );
+    assert!(doc.undo().is_some());
+
+    let head = spans(&doc, section)[0];
+    doc.selection.select_only(head);
+    run_line(&mut doc, "color text=#ff0000").expect("colors");
+    let now = colors(&doc, n1);
+    assert_eq!((now[0].as_str(), &now[1..]), ("#ff0000", &was[1..]));
+    assert!(doc.undo().is_some());
+
+    // " and" of "Head and a body".
+    doc.selection.select_range(section, 4, 8);
+    run_line(&mut doc, "color text=#ff0000").expect("colors");
+    let now = colors(&doc, section);
+    assert_eq!(now, [was[0].clone(), "#ff0000".to_string(), was[1].clone()]);
+    assert!(doc.undo().is_some());
+
+    let red = Some(ColorRef::Rgba(Rgba::opaque(255, 0, 0)));
+    let exact = vec![DocMutation::Node(NodeOp::Text(TextOp::SetColor(red)))];
+    let steps = compose::set(doc.doc(), DocKind::Node, exact, &[n1]).expect("the mutation builds");
+    super::super::super::super::super::fields::apply(
+        &mut doc,
+        Ok(steps),
+        "exact",
+        baumhard::document::writer::ChangeSource::Input,
+    )
+    .expect("applies");
+    let now = colors(&doc, n1);
+    assert_eq!((&now[0], now[1].as_str(), &now[2]), (&was[0], "#ff0000", &was[2]));
+}
+
+/// **A font's face, weight and slant are the whole text's as its color
+/// is** (#440), given and cleared.
+///
+/// Control: before, the heading is bold, the aside slanted and in a face
+/// of its own.
+#[test]
+fn test_a_face_a_weight_and_a_slant_are_the_whole_texts() {
+    use baumhard::document::values::Weight;
+    let drawn = |doc: &MindMapDocument| {
+        let all = [0, 1].map(|nth| spans(doc, child(doc, 1, DocKind::Section, nth)));
+        all.concat()
+            .into_iter()
+            .map(|id| {
+                let text = baumhard::document::resolve::resolve_text(doc.doc().tree(), id, &mut ());
+                (text.font, text.weight, text.italic)
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut doc = styled();
+    let was = drawn(&doc);
+    assert!(
+        was[0].1 == Weight::BOLD && was[2].2 && was[2].0 != was[0].0,
+        "control: {was:?}"
+    );
+    let n1 = node(&doc, 1);
+    doc.selection.select_only(n1);
+    run_line(&mut doc, "font weight=300 italic=true family=LiberationMono").expect("the font applies");
+    let now = drawn(&doc);
+    assert!(
+        now.iter()
+            .all(|text| *text == (was[2].0.clone(), Weight::new(300).expect("a weight"), true)),
+        "{now:?}"
+    );
+    run_line(&mut doc, "font weight=reset italic=reset family=reset").expect("the font clears");
+    let now = drawn(&doc);
+    assert!(
+        now.iter()
+            .all(|text| *text == (was[1].0.clone(), was[1].1, false)),
+        "{now:?}"
+    );
+}
+
+/// **A size keeps a text's proportions** (#440, rule 7): the size most
+/// of its letters have becomes the size asked for and the others follow
+/// by the same factor; asked again it changes nothing; what is selected
+/// takes exactly the size; the format's bounds hold; and cleared, every
+/// part follows the theme. A path's text does the same, its label not.
+///
+/// Controls: one size for every part gives 28, 28, 28; the element's own
+/// size as the one that counts gives the connector 28, 48.
+#[test]
+fn test_a_size_keeps_the_proportions_of_a_text() {
+    let drawn = |doc: &MindMapDocument, ident| {
+        children_of_kind(doc.doc(), node(doc, ident), DocKind::Section)
+            .flat_map(|section| spans(doc, section))
+            .map(|id| size_of(doc, id))
+            .collect::<Vec<_>>()
+    };
+    // Node 1: "Head" at 28, " and a body" at 14 — 8 letters, the most —
+    // and "aside" at 21.
+    let mut doc = styled();
+    let n1 = node(&doc, 1);
+    assert_eq!(drawn(&doc, 1), [28.0, 14.0, 21.0], "control");
+    doc.selection.select_only(n1);
+    run_line(&mut doc, "font size=28").expect("sizes");
+    assert_eq!(drawn(&doc, 1), [56.0, 28.0, 42.0]);
+    let once = bytes(&doc);
+    run_line(&mut doc, "font size=28").expect("sizes again");
+    assert_eq!(bytes(&doc), once, "a second time changes nothing");
+    run_line(&mut doc, "font size=4096").expect("the largest size");
+    assert_eq!(
+        drawn(&doc, 1),
+        [4096.0, 4096.0, 4096.0],
+        "inside the format's bounds"
+    );
+    run_line(&mut doc, "font size=reset").expect("clears");
+    assert_eq!(drawn(&doc, 1), [14.0, 14.0, 14.0]);
+
+    // The aside selected beside its node is its own text, whichever was
+    // selected first.
+    for node_first in [true, false] {
+        let mut doc = styled();
+        let aside = child(&doc, 1, DocKind::Section, 1);
+        doc.selection.set(match node_first {
+            true => vec![n1, aside],
+            false => vec![aside, n1],
+        });
+        run_line(&mut doc, "font size=28").expect("sizes");
+        assert_eq!(drawn(&doc, 1), [56.0, 28.0, 28.0], "node first: {node_first}");
+    }
+
+    // A selected range takes exactly the size, its heading too.
+    let mut doc = styled();
+    let section = child(&doc, 1, DocKind::Section, 0);
+    doc.selection.select_range(section, 0, 15);
+    run_line(&mut doc, "font size=20").expect("sizes");
+    assert_eq!(drawn(&doc, 1), [20.0, 20.0, 21.0]);
+
+    // A path whose first of two letters is at 12 and the second at 24:
+    // the first counts at a tie.
+    let mut doc = styled();
+    let path = child(&doc, 2, DocKind::Connector, 0);
+    let label = size_of(&doc, spans(&doc, path)[3]);
+    let on_path = |doc: &MindMapDocument| {
+        let own: Vec<NodeId> = children_of_kind(doc.doc(), path, DocKind::Span).collect();
+        own.into_iter().map(|id| size_of(doc, id)).collect::<Vec<_>>()
+    };
+    assert_eq!(on_path(&doc), [12.0, 24.0], "control");
+    doc.selection.select_only(path);
+    run_line(&mut doc, "path size=36").expect("sizes");
+    assert_eq!(on_path(&doc), [36.0, 72.0]);
+    assert_eq!(
+        size_of(&doc, spans(&doc, path)[3]),
+        label,
+        "the label is a text of its own"
+    );
+}
+
+/// **Copy, Cut and Paste of a path's color, and the wheel's first color,
+/// speak of the whole text** (#440): what is copied, and what the wheel
+/// opens on, is the color the text is seen in — its first letter's, not
+/// the element's own beneath it — a paste gives it to every part, a cut
+/// clears it from every part, and copying a path that was just pasted
+/// gives back what was pasted.
+///
+/// Control: the label's own color is not the one its text is drawn in.
+#[test]
+fn test_a_copied_color_and_the_wheels_first_are_the_one_seen() {
+    use crate::application::fields::{apply, style};
+    use baumhard::document::writer::ChangeSource;
+    let mut doc = styled();
+    let path = child(&doc, 2, DocKind::Connector, 0);
+    let label = children_of_kind(doc.doc(), path, DocKind::Label)
+        .next()
+        .expect("the label");
+    let resolved = |doc: &MindMapDocument, id| {
+        format::hex(baumhard::document::resolve::resolve_text(doc.doc().tree(), id, &mut ()).color)
+    };
+    assert_eq!(resolved(&doc, label), "#777777", "control: its own");
+    assert_eq!(colors(&doc, label), ["#888888"], "control: what is seen");
+    let take = |doc: &MindMapDocument, cut| {
+        clipboard::take(doc.doc(), &doc.selection, cut)
+            .expect("the steps build")
+            .expect("a path has a color")
+    };
+    doc.selection.select_only(label);
+    assert_eq!(take(&doc, false).0.text, "#888888");
+    let seen = |doc: &MindMapDocument, axis| {
+        format::hex(style::color_seen(doc.doc(), &doc.selection, axis).expect("a color"))
+    };
+    assert_eq!(seen(&doc, ColorAxis::Text), "#888888");
+    let (n1, section) = (node(&doc, 1), child(&doc, 1, DocKind::Section, 0));
+    doc.selection.select_only(n1);
+    assert_eq!(seen(&doc, ColorAxis::Text), "#111111", "the heading's");
+    assert_eq!(seen(&doc, ColorAxis::Ring), "#00aa00", "the ring's first part's");
+    doc.selection.select_range(section, 6, 9);
+    assert_eq!(
+        seen(&doc, ColorAxis::Text),
+        colors(&doc, section)[1],
+        "the range's first letter's"
+    );
+
+    doc.selection.select_only(path);
+    let before = bytes(&doc);
+    let own = |doc: &MindMapDocument| {
+        let own: Vec<NodeId> = children_of_kind(doc.doc(), path, DocKind::Span).collect();
+        own.into_iter().map(|id| resolved(doc, id)).collect::<Vec<_>>()
+    };
+    let steps = clipboard::paste(doc.doc(), &doc.selection, "#ff0000", None);
+    apply(
+        &mut doc,
+        steps.map_err(|e| e.to_string()),
+        "Paste",
+        ChangeSource::Input,
+    )
+    .expect("pastes");
+    assert_eq!(own(&doc), ["#ff0000", "#ff0000"]);
+    assert_eq!(
+        take(&doc, false).0.text,
+        "#ff0000",
+        "what was pasted is what is copied"
+    );
+    assert!(doc.undo().is_some());
+    assert_eq!(bytes(&doc), before, "one undo");
+    let steps = take(&doc, true).1;
+    apply(&mut doc, Ok(steps), "Cut", ChangeSource::Input).expect("cuts");
+    let cleared = own(&doc);
+    assert_eq!(cleared[0], cleared[1], "every part is cleared");
+    assert_ne!(cleared[0], "#333333");
 }

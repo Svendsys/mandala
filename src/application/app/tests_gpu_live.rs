@@ -1109,6 +1109,297 @@ fn wheel(init: &InitState) -> crate::application::color_picker::Wheel {
         .expect("the picker is open and laid out")
 }
 
+/// Finger `id`'s event at `at`, a point on the surface, and the frame after.
+fn finger(init: &mut InitState, id: u64, phase: &str, at: Vec2) {
+    input(
+        init,
+        json!({"id": 1, "cmd": "input.touch", "phase": phase, "pointer_id": id, "x": at.x, "y": at.y}),
+    );
+    frame(init);
+}
+
+/// An open picker's color, gesture, hovered color and whether the pointer
+/// is on its heart.
+type Picking = (
+    (f32, f32, f32),
+    Option<crate::application::color_picker::PickerGesture>,
+    Option<(f32, f32, f32)>,
+    bool,
+);
+
+/// The open picker as [`Picking`].
+fn picking(init: &InitState) -> Picking {
+    let picker = init.color_picker_state.as_open().expect("the picker is open");
+    let color = (picker.hue_deg, picker.sat, picker.val);
+    (color, picker.gesture, picker.hover_preview, picker.on_heart)
+}
+
+/// Where the camera is and what it shows a unit at.
+fn camera(init: &InitState) -> (Vec2, f32) {
+    let camera = init.renderer.camera();
+    (camera.position, camera.pixels_per_unit())
+}
+
+/// **A finger on the wheel does what the left button does there** (#439):
+/// it picks where it lands, slides on, picks from another zone, and a
+/// touch of the heart commits — the document is the one the mouse makes
+/// at the same places. On the way each place is staged on the node, the
+/// map does not pan, and a lift leaves no hover.
+///
+/// Rule 3 is in it: the heart commits where the finger lifts, so while it
+/// rests there the picker is open with nothing committed.
+///
+/// Controls: the node's color changed at each step; and a finger the
+/// recognizer has instead picks nothing.
+#[test]
+fn test_a_finger_picks_slides_and_commits_on_the_wheel_as_the_mouse_does() {
+    let mut made = Vec::new();
+    for by_finger in [false, true] {
+        let Some(mut app) = app() else { return };
+        let init = &mut app.init;
+        let n2 = node(init, 2);
+        document_mut(init).selection.select_only(n2);
+        open_picker(init);
+        let lay = wheel(init);
+        let seen = camera(init);
+        let color = |init: &InitState| resolve_text(document(init).doc().tree(), n2, &mut ()).color;
+        let mut staged = vec![color(init)];
+        // A slide over the rosette, from a mark to one far from it and off
+        // the zone's outer edge; then the trail's brightness.
+        let strokes = [
+            [lay.mark(2, 3), lay.mark(5, 9), lay.letter(12, 0.0)],
+            [lay.dot(2), lay.dot(4), lay.dot(5)],
+        ];
+        for stroke in strokes {
+            if by_finger {
+                finger(init, 4, "started", stroke[0]);
+                staged.push(color(init));
+                for at in &stroke[1..] {
+                    finger(init, 4, "moved", *at);
+                    staged.push(color(init));
+                }
+                finger(init, 4, "ended", stroke[2]);
+                let (_, gesture, hover, on_heart) = picking(init);
+                assert_eq!((gesture, hover, on_heart), (None, None, false), "the lift");
+            } else {
+                let button = |init: &mut InitState, state: &str, at: Vec2| {
+                    input(
+                        init,
+                        json!({"id": 1, "cmd": "input.mouse_button", "button": "left", "state": state,
+                               "x": at.x, "y": at.y}),
+                    )
+                };
+                button(init, "press", stroke[0]);
+                for at in &stroke[1..] {
+                    move_on_surface(init, *at);
+                    frame(init);
+                }
+                button(init, "release", stroke[2]);
+            }
+        }
+        if by_finger {
+            let steps = staged.len();
+            staged.dedup();
+            assert_eq!(staged.len(), steps, "each place staged its color: {staged:?}");
+            assert_eq!(camera(init), seen, "the map did not pan");
+            finger(init, 4, "started", lay.heart());
+            assert!(picking(init).3, "the heart answers the finger");
+            assert_eq!(entries(init), 0, "and commits nothing under it");
+            finger(init, 4, "ended", lay.heart());
+        } else {
+            click_on_surface(init, lay.heart());
+            frame(init);
+        }
+        assert!(!init.color_picker_state.is_open(), "the heart closed it");
+        assert_eq!(entries(init), 1);
+        made.push(bytes(init));
+    }
+    assert!(made[0] == made[1], "the finger's document is the mouse's");
+}
+
+/// **A finger that slides off the heart commits nothing**, and one that
+/// slides onto it from a mark goes on picking (#439, rule 3): the picker
+/// stays open, what the first passes over is not previewed, and back on
+/// the heart its lift commits.
+///
+/// Control: that last lift, one entry.
+#[test]
+fn test_the_heart_commits_where_the_finger_lifts() {
+    let Some(mut app) = app() else { return };
+    let init = &mut app.init;
+    let n2 = node(init, 2);
+    document_mut(init).selection.select_only(n2);
+    open_picker(init);
+    let lay = wheel(init);
+    let (mark, heart) = (lay.mark(4, 6), lay.heart());
+    finger(init, 0, "started", mark);
+    finger(init, 0, "moved", heart);
+    assert!(picking(init).1.is_some(), "the slide goes on");
+    finger(init, 0, "moved", mark);
+    finger(init, 0, "ended", mark);
+    let picked = picking(init).0;
+
+    finger(init, 0, "started", heart);
+    finger(init, 0, "moved", mark);
+    assert_eq!(picking(init), (picked, None, None, false), "off the heart");
+    finger(init, 0, "ended", mark);
+    assert_eq!(picking(init), (picked, None, None, false));
+    assert_eq!(entries(init), 0, "a lift off the heart commits nothing");
+
+    finger(init, 0, "started", heart);
+    finger(init, 0, "moved", mark);
+    finger(init, 0, "moved", heart);
+    assert!(picking(init).3, "on it again");
+    finger(init, 0, "ended", heart);
+    assert!(!init.color_picker_state.is_open());
+    assert_eq!(entries(init), 1, "control: the lift on the heart commits");
+}
+
+/// **Beside the wheel a finger is the map's** (#439, rule 2): a slide pans
+/// and two fingers zoom, one of them over the wheel, with the picker open
+/// and its color as it was; a tap is the click there, which cancels the
+/// contextual picker and selects nothing; and beside the standalone
+/// palette it selects the node under it, as a click does.
+///
+/// Controls: the camera moved by the slide's length and its scale grew;
+/// the palette is still open after its tap.
+#[test]
+fn test_beside_the_wheel_a_finger_pans_zooms_and_taps_as_a_click() {
+    let Some(mut app) = app() else { return };
+    let init = &mut app.init;
+    let baseline = bytes(init);
+    let (n2, n3) = (node(init, 2), node(init, 3));
+    document_mut(init).selection.select_only(n2);
+    open_picker(init);
+    let lay = wheel(init);
+    let beside = Vec2::splat(12.0);
+    assert!(
+        beside.distance(lay.center) > lay.disc(),
+        "precondition: beside it"
+    );
+    let color = picking(init).0;
+
+    let (at, scale) = camera(init);
+    finger(init, 0, "started", beside);
+    finger(init, 0, "moved", beside + Vec2::new(60.0, 30.0));
+    finger(init, 0, "ended", beside + Vec2::new(60.0, 30.0));
+    let (panned, _) = camera(init);
+    assert!(
+        ((at - panned) * scale - Vec2::new(60.0, 30.0)).length() < 0.5,
+        "{at} to {panned}"
+    );
+
+    finger(init, 0, "started", beside);
+    finger(init, 1, "started", lay.mark(5, 0));
+    finger(init, 1, "moved", lay.mark(5, 0) + (lay.mark(5, 0) - beside) * 0.3);
+    finger(init, 1, "ended", lay.mark(5, 0));
+    finger(init, 0, "ended", beside);
+    assert!(camera(init).1 > scale * 1.1, "two fingers zoom");
+    assert_eq!(
+        picking(init),
+        (color, None, None, false),
+        "the wheel is as it was"
+    );
+
+    finger(init, 0, "started", beside);
+    finger(init, 0, "ended", beside);
+    assert!(!init.color_picker_state.is_open(), "a tap beside it cancels");
+    assert_eq!((bytes(init), entries(init)), (baseline, 0));
+    assert_eq!(document(init).selection.items(), &[n2], "and selects nothing");
+
+    let reply = ipc(
+        init,
+        json!({"id": 1, "cmd": "act.console", "line": "color picker on"}),
+    );
+    assert_eq!(reply["ok"], true, "{reply}");
+    let picker = init.color_picker_state.as_open_mut().expect("open");
+    picker.center_override = Some(Vec2::ZERO);
+    picker.size_scale = Some(0.4);
+    frame(init);
+    let middle = rect(init, n3).center();
+    let window = Vec2::new(
+        init.renderer.surface_width() as f32,
+        init.renderer.surface_height() as f32,
+    );
+    init.renderer.set_camera_center(middle);
+    frame(init);
+    finger(init, 0, "started", window * 0.5);
+    finger(init, 0, "ended", window * 0.5);
+    assert_eq!(
+        document(init).selection.items(),
+        &[n3],
+        "a tap beside the palette selects"
+    );
+    assert!(init.color_picker_state.is_open(), "control: the palette stays");
+}
+
+/// **A lost touch leaves the wheel open with its last color and commits
+/// nothing** (#439, rule 5), in a slide and on the heart, and so does a
+/// lost focus, whose slide is over too: a later hover picks nothing.
+///
+/// Control: the slide had changed the color.
+#[test]
+fn test_a_lost_touch_leaves_the_wheel_open_and_commits_nothing() {
+    let Some(mut app) = app() else { return };
+    let init = &mut app.init;
+    let n2 = node(init, 2);
+    document_mut(init).selection.select_only(n2);
+    open_picker(init);
+    let lay = wheel(init);
+    let opened = picking(init).0;
+    finger(init, 0, "started", lay.mark(3, 2));
+    finger(init, 0, "moved", lay.mark(5, 8));
+    let last = picking(init).0;
+    assert_ne!(last, opened, "control");
+    finger(init, 0, "canceled", lay.mark(1, 1));
+    assert_eq!(picking(init), (last, None, None, false), "a slide");
+    finger(init, 0, "started", lay.heart());
+    finger(init, 0, "canceled", lay.heart());
+    assert_eq!(picking(init), (last, None, None, false), "the heart");
+
+    finger(init, 0, "started", lay.mark(4, 4));
+    let last = picking(init).0;
+    init.input_context().on_focus_lost();
+    move_on_surface(init, lay.mark(6, 12));
+    frame(init);
+    let (color, gesture, ..) = picking(init);
+    assert_eq!((color, gesture), (last, None), "a lost focus");
+    assert_eq!(entries(init), 0);
+}
+
+/// **A finger on the empty ground of the disc moves the wheel** (#439,
+/// rule 4), as the left button does: by the way the finger went, and the
+/// map stays.
+///
+/// Control: the color did not change.
+#[test]
+fn test_a_finger_on_the_empty_ground_moves_the_wheel() {
+    use crate::application::color_picker::PickerHit;
+    let Some(mut app) = app() else { return };
+    let init = &mut app.init;
+    let n2 = node(init, 2);
+    document_mut(init).selection.select_only(n2);
+    open_picker(init);
+    let lay = wheel(init);
+    // Under the rosette, in the trail's gap, or wherever the disc is bare.
+    let ground = (0..360)
+        .map(|degree| lay.center + Vec2::from_angle((degree as f32).to_radians()) * lay.disc() * 0.97)
+        .find(|&at| lay.hit(at) == PickerHit::DragAnchor)
+        .expect("the disc has empty ground");
+    let (seen, color) = (camera(init), picking(init).0);
+    let way = (Vec2::new(750.0, 320.0) - lay.center).clamp(Vec2::splat(-30.0), Vec2::splat(30.0))
+        + Vec2::new(7.0, 5.0);
+    finger(init, 0, "started", ground);
+    finger(init, 0, "moved", ground + way);
+    finger(init, 0, "ended", ground + way);
+    assert!(
+        (wheel(init).center - (lay.center + way)).length() < 0.1,
+        "{:?}",
+        wheel(init)
+    );
+    assert_eq!((camera(init), picking(init)), (seen, (color, None, None, false)));
+}
+
 /// Move the pointer to `at`, a point on the surface.
 fn move_on_surface(init: &mut InitState, at: Vec2) {
     input(
@@ -1168,6 +1459,181 @@ fn test_picker_hovers_then_cancel_leave_the_map_as_it_was() {
     assert_same_document(document(init).doc(), &before, "after the cancel");
     assert_eq!(bytes(init), baseline);
     assert_eq!(entries(init), 0);
+}
+
+/// **The wheel's preview is the whole text's** (#440): over a node with
+/// a letter colored by itself, each of three hovers shows its color on
+/// that letter too, and a cancel gives the letter its own back.
+///
+/// Controls: the letter's color is not its node's before; and a stage
+/// that cleared only what the document has set while it is computed —
+/// with the stage before still applied — leaves the second hover's
+/// letter in its own color.
+#[test]
+fn test_the_wheels_preview_reaches_a_letter_with_a_color_of_its_own() {
+    let Some(mut app) = app() else { return };
+    let init = &mut app.init;
+    let n2 = node(init, 2);
+    let section = children_of_kind(document(init).doc(), n2, DocKind::Section)
+        .next()
+        .expect("a section");
+    document_mut(init).selection.select_range(section, 0, 1);
+    let reply = ipc(
+        init,
+        json!({"id": 1, "cmd": "act.console", "line": "color text=#123456"}),
+    );
+    assert_eq!(reply["ok"], true, "{reply}");
+    frame(init);
+    let drawn = |init: &InitState| {
+        let doc = document(init).doc();
+        let color = |id| baumhard::document::resolve::resolve_text(doc.tree(), id, &mut ()).color;
+        let spans = children_of_kind(doc, section, DocKind::Span);
+        (color(n2), spans.map(color).collect::<Vec<_>>())
+    };
+    let (own, letters) = drawn(init);
+    assert!(letters[0] != own && letters.len() == 2, "control: {letters:?}");
+    let (baseline, made) = (bytes(init), entries(init));
+    document_mut(init).selection.select_only(n2);
+    open_picker(init);
+    let rosette = wheel(init);
+    let mut shown = vec![own];
+    for slot in [0, 4, 8] {
+        move_on_surface(init, rosette.letter(slot, 0.0));
+        frame(init);
+        let (color, letters) = drawn(init);
+        assert!(
+            letters.iter().all(|letter| *letter == color),
+            "slot {slot}: {letters:?}, not {color:?}"
+        );
+        shown.push(color);
+    }
+    shown.dedup();
+    assert_eq!(shown.len(), 4, "control: each hover staged its color");
+    tap(init, "Escape");
+    frame(init);
+    assert_eq!(drawn(init), (own, letters), "the letter has its own again");
+    assert_eq!((bytes(init), entries(init)), (baseline, made));
+}
+
+/// Node 2 selected, its text in three colors of its own, letter by
+/// letter: the node, and its section.
+fn motley(init: &mut InitState) -> (NodeId, NodeId) {
+    let n2 = node(init, 2);
+    let section = children_of_kind(document(init).doc(), n2, DocKind::Section)
+        .next()
+        .expect("a section");
+    for (at, color) in ["#123456", "#654321", "#00ff88"].iter().enumerate() {
+        document_mut(init).selection.select_range(section, at, at + 1);
+        let line = format!("color text={color}");
+        let reply = ipc(init, json!({"id": 1, "cmd": "act.console", "line": line}));
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+    document_mut(init).selection.select_only(n2);
+    frame(init);
+    (n2, section)
+}
+
+/// Every element of `section`'s text with what it holds, as it is drawn
+/// from: the node's section itself, then its spans.
+fn text_of(init: &InitState, section: NodeId) -> Vec<(NodeId, DocElement)> {
+    let doc = document(init).doc();
+    std::iter::once(section)
+        .chain(children_of_kind(doc, section, DocKind::Span))
+        .map(|id| (id, doc.get(id).expect("it is in the map").clone()))
+        .collect()
+}
+
+/// **Opening the wheel on a text of several colors changes nothing**, and
+/// neither does a hover that has left it: frames pass with every span in
+/// its own color, a hover colors the whole text, and once the pointer is
+/// off the wheel with nothing picked each span has its own back, with
+/// nothing owed. The heart then commits nothing and closes.
+///
+/// Controls: the text has three colors, and the hover changes it. Seen
+/// red with the color the wheel opened on staged as any other: at the
+/// opening, and once the pointer has left.
+#[test]
+fn test_a_wheel_with_nothing_picked_leaves_a_text_of_several_colors() {
+    let Some(mut app) = app() else { return };
+    let init = &mut app.init;
+    let (_, section) = motley(init);
+    let (own, baseline, made) = (text_of(init, section), bytes(init), entries(init));
+    let color = |init: &InitState, id| resolve_text(document(init).doc().tree(), id, &mut ()).color;
+    let mut colors: Vec<_> = own[1..].iter().map(|&(id, _)| color(init, id)).collect();
+    colors.dedup();
+    assert!(colors.len() >= 3, "control: {colors:?}");
+
+    open_picker(init);
+    for _ in 0..3 {
+        frame(init);
+        assert_eq!(text_of(init, section), own, "opened, and nothing picked");
+        assert!(!init.needs_continuation(), "nothing is owed");
+    }
+    let lay = wheel(init);
+    let off = lay.center + Vec2::splat(lay.disc() * 2.0);
+    for slot in [4, 9] {
+        move_on_surface(init, lay.letter(slot, 0.0));
+        frame(init);
+        assert_ne!(text_of(init, section), own, "control: a hover colors it");
+        move_on_surface(init, off);
+        frame(init);
+        let picker = init.color_picker_state.as_open().expect("open");
+        assert_eq!(picker.hover_preview, None, "precondition: off the wheel");
+        assert_eq!(text_of(init, section), own, "the hover left the wheel");
+        assert!(!init.needs_continuation(), "nothing is owed");
+    }
+    click_on_surface(init, lay.heart());
+    frame(init);
+    assert!(!init.color_picker_state.is_open(), "the heart closed it");
+    assert_eq!(text_of(init, section), own);
+    assert_eq!((bytes(init), entries(init)), (baseline, made));
+}
+
+/// **Only the first color takes the letters' own**: every one after it
+/// changes the node the color is on and nothing else, however many
+/// letters gave theirs up; the pick is one entry, whose undo gives each
+/// letter its own back.
+///
+/// Controls: the first hover does change the spans. Seen red with the
+/// first color staged as a later one is.
+#[test]
+fn test_a_later_color_of_the_wheel_changes_only_the_element_it_is_on() {
+    let Some(mut app) = app() else { return };
+    let init = &mut app.init;
+    let (n2, section) = motley(init);
+    let (own, baseline, made) = (text_of(init, section), bytes(init), entries(init));
+    open_picker(init);
+    let lay = wheel(init);
+    let hover = |init: &mut InitState, slot| {
+        move_on_surface(init, lay.letter(slot, 0.0));
+        let seen = document(init).doc().pending_changes().len();
+        let drained =
+            super::color_picker_flow::session::drain(&mut init.color_picker_state, &mut init.document, false);
+        assert!(drained.is_some(), "slot {slot} is staged");
+        let changes = &document(init).doc().pending_changes()[seen..];
+        let touched = changes.iter().flat_map(|change| change.touched.iter());
+        let touched: std::collections::BTreeSet<_> = touched.map(|&(id, _)| id).collect();
+        frame(init);
+        touched
+    };
+    let first = hover(init, 2);
+    assert!(
+        own[1..4].iter().all(|(id, _)| first.contains(id)),
+        "control: {first:?}"
+    );
+    for slot in [5, 8, 11] {
+        assert_eq!(hover(init, slot), [n2].into(), "slot {slot}");
+    }
+    click_on_surface(init, lay.letter(7, 0.0));
+    frame(init);
+    click_on_surface(init, lay.heart());
+    frame(init);
+    assert_eq!(entries(init), made + 1, "one entry");
+    assert_ne!(bytes(init), baseline, "control: it was picked");
+    assert_eq!(act(init, json!("Undo")), "handled");
+    frame(init);
+    assert_eq!(text_of(init, section), own, "each letter has its own again");
+    assert_eq!(bytes(init), baseline);
 }
 
 /// **A color line that is refused changes nothing**: the picker open until

@@ -36,6 +36,7 @@ pub(crate) mod node;
 pub(crate) mod path;
 pub(crate) mod section;
 pub(crate) mod style;
+pub(crate) mod text;
 pub(crate) mod values;
 
 use std::hash::Hash;
@@ -44,6 +45,7 @@ use baumhard::arena::NodeId;
 use baumhard::document::element::DocKind;
 use baumhard::document::ids::{Document, NodeIdent};
 use baumhard::document::mutation::compose;
+use baumhard::document::mutation::error::MutationError;
 use baumhard::document::mutation::ops::DocMutation;
 use baumhard::document::mutation::step::DocStep;
 use baumhard::document::writer::error::ApplyError;
@@ -175,11 +177,16 @@ impl<K: Hash + Eq + Clone> Groups<K> {
     }
 
     /// One walk per group with mutations ([`compose::set`]).
-    pub(crate) fn steps(self, doc: &Document) -> Steps {
+    pub(crate) fn walks(self, doc: &Document) -> Result<Vec<DocStep>, MutationError> {
         let mut steps = Vec::new();
         for (kind, _, mutations, ids) in self.groups {
-            steps.extend(compose::set(doc, kind, mutations, &ids).map_err(|e| e.to_string())?);
+            steps.extend(compose::set(doc, kind, mutations, &ids)?);
         }
         Ok(steps)
+    }
+
+    /// [`walks`](Self::walks), an error as its message.
+    pub(crate) fn steps(self, doc: &Document) -> Steps {
+        self.walks(doc).map_err(|e| e.to_string())
     }
 }

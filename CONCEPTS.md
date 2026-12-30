@@ -3183,6 +3183,17 @@ pick. A drag of the empty ground of the disc moves the wheel, and a
 right-button drag resizes it. By keyboard, `h`/`H`, `s`/`S` and `v`/`V`
 turn the three, Enter commits and Esc cancels.
 
+A finger that lands on the wheel does what the left button does there
+(#439, `app/touch_handle.rs`): it picks, slides on, and on the empty
+ground moves the wheel. As a finger hides what it touches, the heart
+commits where it *lifts*: slid off the heart, it commits nothing. A
+finger beside the wheel is the map's, so a tap is the click there, which
+cancels a contextual picker and beside the palette selects; a slide
+pans and two fingers zoom. A touch that the system takes away leaves the
+wheel open with its last color. Resizing the wheel has no touch gesture:
+the mouse's is a right-button drag, whose touch peer elsewhere, the
+handles of the resize mode, a wheel does not have.
+
 The wheel opens in the middle of the window, unless what it colors would
 lie under it there, or under the [hush](#the-hush)'s fade round it: then
 it opens at the nearest place that shows all of the target. Where no
@@ -3213,9 +3224,27 @@ What the picker writes goes through its session
 (`app/color_picker_flow/session.rs`): the contextual picker is a
 [live interaction](#live-interaction) on the selection it opened on —
 each hover or pick staged once a frame, the heart commits one entry, Esc
-cancels — and the standalone palette's heart is one `apply` on the
+cancels, and while the wheel shows the color it opened on nothing is
+staged, so opening it changes nothing — and the standalone palette's heart is one `apply` on the
 selection. While a wheel is open the map is [hushed](#the-hush).
-Native-only today.
+
+**A color is what the whole text then has** (`src/application/fields/text.rs`,
+#440), from the wheel, from `color text=`, `path color=` and `frame ring
+<i> color=`, and from a paste: the parts of a node, a section, a ring, a
+label or a path that have a color of their own give it up in the same
+history entry, so one undo brings each back, and a cleared color is
+cleared from the parts as well. What is selected decides: a range of a
+text, or one span, colors no more than itself. The face, the weight and
+the slant follow the same rule. A size keeps the text's proportions
+instead: the size most of its letters have becomes the size asked for,
+and the others follow by the same factor. The wheel opens on the color
+the text is seen in, its first letter's. A verb of a map or a script
+that sets one element's color by its mutation does that and no more, and
+what a presentation, a hover or the theme colors is not touched.
+
+Native-only today: the browser has nothing that opens a wheel, for a
+finger or a mouse, though the wheel, its hit test and its drawing
+compile there.
 
 ### Console
 
@@ -3602,7 +3631,9 @@ clipboard is the only one.
 `src/application/clipboard.rs`: what a copy, a cut and a paste take
 from and give to each kind of selected element — a section, part of
 one, a node, a path, a label — each cut and paste one
-request on the document's writer. Failures on native are silent by
+request on the document's writer. The color copied from a path or a
+label is the one its text is seen in, and a color pasted is its whole
+text's ([Color wheel](#color-wheel)). Failures on native are silent by
 construction — an interactive path must not panic, and a clipboard
 that is merely unavailable is not worth a log line per keystroke — and
 the WASM stubs say so at `log::debug!`.
