@@ -1,0 +1,700 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Where a far voice goes (#427): out of the node on the side of the one
+//! it names, clear of what its texts would be read against, and on one
+//! mark for two nodes that nearly touch. Read from the drawn runs, and
+//! held to a full projection by the oracle after every edit, since a voice
+//! follows what is round it, at its node and elsewhere.
+
+use glam::Vec2;
+use serde_json::{json, Value};
+
+use crate::arena::NodeId;
+use crate::document::element::DocKind;
+use crate::document::mutation::compose;
+use crate::document::mutation::ops::{DocMutation, NodeOp, PathOp};
+use crate::document::tests::writer_support::{request, single};
+use crate::document::writer::EditRequest;
+use crate::flow::Rect;
+use crate::gfx_structs::run::RunShape;
+use crate::projection::behind::meet;
+use crate::projection::stages::glyph_ink;
+use crate::projection::tests::maps::{ident, kid, kids, load_map, merged, node, text_section};
+use crate::projection::tests::support::Projected;
+use crate::projection::tests::voice_tests::{aside, edit, line, link, nearest, pair, voices, Voice};
+use crate::projection::voice::LOOKED;
+use crate::projection::Layer;
+
+/// The link of the node numbered `id`.
+fn link_of(p: &Projected, id: u32) -> NodeId {
+    kid(&p.doc, ident(&p.doc, id), DocKind::Link)
+}
+
+/// The boxes of the texts `voice` draws.
+fn texts(voice: &Voice) -> Vec<Rect> {
+    voice.boxes().split_off(voice.beats.len())
+}
+
+/// The point where the way from the center of `r` toward `dir`, of length
+/// 1, leaves it, a rectangle or an ellipse as wide and as high.
+fn way_out(r: Rect, dir: Vec2, ellipse: bool) -> Vec2 {
+    let share = dir.abs() / (0.5 * r.size);
+    let past = if ellipse {
+        share.length()
+    } else {
+        share.max_element()
+    };
+    r.center() + dir / past
+}
+
+/// **A voice faces the node it names** (B64.3): the way from its node's
+/// center to the other's leaves the outline where it starts, all the way
+/// round, of a rectangle and of an ellipse, and its trail lies along that
+/// way. Of a line whose anchors are set it starts at the middle of the side
+/// they name, wherever the other node is.
+///
+/// Controls, each seen red: a voice bound to its line's side; a set anchor
+/// read as `auto`.
+#[test]
+fn test_voice_faces_the_node_it_names() {
+    let dressed = json!({"size": 20.0, "straight": true, "spans": [{"text": "■"}]});
+    for (shape, step) in [("rectangle", 0), ("ellipse", 0), ("rectangle", 1), ("ellipse", 1)] {
+        let set = step == 1;
+        let anchors = if set { ["left", "left"] } else { ["auto", "auto"] };
+        let mut map = pair(
+            Vec2::new(2_000.0, 0.0),
+            0.0,
+            ["one", "two"],
+            merged(dressed.clone(), json!({"anchors": anchors})),
+        );
+        map["nodes"][0]["shape"] = match shape {
+            "ellipse" => json!(shape),
+            _ => json!({"rectangle": {"radius": 0}}),
+        };
+        map["nodes"][0]["min_size"] = json!([260.0, 110.0]);
+        let mut p = Projected::new(load_map(map));
+        let path = link(&p);
+        let own = p.projector.node_rect(ident(&p.doc, 1)).unwrap();
+        for degrees in (0..360).step_by(20) {
+            let dir = Vec2::from_angle((degrees as f32).to_radians());
+            let size = p.projector.node_rect(ident(&p.doc, 2)).unwrap().size;
+            let at = own.center() + 2_000.0 * dir - 0.5 * size;
+            edit(&mut p, 2, NodeOp::SetPosition(at));
+            let start = line(&p, path).far.as_ref().expect("far").own[0].point;
+            let want = match set {
+                true => Vec2::new(own.origin.x, own.center().y),
+                false => way_out(own, dir, shape == "ellipse"),
+            };
+            assert!(
+                start.distance(want) < 1.0,
+                "{shape} {degrees}, set {set}: at {start}, not {want}"
+            );
+            if !set {
+                let beats = &voices(&p, path)[0].beats;
+                assert!(beats.len() >= 7, "a whole trail");
+                for (beat, _) in beats {
+                    let off = (beat.center() - own.center()).perp_dot(dir).abs();
+                    assert!(off < 6.0, "{shape} {degrees}: a beat {off} off the way");
+                }
+            }
+        }
+    }
+}
+
+/// Node 1 with a far line to node 2, 2,000 to its right; node 3, ringed,
+/// and node 4, whose far line leads down to node 5, both far from node 1;
+/// and node 6, node 3's parent, and node 7, alone.
+fn company() -> Value {
+    let far = |to: u32| {
+        json!({"links": [{"to": to, "size": 20.0, "spacing": 4.0, "far": true,
+        "label": {"spans": [{"text": "and"}]}}]})
+    };
+    let ring = json!({"frame": {"fit": "repeat", "rings": [{"size": 0.1, "spans": [{"text": "■ "}]}]}});
+    let said = |at: [f32; 2], text: &str| json!({"position": at, "sections": [text_section(text)]});
+    json!({"nodes": [
+        node(1, None, merged(said([0.0, 0.0], "one"), far(2))),
+        node(2, None, said([2_000.0, 0.0], "a time to break down")),
+        node(6, None, said([0.0, 3_000.0], "six")),
+        node(3, Some(6), merged(said([0.0, 1_500.0], "three"), ring)),
+        node(4, None, merged(said([700.0, -1_500.0], "four"), far(5))),
+        node(5, None, said([700.0, 3_000.0], "a time to cast away")),
+        node(7, None, said([-900.0, 3_000.0], "seven")),
+    ]})
+}
+
+/// Put the center of the node numbered `id` at `at`.
+fn put(p: &mut Projected, id: u32, at: Vec2) {
+    let size = p.projector.node_rect(ident(&p.doc, id)).expect("placed").size;
+    edit(p, id, NodeOp::SetPosition(at - 0.5 * size));
+}
+
+/// **A voice's texts keep clear of what they would be read against**
+/// (B64.5): node 3 dragged across the words and the label of node 1's
+/// voice, its rings with it, has them whole and beside it at each step; and
+/// so has node 4, for the texts of its own voice. Once they are gone, the
+/// voice is where it was.
+///
+/// Controls, each seen red: the regions of other nodes not looked for; the
+/// texts of voices elsewhere not looked for.
+#[test]
+fn test_voice_texts_keep_clear_of_nodes_and_of_voices_elsewhere() {
+    let mut p = Projected::new(load_map(company()));
+    let (path, other) = (link(&p), link_of(&p, 4));
+    let alone = voices(&p, path)[0].clone();
+    assert!(!aside(&p, path, 0), "alone, its own way");
+    let words = alone.words.as_ref().expect("its words").1.center();
+    let (mut turned, three) = (0, ident(&p.doc, 3));
+    for step in -8..=8 {
+        put(&mut p, 3, words + Vec2::new(8.0, 5.0 * step as f32));
+        let now = voices(&p, path)[0].clone();
+        assert_eq!((texts(&now).len(), now.said()), (2, alone.said()), "both, whole");
+        let ringed = p.projector.reach(three).expect("ringed");
+        let air = nearest(&texts(&now), &[ringed]);
+        assert!(air > 6.0, "{step}: {air} off the node and its rings");
+        turned += usize::from(aside(&p, path, 0));
+    }
+    assert!(turned > 8, "precondition: it was in the way: {turned}");
+    put(&mut p, 3, Vec2::new(0.0, 1_500.0));
+    assert_eq!(voices(&p, path)[0].beats, alone.beats, "back in its place");
+
+    let down = voices(&p, other)[0].words.as_ref().expect("its words").1.center();
+    let from = p.projector.node_rect(ident(&p.doc, 4)).unwrap().center();
+    let mut turned = 0;
+    for step in -4..=4 {
+        put(
+            &mut p,
+            4,
+            from + words - down + Vec2::new(12.0 * step as f32, 0.0),
+        );
+        let [a, b] = [path, other].map(|path| texts(&voices(&p, path)[0]));
+        assert_eq!((a.len(), b.len()), (2, 2), "{step}: both whole");
+        assert!(nearest(&a, &b) > 0.0, "{step}: apart, {}", nearest(&a, &b));
+        turned += usize::from(aside(&p, path, 0) || aside(&p, other, 0));
+    }
+    assert!(turned > 5, "precondition: they were in the way: {turned}");
+    put(&mut p, 4, from);
+    assert_eq!(voices(&p, path)[0].beats, alone.beats, "back in its place");
+}
+
+/// The edit `op` of the path `path`.
+fn path_op(path: NodeId, op: PathOp) -> EditRequest {
+    request(single(DocKind::Link, DocMutation::Path(op)), vec![path], "path")
+}
+
+/// Apply `req` and undo and redo it: the voice at the start of `path`
+/// is beside its own place, or in it, as `was` says before and `now` after,
+/// and the map what a full projection of it is, at each.
+fn step(p: &mut Projected, path: NodeId, req: EditRequest, [was, now]: [bool; 2]) {
+    let name = req.label.clone();
+    assert_eq!(aside(p, path, 0), was, "{name}: before");
+    p.apply(req).unwrap();
+    for (way, want) in [("done", now), ("undone", was), ("redone", now)] {
+        match way {
+            "undone" => assert!(p.doc.undo().is_some()),
+            "redone" => assert!(p.doc.redo().is_some()),
+            _ => {}
+        }
+        p.sync_and_discard();
+        p.check().unwrap_or_else(|e| panic!("{name}, {way}: {e}"));
+        assert_eq!(aside(p, path, 0), want, "{name}, {way}: aside");
+    }
+}
+
+/// **A voice follows what changes elsewhere, in place**: the node its
+/// texts keep clear of folded away and shown, hidden, given another parent
+/// and deleted, and the voice there made by `far` and unmade, or by the
+/// length limit, each undone and redone. At every step the map is what a
+/// full projection of it is, and node 1's voice is in its own place with
+/// nothing in its way, and beside what is.
+///
+/// Controls, each seen red by the oracle: a voice not leaned again where a
+/// region it looked at changed; nor where the texts of one elsewhere did.
+#[test]
+fn test_voice_follows_what_changes_elsewhere() {
+    let mut p = Projected::new(load_map(company()));
+    let (path, other) = (link(&p), link_of(&p, 4));
+    let words = |p: &Projected, path| voices(p, path)[0].words.as_ref().expect("its words").1.center();
+    let (own, down) = (words(&p, path), words(&p, other));
+    let wide = |path| voices(&p, path)[0].words.as_ref().expect("its words").1.size.x;
+    let (one, four) = (wide(path), wide(other));
+    let from = p.projector.node_rect(ident(&p.doc, 4)).unwrap().center();
+    let on = |p: &Projected, id: u32, op: NodeOp, name: &'static str| {
+        request(
+            single(DocKind::Node, DocMutation::Node(op)),
+            vec![ident(&p.doc, id)],
+            name,
+        )
+    };
+    // Node 3 on the words, and back again every way there is.
+    let size = p.projector.node_rect(ident(&p.doc, 3)).unwrap().size;
+    let onto = on(&p, 3, NodeOp::SetPosition(own - 0.5 * size), "moved onto it");
+    step(&mut p, path, onto, [false, true]);
+    for (id, op, name, now) in [
+        (6, NodeOp::SetFolded(true), "folded away", false),
+        (6, NodeOp::SetFolded(false), "unfolded", true),
+        (3, NodeOp::SetHidden(true), "hidden", false),
+        (3, NodeOp::SetHidden(false), "shown", true),
+    ] {
+        let req = on(&p, id, op, name);
+        step(&mut p, path, req, [!now, now]);
+    }
+    let (three, seven) = (ident(&p.doc, 3), ident(&p.doc, 7));
+    let steps = compose::reparent(&p.doc, &[three], seven).unwrap();
+    step(
+        &mut p,
+        path,
+        EditRequest::new(steps, "given another parent"),
+        [true, true],
+    );
+    let steps = compose::delete(&p.doc, &[three]).unwrap();
+    step(&mut p, path, EditRequest::new(steps, "deleted"), [true, false]);
+    // The voice of node 4 there, by choice and by the length limit: its
+    // words over the end of node 1's, for its line, drawn whole, is to run
+    // clear of them.
+    let size = p.projector.node_rect(ident(&p.doc, 4)).unwrap().size;
+    let beside = Vec2::new(0.5 * one + 0.25 * four, 0.0);
+    let at = from + own + beside - down - 0.5 * size;
+    let onto = on(&p, 4, NodeOp::SetPosition(at), "its voice moved onto it");
+    step(&mut p, path, onto, [false, true]);
+    step(&mut p, path, path_op(other, PathOp::SetFar(false)), [true, false]);
+    step(&mut p, path, path_op(other, PathOp::SetFar(true)), [false, true]);
+    step(&mut p, path, path_op(other, PathOp::SetFar(false)), [true, false]);
+    for (y, now) in [(60_000.0, true), (3_000.0, false)] {
+        let req = on(
+            &p,
+            5,
+            NodeOp::SetPosition(Vec2::new(700.0, y)),
+            "across the limit",
+        );
+        step(&mut p, path, req, [!now, now]);
+    }
+}
+
+/// **A voice moved aside moves none past its neighbors** (B64.5): of three
+/// nodes over each other, each with a voice whose words are in the way of
+/// the next one's, the voices of the first two are written again when the
+/// first is moved, and the third's is not: a voice keeps clear of the place another
+/// would take with nothing in its way, not of the one it ends up in.
+///
+/// Control, seen red: the place each was leaned to kept in place of the
+/// one it would take.
+#[test]
+fn test_voice_moved_aside_moves_none_past_its_neighbors() {
+    let row = |i: u32| {
+        node(
+            1 + i,
+            None,
+            json!({"position": [0.0, 20.0 * i as f32], "min_size": [60.0, 12.0],
+            "links": [{"to": 11 + i, "size": 28.0, "spacing": 6.0, "far": true}]}),
+        )
+    };
+    let other = |i: u32| {
+        node(
+            11 + i,
+            None,
+            json!({"position": [3_000.0, 20.0 * i as f32], "min_size": [60.0, 12.0],
+            "sections": [text_section("a time to keep")]}),
+        )
+    };
+    let nodes: Vec<Value> = (0..3).map(row).chain((0..3).map(other)).collect();
+    let mut p = Projected::new(load_map(json!({"nodes": nodes})));
+    let paths: Vec<NodeId> = (1..4).map(|i| link_of(&p, i)).collect();
+    let stood = paths.iter().filter(|&&path| aside(&p, path, 0)).count();
+    assert!(stood >= 2, "precondition: they are in each other's way: {stood}");
+    let mut written = std::collections::BTreeSet::new();
+    for y in [-20.0, -60.0, -400.0, 0.0] {
+        let at = vec![ident(&p.doc, 1)];
+        let op = DocMutation::Node(NodeOp::SetPosition(Vec2::new(0.0, y)));
+        p.doc
+            .apply(
+                request(single(DocKind::Node, op), at, "move"),
+                crate::document::writer::ChangeSource::Action,
+            )
+            .unwrap();
+        let changes = p.sync();
+        for layer in Layer::HIT_ORDER {
+            for (glyph, _) in changes.journal(layer).touched() {
+                let of = p.projector.element_of(layer, glyph);
+                written.extend(paths.iter().position(|path| Some(*path) == of));
+            }
+        }
+        p.check().unwrap();
+    }
+    assert_eq!(Vec::from_iter(written), [0, 1], "itself and its neighbor");
+}
+
+/// **Two nodes that nearly touch share one mark** (B64.6), in the middle
+/// between what they draw, their rings and all, for a line that draws no
+/// other; the voices of the other lines there keep clear of it, and both
+/// its ends are found there.
+///
+/// Controls, each seen red: the mark left where its trail starts; each end
+/// drawing its own.
+#[test]
+fn test_voice_of_two_nodes_that_nearly_touch_is_one_mark_between_them() {
+    let ring = json!({"fit": "repeat", "rings": [{"size": 0.1, "spans": [{"text": "■ "}]}]});
+    for way in [Vec2::X, Vec2::Y] {
+        for ringed in [false, true] {
+            let dressed = json!({"size": 20.0, "far": true, "spans": [{"text": "■"}]});
+            let mut map = pair(400.0 * way, 9_000.0, ["one", "two"], dressed.clone());
+            if ringed {
+                map["nodes"][0]["frame"] = ring.clone();
+                map["nodes"][1]["frame"] = ring.clone();
+            }
+            let more = merged(dressed, json!({"to": 3}));
+            map["nodes"][0]["links"].as_array_mut().unwrap().push(more);
+            let third = json!({"position": [3_000.0 * way.x, 3_000.0 * way.y]});
+            map["nodes"].as_array_mut().unwrap().push(node(3, None, third));
+            let mut p = Projected::new(load_map(map));
+            let [one, two] = [1, 2].map(|n| ident(&p.doc, n));
+            let [path, more] = kids(&p.doc, one, DocKind::Link)[..] else {
+                panic!("two links");
+            };
+            let reach = |p: &Projected, id| p.projector.reach(id).expect("placed");
+            let shift = p.projector.node_rect(two).unwrap().origin - reach(&p, two).origin;
+            for gap in [1.0, 6.0, 15.0, 30.0] {
+                let first = reach(&p, one);
+                let across = (first.center() - 0.5 * reach(&p, two).size) * (Vec2::ONE - way);
+                let at = (first.max() + gap) * way + across + shift;
+                edit(&mut p, 2, NodeOp::SetPosition(at));
+                let [a, b] = voices(&p, path);
+                let name = format!("{gap} along {way}, ringed {ringed}");
+                assert_eq!((a.beats.len(), b.beats.len()), (1, 0), "{name}: one mark");
+                assert!(a.words.is_none() && b.words.is_none(), "{name}: no words");
+                let (first, second) = (reach(&p, one), reach(&p, two));
+                let middle = 0.5 * (first.max() + second.origin).dot(way);
+                let mark = a.beats[0].0;
+                assert!(
+                    (mark.center().dot(way) - middle).abs() < 0.6,
+                    "{name}: {} is not at {middle}",
+                    mark.center()
+                );
+                let marks = p.projector.far_marks(path).expect("far");
+                assert!(marks[0] == marks[1] && marks[0].distance(mark.center()) < 0.6);
+                let beside = voices(&p, more)[0].boxes();
+                assert!(
+                    nearest(&beside, &[mark]) > 0.0,
+                    "{name}: clear of the other voice"
+                );
+            }
+            edit(&mut p, 2, NodeOp::SetPosition(400.0 * way));
+            let [a, b] = voices(&p, path);
+            assert!(
+                a.beats.len() == b.beats.len() && a.beats.len() > 4,
+                "apart, two again"
+            );
+        }
+    }
+}
+
+/// **A node far from a hub's voices leans none of them**, and one that
+/// comes among them, or goes, leans them once: counted, by how many boxes
+/// round them and texts elsewhere they look at.
+///
+/// Control, seen red: every node with a voice leaned again on every edit.
+#[test]
+fn test_voices_of_a_hub_look_round_only_for_what_comes_near() {
+    let links: Vec<Value> = (0..60).map(|i| json!({"to": 100 + i, "far": true})).collect();
+    let hub = json!({"min_size": [300.0, 200.0], "links": links});
+    let mut nodes = vec![
+        node(1, None, hub),
+        node(
+            2,
+            None,
+            json!({"position": [0.0, 9_000.0], "sections": [text_section("■")]}),
+        ),
+    ];
+    nodes.extend((0..60).map(|i| {
+        let at = Vec2::from_angle(0.1 * i as f32) * 4_000.0;
+        node(
+            100 + i,
+            None,
+            json!({"position": [at.x, at.y], "sections": [text_section("a time")]}),
+        )
+    }));
+    let mut p = Projected::new(load_map(json!({"nodes": nodes})));
+    let mut looked = |at: Vec2| {
+        let op = single(DocKind::Node, DocMutation::Node(NodeOp::SetPosition(at)));
+        let looks = |p: &Projected| {
+            let stills = p.projector.stills.iter().map(|held| held.within_tried.take());
+            LOOKED.take() + stills.sum::<usize>()
+        };
+        looks(&p);
+        p.apply(request(op, vec![ident(&p.doc, 2)], "move")).unwrap();
+        let count = looks(&p);
+        p.check().unwrap();
+        count
+    };
+    assert_eq!(looked(Vec2::new(0.0, 9_100.0)), 0, "far from them all");
+    let near = looked(Vec2::new(420.0, 0.0));
+    assert!(near > 0, "among them");
+    let gone = looked(Vec2::new(0.0, 9_000.0));
+    assert!(
+        gone > 0 && 2 * gone < 3 * near,
+        "and away: once, {gone} of {near}"
+    );
+    assert_eq!(looked(Vec2::new(100.0, 9_000.0)), 0, "far from them all");
+}
+
+/// `boxes`' texts, and whether a line drawn whole runs through one: its
+/// glyphs' and its label's boxes, or the way between two glyphs that
+/// follow each other, read from what it draws.
+fn struck(p: &Projected, whole: &[NodeId], boxes: &[Rect]) -> bool {
+    let meets = |a: &Rect, b: &Rect| nearest(&[*a], &[*b]) <= 0.0;
+    whole.iter().any(|&path| {
+        let inks = drawn(p, path);
+        let on = |t: &Rect| {
+            let between = |w: &[Rect]| {
+                let (from, to) = (w[0].center(), w[1].center());
+                let at = |i: u32| Rect::new(from.lerp(to, i as f32 / 32.0), Vec2::ZERO);
+                from.distance(to) < 60.0 && (0..=32).any(|i| meets(&at(i), t))
+            };
+            inks.iter().any(|ink| meets(ink, t)) || inks.windows(2).any(between)
+        };
+        boxes.iter().any(on)
+    })
+}
+
+/// The ink of each glyph the line `path`, drawn whole, has laid.
+fn drawn(p: &Projected, path: NodeId) -> Vec<Rect> {
+    let laid = &line(p, path).laid;
+    let body = laid[0].as_ref().map(|run| run.shaped());
+    let Some(RunShape::Path { run, placed }) = body else {
+        return Vec::new();
+    };
+    placed.glyphs.iter().filter_map(|g| glyph_ink(run, g)).collect()
+}
+
+/// [`company`], with node 8, node 9 below it, and between them a line of
+/// dots drawn whole, all far from node 1; and node 10, node 8's
+/// parent, above it.
+fn crossed() -> Value {
+    let mut map = company();
+    let dots = json!({"links": [{"to": 9, "size": 14.0, "spacing": 12.0, "straight": true,
+        "spans": [{"text": "·"}]}]});
+    let nodes = map["nodes"].as_array_mut().unwrap();
+    let at = |x: f32, y: f32| json!({"position": [x, y], "min_size": [20.0, 20.0]});
+    nodes.push(node(10, None, at(-3_000.0, -3_000.0)));
+    nodes.push(node(8, Some(10), merged(at(-3_000.0, -300.0), dots)));
+    nodes.push(node(9, None, at(-3_000.0, 300.0)));
+    map
+}
+
+/// **No line runs through a voice's words** (B64.7): a line of dots drawn
+/// whole between two nodes elsewhere, swept over the words and the label
+/// of node 1's voice and slanted across them, runs through neither, nor
+/// between two of its dots over either, and both are whole; it is where it
+/// was with no voice there. Over the voice's trail it moves nothing, and
+/// once it is gone the voice is where it was.
+///
+/// Controls, each seen red: the lines not asked for; only the dots' own
+/// ink asked for; the trail's beats asked for too.
+#[test]
+fn test_voice_no_line_runs_through_its_words() {
+    let mut p = Projected::new(load_map(crossed()));
+    let (path, whole) = (link(&p), link_of(&p, 8));
+    let alone = voices(&p, path)[0].clone();
+    let own = texts(&alone);
+    let words = alone.words.as_ref().expect("its words").1;
+    let (mut turned, mut stood) = (0, 0);
+    for slant in [0.0, 90.0] {
+        for step in -10..=10 {
+            let x = words.center().x + 0.12 * step as f32 * words.size.x;
+            put(&mut p, 8, Vec2::new(x - slant, -300.0 + step as f32));
+            put(&mut p, 9, Vec2::new(x + slant, 300.0 + step as f32));
+            let now = voices(&p, path)[0].clone();
+            let name = format!("{step}, slanted {slant}");
+            assert_eq!(
+                (texts(&now).len(), now.said()),
+                (2, alone.said()),
+                "{name}: whole"
+            );
+            assert!(!struck(&p, &[whole], &texts(&now)), "{name}: struck out");
+            let was = struck(&p, &[whole], &own);
+            assert!(was || !aside(&p, path, 0), "{name}: moved for nothing");
+            (turned, stood) = (turned + usize::from(was), stood + usize::from(!was));
+        }
+    }
+    assert!(
+        turned > 15 && stood > 5,
+        "precondition: {turned} in the way, {stood} not"
+    );
+    let first = alone.beats[2].0;
+    put(&mut p, 8, first.center() - Vec2::new(0.0, 300.0));
+    put(&mut p, 9, first.center() + Vec2::new(0.0, 300.0));
+    let label = texts(&alone)[1];
+    assert!(
+        !struck(&p, &[whole], &[label]),
+        "precondition: over the trail alone"
+    );
+    assert!(struck(&p, &[whole], &[first]), "precondition: over the trail");
+    assert_eq!(voices(&p, path)[0].beats, alone.beats, "a trail may cross it");
+}
+
+/// **It is the weakest of what words keep clear of** (B64.7): with lines
+/// everywhere but on the place of node 1's voice, a node put on that
+/// place, or the words of a voice elsewhere, sends its texts over the
+/// lines, whole and clear of what is there.
+///
+/// Controls, each seen red: a line counted as much as a node; a text laid
+/// over a line left out.
+#[test]
+fn test_voice_crosses_a_line_before_a_node_or_other_words() {
+    let bare = Projected::new(load_map(company()));
+    let own = texts(&voices(&bare, link(&bare))[0]);
+    let of = own.iter().skip(1).fold(own[0], |a, b| a.union(b));
+    let free = of.origin.y - 3.0..of.origin.y + of.size.y + 3.0;
+    let mut map = company();
+    let nodes = map["nodes"].as_array_mut().unwrap();
+    let mut rows = Vec::new();
+    for i in 0..60 {
+        let y = -300.0 + 10.0 * i as f32;
+        if free.contains(&(y + 2.0)) {
+            continue;
+        }
+        let at = |x: f32| json!({"position": [x, y], "min_size": [4.0, 4.0]});
+        let to = json!({"links": [{"to": 200 + i, "size": 8.0, "straight": true}]});
+        nodes.push(node(100 + i, None, merged(at(-400.0), to)));
+        nodes.push(node(200 + i, None, at(500.0)));
+        rows.push(100 + i);
+    }
+    let mut p = Projected::new(load_map(map));
+    let whole: Vec<NodeId> = rows.iter().map(|&i| link_of(&p, i)).collect();
+    let (path, other) = (link(&p), link_of(&p, 4));
+    let alone = voices(&p, path)[0].clone();
+    assert!(
+        texts(&alone) == own && !struck(&p, &whole, &own),
+        "precondition: no line on its own place"
+    );
+    let words = alone.words.as_ref().expect("its words").1.center();
+    let size = p.projector.node_rect(ident(&p.doc, 3)).unwrap().size;
+    put(&mut p, 3, words - 0.5 * size);
+    let ringed = p.projector.reach(ident(&p.doc, 3)).expect("ringed");
+    let now = texts(&voices(&p, path)[0]);
+    assert!(
+        now.len() == 2 && nearest(&now, &[ringed]) > 6.0,
+        "clear of the node"
+    );
+    assert!(struck(&p, &whole, &now), "over a line for it");
+    put(&mut p, 3, Vec2::new(0.0, 1_500.0));
+    let down = voices(&p, other)[0].words.as_ref().expect("its words").1.center();
+    let from = p.projector.node_rect(ident(&p.doc, 4)).unwrap();
+    put(&mut p, 4, from.origin + words - down);
+    let [a, b] = [path, other].map(|path| texts(&voices(&p, path)[0]));
+    assert!(
+        a.len() == 2 && b.len() == 2 && nearest(&a, &b) > 0.0,
+        "clear of the words"
+    );
+    assert!(struck(&p, &whole, &a), "over a line for them");
+}
+
+/// **A voice follows a line elsewhere, in place** (B64.7): one drawn whole
+/// moved onto its words, hidden, folded away, faded out, deleted, turned
+/// far by choice and by the length limit, each and its reverse undone and
+/// redone. At every step the map is what a full projection of it is.
+///
+/// Controls, each seen red by the oracle: a voice not leaned again where a
+/// line it looked at changed; a line that turned far, and one no longer
+/// drawn, kept where it was.
+#[test]
+fn test_voice_follows_a_line_that_changes_elsewhere() {
+    let mut p = Projected::new(load_map(crossed()));
+    let (path, whole) = (link(&p), link_of(&p, 8));
+    let words = voices(&p, path)[0].words.as_ref().expect("its words").1.center();
+    let on = |p: &Projected, id: u32, op: NodeOp, name: &'static str| {
+        let to = vec![ident(&p.doc, id)];
+        request(single(DocKind::Node, DocMutation::Node(op)), to, name)
+    };
+    let at = |x: f32, y: f32| NodeOp::SetPosition(Vec2::new(x, y));
+    put(&mut p, 9, words + Vec2::new(0.0, 300.0));
+    let above = words - Vec2::new(10.0, 310.0);
+    let onto = on(&p, 8, at(above.x, above.y), "moved onto them");
+    step(&mut p, path, onto, [false, true]);
+    for (id, op, name, now) in [
+        (10, NodeOp::SetFolded(true), "folded away", false),
+        (10, NodeOp::SetFolded(false), "unfolded", true),
+        (9, NodeOp::SetHidden(true), "its end hidden", false),
+        (9, NodeOp::SetHidden(false), "shown", true),
+        (8, NodeOp::SetOpacity(0.0), "faded out", false),
+        (8, NodeOp::SetOpacity(1.0), "faded in", true),
+        (9, at(words.x, 90_000.0), "past the limit", false),
+        (9, at(words.x, 300.0), "within it", true),
+        (8, at(-3_000.0, -300.0), "moved off them", false),
+        (8, at(above.x, above.y), "moved back", true),
+    ] {
+        let req = on(&p, id, op, name);
+        step(&mut p, path, req, [!now, now]);
+    }
+    step(&mut p, path, path_op(whole, PathOp::SetFar(true)), [true, false]);
+    step(&mut p, path, path_op(whole, PathOp::SetFar(false)), [false, true]);
+    let steps = compose::delete(&p.doc, &[ident(&p.doc, 8)]).unwrap();
+    step(&mut p, path, EditRequest::new(steps, "deleted"), [true, false]);
+}
+
+/// **A voice in a crowd of lines asks no more than it is let**: with 3,000
+/// lines through every place of its words it tries no more of them than
+/// with 1,500, some 40,000 boxes, where every way it has would be more than
+/// that many times over; and a line far from it moved asks nothing.
+///
+/// Control, seen red: what is held at the texts asked about not charged.
+#[test]
+fn test_voice_in_a_crowd_of_lines_asks_within_its_bound() {
+    let crowd = |lines: usize| {
+        let mut map = crossed();
+        let nodes = map["nodes"].as_array_mut().unwrap();
+        for i in 0..60 {
+            let at = |x: f32| json!({"position": [x, -300.0 + 10.0 * i as f32], "min_size": [4.0, 4.0]});
+            let to = json!({"to": 200 + i, "size": 8.0, "straight": true});
+            let links = json!({"links": vec![to; lines / 60]});
+            nodes.push(node(100 + i, None, merged(at(-400.0), links)));
+            nodes.push(node(200 + i, None, at(500.0)));
+        }
+        let mut p = Projected::new(load_map(map));
+        p.projector.whole.tried.set(0);
+        put(&mut p, 3, Vec2::new(150.0, 40.0));
+        let tried = p.projector.whole.tried.take();
+        put(&mut p, 8, Vec2::new(-3_000.0, -250.0));
+        assert_eq!(p.projector.whole.tried.take(), 0, "far from it");
+        tried
+    };
+    for lines in [1_500, 3_000] {
+        let tried = crowd(lines);
+        assert!(tried > 0, "it asks");
+        assert!(tried < 60_000, "{lines} lines, {tried} tried");
+    }
+}
+
+/// **What a line keeps of itself finds every box of it again**: asked about
+/// small texts all over a map of lines straight and curved, of dots, of
+/// letters with a gap after them and with labels, the index says what every
+/// box of every line says.
+///
+/// Control, seen red: the box between two glyphs found from the second of
+/// them alone.
+#[test]
+fn test_whole_lines_are_found_from_the_glyphs_kept() {
+    let body = |text: &str| json!([{"text": text}]);
+    let link = |to: u32, of: Value| merged(json!({"to": to}), of);
+    let p = Projected::new(load_map(json!({"nodes": [
+        node(1, None, json!({"position": [0.0, 0.0], "links": [
+            link(2, json!({"straight": true, "label": {"spans": body("a label of it")}})),
+            link(3, json!({"spans": body("ab   ")})),
+            link(4, json!({"spans": body("·"), "size": 30.0})),
+        ]})),
+        node(2, None, json!({"position": [900.0, 500.0]})),
+        node(3, None, json!({"position": [-700.0, 600.0]})),
+        node(4, None, json!({"position": [100.0, 900.0]})),
+    ]})));
+    let (whole, boxes) = (&p.projector.whole, p.projector.whole.all_boxes());
+    let mut met = [0, 0];
+    for x in -350..500 {
+        for y in 0..240 {
+            let at = Vec2::new(2.0 * x as f32, 4.0 * y as f32);
+            let text = Rect::new(at, Vec2::splat(1.0));
+            let through = whole.through(text).0;
+            assert_eq!(through, boxes.iter().any(|b| meet(b, &text)), "{text:?}");
+            met[usize::from(through)] += 1;
+        }
+    }
+    assert!(met.iter().all(|&n| n > 1_000), "{met:?}");
+}

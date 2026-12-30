@@ -26,7 +26,7 @@ use crate::application::platform::input::{Key, NamedKey, SmolStr};
 use crate::application::view::inspect::children_of_kind;
 
 /// The editors' fixture: node 1 of two sections — "Head" plain and
-/// "line" bold, then "Body" — with a ring, a line link and a portal
+/// "line" bold, then "Body" — with a ring, a link and a far
 /// link; node 2, its child, with a connector, a cap and a label; node 3.
 pub(crate) fn text_fixture() -> MindMapDocument {
     let path = format!(

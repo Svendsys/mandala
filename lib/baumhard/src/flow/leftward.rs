@@ -70,6 +70,14 @@ pub(crate) fn is_leftward(run: &ShapedRun) -> bool {
         && run.buffer.layout_runs().next().is_some_and(|line| line.rtl)
 }
 
+/// Whether `run`'s text is written right to left ([`is_leftward`]) with a
+/// word of the other direction in it: one that a level stretch and a steep
+/// one lay in two orders. O(its glyphs).
+pub(crate) fn is_nested(run: &ShapedRun) -> bool {
+    let mut lines = run.buffer.layout_runs().take(1);
+    is_leftward(run) && lines.any(|line| line.glyphs.iter().any(|glyph| glyph.level.number() > 1))
+}
+
 /// `run` with its glyphs listed as its text is read, where that is right
 /// to left ([`is_leftward`]); `None` for any other.
 ///

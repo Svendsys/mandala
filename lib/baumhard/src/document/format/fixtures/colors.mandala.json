@@ -52,7 +52,7 @@
       "color": "var(paper)",
       "sections": [{"color": "#abcdef", "spans": [{"text": "six digits", "color": "#abcdef"}, {"text": "eight digits", "color": "#abcdef80"}, {"text": "a variable", "color": "var(ink)"}, {"text": "palette frame", "color": "palette(frame)"}, {"text": "palette text", "color": "palette(text)"}, {"text": "palette title", "color": "palette(title)"}]}],
       "frame": {"color": "palette(frame)", "rings": [{"color": "var(wash)", "spans": [{"text": "ring", "color": "#00ff0080"}]}]},
-      "links": [{"to": 2, "kind": "line", "color": "palette(frame)", "cap_start": {"color": "#123456"}, "label": {"color": "var(ink)", "spans": [{"text": "label", "color": "#ff00ff"}]}}]
+      "links": [{"to": 2, "color": "palette(frame)", "cap_start": {"color": "#123456"}, "label": {"color": "var(ink)", "spans": [{"text": "label", "color": "#ff00ff"}]}}]
     },
     {
       "id": 2,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Nodes hide the paths behind them (#332): a node's contents take
-//! priority over every connector and line link that does not end at it.
+//! priority over every connector and link that does not end at it.
 //!
 //! A glyph of a path's body or caps is left out of its run where its box
 //! ([`glyph_ink`](crate::projection::stages::glyph_ink)) — its ink where
@@ -16,11 +16,11 @@
 //! one gap short of its own frames. A glyph is drawn whole or not at all,
 //! never clipped. Its label is hidden whole where the box round its text
 //! meets such a region (the owner's answer on #334), its own two nodes
-//! sparing it as they spare its glyphs. What a line too long to follow
-//! draws (#421) goes behind a node as the line would: its trails' glyphs
-//! one by one, and the words past each as a text, whole; a portal link's
-//! end is never hidden. A label drawn is text, which wins over its own line: the path's glyphs
-//! within its gap of the box round the label's text, its body's and its
+//! sparing it as they spare its glyphs. What a far line draws at its ends
+//! (#421), too long to follow or far by choice (#427), goes behind a node
+//! as the line would: its trails' glyphs one by one, and the words past
+//! each as a text, whole. A label drawn is text, which wins over its own
+//! line: the path's glyphs within its gap of the box round the label's text, its body's and its
 //! caps' alike, are left out too, and the path carries on past it (#340).
 //! So a label at the path's end hides the cap under it (the owner's answer
 //! on #345). A label hidden hides nothing of its path. The label and the
@@ -80,13 +80,13 @@ use crate::gfx_structs::shape::NodeShape;
 use crate::projection::geometry::node_shape;
 use crate::projection::hit::{cell_count, cells, span, BodyIndex, RectTree};
 use crate::projection::stages::{gap_and_size, glyph_ink, run_data};
-use crate::projection::state::{UnitBody, LINE_SLOTS, PORTAL_SLOTS, TRAIL_SLOTS};
+use crate::projection::state::{UnitBody, LINE_SLOTS, TRAIL_SLOTS, VOICE_SLOTS};
 use crate::projection::Projector;
 
 /// A grid cell, as the body index numbers them.
-type Cell = (i32, i32);
+pub(crate) type Cell = (i32, i32);
 
-/// Where each drawn connector's and line link's glyphs and label are
+/// Where each drawn connector's and link's glyphs and label are
 /// (#332): the cells of the body index's grid that its glyphs' boxes,
 /// grown by its gap, and its label's text box, not grown, cover, and in
 /// each cell the box round those of them there. A path is set whole each
@@ -430,7 +430,7 @@ impl Projector {
         add(region);
     }
 
-    /// Phase D for a drawn connector or line link: its body's and caps'
+    /// Phase D for a drawn connector or link: its body's and caps'
     /// runs as laid, less every glyph whose box, grown by the path's gap,
     /// meets the region of a node it does not end at that is drawn wherever
     /// the path is — at an opacity above 0, in a zoom window that holds the
@@ -445,7 +445,7 @@ impl Projector {
     /// records no reads. A path not drawn has nothing hidden, and leaves
     /// the paths' index. Every path laid again is hidden again, so `id` is
     /// noted as one whose curve the update may have moved
-    /// ([`Projector::geometry_moved`]). A line too long to follow (#421) has
+    /// ([`Projector::geometry_moved`]). A far line (#421) has
     /// its trails' glyphs left out the same way, and its words and its
     /// label at each end whole.
     ///
@@ -460,7 +460,7 @@ impl Projector {
             self.unhide(id);
             return;
         };
-        // Too long to follow, its runs are its voices', in the slots after
+        // Of a far line, its runs are its voices', in the slots after
         // its own (#421).
         let (laid, first) = match &line.far {
             Some(far) => (far.laid.to_vec(), LINE_SLOTS.len()),
@@ -485,7 +485,7 @@ impl Projector {
         // what the path's own glyphs keep their gap from (#340), a far
         // line's one at each voice; its voices' words begin where their
         // trails end, clear of them.
-        let mut hidden = [false; PORTAL_SLOTS.len() + TRAIL_SLOTS.len()];
+        let mut hidden = [false; VOICE_SLOTS.len() + TRAIL_SLOTS.len()];
         let mut own_labels = [None; 2];
         for (k, run) in laid.iter().enumerate() {
             let Some(run) = run else {
@@ -520,9 +520,7 @@ impl Projector {
         let shown_of = |(k, run): (usize, Option<GlyphRunData>)| {
             let run = run?;
             let (shaped, placed) = match run.shaped() {
-                RunShape::Path { run: shaped, placed } if !(far && k < PORTAL_SLOTS.len()) => {
-                    (shaped, placed)
-                }
+                RunShape::Path { run: shaped, placed } if !(far && k < VOICE_SLOTS.len()) => (shaped, placed),
                 _ => return (!hidden[k]).then_some(run),
             };
             let mut shown = Vec::with_capacity(placed.glyphs.len());

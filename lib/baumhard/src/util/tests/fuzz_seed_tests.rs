@@ -255,7 +255,7 @@ fn test_the_structured_loader_seeds_hold_the_shapes_they_are_named_for() {
             "wide_fan" => {
                 nodes.len() >= 4000 && nodes[1..].iter().all(|node| node.parent == Some(nodes[0].id))
             }
-            "dense_empty_sections_empty_rings_portal_links" => {
+            "dense_empty_sections_empty_rings_far_links" => {
                 nodes[0].links.len() >= 3000
                     && nodes[0]
                         .content
@@ -267,14 +267,14 @@ fn test_the_structured_loader_seeds_hold_the_shapes_they_are_named_for() {
                         .any(|(key, value)| key == "frame" && value.matches("{}").count() >= 3000)
             }
             "random_tree_1024" => nodes.len() == 1024,
-            // A line link from a node to its own child, beside the child's
+            // A link from a node to its own child, beside the child's
             // connector to it, the two of very different widths (#346):
             // each timed the fuzz target out while untangling them.
             n if n.starts_with("line_link_beside_connector_") => {
                 got.outcome == "none: loaded"
                     && nodes.iter().any(|node| {
                         node.links.iter().zip(&node.link_tails).any(|(&to, tail)| {
-                            !tail.contains(r#""kind""#)
+                            !tail.contains(r#""far""#)
                                 && nodes.iter().any(|child| {
                                     child.id == to
                                         && child.parent == Some(node.id)

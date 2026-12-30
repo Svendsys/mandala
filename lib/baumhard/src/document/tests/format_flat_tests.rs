@@ -431,11 +431,11 @@ fn test_which_of_several_errors_is_reported_is_fixed() {
 
     // Links come last: a dangling link in the first node waits for the
     // second node's error.
-    let json = list(&[(1, r#","links":[{"to":9,"kind":"line"}]"#), (2, bad_var)]);
+    let json = list(&[(1, r#","links":[{"to":9}]"#), (2, bad_var)]);
     assert_eq!(rejection(&json).path, "nodes[1].color");
     // Control: with the second node fixed, the link's error is next,
     // named by its node and placed at its line.
-    let error = rejection(&list(&[(1, r#","links":[{"to":9,"kind":"line"}]"#), (2, "")]));
+    let error = rejection(&list(&[(1, r#","links":[{"to":9}]"#), (2, "")]));
     assert_eq!(
         at(&error),
         ("nodes[0].links[0].to", &LoadErrorKind::DanglingLink { to: 9 })

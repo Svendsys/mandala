@@ -381,7 +381,7 @@ pub(crate) const TARGETS: [(&str, &str); 8] = [
 ];
 
 /// Kinds a mutator node can be keyed on.
-const KINDS: [&str; 9] = [
+const KINDS: [&str; 8] = [
     "node",
     "section",
     "span",
@@ -390,7 +390,6 @@ const KINDS: [&str; 9] = [
     "connector",
     "link",
     "label",
-    "portal_end",
 ];
 
 /// One mutation of each element, some at their bounds and past them.
@@ -421,7 +420,7 @@ pub(crate) const MUTATIONS: [&str; 27] = [
     r#"{"node":{"text":{"set_font":"Nope"}}}"#,
     r#"{"label":{"text":{"set_font":"Nope"}}}"#,
     r#"{"label":{"set_t":2.0}}"#,
-    r#"{"portal_end":{"set_border_t":0.5}}"#,
+    r#"{"path":{"set_far":true}}"#,
 ];
 
 /// Filter fields.

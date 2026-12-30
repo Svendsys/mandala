@@ -11,22 +11,22 @@
 //!
 //! 1. **The element's own field.**
 //! 2. **The owner chain.** For text, a span's container — its section,
-//!    ring, cap, label, path or portal end — then, for a ring, its frame,
+//!    ring, cap, label or path — then, for a ring, its frame,
 //!    and for a cap, its path's size and color; then the owning node's
-//!    `style.text`. A path's and a portal end's
-//!    text fields are their `size` and `color`; a ring's fit falls back
+//!    `style.text`. A path's
+//!    text fields are its `size` and `color`; a ring's fit falls back
 //!    to its frame's.
 //! 3. **The palette tier.** The owning node's binding — the nearest node
 //!    at or above it with `palette: Some(p)` — colors whatever is still
 //!    unset, from group `depth(node) − depth(binding)` clamped to the
 //!    last group: frame and ring text from `frame`, section text from `text`, and the node's first
 //!    section (lowest channel) from `title` — or from `text` when the
-//!    group sets no `title` (ruling R5 on #235). Connectors, links, caps,
-//!    labels and portal ends are not palette-colored.
+//!    group sets no `title` (ruling R5 on #235). Connectors, links, caps
+//!    and labels are not palette-colored.
 //! 4. **`Defaults`**, the map's element: the struct matching each tier
 //!    of the owner chain, in the same order — `Defaults.span` for a
 //!    span, then the container's (`section`, `ring` then `frame`,
-//!    `label`, `connector`, `link` or `portal_end`; a cap reads its
+//!    `label`, `connector` or `link`; a cap reads its
 //!    path's), then `node.text`.
 //! 5. **[`BUILT_IN`](crate::document::defaults::BUILT_IN)**, keyed by
 //!    where the text is drawn — a label by its host.
@@ -37,7 +37,7 @@
 //! and a cap's path included), the palette tier where it maps one (ring and frame text),
 //! the flow's own `Defaults` struct and `BUILT_IN`. They never read the
 //! owning node's `style.text`, `Defaults.span` or `Defaults.node.text`:
-//! a connector, a portal marker, a label or a frame lives at a scale and
+//! a connector, a label or a frame lives at a scale and
 //! in a color of its own, and today none of them takes either from the
 //! node's text. Inside a frame the span's own size is not read either,
 //! so a ring's size is always its one
@@ -69,7 +69,7 @@
 //! style and nothing else for its color, and nothing a resolver reads is
 //! a position or a size, so moving or resizing a node dirties no
 //! resolution, and no text resolution reads a placement, so dragging a
-//! label or a portal marker dirties only its placement. V1-B7 builds its dependency index from these records
+//! label dirties only its placement. V1-B7 builds its dependency index from these records
 //! (design §12.3) and maps a journal entry onto them with
 //! [`inputs_changed`](crate::document::deps::inputs_changed); a read
 //! that goes unreported is a projection that goes stale.
@@ -121,21 +121,19 @@ use crate::engine::tree::Tree;
 pub enum Input {
     /// An element's style fields: what it draws with — a text style, a
     /// node's shape, the map's background, a path's flow style, a frame's
-    /// visibility and fit, a ring's fit, a portal end's marker color,
-    /// size and content. Never a position, a placement, an ident or a
+    /// visibility and fit, a ring's fit. Never a position, a placement, an ident or a
     /// flag.
     Style(NodeId),
     /// An element's placement fields: where it sits, not how it looks —
-    /// a label's `t` and `offset`, a portal end's `border_t` and
-    /// `offset`, a frame's `start`, `direction`, `gap` and `inset`. A
-    /// label or portal-marker drag changes only these, so it dirties no
+    /// a label's `t` and `offset`, a frame's `start`,
+    /// `direction`, `gap` and `inset`. A label drag changes only these, so it dirties no
     /// text resolution.
     Placement(NodeId),
     /// A node's `palette` field, read on the walk up to the nearest
     /// binding — one per node the walk looks at.
     PaletteBinding(NodeId),
     /// The structure of an element's children row: which section is a
-    /// node's first, and whether a path or portal end has spans.
+    /// node's first, and whether a path has spans.
     Row(NodeId),
     /// The theme: its active variant and that variant's values.
     Theme,
@@ -317,7 +315,7 @@ pub struct ResolvedSides {
     pub color: Rgba,
 }
 
-/// What a path or a portal end draws.
+/// What a path draws.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Content {
     /// Its span children.
@@ -326,7 +324,7 @@ pub enum Content {
     Text(String),
 }
 
-/// A resolved connector or line link. Its text is
+/// A resolved connector or link. Its text is
 /// [`resolve_text`] of the path.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedPath {
@@ -345,27 +343,6 @@ pub struct ResolvedLabel {
     pub t: f32,
     /// The distance from the path.
     pub offset: f32,
-}
-
-/// Where a portal end sits around its node's outline.
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub enum BorderPoint {
-    /// Facing the other end, placed by the projection.
-    Auto,
-    /// At this position, `0.0..=1.0` around the outline.
-    At(f32),
-}
-
-/// A resolved portal end. Its marker text is [`resolve_text`] of the
-/// end.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ResolvedPortalEnd {
-    /// Where it sits around the outline.
-    pub border_t: BorderPoint,
-    /// Its distance from the outline.
-    pub offset: f32,
-    /// What its marker draws.
-    pub content: Content,
 }
 
 /// The element at `id`, if it is in the tree. O(1).
@@ -562,13 +539,10 @@ enum Flow {
     Frame,
     /// In a cap of a connector (`Connector`) or a link (`Link`).
     Cap(DocKind),
-    /// In a label on a connector, a line link or a portal end — its
-    /// host's kind.
+    /// In a label on a connector or a link — its host's kind.
     Label(DocKind),
     /// Along a connector (`Connector`) or a link (`Link`).
     Path(DocKind),
-    /// In a portal marker.
-    PortalEnd,
     /// A node's own text defaults: what its sections inherit.
     Node,
     /// Anywhere else — the map, theme, palettes or defaults, which hold
@@ -596,12 +570,10 @@ impl Flow {
             }),
             DocKind::Label => Flow::Label(match host() {
                 DocKind::Link => DocKind::Link,
-                DocKind::PortalEnd => DocKind::PortalEnd,
                 _ => DocKind::Connector,
             }),
             DocKind::Connector => Flow::Path(DocKind::Connector),
             DocKind::Link => Flow::Path(DocKind::Link),
-            DocKind::PortalEnd => Flow::PortalEnd,
             DocKind::Node => Flow::Node,
             _ => Flow::Other,
         }
@@ -628,9 +600,7 @@ impl Flow {
             Flow::Cap(DocKind::Link) | Flow::Path(DocKind::Link) => BUILT_IN.link.text,
             Flow::Cap(_) | Flow::Path(_) => BUILT_IN.connector.text,
             Flow::Label(DocKind::Link) => BUILT_IN.label.on_link,
-            Flow::Label(DocKind::PortalEnd) => BUILT_IN.label.on_portal_end,
             Flow::Label(_) => BUILT_IN.label.on_connector,
-            Flow::PortalEnd => BUILT_IN.portal_end.text,
         }
     }
 }
@@ -703,8 +673,7 @@ impl Partial {
         }
     }
 
-    /// Take the size and color a path or portal end sets; its size is
-    /// in points.
+    /// Take the size and color a path sets; its size is in points.
     fn take_flow<R: ReadRecorder>(
         &mut self,
         size: Option<f32>,
@@ -730,10 +699,9 @@ impl Partial {
 }
 
 /// The text an element draws with: `owner` is a span, or an element
-/// that holds spans — a section, ring, frame, cap, label, connector,
-/// link or portal end — whose text a span with no style of its own
-/// would draw with (a path's and a portal end's `content` draws with
-/// it). For a node it is what the node's sections inherit from it.
+/// that holds spans — a section, ring, frame, cap, label, connector
+/// or link — whose text a span with no style of its own would draw with
+/// (a path's `content` draws with it). For a node it is what the node's sections inherit from it.
 ///
 /// See the module docs for the chain. An `owner` not in the tree
 /// resolves to `BUILT_IN`'s section text and reads nothing.
@@ -809,13 +777,6 @@ pub fn resolve_text_in(
                 if got.wants(flow_fields) {
                     if let Some(path) = inputs.style(id).and_then(DocElement::as_path) {
                         got.take_flow(path.flow.size, path.flow.color, &mut inputs);
-                    }
-                }
-            }
-            DocElement::PortalEnd(_) => {
-                if got.wants(flow_fields) {
-                    if let Some(DocElement::PortalEnd(end)) = inputs.style(id) {
-                        got.take_flow(end.style.size, end.style.color, &mut inputs);
                     }
                 }
             }
@@ -901,9 +862,6 @@ pub fn resolve_text_in(
                 Flow::Path(kind) | Flow::Cap(kind) => {
                     let flow_style = path_defaults(defaults, kind);
                     got.take_flow(flow_style.size, flow_style.color, &mut inputs);
-                }
-                Flow::PortalEnd => {
-                    got.take_flow(defaults.portal_end.size, defaults.portal_end.color, &mut inputs)
                 }
                 Flow::Node | Flow::Other => {}
             }
@@ -1138,7 +1096,7 @@ pub fn resolve_ring_in(
 }
 
 /// Whether `id` has a span child: its row is sorted by kind, and a span
-/// sorts before a cap, a label and a portal end, so it is the first
+/// sorts before a cap and a label, so it is the first
 /// child when there is one. The caller reports the row read. O(1).
 fn has_spans(tree: &Tree<DocElement>, id: NodeId) -> bool {
     tree.get(id).is_some()
@@ -1148,7 +1106,7 @@ fn has_spans(tree: &Tree<DocElement>, id: NodeId) -> bool {
             .is_some_and(|first| tree.arena()[first].get().kind() == DocKind::Span)
 }
 
-/// What a path or portal end with no spans draws: the first tier's
+/// What a path with no spans draws: the first tier's
 /// `content` that is set, else `built_in`. Allocates the `String`.
 fn content_text(tiers: [Option<&String>; 2], built_in: &str) -> Content {
     let text = tiers
@@ -1159,7 +1117,7 @@ fn content_text(tiers: [Option<&String>; 2], built_in: &str) -> Content {
     Content::Text(text.to_string())
 }
 
-/// A connector's or line link's fit, spacing and content. The chain:
+/// A connector's or link's fit, spacing and content. The chain:
 /// the path's flow style, `Defaults.connector` or `Defaults.link`,
 /// `BUILT_IN`. A path with span children draws them and never reads
 /// `content`. Its text is [`resolve_text`] of the path.
@@ -1227,67 +1185,16 @@ pub fn resolve_label(tree: &Tree<DocElement>, label: NodeId, rec: &mut impl Read
     }
 }
 
-/// A portal end's position, offset and marker content. The chain: the
-/// end, `Defaults.portal_end`, `BUILT_IN`. Reads the end's placement
-/// (`border_t`, `offset`) and, with no spans, its style (`content`). An end with span children
-/// draws them and never reads `content`. Its marker text is
-/// [`resolve_text`] of the end.
-///
-/// Cost: O(1). Allocates the content `String` when there are no spans.
-pub fn resolve_portal_end(
-    tree: &Tree<DocElement>,
-    end: NodeId,
-    rec: &mut impl ReadRecorder,
-) -> ResolvedPortalEnd {
-    let mut inputs = Inputs::new(tree, rec, None);
-    let own = match inputs.placement(end) {
-        Some(DocElement::PortalEnd(end)) => Some(&end.style),
-        _ => None,
-    };
-    inputs.row(end);
-    let has_spans = has_spans(tree, end);
-    let mut border_t = own.and_then(|s| s.border_t);
-    let mut offset = own.and_then(|s| s.offset);
-    let own_content = if has_spans {
-        None
-    } else {
-        // The marker's content is how it looks, not where it sits.
-        inputs.style(end);
-        own.and_then(|s| s.content.as_ref())
-    };
-    let mut default_content = None;
-    if border_t.is_none() || offset.is_none() || (!has_spans && own_content.is_none()) {
-        if let Some(defaults) = inputs.defaults() {
-            let d = &defaults.portal_end;
-            border_t = border_t.or(d.border_t);
-            offset = offset.or(d.offset);
-            if !has_spans {
-                default_content = d.content.as_ref();
-            }
-        }
-    }
-    let built_in = BUILT_IN.portal_end;
-    ResolvedPortalEnd {
-        border_t: border_t.map_or(built_in.border_t, BorderPoint::At),
-        offset: offset.unwrap_or(built_in.offset),
-        content: if has_spans {
-            Content::Spans
-        } else {
-            content_text([own_content, default_content], built_in.content)
-        },
-    }
-}
-
 /// How far apart the ends of a line may be, in map units, before it is
-/// drawn as portals (#316). The chain: the map's
-/// `Defaults::portal_beyond`, `BUILT_IN`.
+/// drawn at its two ends alone (#316, #421). The chain: the map's
+/// `Defaults::far_beyond`, `BUILT_IN`.
 ///
 /// Cost: O(1).
-pub fn resolve_portal_beyond(tree: &Tree<DocElement>, rec: &mut impl ReadRecorder) -> f32 {
+pub fn resolve_far_beyond(tree: &Tree<DocElement>, rec: &mut impl ReadRecorder) -> f32 {
     Inputs::new(tree, rec, None)
         .defaults()
-        .and_then(|d| d.portal_beyond)
-        .unwrap_or(BUILT_IN.portal_beyond)
+        .and_then(|d| d.far_beyond)
+        .unwrap_or(BUILT_IN.far_beyond)
 }
 
 /// How many levels the palette tier's climb has gone up on this thread:

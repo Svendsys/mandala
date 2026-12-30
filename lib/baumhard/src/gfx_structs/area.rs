@@ -162,9 +162,7 @@ impl GlyphArea {
     /// extents are scene-builder output rather than drawn state. A
     /// consumer that skips work on a hash match therefore skips
     /// re-stamping hit boxes too, so it owes its own proof that its
-    /// builder writes none — see
-    /// `test_border_and_portal_areas_carry_no_hitbox` (gone), deleted
-    ///    with the old builders.
+    /// builder writes none.
     ///
     /// Cost: O(text bytes + region count); no allocation. The body
     /// destructures `self`, so a field added to this struct will not

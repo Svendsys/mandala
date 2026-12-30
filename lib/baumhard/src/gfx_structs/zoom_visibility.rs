@@ -3,10 +3,10 @@
 //! `ZoomVisibility` — an optional `[min, max]` window on
 //! `camera.zoom` controlling whether a
 //! [`crate::gfx_structs::area::GlyphArea`] renders. Orthogonal to
-//! the connection / portal font-size clamps that reshape *size*
+//! the connection font-size clamps that reshape *size*
 //! with zoom; this primitive controls *presence*. The shared cull
 //! seam lets every downstream target (nodes, edges, labels,
-//! portals, borders) inherit one filter rather than re-implement
+//! borders) inherit one filter rather than re-implement
 //! the check.
 
 use serde::{Deserialize, Serialize};

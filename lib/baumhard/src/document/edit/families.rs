@@ -222,7 +222,6 @@ fn text_op(mutation: &mut MutationDto) -> Option<&mut TextOpDto> {
         | MutationDto::Frame(_)
         | MutationDto::Ring(_)
         | MutationDto::Label(_)
-        | MutationDto::Path(_)
-        | MutationDto::PortalEnd(_) => None,
+        | MutationDto::Path(_) => None,
     }
 }

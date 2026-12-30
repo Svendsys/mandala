@@ -38,7 +38,7 @@
 //! call site:
 //!
 //! - `src/application/renderer/tree_walker.rs` — main
-//!   tree-to-buffer walker for nodes / connections / portals
+//!   tree-to-buffer walker for nodes / connections
 //!   (Baumhard tree path). Uses the
 //!   [`crate::font::attrs::RegionFamilies`] +
 //!   [`crate::font::attrs::rich_text_spans_into`] pair.

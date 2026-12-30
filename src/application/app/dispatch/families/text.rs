@@ -11,13 +11,14 @@
 //! - [`dispatch`], asked on both targets before the cross-platform arms:
 //!   every `TextEdit*` Action; `EnterNodeEdit*`, `EnterSectionEdit`;
 //!   `EditSelection*` on a node or a section; `DoubleClickActivate` on a
-//!   node, a section or empty canvas; `CreateOrphanNodeAndEdit`. It
+//!   node, a section, a far line or empty canvas;
+//!   `CreateOrphanNodeAndEdit`. It
 //!   answers `None` for what is the native half's, so the native funnel
 //!   asks that next.
 //! - `dispatch_native`, asked by the native funnel after the transactions
 //!   family: every `LabelEdit*` Action, `LabelEditOnSelection`,
 //!   `EditSelection*` on a path, and `DoubleClickActivate` on a label, a
-//!   ring, a cap, a portal end or a path's content. The browser has no
+//!   ring, a cap or a path's content. The browser has no
 //!   single-line editor (CLAUDE.md "Single-line editor"): there these
 //!   answer `Unhandled`, and a double-click on such an element is logged
 //!   at `debug!` ([`opens_single_line`]).
@@ -54,6 +55,7 @@ use crate::application::document::MindMapDocument;
 use crate::application::keybinds::{Action, ActionKind, InputContext};
 use crate::application::platform::input::{Key, Modifiers};
 use crate::application::view::caret::EditorFocus;
+use crate::application::view::MapView;
 
 use super::super::cross_dispatch::{DispatchHit, DispatchOutcome};
 
@@ -81,9 +83,8 @@ impl TextRefusal {
 }
 
 /// The node or path the selection names for `owner`: its node for a
-/// section or a ring, its path for a label, a cap or a path's content, its
-/// link for a portal end and its label. O(the depth to it, at most
-/// three).
+/// section or a ring, its path for a label, a cap or a path's content.
+/// O(the depth to it, at most two).
 #[cfg_attr(
     target_arch = "wasm32",
     expect(
@@ -321,9 +322,9 @@ fn create_orphan(core: &mut InputContextCore<'_>, at: Vec2) -> DispatchOutcome {
 }
 
 /// Whether a double-click on `element` is the single-line editor's: a
-/// label, a ring, a cap, a portal end or a path's content — what the
-/// browser, which has no single-line editor, logs and leaves (CLAUDE.md
-/// "Single-line editor"). O(1).
+/// label, a ring, a cap or a path's content — what the browser, which has
+/// no single-line editor, logs and leaves (CLAUDE.md "Single-line editor").
+/// O(1).
 pub(in crate::application::app) fn opens_single_line(doc: &Document, element: Option<NodeId>) -> bool {
     element.is_some_and(|element| {
         matches!(
@@ -333,7 +334,6 @@ pub(in crate::application::app) fn opens_single_line(doc: &Document, element: Op
                     | DocKind::CapStart
                     | DocKind::CapEnd
                     | DocKind::Label
-                    | DocKind::PortalEnd
                     | DocKind::Connector
                     | DocKind::Link
             )
@@ -341,13 +341,29 @@ pub(in crate::application::app) fn opens_single_line(doc: &Document, element: Op
     })
 }
 
+/// Where a double-click on a far line goes: the center of the node at the
+/// line's other end from the voice hit, the one the point is nearest
+/// ([`Projector::far_end_at`]). `None` for any other element, a far line's
+/// label among them. O(the glyphs of its voices).
+///
+/// [`Projector::far_end_at`]: baumhard::projection::Projector::far_end_at
+pub(in crate::application::app) fn follow_far_line(view: &MapView, hit: &DispatchHit) -> Option<Vec2> {
+    let projector = view.projector();
+    let path = hit.element?;
+    let end = projector.far_end_at(path, hit.canvas_pos)?;
+    let (from, to) = projector.path_ends(path)?;
+    let other = [to, from][end];
+    Some(projector.node_rect(other)?.center())
+}
+
 /// `DoubleClickActivate`, its cross-platform half: edits the exact element
 /// the press hit (ruling K3 on #249). A section opens the section editor on
 /// itself, a node's body on its first section — the node selected, or in
 /// NodeEdit on that node the section — and empty canvas creates a node to
 /// edit, when the user bound `CreateOrphanNodeAndEdit` anywhere and no path
-/// is selected, as on `main`. `None` for the single-line editor's
-/// elements, which are the native half's.
+/// is selected, as on `main`. On the trail or the words of a far line it
+/// goes to the line's other node ([`follow_far_line`]). `None` for the
+/// single-line editor's elements, which are the native half's.
 fn double_click(core: &mut InputContextCore<'_>, hit: Option<&DispatchHit>) -> Option<DispatchOutcome> {
     let Some(hit) = hit else {
         return Some(DispatchOutcome::Refused(TextRefusal::NO_POINTER));
@@ -355,6 +371,10 @@ fn double_click(core: &mut InputContextCore<'_>, hit: Option<&DispatchHit>) -> O
     let Some(doc) = core.document.as_deref_mut() else {
         return Some(DispatchOutcome::Refused(TextRefusal::NO_DOCUMENT));
     };
+    if let Some(there) = core.view.as_ref().and_then(|view| follow_far_line(view, hit)) {
+        core.renderer.set_camera_center(there);
+        return Some(DispatchOutcome::Handled);
+    }
     if opens_single_line(doc.doc(), hit.element) {
         return None;
     }
@@ -643,10 +663,8 @@ mod native {
     }
 
     /// `LabelEditOnSelection`, and `EditSelection*` on a path: the editor
-    /// on the label of the one selected connector or line link — inserted
-    /// first when it has none (ruling K3) — refused on a portal link,
-    /// whose labels are its ends' (ruling K4), with the status line naming
-    /// the way in.
+    /// on the label of the one selected connector or link — inserted first when
+    /// it has none (ruling K3).
     fn label_on_selection(ctx: &mut InputHandlerContext<'_>, clean: bool) -> DispatchOutcome {
         let Some(doc) = ctx.document.as_mut() else {
             return DispatchOutcome::Refused(TextRefusal::NO_DOCUMENT);
@@ -656,13 +674,7 @@ mod native {
         };
         match SingleLineTarget::label_of(doc.doc(), only) {
             Ok(target) => open_line(ctx, target, clean),
-            Err(why) => {
-                if why == LineRefusal::PORTAL_LABEL {
-                    doc.decline(why);
-                    resync(ctx);
-                }
-                DispatchOutcome::Refused(why)
-            }
+            Err(why) => DispatchOutcome::Refused(why),
         }
     }
 
@@ -734,7 +746,7 @@ mod native {
     }
 
     /// Type-to-edit, as on `main`: a printable key no binding claims, with
-    /// one connector or line link selected, opens the editor on its label
+    /// one connector or link selected, opens the editor on its label
     /// — the label's text kept — and types the key into it. Returns whether
     /// it did.
     pub(in crate::application::app) fn type_to_edit(
@@ -754,7 +766,7 @@ mod native {
             let Some(only) = only_selected(doc) else {
                 return false;
             };
-            if !crate::application::view::handles::is_line_path(doc.doc(), only) {
+            if !crate::application::view::handles::is_path(doc.doc(), only) {
                 return false;
             }
             let Ok(target) = SingleLineTarget::label_of(doc.doc(), only) else {

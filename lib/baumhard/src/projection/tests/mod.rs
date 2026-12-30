@@ -19,7 +19,7 @@ mod dependency_tests;
 /// The oracle's comparison, and its controls.
 #[cfg(test)]
 mod equivalent_tests;
-/// Lines too long to draw as one, drawn as portals (#316).
+/// Far lines: drawn at their two ends alone (#316, #427).
 #[cfg(test)]
 mod far_line_tests;
 /// Nodes hide the paths behind them (#332).
@@ -28,7 +28,7 @@ mod hide_tests;
 /// Hit testing.
 #[cfg(test)]
 mod hit_tests;
-/// The inverses of label and portal-end placement a drag writes from.
+/// The inverse of a label's placement, which a drag writes from.
 #[cfg(test)]
 mod inverse_tests;
 /// Maps written as `.mandala.json`, and their elements found again.
@@ -40,9 +40,6 @@ mod notdef_bound_tests;
 /// The oracle's sweeps over the corpus.
 #[cfg(test)]
 mod oracle_tests;
-/// Portal ends kept clear of the paths leaving their node (#394).
-#[cfg(test)]
-mod portal_clear_tests;
 /// A glyph-layer presentation's body as run mutations, spelled op by
 /// op.
 #[cfg(test)]
@@ -70,6 +67,8 @@ mod shaping_work_tests;
 mod steps_tests;
 /// The projected document and the oracle's check.
 pub mod support;
-/// Far voices: what a line drawn as portals draws at its ends (#421).
+/// Far voices: what a far line draws at its ends (#421).
+#[cfg(test)]
+mod voice_place_tests;
 #[cfg(test)]
 mod voice_tests;

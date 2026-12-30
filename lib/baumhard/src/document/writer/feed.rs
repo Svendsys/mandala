@@ -149,9 +149,9 @@ pub(in crate::document) fn field_inputs(
     inputs.extend(inputs_changed(from, to).map(|kind| (id, kind)));
 }
 
-/// The most steps lie between a node and an element of it: a link, one
-/// of its portal ends, that end's label, a span of it.
-pub const ADDRESS_STEPS: usize = 4;
+/// The most steps lie between a node and an element of it: a link, its
+/// label, a span of it.
+pub const ADDRESS_STEPS: usize = 3;
 
 /// Where an element is, as its names go: the node it belongs to, and the
 /// way down from that node to it. A record keeps the one each removed
@@ -335,8 +335,8 @@ pub(super) fn ident_of(element: Option<&DocElement>) -> Option<NodeIdent> {
 /// It climbs from `id` and stops at the owning node, so **it reads at
 /// most [`ADDRESS_STEPS`] parents**, one per step of the path, however
 /// deep that node sits. No element is further below its node than that:
-/// the shape rules' longest chain is a portal link, one of its ends, the
-/// end's label and the label's span.
+/// the shape rules' longest chain is a link, its label and
+/// the label's span.
 ///
 /// `kind_of`, `parent_of` and `rank` read the arrangement the address is
 /// of.

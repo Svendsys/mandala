@@ -1055,20 +1055,20 @@ fn test_a_committed_positional_narrows_a_subverb_to_the_form_that_declares_it() 
 /// untested and unpinned.
 ///
 /// Asserted here at its new home, and pinned end to end by the
-/// `link kind=line kind=bogus` / `link kind=bogus kind=line` pair in
+/// `path visible=true visible=bogus` / `path visible=bogus visible=true` pair in
 /// `EXEC_CORPUS`, which swap answers under a first-wins reader.
 #[test]
 fn test_a_repeated_key_resolves_to_its_last_occurrence() {
     use super::kvs::{value, Pair};
     use super::{free, Key};
 
-    static KIND: Key = Key::new("kind", "how the link is drawn", free("kind"));
+    static KIND: Key = Key::new("kind", "how the page is drawn", free("kind"));
     static SIZE: Key = Key::new("size", "point size", free("pt"));
 
     let pairs = vec![
         Pair {
             key: &KIND,
-            value: "line",
+            value: "wide",
         },
         Pair {
             key: &SIZE,
@@ -1076,10 +1076,10 @@ fn test_a_repeated_key_resolves_to_its_last_occurrence() {
         },
         Pair {
             key: &KIND,
-            value: "portal",
+            value: "tall",
         },
     ];
-    assert_eq!(value(&pairs, "kind"), Some("portal"));
+    assert_eq!(value(&pairs, "kind"), Some("tall"));
     // The other key is unaffected by the repetition beside it, and a
     // key that is not on the line is still `None` — the two failures
     // an `rfind` over the wrong predicate would produce.
@@ -1120,6 +1120,7 @@ fn dispatchers() -> Vec<(&'static str, Vec<&'static Grammar>, Vec<&'static str>)
         ("theme", vec![&theme::GRAMMAR], theme::routed_names()),
         ("path", vec![&path::GRAMMAR], path::routed_names()),
         ("path label", vec![&path::LABEL], path::label_routed_names()),
+        ("path far", vec![&path::FAR], path::far_routed_names()),
         ("label", vec![&label::GRAMMAR], label::routed_names()),
     ]
 }

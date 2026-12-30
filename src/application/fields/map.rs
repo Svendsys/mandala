@@ -10,7 +10,7 @@
 //!   (`DefaultsOp::Replace`) with the fields a `defaults` line names
 //!   changed and every other field as it was. Each field is named
 //!   `<group>.<field>` with the file's names (`frame.fit`,
-//!   `portal_end.border_t`), and read in the console's spelling of its
+//!   `label.offset`), and read in the console's spelling of its
 //!   value ([`values`]). A frame's and a ring's `size` is a fraction of
 //!   the node's shorter side; every other `size` is in points.
 
@@ -99,7 +99,7 @@ pub(crate) fn set_theme(
 }
 
 /// The groups `defaults` names, as the file names them.
-pub(crate) const GROUPS: [&str; 9] = [
+pub(crate) const GROUPS: [&str; 8] = [
     "node",
     "section",
     "frame",
@@ -107,13 +107,12 @@ pub(crate) const GROUPS: [&str; 9] = [
     "connector",
     "link",
     "label",
-    "portal_end",
     "span",
 ];
 
 /// The one default that belongs to no group, as the file names it: how
-/// far apart a path's ends may be before it draws as portals.
-pub(crate) const PORTAL_BEYOND: &str = "portal_beyond";
+/// far apart a path's ends may be before it is drawn as a far line.
+pub(crate) const FAR_BEYOND: &str = "far_beyond";
 
 /// Set text field `field` of `style` to `value`; `relative` reads a
 /// size as a fraction of the node's shorter side. `Ok(false)` for a
@@ -168,7 +167,7 @@ fn flow(doc: &Document, flow: &mut FlowStyle, field: &str, value: &str) -> Resul
     Ok(true)
 }
 
-/// Set `key` (`<group>.<field>`, or [`PORTAL_BEYOND`]) of `defaults` to `value`, read in its
+/// Set `key` (`<group>.<field>`, or [`FAR_BEYOND`]) of `defaults` to `value`, read in its
 /// field's spelling, or `reset` to unset it.
 pub(crate) fn set_default(
     doc: &Document,
@@ -178,12 +177,12 @@ pub(crate) fn set_default(
 ) -> Result<(), String> {
     let unknown = || {
         format!(
-            "defaults: '{key}' is not a default: {PORTAL_BEYOND}, or <group>.<field>, the groups {}",
+            "defaults: '{key}' is not a default: {FAR_BEYOND}, or <group>.<field>, the groups {}",
             GROUPS.join(", ")
         )
     };
-    if key == PORTAL_BEYOND {
-        defaults.portal_beyond = or_reset(value, values::number)?;
+    if key == FAR_BEYOND {
+        defaults.far_beyond = or_reset(value, values::number)?;
         return Ok(());
     }
     let (group, field) = key.split_once('.').ok_or_else(unknown)?;
@@ -232,18 +231,6 @@ pub(crate) fn set_default(
                         .then_some(())
                         .ok_or_else(unknown)
                 }
-            }
-            true
-        }
-        "portal_end" => {
-            let p = &mut defaults.portal_end;
-            match field {
-                "border_t" => p.border_t = num(value)?,
-                "offset" => p.offset = num(value)?,
-                "color" => p.color = values::color(doc, value)?,
-                "size" => p.size = num(value)?,
-                "content" => p.content = or_reset(value, |text| Ok(text.to_string()))?,
-                _ => return Err(unknown()),
             }
             true
         }

@@ -37,7 +37,7 @@
 //!
 //! An element's runs are those it *owns*: a node owns its sections' and
 //! its frame's rings' runs; a connector or a link owns its body, its caps
-//! and its label; a link owns its portal ends and their labels. A
+//! and its label. A
 //! selected node is tinted where its text and its frame are drawn, and a
 //! selected path where it is. A target may also be a part of one that
 //! owns runs of its own — a section, a ring: while a contextual color
@@ -590,14 +590,14 @@ fn write_planned(planned: Planned, op: RunOverrideOp, layers: &mut GlyphLayers) 
         write(tree, &mut out[i], &clear[i], RunOverrideOp::Clear);
         write(tree, &mut out[i], &stamp[i], op.clone());
     }
-    let [sections, frames, connections, labels, portals] = out;
+    let [sections, frames, connections, labels, voices] = out;
     OverlayJournals {
         per_layer: [
             sections.close(&layers.sections),
             frames.close(&layers.frames),
             connections.close(&layers.connections),
             labels.close(&layers.labels),
-            portals.close(&layers.portals),
+            voices.close(&layers.voices),
         ],
     }
 }

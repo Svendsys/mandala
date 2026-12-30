@@ -115,10 +115,9 @@ one aimed at another kind is refused at load, at its path.
 | `span` | a span | `set_text`, `insert_text` `{at, text}`, `delete_text` `{start, end}` (grapheme clusters), `set_link` (`{"url": …}` — `http`, `https` or `mailto` only, a `mailto` naming only `to`, `cc`, `bcc`, `subject`, `body` and `in-reply-to`, in its query and its address part, under both readings ([`verbs.md`](./verbs.md#links)) — or `{"verb": …}`), `text` |
 | `frame` | a frame | `set_visible`, `set_start`, `set_direction`, `set_fit`, `set_gap`, `set_inset`, `layout`, `text` |
 | `ring` | a ring | `set_fit`, `layout`, `set_channel`, `text` |
-| `path` | a connector or a link | `set_fit`, `set_spacing`, `set_size` (points), `set_color`, `set_content`, `set_anchors`, `set_control_points`, `move_control_point` `{index, to}`, `set_visible`, `set_zoom` |
+| `path` | a connector or a link | `set_fit`, `set_spacing`, `set_size` (points), `set_color`, `set_content`, `set_anchors`, `set_control_points`, `move_control_point` `{index, to}`, `set_visible`, `set_far`, `set_zoom` |
 | `cap` | a cap | the `text` ops |
 | `label` | a label | `set_t`, `set_offset`, `text` |
-| `portal_end` | a portal end | `set_border_t`, `set_offset`, `set_color`, `set_size` (points), `set_content` |
 
 `text` is a text style op: `set_font` (a family name), `set_size`,
 `grow_size`, `scale_size`, `set_color`, `set_weight`, `set_italic`. A

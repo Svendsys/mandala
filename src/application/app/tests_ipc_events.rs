@@ -203,7 +203,7 @@ fn test_a_theme_switch_lists_the_theme() {
 #[test]
 fn test_a_delete_lists_the_removed_elements_by_the_addresses_they_had() {
     let mut stage = Stage::new(testament());
-    // Every node with all it holds, one at a time: portals, spans and
+    // Every node with all it holds, one at a time: links, spans and
     // several channels among them.
     let mut checked = 0;
     let tops: Vec<NodeId> = {
@@ -1567,7 +1567,7 @@ fn test_a_new_labels_editor_reports_its_commit_alone() {
                     Ok(SingleLineTarget::NewLabel { .. })
                 )
             })
-            .expect("a line link with no label");
+            .expect("a link with no label");
         let mut session =
             LineSession::open(&mut stage.doc, SingleLineTarget::NewLabel { host }, false).expect("opens");
         assert!(session.created_label());

@@ -301,16 +301,17 @@ fn test_a_ring_unspaced_too_far_out_to_project_in_time_is_skipped() {
 /// The finding of the review of #378 (verification review 5997246699, a
 /// timeout under ASan, 26.6 s): a map the bound admits — a ring of `·`
 /// laid `fit`, by default, 1,300 out round a node 1 across, its frame
-/// laid by halves within `FRAME_STEPS_A_LAY` — and 1,095 bare nodes, which
+/// laid by halves within `FRAME_STEPS_A_LAY` — and 1,200 bare nodes, which
 /// set the arena's length the check's choices are seeded by. Those draw a
 /// transaction whose first stage is `Ring::SetFit(Repeat)`: the ring laid
 /// so is the review's "dots 1,300 out", 52,210 glyphs at 1,907,788 steps a
 /// lay, in every projection after it, which the bound never read. The
 /// check reads the bound again after each change (`left_the_bound`), so it
 /// abandons the map at that stage and counts it apart: none projected,
-/// none skipped, none cut short, one left, 1.3 s under ASan. With 1,094
-/// bare nodes the seed draws a harmless edit, and the map is projected,
-/// 1.9 s under ASan.
+/// none skipped, none cut short, one left. With one bare node fewer
+/// the seed draws a harmless edit, and the map is projected. (A change to
+/// the check's list of operations changes what a seed draws, and with it
+/// the number of bare nodes that draws this one.)
 ///
 /// Control, run and seen red: with the bound not read again after an
 /// edit, red on the counts, one projected and none left.
@@ -842,7 +843,7 @@ fn with(mut node: NodeSpec, key: &str, value: &str) -> NodeSpec {
     node
 }
 
-/// `node` with a line link to `to`.
+/// `node` with a link to `to`.
 fn linking(mut node: NodeSpec, to: i64) -> NodeSpec {
     node.links.push(to);
     node.link_tails.push(String::new());

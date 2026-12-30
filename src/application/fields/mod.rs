@@ -4,7 +4,7 @@
 //! sections, frames and their rings, the theme and the defaults, and the
 //! style every selected element takes whatever its kind (V1-C5, #246);
 //! and the paths between nodes — connectors, links, their caps and
-//! labels, and portal ends ([`path`], V1-C6, #247).
+//! labels ([`path`], V1-C6, #247).
 //!
 //! **One user action is one request.** Each function here reads the
 //! document and the selection and returns the ordered steps of one
@@ -14,7 +14,7 @@
 //! elements it reaches. The keybinds' Actions
 //! (`app::dispatch::families::field_nodes` and `field_paths`) and the
 //! console verbs (`node`, `section`, `frame`, `color`, `font`, `zoom`,
-//! `range`, `theme`, `defaults`; `path`, `link`, `label`, `portal`) are
+//! `range`, `theme`, `defaults`; `path`, `link`, `label`) are
 //! thin readers of their arguments over these bodies, so the two
 //! surfaces cannot disagree about what an edit does.
 //!
@@ -42,7 +42,7 @@ use std::hash::Hash;
 
 use baumhard::arena::NodeId;
 use baumhard::document::element::DocKind;
-use baumhard::document::ids::Document;
+use baumhard::document::ids::{Document, NodeIdent};
 use baumhard::document::mutation::compose;
 use baumhard::document::mutation::ops::DocMutation;
 use baumhard::document::mutation::step::DocStep;
@@ -66,11 +66,6 @@ pub(crate) enum Refused {
     /// The edit could not be built, or the writer refused it: the
     /// message names what and why.
     Because(String),
-    /// The edit does not apply to what is selected, for a reason the
-    /// user is told on the status line, and which `act.action` answers
-    /// (`DispatchOutcome::Refused`, #194): a link kind asked of a
-    /// connector, a label asked of a portal link.
-    Declined(&'static str),
 }
 
 impl Refused {
@@ -79,7 +74,6 @@ impl Refused {
         match self {
             Refused::Busy => TRANSACTION_OPEN_STATUS,
             Refused::Because(why) => why,
-            Refused::Declined(why) => why,
         }
     }
 }
@@ -93,24 +87,13 @@ impl From<String> for Refused {
 /// Apply `steps` as one request called `label`, declared by `source`.
 /// `Ok(false)` when there was nothing to apply; a refusal of the writer
 /// is reported on the status line by [`MindMapDocument::apply`] as well.
-/// The steps' error is a message ([`Steps`]) or, for a body that can
-/// decline, a [`Refused`] already; a [`Refused::Declined`] is said on
-/// the status line ([`MindMapDocument::decline`]), as a D28 refusal is,
-/// whichever surface asked.
-pub(crate) fn apply<E: Into<Refused>>(
+pub(crate) fn apply(
     doc: &mut MindMapDocument,
-    steps: Result<Vec<DocStep>, E>,
+    steps: Steps,
     label: &str,
     source: ChangeSource,
 ) -> Result<bool, Refused> {
-    let steps = match steps.map_err(Into::into) {
-        Ok(steps) => steps,
-        Err(Refused::Declined(why)) => {
-            doc.decline(why);
-            return Err(Refused::Declined(why));
-        }
-        Err(refused) => return Err(refused),
-    };
+    let steps = steps?;
     if steps.is_empty() {
         return Ok(false);
     }
@@ -119,6 +102,13 @@ pub(crate) fn apply<E: Into<Refused>>(
         Err(ApplyError::TransactionOpen) => Err(Refused::Busy),
         Err(error) => Err(Refused::Because(format!("{label}: {error}"))),
     }
+}
+
+/// The node `ident` names, for a caller outside the map (the console,
+/// IPC), or a refusal worded for it.
+pub(crate) fn node_named(doc: &Document, ident: u32) -> Result<NodeId, String> {
+    doc.node_by_ident(NodeIdent(ident))
+        .ok_or_else(|| format!("no node has the id {ident}"))
 }
 
 /// The selected elements of `kind`, in selection order.

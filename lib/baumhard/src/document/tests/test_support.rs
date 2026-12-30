@@ -21,11 +21,11 @@
 use crate::arena::NodeId;
 use crate::document::element::{
     ConnectorData, DefaultsData, DocElement, DocKind, LinkData, MapData, NodeData, NodeStyle, PaletteData,
-    PathData, PortalEndData, SectionData, SpanData, ThemeData, Triggers,
+    PathData, SectionData, SpanData, ThemeData, Triggers,
 };
 use crate::document::ids::{Definitions, Document, DocumentError, NodeIdent};
 use crate::document::shape::{validate_shape, ShapeError};
-use crate::document::values::{Anchor, LinkKind, PaletteId};
+use crate::document::values::{Anchor, PaletteId};
 use crate::engine::tree::{Placement, Tree};
 use glam::Vec2;
 
@@ -53,6 +53,7 @@ pub fn path_data() -> PathData {
         anchors: (Anchor::Auto, Anchor::Auto),
         control_points: Vec::new(),
         straight: false,
+        far: false,
         visible: true,
         zoom: None,
     }
@@ -223,29 +224,10 @@ impl DocumentBuilder {
         self.add(parent, span(text))
     }
 
-    /// Add a link of `kind` from `node` to `to`; a portal link gets its
-    /// two ends. Returns the link.
-    pub fn link(&mut self, node: NodeId, to: NodeId, kind: LinkKind) -> NodeId {
-        let link = self.add(
-            node,
-            DocElement::Link(LinkData {
-                to,
-                kind,
-                path: path_data(),
-            }),
-        );
-        if kind == LinkKind::Portal {
-            for end in 0..2 {
-                self.add(
-                    link,
-                    DocElement::PortalEnd(PortalEndData {
-                        end,
-                        ..PortalEndData::default()
-                    }),
-                );
-            }
-        }
-        link
+    /// Add a link from `node` to `to`. Returns the link.
+    pub fn link(&mut self, node: NodeId, to: NodeId) -> NodeId {
+        let path = path_data();
+        self.add(node, DocElement::Link(LinkData { to, path }))
     }
 
     /// The tree so far.
@@ -287,14 +269,10 @@ pub struct Example {
     pub ring: NodeId,
     /// The span in the ring.
     pub ring_span: NodeId,
-    /// A line link from `a` to `c`.
+    /// A link from `a` to `c`.
     pub line: NodeId,
-    /// A portal link from `a` to `d`.
-    pub portal: NodeId,
-    /// The portal's source end.
-    pub portal_source: NodeId,
-    /// The portal's target end.
-    pub portal_target: NodeId,
+    /// A link from `a` to `d`, a far line by choice.
+    pub far: NodeId,
     /// `a`'s child, ident 2.
     pub b: NodeId,
     /// `b`'s section.
@@ -309,10 +287,10 @@ pub struct Example {
     pub b_cap: NodeId,
     /// The label on `b`'s connector.
     pub b_label: NodeId,
-    /// The label on the line link.
+    /// The label on the link.
     pub line_label: NodeId,
-    /// The label beside the portal's source end.
-    pub portal_label: NodeId,
+    /// The far link's label.
+    pub far_label: NodeId,
     /// `b`'s child, ident 3.
     pub c: NodeId,
     /// `c`'s connector, with no spans.
@@ -330,7 +308,7 @@ pub struct Example {
 /// │  ├─ Section 0 ─ Span        Section 1 ─ Span
 /// │  ├─ Frame ─ Ring 0 ─ Span
 /// │  ├─ Link line → c ─ Span, CapStart ─ Span, CapEnd ─ Span, Label ─ Span
-/// │  ├─ Link portal → d ─ PortalEnd 0 ─ Span, Label ─ Span; PortalEnd 1
+/// │  ├─ Link far → d ─ Label ─ Span
 /// │  └─ Node b (2) ─ Section 0 ─ Span; Connector ─ Span, CapStart, CapEnd, Label ─ Span
 /// │     └─ Node c (3) ─ Connector
 /// └─ Node d (4)
@@ -392,7 +370,7 @@ pub fn example() -> (DocumentBuilder, Example) {
     let c_connector = connector_of(&builder, c);
     let d = builder.node(root);
 
-    let line = builder.link(a, c, LinkKind::Line);
+    let line = builder.link(a, c);
     builder.span(line, "~");
     let cap = builder.add(line, DocElement::CapStart(CapData::default()));
     builder.span(cap, "<");
@@ -401,13 +379,14 @@ pub fn example() -> (DocumentBuilder, Example) {
     let line_label = builder.add(line, DocElement::Label(LabelData::default()));
     builder.span(line_label, "see also");
 
-    let portal = builder.link(a, d, LinkKind::Portal);
-    let mut ends = portal.children(builder.tree().arena());
-    let portal_source = ends.next().unwrap();
-    let portal_target = ends.next().unwrap();
-    builder.span(portal_source, "\u{25C6}");
-    let portal_label = builder.add(portal_source, DocElement::Label(LabelData::default()));
-    builder.span(portal_label, "to d");
+    let far = builder.link(a, d);
+    builder.edit(far, |e| {
+        if let DocElement::Link(link) = e {
+            link.path.far = true;
+        }
+    });
+    let far_label = builder.add(far, DocElement::Label(LabelData::default()));
+    builder.span(far_label, "to d");
 
     let ids = Example {
         a,
@@ -419,9 +398,7 @@ pub fn example() -> (DocumentBuilder, Example) {
         ring,
         ring_span,
         line,
-        portal,
-        portal_source,
-        portal_target,
+        far,
         b,
         b_section,
         b_span,
@@ -430,7 +407,7 @@ pub fn example() -> (DocumentBuilder, Example) {
         b_cap,
         b_label,
         line_label,
-        portal_label,
+        far_label,
         c,
         c_connector,
         d,

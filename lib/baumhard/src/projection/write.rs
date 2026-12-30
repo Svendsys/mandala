@@ -61,7 +61,7 @@ fn command(op: StructOp<GfxElement>) -> GfxMutatorTree {
 pub(crate) fn run_owner(unit_id: NodeId, unit: &ProjectedUnit) -> NodeId {
     match unit.body {
         UnitBody::Section(_) | UnitBody::Ring(_) => unit.node,
-        UnitBody::Line(_) | UnitBody::Portal(_) => unit_id,
+        UnitBody::Line(_) => unit_id,
     }
 }
 

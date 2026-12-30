@@ -10,8 +10,8 @@
 
 use crate::document::edit::{EditBody, Reach, Target};
 use crate::document::element::{
-    DefaultsData, DocElement, FlowStyle, FrameData, FrameStyle, PaletteData, PaletteGroup, PortalEndData,
-    RingData, RingStyle, SectionData, SpanData, TextStyle, ThemeData, ThemeVariant,
+    DefaultsData, DocElement, FrameData, FrameStyle, PaletteData, PaletteGroup, RingData, RingStyle,
+    SectionData, SpanData, TextStyle, ThemeData, ThemeVariant,
 };
 use crate::document::format::{
     check_savable, check_savable_answering, check_savable_by_building, check_savable_holding,
@@ -22,8 +22,8 @@ use crate::document::ids::{Definitions, EditDef, VerbDef};
 use crate::document::tests::format_memory_shapes::elements_of;
 use crate::document::tests::format_support::{same_document, written};
 use crate::document::tests::format_text::{map_of_two, map_with, node_of};
-use crate::document::tests::test_support::{node_data, path_data, DocumentBuilder};
-use crate::document::values::{ColorRef, FontSize, LinkKind, PlainColor, Rgba, VarId, VerbId};
+use crate::document::tests::test_support::{node_data, DocumentBuilder};
+use crate::document::values::{ColorRef, FontSize, PlainColor, Rgba, VarId, VerbId};
 use crate::document::writer::{Budget, Derived};
 use crate::font::fonts::AppFont;
 
@@ -454,59 +454,23 @@ fn test_a_link_leads_to_another_node() {
     builder.node(root);
     // A link to the element that is not a node: the theme.
     let theme = builder.theme_id();
-    builder.link(a, theme, LinkKind::Line);
+    builder.link(a, theme);
     refuses(builder, "nodes[0].links[0].to", SaveErrorKind::LinkToNothing);
     // A link to its own node.
     let mut builder = DocumentBuilder::new();
     let root = builder.root();
     let a = builder.node(root);
     builder.node(root);
-    builder.link(a, a, LinkKind::Line);
+    builder.link(a, a);
     refuses(builder, "nodes[0].links[0].to", SaveErrorKind::SelfLink);
     // The second link is the one named, by its place among the links.
     let mut builder = DocumentBuilder::new();
     let root = builder.root();
     let a = builder.node(root);
     let b2 = builder.node(root);
-    builder.link(a, b2, LinkKind::Line);
-    builder.link(a, a, LinkKind::Portal);
+    builder.link(a, b2);
+    builder.link(a, a);
     refuses(builder, "nodes[0].links[1].to", SaveErrorKind::SelfLink);
-}
-
-#[test]
-fn test_a_portal_link_has_two_ends() {
-    for ends in [0_u8, 1, 3] {
-        let mut builder = DocumentBuilder::new();
-        let root = builder.root();
-        let a = builder.node(root);
-        let b = builder.node(root);
-        // The builder's own portal link has its two ends; this one is
-        // added by hand with `ends`.
-        let link = builder.add(
-            a,
-            DocElement::Link(crate::document::element::LinkData {
-                to: b,
-                kind: LinkKind::Portal,
-                path: path_data(),
-            }),
-        );
-        for end in 0..ends {
-            builder.add(
-                link,
-                DocElement::PortalEnd(PortalEndData {
-                    end,
-                    ..PortalEndData::default()
-                }),
-            );
-        }
-        refuses(
-            builder,
-            "nodes[0].links[0]",
-            SaveErrorKind::PortalEnds {
-                count: usize::from(ends),
-            },
-        );
-    }
 }
 
 #[test]
@@ -536,45 +500,6 @@ fn test_a_value_the_loader_would_refuse_is_refused_at_the_same_path() {
     let top = crate::document::bounds::MAX_CHANNEL;
     let doc = with_node(|node| node.channel = top).build().unwrap();
     load(&written(&doc)).unwrap();
-}
-
-#[test]
-fn test_a_portal_link_does_not_carry_its_retained_path_through_a_save() {
-    // The one exception to "load(save(d)) is d", stated: a portal link
-    // keeps the fields of a path within a session so it can switch kind
-    // without losing them, and the file's path keys belong to line links.
-    let mut builder = DocumentBuilder::new();
-    let root = builder.root();
-    let a = builder.node(root);
-    let b = builder.node(root);
-    let link = builder.link(a, b, LinkKind::Portal);
-    builder.edit(link, |element| {
-        if let DocElement::Link(data) = element {
-            data.path.visible = false;
-            data.path.flow = FlowStyle {
-                spacing: Some(3.0),
-                ..FlowStyle::default()
-            };
-        }
-    });
-    let doc = builder.build().unwrap();
-    let back = load(&written(&doc)).unwrap();
-    let path_of = |doc: &crate::document::ids::Document| {
-        let a = doc
-            .children(doc.root())
-            .find_map(|id| doc.get(id).filter(|e| e.as_node().is_some()).map(|_| id))
-            .unwrap();
-        doc.children(a)
-            .find_map(|id| match doc.get(id) {
-                Some(DocElement::Link(link)) => Some(link.path.clone()),
-                _ => None,
-            })
-            .unwrap()
-    };
-    assert_ne!(path_of(&doc), path_of(&back));
-    assert_eq!(path_of(&back), path_data());
-    // Nothing else changed: the link, its kind and its target.
-    assert_eq!(written(&back), written(&doc));
 }
 
 #[test]
@@ -756,11 +681,7 @@ fn test_the_one_node_check_never_passes_what_the_full_build_refuses() {
     // from the index, so it must refuse here, and the full build then
     // names what a load of the file would.
     // Two top-level nodes, so that nothing but the ids tells them apart.
-    let nodes = format!(
-        "{},{}",
-        node_of(1, ""),
-        node_of(2, r#","links":[{"to":1,"kind":"line"}]"#)
-    );
+    let nodes = format!("{},{}", node_of(1, ""), node_of(2, r#","links":[{"to":1}]"#));
     let loaded = load(&map_with("", &nodes)).expect("the map loads");
     let first = loaded.node_by_ident(NodeIdent(1)).expect("node 1");
     let second = loaded.node_by_ident(NodeIdent(2)).expect("node 2");
@@ -810,7 +731,7 @@ fn test_check_savable_holds_one_row_of_a_node_that_holds_every_row() {
     // — is checked one row at a time: what the check holds at once is
     // the header, the stand-in, the node with its frame and connector,
     // and one row's elements, never the node's whole row.
-    let link = r#"{"to":2,"kind":"line","label":{"spans":[{"text":"a"},{"text":"b"},{"text":"c"}]}}"#;
+    let link = r#"{"to":2,"label":{"spans":[{"text":"a"},{"text":"b"},{"text":"c"}]}}"#;
     let section = r#"{"spans":[{"text":"a"},{"text":"b"}]}"#;
     let ring = r#"{"spans":[{"text":"r"}]}"#;
     let rows = |row: &str| vec![row; 600].join(",");

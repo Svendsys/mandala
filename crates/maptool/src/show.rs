@@ -4,14 +4,13 @@
 //!
 //! A line is `#<id>`, the node's section text — each section's spans
 //! concatenated, sections separated by ` │ `, a line break shown as `⏎`
-//! so a node stays on one line — and a marker for its frame, each line
-//! link and each portal: `[frame]`, `[link → #4]`, `[portal → #6]`.
+//! so a node stays on one line — and a marker for its frame and each of
+//! its links: `[frame]`, `[link → #4]`.
 
 use std::fmt::Write as _;
 
 use baumhard::document::element::DocKind;
 use baumhard::document::ids::Document;
-use baumhard::document::values::LinkKind;
 
 use crate::map::{ident, is, link, sections, text_into, Nodes};
 
@@ -54,11 +53,7 @@ pub fn show(doc: &Document) -> String {
             if is(doc, id, DocKind::Frame) {
                 out.push_str(" [frame]");
             } else if let Some(link) = link(doc, id) {
-                let kind = match link.kind {
-                    LinkKind::Line => "link",
-                    LinkKind::Portal => "portal",
-                };
-                let _ = write!(out, " [{kind} → #{}]", ident(doc, link.to));
+                let _ = write!(out, " [link → #{}]", ident(doc, link.to));
             }
         }
         out.push('\n');
@@ -72,7 +67,7 @@ mod tests {
     use baumhard::document::format;
 
     /// A node with two sections, one holding two spans and a line break,
-    /// a frame, a line link and a portal, above a child with no text: each
+    /// a frame and two links, one of them far, above a child with no text: each
     /// part of a line is spelled as the module says.
     ///
     /// Control: printing the separator before the first section too
@@ -85,14 +80,14 @@ mod tests {
               {"id": 7, "position": [0, 0],
                "sections": [{"spans": [{"text": "one"}, {"text": " two\nthree"}]}, {"channel": 1, "spans": [{"text": "four"}]}],
                "frame": {},
-               "links": [{"to": 9, "kind": "line"}, {"to": 9, "kind": "portal"}]},
+               "links": [{"to": 9}, {"to": 9, "far": true}]},
               {"id": 9, "parent": 7, "position": [0, 0], "sections": [{}]}
             ]}"#,
         )
         .unwrap();
         assert_eq!(
             show(&doc),
-            "#7 one two⏎three │ four [frame] [link → #9] [portal → #9]\n  #9\n"
+            "#7 one two⏎three │ four [frame] [link → #9] [link → #9]\n  #9\n"
         );
     }
 }

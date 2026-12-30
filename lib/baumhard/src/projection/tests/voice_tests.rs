@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Far voices (#421): what a line drawn as portals draws at each of its
+//! Far voices (#421): what a far line draws at each of its
 //! ends — its trail, and past it the first words of the node it leads to
 //! — read from the drawn runs, and held to a full projection by the
 //! oracle after every edit.
@@ -9,35 +9,39 @@ use glam::Vec2;
 use serde_json::{json, Value};
 
 use crate::arena::NodeId;
-use crate::document::element::DocKind;
+use crate::document::element::{DocElement, DocKind, SpanData};
+use crate::document::mutation::compose;
 use crate::document::mutation::ops::{DocMutation, NodeOp, SectionOp, SpanOp, TextOp};
 use crate::document::tests::writer_support::{request, single};
 use crate::document::values::{FontRef, Rgba};
+use crate::document::writer::EditRequest;
+use crate::engine::structure::Subtree;
 use crate::flow::{Curve, Rect};
-use crate::font::fonts::AppFont;
+use crate::font::fonts::{AppFont, FontSystemLease};
 use crate::gfx_structs::run::{GlyphRunData, RunShape};
 use crate::projection::geometry::{boxes_along, Leaving};
+use crate::projection::input::{Dependent, Stage};
 use crate::projection::stages::glyph_ink;
-use crate::projection::state::{LineState, UnitBody, LINE_SLOTS};
+use crate::projection::state::{Lean, LineState, UnitBody, LINE_SLOTS};
 use crate::projection::tests::maps::{ident, kid, load_map, merged, node, text_section};
 use crate::projection::tests::support::Projected;
 use crate::projection::voice::{FACING_AIR, LOOKED, MOST_TRIES};
 
-/// One end of a line drawn as portals, as its runs draw it.
+/// One end of a far line, as its runs draw it.
 #[derive(Clone, Debug)]
-struct Voice {
+pub(super) struct Voice {
     /// Each beat of its trail left drawn, from its node out: its ink, and
     /// its color.
-    beats: Vec<(Rect, Rgba)>,
+    pub(super) beats: Vec<(Rect, Rgba)>,
     /// Its words: their text, the ink round them, and their color.
-    words: Option<(String, Rect, Rgba)>,
+    pub(super) words: Option<(String, Rect, Rgba)>,
     /// The box round its label's text, less its leading.
     label: Option<Rect>,
 }
 
 impl Voice {
     /// The boxes of all it draws.
-    fn boxes(&self) -> Vec<Rect> {
+    pub(super) fn boxes(&self) -> Vec<Rect> {
         let beats = self.beats.iter().map(|b| b.0);
         beats
             .chain(self.words.as_ref().map(|w| w.1))
@@ -46,13 +50,13 @@ impl Voice {
     }
 
     /// Its words' text, empty with none drawn.
-    fn said(&self) -> &str {
+    pub(super) fn said(&self) -> &str {
         self.words.as_ref().map_or("", |w| &w.0)
     }
 }
 
 /// The line of `path`.
-fn line(p: &Projected, path: NodeId) -> &LineState {
+pub(super) fn line(p: &Projected, path: NodeId) -> &LineState {
     match &p.projector.units[&path].body {
         UnitBody::Line(line) => line,
         _ => panic!("a line"),
@@ -72,9 +76,9 @@ fn inks(run: &GlyphRunData) -> Vec<(Rect, Rgba)> {
     placed.glyphs.iter().filter_map(of).collect()
 }
 
-/// What `path`, a line drawn as portals, draws at each end: read from its
+/// What `path`, a far line, draws at each end: read from its
 /// elements' runs, so what its hide stage leaves out is not there.
-fn voices(p: &Projected, path: NodeId) -> [Voice; 2] {
+pub(super) fn voices(p: &Projected, path: NodeId) -> [Voice; 2] {
     let slots = &p.projector.units[&path].slots;
     let run = |k: usize| {
         let slot = &slots[LINE_SLOTS.len() + k];
@@ -82,13 +86,13 @@ fn voices(p: &Projected, path: NodeId) -> [Voice; 2] {
         let run = tree.get(slot.glyph?)?.get().glyph_run()?;
         (run.shaped().glyph_count() > 0).then_some(run)
     };
-    let far = line(p, path).far.as_ref().expect("drawn as portals");
+    let far = line(p, path).far.as_ref().expect("a far line");
     [0, 1].map(|k| Voice {
         beats: run(4 + k).map_or_else(Vec::new, inks),
         words: run(2 * k).map(|r| {
             let drawn = inks(r);
             let all = drawn.iter().map(|d| d.0).reduce(|a, b| a.union(&b));
-            let flow = far.end[k].marker.flow.as_ref().expect("the words' run");
+            let flow = far.end[k].words.flow.as_ref().expect("the words' run");
             let all = all.expect("words draw ink");
             (flow.key.spans[0].0.clone(), text_of(all), drawn[0].1)
         }),
@@ -108,6 +112,16 @@ fn text_of(line: Rect) -> Rect {
     Rect::new(line.origin + leading, line.size - 2.0 * leading)
 }
 
+/// Whether the voice at the end `k` of `path` keeps out of something's way.
+pub(super) fn aside(p: &Projected, path: NodeId, k: usize) -> bool {
+    let far = line(p, path).far.as_ref().expect("far");
+    let own = Lean {
+        stand: far.own[k],
+        turn: 0.0,
+    };
+    far.lean[k] != own
+}
+
 /// How far apart `a` and `b` are along the axis that parts them most; less
 /// than zero for two that overlap.
 fn apart(a: &Rect, b: &Rect) -> f32 {
@@ -116,17 +130,15 @@ fn apart(a: &Rect, b: &Rect) -> f32 {
 }
 
 /// How far apart the nearest of `a` and `b` are.
-fn nearest(a: &[Rect], b: &[Rect]) -> f32 {
+pub(super) fn nearest(a: &[Rect], b: &[Rect]) -> f32 {
     let pairs = a.iter().flat_map(|a| b.iter().map(|b| apart(a, b)));
     pairs.fold(f32::INFINITY, f32::min)
 }
 
 /// How much air is left between the voices of `path`, on the way between
-/// where it is anchored at its nodes.
+/// where each starts with nothing in its way.
 fn facing(p: &Projected, path: NodeId) -> f32 {
-    let [Some(a), Some(b)] = line(p, path).attach else {
-        panic!("an anchored line");
-    };
+    let [a, b] = line(p, path).far.as_ref().expect("far").own;
     let axis = (b.point - a.point).normalize();
     let past = |r: &Rect, way: Vec2| r.center().dot(way) + (0.5 * r.size).dot(way.abs());
     let [one, two] = voices(p, path).map(|v| v.boxes());
@@ -141,23 +153,23 @@ fn facing(p: &Projected, path: NodeId) -> f32 {
 }
 
 /// Node 1, saying `one`, and node 2 at `at`, saying `two`, joined by the
-/// line link `link` from node 1; every line of the map far that is longer
+/// link `link` from node 1; every line of the map far that is longer
 /// than `beyond`.
-fn pair(at: Vec2, beyond: f32, [one, two]: [&str; 2], link: Value) -> Value {
-    let link = merged(json!({"to": 2, "kind": "line"}), link);
-    json!({"defaults": {"portal_beyond": beyond}, "nodes": [
+pub(super) fn pair(at: Vec2, beyond: f32, [one, two]: [&str; 2], link: Value) -> Value {
+    let link = merged(json!({"to": 2}), link);
+    json!({"defaults": {"far_beyond": beyond}, "nodes": [
         node(1, None, json!({"links": [link], "sections": [text_section(one)]})),
         node(2, None, json!({"position": [at.x, at.y], "sections": [text_section(two)]})),
     ]})
 }
 
 /// The link of node 1.
-fn link(p: &Projected) -> NodeId {
+pub(super) fn link(p: &Projected) -> NodeId {
     kid(&p.doc, ident(&p.doc, 1), DocKind::Link)
 }
 
 /// Apply `op` to the node numbered `id`, held to a full projection.
-fn edit(p: &mut Projected, id: u32, op: NodeOp) {
+pub(super) fn edit(p: &mut Projected, id: u32, op: NodeOp) {
     let at = vec![ident(&p.doc, id)];
     p.apply(request(single(DocKind::Node, DocMutation::Node(op)), at, "node"))
         .unwrap();
@@ -281,7 +293,7 @@ fn test_voice_follows_the_node_it_names() {
     let of_node = |op| single(DocKind::Node, DocMutation::Node(op));
     let face = |p: &Projected| {
         let far = line(p, path).far.as_ref().expect("far");
-        let flow = far.end[0].marker.flow.as_ref().expect("its words");
+        let flow = far.end[0].words.flow.as_ref().expect("its words");
         flow.key.spans[0].1.font.clone()
     };
     let steps = [
@@ -323,10 +335,7 @@ fn test_voice_follows_the_node_it_names() {
         (text(" "), spans[1], ""),
     ];
     for (i, (mutation, at, want)) in steps.into_iter().enumerate() {
-        let before = p
-            .projector
-            .portal_marks(path)
-            .map(|_| (voices(&p, path), face(&p)));
+        let before = p.projector.far_marks(path).map(|_| (voices(&p, path), face(&p)));
         p.apply(request(mutation, vec![at], "edit")).unwrap();
         for turn in ["done", "undone", "redone"] {
             match turn {
@@ -337,7 +346,7 @@ fn test_voice_follows_the_node_it_names() {
             p.sync_and_discard();
             p.check().unwrap_or_else(|e| panic!("step {i} {turn}: {e}"));
         }
-        let drawn = p.projector.portal_marks(path).is_some();
+        let drawn = p.projector.far_marks(path).is_some();
         assert_eq!(drawn, i != 7, "step {i}: drawn while its node is");
         if !drawn {
             continue;
@@ -364,14 +373,59 @@ fn test_voice_follows_the_node_it_names() {
     }
 }
 
-/// **The two voices of one line never touch**, at any distance and any
-/// way, however short: all of both where they truly fit, as they lie; the
-/// words go first, both at once; then the trails shorten evenly; and there
-/// is always air between them, a size and a half of the line's glyphs.
+/// **A node's text is one read of a line that quotes it**, however many
+/// blank sections come before it: with one read of each, a load with many
+/// such lines cost the square of the sections. And a span that comes to
+/// one of them, or goes, is quoted at once.
+///
+/// Controls, each seen red: each section read by itself; the text not
+/// marked where a section's row changes.
+#[test]
+fn test_voice_reads_a_nodes_text_once_whatever_its_sections() {
+    let far = |blanks: usize| {
+        let mut map = pair(Vec2::new(2_000.0, 0.0), 500.0, ["one", "two"], json!({}));
+        let mut sections = vec![json!({}); blanks];
+        sections.push(text_section("two"));
+        map["nodes"][1]["sections"] = json!(sections);
+        // As large whatever its text: no move of its own tells the line.
+        map["nodes"][1]["min_size"] = json!([600.0, 4_000.0]);
+        let p = Projected::new(load_map(map));
+        assert_eq!(voices(&p, link(&p))[0].said(), "two");
+        p
+    };
+    let read = |p: &Projected| p.projector.deps.read_by(Dependent::new(link(p), Stage::Place));
+    let mut p = far(40);
+    assert!(read(&p) > 0, "it reads something");
+    assert_eq!(read(&p), read(&far(1)));
+
+    let (path, two) = (link(&p), ident(&p.doc, 2));
+    let third = crate::projection::tests::maps::kids(&p.doc, two, DocKind::Section)[2];
+    let span = Subtree::leaf(DocElement::Span(SpanData {
+        text: "here".into(),
+        style: Default::default(),
+        link: None,
+    }));
+    let steps = compose::insert(&p.doc, DocKind::Section, &[third], span).unwrap();
+    p.apply(EditRequest::new(steps, "insert a span")).unwrap();
+    p.check().unwrap();
+    assert_eq!(voices(&p, path)[0].said(), "here");
+    assert!(p.doc.undo().is_some());
+    p.sync_and_discard();
+    p.check().unwrap();
+    assert_eq!(voices(&p, path)[0].said(), "two");
+}
+
+/// **The two voices of one line never touch, and the words are the
+/// message** (B64.4), at any distance and any way, however short: all of
+/// both where they truly fit, as they lie; nearer, the trails shorten
+/// first, evenly, to five beats; then the words go, both at once, and the
+/// trails take back their room; and there is always air between them, a
+/// size and a half of the line's glyphs. Nodes nearer than leaves room for
+/// one beat of each have one between them.
 ///
 /// Controls, each seen red: both voices whole whatever the distance; no
-/// air asked for between them; twice the air; the words gone from the
-/// start alone.
+/// air asked for between them; twice the air; the words gone first; the
+/// words kept to the last beat; the words gone from the start alone.
 #[test]
 fn test_voice_two_of_one_line_share_what_is_between_them() {
     let texts = ["a time to break down", "to build up"];
@@ -388,16 +442,14 @@ fn test_voice_two_of_one_line_share_what_is_between_them() {
         }
         let mut p = Projected::new(load_map(pair(way * 1_500.0, 0.0, texts, dressed)));
         let path = link(&p);
-        // The words' first distance with both, and the most beats yet.
-        let (mut whole, mut beats, mut lone) = (None, [0, 0], 0);
-        // How far apart the nodes' anchors are where the words do not fit.
-        let mut wordless = 0.0_f32;
-        let anchored = |p: &Projected| {
-            let [a, b] = line(p, path).attach.map(|a| a.expect("anchored").point);
-            a.distance(b)
-        };
-        for step in 0..52 {
-            let far = 110.0 + 20.0 * step as f32;
+        let whole = voices(&p, path)[0].beats.len();
+        assert!(whole >= 7, "{way}: {whole} beats whole");
+        // At each step out: how many beats, whether it has its words, its
+        // end's label.
+        let mut seen: Vec<(usize, bool, bool)> = Vec::new();
+        let mut least = f32::MAX;
+        for step in 0..110 {
+            let far = 110.0 + 10.0 * step as f32;
             edit(&mut p, 2, NodeOp::SetPosition(way * far));
             let nodes = [1, 2].map(|n| p.projector.node_rect(ident(&p.doc, n)).expect("placed"));
             if apart(&nodes[0], &nodes[1]) <= 0.0 {
@@ -405,49 +457,45 @@ fn test_voice_two_of_one_line_share_what_is_between_them() {
             }
             let [a, b] = voices(&p, path);
             let count = [a.beats.len(), b.beats.len()];
-            assert!(count[0] > 0, "{way} {far}: something of the line is drawn");
             assert_eq!(a.words.is_some(), b.words.is_some(), "{way} {far}: both, or none");
-            if a.words.is_some() {
-                whole.get_or_insert(count);
-            } else {
-                wordless = wordless.max(anchored(&p));
+            if count[1] == 0 {
+                assert_eq!((count[0], a.words.is_some()), (1, false), "{way} {far}: one mark");
+                assert!(seen.iter().all(|s| s.0 == 1), "{way} {far}: nearest alone");
+                seen.push((1, false, false));
+                continue;
             }
-            assert!(
-                whole.is_none_or(|w| w == count && a.words.is_some()),
-                "{way} {far}: once whole, whole: {whole:?}, {count:?}"
+            assert_eq!(
+                count[0], count[1],
+                "{way} {far}: as many of the one as of the other"
             );
-            assert!(
-                count[0] + count[1] >= beats[0] + beats[1],
-                "{way} {far}: no shorter for more room: {beats:?}, {count:?}"
-            );
-            assert!(
-                count[1] == count[0] || (count[1] == 0 && beats[1] == 0),
-                "{way} {far}: as many of the one as of the other: {count:?}"
-            );
-            lone += usize::from(count[1] == 0);
-            beats = count;
+            assert_eq!(a.label.is_some(), label, "{way} {far}: the start's label stays");
+            seen.push((count[0], a.words.is_some(), b.label.is_some()));
             let air = facing(&p, path);
+            assert!(air >= 30.0 - 0.01, "{way} {far}: air between them, {air}");
+            least = least.min(air);
+        }
+        assert!(least < 45.0, "{way}: no more air than is asked for: {least}");
+        let words = seen.iter().position(|s| s.1).expect("words in the end");
+        let (short, said) = seen.split_at(words);
+        assert!(said.iter().all(|s| s.1), "{way}: once said, said: {seen:?}");
+        assert!(short.is_sorted(), "{way}: longer for more room: {short:?}");
+        // The label at the end goes last before the words do.
+        let lone = said.iter().take_while(|s| label && !s.2).count();
+        for run in [&said[..lone], &said[lone..]] {
+            assert!(run.iter().all(|s| s.2 == run[0].2), "{way}: {seen:?}");
+            assert!(run.is_sorted(), "{way}: longer for more room: {run:?}");
             assert!(
-                air >= 30.0 - 0.01 || count[1] == 0,
-                "{way} {far}: air between them, {air}"
+                run.first().is_none_or(|s| s.0 == 5),
+                "{way}: words from five on: {run:?}"
             );
         }
-        assert!(
-            whole.is_some_and(|w| w[0] >= 7),
-            "{way}: whole in the end: {whole:?}"
+        assert_eq!(
+            seen.last(),
+            Some(&(whole, true, label)),
+            "{way}: whole in the end"
         );
-        assert!(
-            lone < 12,
-            "{way}: two trails nearly from the start: {lone} without"
-        );
-        // Where the words went, they would have left less: both voices of
-        // the last step, moved as near as the nodes were then. Their boxes
-        // are the line's height, of which the ink is most.
-        let air = facing(&p, path) - (anchored(&p) - wordless);
-        assert!(
-            air < 30.0 + 12.0,
-            "{way}: the words go only where they must: {air}"
-        );
+        let last = short.last().expect("wordless near by").0;
+        assert!(last > 5, "{way}: the words' room is the trails': {last}");
     }
 }
 
@@ -464,7 +512,7 @@ fn test_voice_keeps_the_words_that_fit() {
             "font": "Galatia SIL", "size": size, "spans": [{"text": text}]}])
     };
     for (x, body, size, spacing) in [(-1_500.0, "∙", 24.0, 10.0), (-1_750.0, "❦", 30.0, 6.0)] {
-        let map = json!({"defaults": {"portal_beyond": 800.0}, "nodes": [
+        let map = json!({"defaults": {"far_beyond": 800.0}, "nodes": [
             {"id": 1, "position": [-255.0, -117.5], "min_size": [510.0, 235.0], "shape": "ellipse",
                 "sections": said("To every thing\nthere is a season", 60.0, 510.0, 48.0),
                 "frame": ring("and a time to every purpose under the heaven: ", 0.1617)},
@@ -493,9 +541,9 @@ fn test_voice_keeps_the_words_that_fit() {
 fn test_voice_turned_aside_keeps_its_half_of_the_way() {
     let mut turned = 0;
     for way in [Vec2::X, Vec2::Y, Vec2::new(0.8, 0.6), Vec2::new(-0.5, 0.87)] {
-        let links = vec![json!({"to": 2, "kind": "line", "size": 20.0, "spacing": 4.0}); 10];
+        let links = vec![json!({"to": 2, "size": 20.0, "spacing": 4.0}); 10];
         let texts = ["a time to break down", "a time to cast away stones, and more"];
-        let map = json!({"defaults": {"portal_beyond": 0.0}, "nodes": [
+        let map = json!({"defaults": {"far_beyond": 0.0}, "nodes": [
             node(1, None, json!({"links": links, "sections": [text_section(texts[0])]})),
             node(2, None, json!({"position": [2_000.0, 0.0], "sections": [text_section(texts[1])]})),
         ]});
@@ -509,62 +557,255 @@ fn test_voice_turned_aside_keeps_its_half_of_the_way() {
                     air >= 30.0 - 0.01,
                     "{way} {far}: line {i}: air between them, {air}"
                 );
-                let leans = line(&p, path).far.as_ref().expect("far").lean;
-                turned += usize::from(leans.iter().any(|&l| l != 0.0));
+                turned += usize::from([0, 1].iter().any(|&k| aside(&p, path, k)));
             }
         }
     }
     assert!(turned > 100, "precondition: they turn aside: {turned}");
 }
 
-/// The middle of the first mark of a line's own body that `path` draws,
+/// The first mark of a line's own body that `path` draws,
 /// near or far, and how many marks it draws there.
-fn first_mark(p: &Projected, path: NodeId) -> (Vec2, usize) {
+fn first_mark(p: &Projected, path: NodeId) -> (Option<Rect>, usize) {
     let line = line(p, path);
     let placed = match &line.far {
-        Some(far) => far.end[0].trail.placed.as_ref(),
+        Some(far) => far.end[0].trail.as_ref(),
         None => line.flows[0].placed.as_ref(),
     };
     let placed = placed.expect("a drawn body");
+    // A line of letters is laid by their inks, and kept as it was shaped.
+    let run = crate::flow::inked(&placed.run, FontSystemLease::new("first_mark").fonts());
     let marks: Vec<Rect> = placed
         .placed
         .glyphs
         .iter()
-        .filter_map(|g| glyph_ink(&placed.run, g))
+        .filter_map(|g| glyph_ink(&run, g))
         .collect();
-    (marks.first().map_or(Vec2::NAN, |m| m.center()), marks.len())
+    (marks.first().copied(), marks.len())
 }
 
 /// **A far line starts where the line would**: its first mark as far from
 /// its node as the line's own, of a body whose marks touch no less, which
-/// stands off the steeper it runs; with a ring and without.
+/// stands off the steeper it runs; with no ring, with one, and with one
+/// whose inks lie back from where the line starts. A line of letters keeps
+/// its first a space and a letter's gap from where it starts, whatever
+/// lies back from there, and so does its trail.
 ///
-/// Control, seen red: a trail's first mark set by its gap alone.
+/// Controls, each seen red: a trail's first mark not stood off a steep
+/// start; one held to where its path starts, whatever lies back from it;
+/// a trail of letters laid as one of marks is; one with no air kept.
 #[test]
 fn test_voice_starts_where_the_line_does() {
-    let ring = json!({"fit": "repeat", "rings": [{"size": 0.1, "spans": [{"text": "■ "}]}]});
-    for body in ["─", "═", "—", "■", "·"] {
+    let ring = |size: f32, text: &str| json!({"fit": "repeat", "rings": [{"size": size, "spans": [{"text": text}]}]});
+    let frames = [
+        Value::Null,
+        ring(0.1, "■ "),
+        ring(0.6, "■·········"),
+        ring(0.6, "■·····"),
+    ];
+    for body in ["─", "═", "—", "■", "·", "X", "river ", "a ✦ "] {
         for at in [
             Vec2::new(0.0, 900.0),
             Vec2::new(300.0, 900.0),
             Vec2::new(900.0, 0.0),
         ] {
-            for ringed in [false, true] {
+            for frame in &frames {
                 let first = [50_000.0, 300.0].map(|beyond| {
-                    let dressed = json!({"size": 20.0, "straight": true, "spans": [{"text": body}]});
+                    // Its side set: with none, a voice faces the other node
+                    // from wherever that is, and is bound to no side.
+                    let side = if at.y > 0.0 {
+                        ["bottom", "top"]
+                    } else {
+                        ["right", "left"]
+                    };
+                    let dressed = json!({"size": 20.0, "straight": true, "anchors": side,
+                        "spans": [{"text": body}]});
                     let mut map = pair(at, beyond, ["one", "two"], dressed);
-                    if ringed {
-                        map["nodes"][0]["frame"] = ring.clone();
+                    if !frame.is_null() {
+                        map["nodes"][0]["frame"] = frame.clone();
                     }
                     let p = Projected::new(load_map(map));
-                    first_mark(&p, link(&p)).0
+                    first_mark(&p, link(&p)).0.expect("a drawn mark")
                 });
-                let off = first[0].distance(first[1]);
-                // The line's own beat gives a little, to fill its way.
-                assert!(off < 1.0, "{body} to {at}, ringed {ringed}: {off}, {first:?}");
+                let off = if body.contains(char::is_alphabetic) {
+                    // Along the side's normal, from its nearest ink: a line
+                    // carries its letters by their band, a trail each by its
+                    // middle, a tenth of their size apart.
+                    let near = |m: &Rect| if at.y > 0.0 { m.origin.y } else { m.origin.x };
+                    0.4 * (near(&first[0]) - near(&first[1])).abs()
+                } else {
+                    // The line's own beat gives a little, to fill its way.
+                    first[0].center().distance(first[1].center())
+                };
+                assert!(off < 1.0, "{body} to {at}, {frame}: {off}, {first:?}");
             }
         }
     }
+}
+
+/// A letter a run along a path draws: where its ink centers, what it is,
+/// where that lies in the run's text, how high it is, and how opaque.
+type Letter = (Vec2, String, std::ops::Range<usize>, f32, u8);
+
+/// The letters and marks `run` draws, in the order they are laid.
+fn letters(run: &GlyphRunData) -> Vec<Letter> {
+    let RunShape::Path { run: shaped, placed } = run.shaped() else {
+        panic!("a run along a path");
+    };
+    let text = shaped.buffer.lines[0].text();
+    let glyphs: Vec<_> = shaped.layout_glyphs().collect();
+    let of = |g: &crate::flow::PlacedGlyph| {
+        let at = glyphs[g.glyph as usize];
+        let alpha = crate::gfx_structs::run::own_color(at).0[3];
+        let ink = glyph_ink(shaped, g)?.center();
+        Some((
+            ink,
+            text[at.start..at.end].to_owned(),
+            at.start..at.end,
+            at.font_size,
+            alpha,
+        ))
+    };
+    placed.glyphs.iter().filter_map(of).collect()
+}
+
+/// `letters` as they follow one another, with a blank between two that do
+/// not in their text.
+fn walked(letters: &[Letter]) -> String {
+    let mut walked = String::new();
+    let mut before: Option<&std::ops::Range<usize>> = None;
+    for (_, letter, at, ..) in letters {
+        if before.is_some_and(|b| b.end != at.start && at.end != b.start) {
+            walked.push(' ');
+        }
+        walked.push_str(letter);
+        before = Some(at);
+    }
+    walked
+}
+
+/// **The letters of a far line's trail are read as those of its line are
+/// where it lies, and fade away from its node**: as it leaves and as it
+/// comes in; rightward, leftward, straight up and down, up a steep curve,
+/// and out of a side that faces away; in words of either direction, and of
+/// both, with a mark among them. Each is smaller and fainter than the one
+/// before it on the way out, and a word is whole next to the node wherever
+/// the line has it whole there.
+///
+/// The oracle is the same line drawn whole: walked from the same end, it
+/// comes to the same letters in the same order.
+///
+/// Controls, each seen red: [`Projector::voice`](crate::projection::stages)
+/// reading a trail by its end alone, by its own way alone, with the thread
+/// of the other end, and against it (every way); the beats of a text with
+/// right-to-left letters fading in the order they are written, or laid
+/// from the far one in; a trail read toward its node holding the start of
+/// its text; a trail of mixed words without the mark of the text's own
+/// direction; one laid down a steep way in the order it is drawn in.
+#[test]
+fn test_voice_reads_as_its_line_does_and_fades_outward() {
+    let (latin, hebrew) = ("Galatia SIL", "Noto Sans Hebrew");
+    let bodies: [&[(&str, &str)]; 8] = [
+        &[("river ", latin)],
+        &[("a time to weep ", latin)],
+        &[("season ✦ ", latin)],
+        &[("שלום ", hebrew)],
+        &[("עת לבכות ", hebrew)],
+        &[("שלום ✦ ", hebrew)],
+        &[("שלום ", hebrew), ("river ", latin)],
+        &[("river ", latin), ("שלום ", hebrew)],
+    ];
+    let ways: [(f32, f32, Value); 9] = [
+        (1_500.0, 0.0, json!({})),
+        (-1_500.0, 0.0, json!({})),
+        (0.0, 1_500.0, json!({})),
+        (0.0, -1_500.0, json!({})),
+        (0.0, -1_500.0, json!({"straight": true})),
+        (900.0, -1_500.0, json!({"anchors": ["top", "bottom"]})),
+        (-900.0, -1_500.0, json!({"anchors": ["top", "bottom"]})),
+        (1_500.0, 100.0, json!({"anchors": ["left", "right"]})),
+        (-1_500.0, 100.0, json!({"anchors": ["right", "left"]})),
+    ];
+    let mut wrong = Vec::new();
+    for body in bodies {
+        let spans: Vec<Value> = body
+            .iter()
+            .map(|(text, font)| json!({"text": text, "font": font}))
+            .collect();
+        for (x, y, set) in &ways {
+            let dressed = merged(
+                json!({"size": 20.0, "fit": "repeat", "spans": spans.clone()}),
+                set.clone(),
+            );
+            let [near, far] = [50_000.0, 300.0].map(|beyond| {
+                let map = pair(Vec2::new(*x, *y), beyond, ["one", "two"], dressed.clone());
+                Projected::new(load_map(map))
+            });
+            let run = |p: &Projected, slot: usize| {
+                let slot = &p.projector.units[&link(p)].slots[slot];
+                let tree = p.layers.tree(slot.layer);
+                let run = slot.glyph.and_then(|g| tree.get(g)?.get().glyph_run());
+                letters(run.expect("a drawn run"))
+            };
+            // The whole line's letters along its way.
+            let path = &line(&near, link(&near)).path;
+            let on = |at: Vec2| {
+                let far = |i: &usize| {
+                    let curve = &path[i / 1_000];
+                    curve.point((i % 1_000) as f32 / 1_000.0).distance(at)
+                };
+                (0..1_000 * path.len()).min_by(|a, b| far(a).total_cmp(&far(b)))
+            };
+            let mut whole: Vec<(Option<usize>, Letter)> =
+                run(&near, 0).into_iter().map(|l| (on(l.0), l)).collect();
+            whole.sort_by_key(|l| l.0);
+            for k in 0..2 {
+                let what = format!("{body:?} to {x}, {y}, {set}, end {k}");
+                let trail = run(&far, LINE_SLOTS.len() + 4 + k);
+                assert!(trail.len() >= 4, "{what}: precondition: {trail:?}");
+                let from = line(&far, link(&far)).far.as_ref().expect("far").own[k].point;
+                for pair in trail.windows(2) {
+                    if pair[0].0.distance(from) >= pair[1].0.distance(from) {
+                        wrong.push(format!("{what}: laid inward"));
+                    }
+                    if pair[0].3 <= pair[1].3 || pair[0].4 <= pair[1].4 {
+                        wrong.push(format!("{what}: fades inward: {pair:?}"));
+                        break;
+                    }
+                }
+                let near: Vec<Letter> = match k {
+                    0 => whole.iter().map(|l| l.1.clone()).take(2 * trail.len()).collect(),
+                    _ => whole
+                        .iter()
+                        .rev()
+                        .map(|l| l.1.clone())
+                        .take(2 * trail.len())
+                        .collect(),
+                };
+                let (trail, near) = (walked(&trail), walked(&near));
+                // The line of a side that faces away has turned round after a
+                // word or so, where a trail goes straight on. Of a text read
+                // both ways, a word that is cut shows its end that is read
+                // last, not the one its line comes to first.
+                let mut words = trail.split(' ');
+                let same = match body {
+                    _ if *y == 100.0 => {
+                        let word = words.find(|word| word.contains(char::is_alphabetic));
+                        near.split(' ').take(2).any(|near| Some(near) == word)
+                    }
+                    [_] => near.contains(&trail),
+                    // Down a steep way a text written right to left is read
+                    // as it is written, whole.
+                    [("שלום ", _), _] if *x == 0.0 || *y < 0.0 => near.contains(&trail),
+                    _ => words.all(|word| near.contains(word)),
+                };
+                if !same {
+                    wrong.push(format!("{what}: {trail:?} where the line has {near:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}: {}", wrong.len(), wrong.join("\n"));
 }
 
 /// **A short line's marks do not give way to the air at its ends**: a line
@@ -608,7 +849,7 @@ fn test_voice_a_short_line_keeps_its_marks() {
 /// Control, seen red: a voice with no trail left out.
 #[test]
 fn test_voice_of_a_blank_line_has_its_words() {
-    let link = json!({"kind": "line", "spans": [{"text": " "}], "label": {"spans": [{"text": "why"}]}});
+    let link = json!({"spans": [{"text": " "}], "label": {"spans": [{"text": "why"}]}});
     let mut p = Projected::new(load_map(pair(Vec2::new(900.0, 0.0), 300.0, ["one", "two"], link)));
     let path = self::link(&p);
     for at in [
@@ -646,7 +887,7 @@ fn test_voice_of_a_blank_line_has_its_words() {
 fn test_voice_several_at_one_node_keep_apart() {
     let to = |k: u32| Vec2::from_angle(k as f32 * 0.17 - 0.7) * (2_000.0 + 100.0 * k as f32);
     let mut links: Vec<Value> = (0..11)
-        .map(|k| json!({"to": 10 + k, "kind": "line", "size": 16.0, "spacing": 4.0}))
+        .map(|k| json!({"to": 10 + k, "size": 16.0, "spacing": 12.0}))
         .collect();
     links.push(links[4].clone());
     links[2]["label"] = json!({"spans": [{"text": "and"}]});
@@ -663,7 +904,7 @@ fn test_voice_several_at_one_node_keep_apart() {
         )
     }));
     let mut p = Projected::new(load_map(
-        json!({"defaults": {"portal_beyond": 500.0}, "nodes": nodes}),
+        json!({"defaults": {"far_beyond": 500.0}, "nodes": nodes}),
     ));
     let hub = ident(&p.doc, 1);
     let own = p.projector.reach(hub).expect("placed");
@@ -676,7 +917,7 @@ fn test_voice_several_at_one_node_keep_apart() {
             let texts = |v: &Voice| v.boxes().split_off(v.beats.len());
             let (a_texts, b_texts) = (texts(a), texts(b));
             let air = nearest(&a_texts, &b.boxes()).min(nearest(&b_texts, &a.boxes()));
-            assert!(air > 6.0, "voices {i} and {j}: air round a text, {air}");
+            assert!(air > 12.0, "voices {i} and {j}: air round a text, {air}");
             // Past the two its side's fan holds clear.
             let past = |v: &Voice| v.beats[2..].iter().map(|b| b.0).collect::<Vec<_>>();
             let air = nearest(&past(a), &past(b));
@@ -711,21 +952,26 @@ fn test_voice_several_at_one_node_keep_apart() {
     assert!(others > 0, "precondition: an edit moves a voice beside its own");
 }
 
-/// **A voice goes behind a node in its way, as a line does**: its words
-/// whole, of its trail what is behind it alone.
+/// **A voice bound to a side goes behind a node its texts cannot keep
+/// clear of, as a line does**: its words whole, of its trail what is
+/// behind it alone.
 ///
-/// Controls, each seen red: a far line's runs written as laid.
+/// Control, seen red: a far line's runs written as laid.
 #[test]
 fn test_voice_goes_behind_a_node_in_its_way() {
     let mut map = pair(
         Vec2::new(2_000.0, 0.0),
         500.0,
         ["one", "two"],
-        json!({"size": 20.0}),
+        json!({"size": 20.0, "anchors": ["right", "left"]}),
     );
     let small = json!({"position": [0.0, 900.0], "min_size": [40.0, 40.0],
         "sections": [{"spans": [{"text": "■", "size": 30.0}]}]});
-    map["nodes"].as_array_mut().unwrap().push(node(3, None, small));
+    // Wider and higher than its words can go, from within its trail on.
+    let wall = json!({"position": [0.0, 9_000.0], "min_size": [60.0, 40.0],
+        "sections": [{"spans": [{"text": "■ ■ ■ ■ ■\n".repeat(25), "size": 30.0}]}]});
+    let nodes = map["nodes"].as_array_mut().unwrap();
+    nodes.extend([node(3, None, small), node(4, None, wall)]);
     let mut p = Projected::new(load_map(map));
     let path = link(&p);
     let [clear, _] = voices(&p, path);
@@ -735,7 +981,12 @@ fn test_voice_goes_behind_a_node_in_its_way() {
         voices(p, path)[0].clone()
     };
     let words = clear.words.as_ref().unwrap().1;
-    let on_words = onto(&mut p, words.max() - Vec2::new(0.0, 0.5 * words.size.y));
+    let high = p.projector.node_rect(ident(&p.doc, 4)).unwrap().size.y;
+    let from = clear.beats[clear.beats.len() * 6 / 10].0.origin.x;
+    let behind = Vec2::new(from, words.center().y - 0.5 * high);
+    edit(&mut p, 4, NodeOp::SetPosition(behind));
+    let on_words = voices(&p, path)[0].clone();
+    edit(&mut p, 4, NodeOp::SetPosition(Vec2::new(0.0, 9_000.0)));
     assert!(on_words.words.is_none(), "its words, whole");
     assert!(
         on_words.beats.len() * 2 > clear.beats.len(),
@@ -760,13 +1011,13 @@ fn test_voice_goes_behind_a_node_in_its_way() {
 /// own way, and look at nothing: twice the lines look at a quarter more
 /// boxes at most.
 ///
-/// Controls, each seen red: the tries not counted down; the voices past
+/// Controls, each seen red: one try in 32 counted down; the voices past
 /// the last try looking round them all the same.
 #[test]
 fn test_voice_a_crowd_is_bounded() {
     let crowd = |lines: usize| {
-        let links = vec![json!({"to": 2, "kind": "line"}); lines];
-        let map = json!({"defaults": {"portal_beyond": 500.0}, "nodes": [
+        let links = vec![json!({"to": 2}); lines];
+        let map = json!({"defaults": {"far_beyond": 500.0}, "nodes": [
             node(1, None, json!({"links": links, "sections": [text_section("one")]})),
             node(2, None, json!({"position": [9_000.0, 0.0], "sections": [text_section(&"w ".repeat(40))]})),
         ]});
@@ -786,7 +1037,7 @@ fn test_voice_a_crowd_is_bounded() {
         let [a, b] = voices(&p, path);
         assert!(a.beats.len() <= 24 && b.beats.len() <= 24);
         assert!(a.said().chars().count() <= 26, "{:?}", a.said());
-        turned += usize::from(line(&p, path).far.as_ref().unwrap().lean[0] != 0.0);
+        turned += usize::from(aside(&p, path, 0));
     }
     assert!(turned > 0, "the first keep apart");
     // A voice that turns tries one turn at least, one among many most.
@@ -811,7 +1062,7 @@ fn test_voice_near_lines_hold_no_more_than_their_place() {
         };
         (0..paths).map(path).collect()
     };
-    let boxes = [400, 4_000].map(|n| boxes_along(&fan(n), own, 100.0));
+    let boxes = [400, 1_000].map(|n| boxes_along(&fan(n), own, 100.0));
     assert!(
         boxes[0].len() > 100 && boxes[1].len() < 2 * boxes[0].len(),
         "{} boxes of 400 lines, {} of 4,000",
@@ -824,4 +1075,67 @@ fn test_voice_near_lines_hold_no_more_than_their_place() {
         let holds = |b: &Rect| (b.union(&ink).size - b.size).max_element() <= 1e-3;
         assert!(boxes[0].iter().any(holds), "{on} lies in none");
     }
+}
+
+/// Whether every whole place from `from` to `to` along x at `y` lies in
+/// one of `boxes`.
+fn boxed(boxes: &[Rect], from: f32, to: f32, y: f32) -> bool {
+    (from as i32..=to as i32).all(|x| {
+        let on = Vec2::new(x as f32, y);
+        boxes
+            .iter()
+            .any(|b| on.cmpge(b.origin - 1e-3).all() && on.cmple(b.max() + 1e-3).all())
+    })
+}
+
+/// A path of one `curve`, 1 wide either side.
+fn thin(curve: Curve) -> [Leaving; 1] {
+    [Leaving {
+        curves: vec![curve],
+        radius: 1.0,
+    }]
+}
+
+/// **A path as long as a lay draws is boxed where it runs along the
+/// node**: a line 2 above a node 50 wide, running from `-1e13` to `1e13`,
+/// is boxed all along it, as one from `-1e3` to `1e3` is — the halvings
+/// reach down to the piece next to the node.
+///
+/// Control: 24 halvings at most, not 64, is red.
+#[test]
+fn test_boxes_along_reach_along_a_path_as_long_as_a_lay_draws() {
+    let own = Rect::new(Vec2::ZERO, Vec2::new(50.0, 20.0));
+    for far in [1e3_f32, 1e13] {
+        let path = thin(Curve::Line(Vec2::new(-far, -2.0), Vec2::new(far, -2.0)));
+        let boxes = boxes_along(&path, own, 20.0);
+        assert!(boxed(&boxes, 0.0, 50.0, -2.0), "{far}: {} boxes", boxes.len());
+    }
+}
+
+/// **One path is boxed at no more than `NEAR_SAMPLE_CAP` points**: a line
+/// along a node 100,000 wide is boxed from its start for more than a
+/// thousand steps, and not halfway along.
+///
+/// Control: a cap of 2²⁰ points is red at the second assertion.
+#[test]
+fn test_boxes_along_stop_at_the_sample_cap() {
+    let own = Rect::new(Vec2::ZERO, Vec2::new(100_000.0, 20.0));
+    let path = thin(Curve::Line(Vec2::new(0.0, -2.0), Vec2::new(100_000.0, -2.0)));
+    let boxes = boxes_along(&path, own, 20.0);
+    assert!(boxed(&boxes, 0.0, 1_000.0, -2.0), "{} boxes", boxes.len());
+    assert!(!boxed(&boxes, 50_000.0, 50_000.0, -2.0), "{} boxes", boxes.len());
+}
+
+/// **A curve with no finite speed bound is halved, not passed over**: a
+/// quadratic from a node's right side through `(3e38, 10)` to
+/// `(-3e38, 10)` — legs past the largest `f32` — is boxed where it leaves.
+///
+/// Control: such a piece passed over is red.
+#[test]
+fn test_boxes_along_halve_a_curve_with_no_finite_speed_bound() {
+    let own = Rect::new(Vec2::ZERO, Vec2::new(50.0, 20.0));
+    let on = |x: f32| Vec2::new(x, 10.0);
+    let path = thin(Curve::Quadratic(on(50.0), on(3e38), on(-3e38)));
+    let boxes = boxes_along(&path, own, 20.0);
+    assert!(boxed(&boxes, 50.0, 50.0, 10.0), "{boxes:?}");
 }

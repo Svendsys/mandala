@@ -69,7 +69,7 @@ pub fn repo_path(relative: &str) -> PathBuf {
 ///
 /// `heading` is matched as a whole line after trimming, so pass it
 /// exactly as written including its `#` markers (e.g.
-/// `"### Portal-mode edges"`). The search stops at the next heading
+/// `"### Far lines"`). The search stops at the next heading
 /// of the *same or shallower* depth, so a block belonging to a later
 /// section can never be picked up by accident.
 ///

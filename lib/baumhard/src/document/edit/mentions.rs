@@ -4,7 +4,7 @@
 //! filter or its body): the verbs, theme variables and palettes it
 //! names, and whether it can make drawn what a file saves undrawn.
 //! `maptool verify` reads it, so that a verb an edit names is not
-//! reported as unreferenced, a node or portal an edit can show is not
+//! reported as unreferenced, a node an edit can show is not
 //! reported as never shown, and a name an edit writes that its map does
 //! not define is reported ([`Mention::is_defined_in`]). The same walk
 //! finds the font families an edit writes ([`EditDef::fonts`]), which
@@ -20,7 +20,7 @@ use crate::document::edit::{EditBody, EditDef, EditError, Filter, Mutations, Mut
 use crate::document::format::dto::LinkTargetDto;
 use crate::document::format::edits::{
     FieldDto, FilterDto, FrameOpDto, InstructionDto, LabelOpDto, LayoutOpDto, MutationDto, MutatorDto,
-    NodeOpDto, PathOpDto, PortalEndOpDto, RingOpDto, SectionOpDto, SpanOpDto, TextOpDto,
+    NodeOpDto, PathOpDto, RingOpDto, SectionOpDto, SpanOpDto, TextOpDto,
 };
 use crate::document::format::error::{render_path, Seg};
 use crate::document::format::spelling::{ColorDto, SidesDto, SidesObjectDto};
@@ -35,9 +35,6 @@ use crate::document::presentation::PresentError;
 pub struct Shows {
     /// Whether it writes `set_hidden: false`.
     pub reveals: bool,
-    /// Whether it writes a portal end's `set_content` to a
-    /// non-empty marker.
-    pub marks_portal_ends: bool,
 }
 
 /// What a name an edit or a presentation writes names, and so what the
@@ -134,7 +131,7 @@ impl EditDef {
     /// define — a verb id (a node's `set_click` or `set_hover`, a span's
     /// `set_link` to `{"verb": …}`, a filter's `on_click` or `on_hover`),
     /// a theme variable (a color written `var(name)`, in a style op, a
-    /// path or portal end color, a ring's sides, or a filter's `color` or
+    /// path's color, a ring's sides, or a filter's `color` or
     /// `background`) or a palette (a node's `set_palette`, a filter's
     /// `palette`) — and returns what it can show, wherever in it they are
     /// written: its filter, its mutations, a mutator's every macro and
@@ -358,6 +355,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             | FieldDto::Weight(_)
             | FieldDto::Italic(_)
             | FieldDto::Visible(_)
+            | FieldDto::Far(_)
             | FieldDto::StartEdge(_)
             | FieldDto::StartAt(_)
             | FieldDto::Direction(_)
@@ -367,10 +365,8 @@ impl<'a, 'f> Walk<'a, 'f> {
             | FieldDto::Spacing(_)
             | FieldDto::AnchorFrom(_)
             | FieldDto::AnchorTo(_)
-            | FieldDto::LinkKind(_)
             | FieldDto::LabelT(_)
-            | FieldDto::Offset(_)
-            | FieldDto::BorderT(_) => {}
+            | FieldDto::Offset(_) => {}
         }
     }
 
@@ -429,6 +425,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                 | PathOpDto::SetAnchors(_, _)
                 | PathOpDto::SetControlPoints(_)
                 | PathOpDto::MoveControlPoint { index: _, to: _ }
+                | PathOpDto::SetFar(_)
                 | PathOpDto::SetVisible(_)
                 | PathOpDto::SetZoom(_) => {}
             }),
@@ -437,16 +434,6 @@ impl<'a, 'f> Walk<'a, 'f> {
             MutationDto::Label(op) => self.at(&[Seg::Key("label")], |w| match op {
                 LabelOpDto::Text(op) => w.text_at(op),
                 LabelOpDto::SetT(_) | LabelOpDto::SetOffset(_) => {}
-            }),
-            MutationDto::PortalEnd(op) => self.at(&[Seg::Key("portal_end")], |w| match op {
-                PortalEndOpDto::SetContent(Some(marker)) if !marker.is_empty() => {
-                    w.shows.marks_portal_ends = true
-                }
-                PortalEndOpDto::SetColor(color) => w.color_opt(color, "set_color"),
-                PortalEndOpDto::SetContent(_)
-                | PortalEndOpDto::SetBorderT(_)
-                | PortalEndOpDto::SetOffset(_)
-                | PortalEndOpDto::SetSize(_) => {}
             }),
         }
     }

@@ -9,7 +9,7 @@
 //! (`families::verbs`).
 //!
 //! **A drag that edits the map** — moving nodes, resizing a node or a
-//! section, a path's handles, a label, a portal end — is a transaction
+//! section, a path's handles, a label — is a transaction
 //! (`app::live`): the crossing opens it, a move here updates its total
 //! and nothing else, and the frame's drain stages it once.
 
@@ -246,7 +246,7 @@ fn advance_drag_state(ctx: &mut InputHandlerContext<'_>, prev: (f64, f64), curso
 }
 
 /// A left press crossed the threshold. What it grabbed — a handle, a
-/// label, a portal end — is dragged; a press whose grab's target went
+/// label — is dragged; a press whose grab's target went
 /// away starts nothing, rather than turn into another drag (as on
 /// `main`). Otherwise Shift on empty canvas starts a rubber band; a
 /// press on a node moves it (`move_nodes_drag`); anything else

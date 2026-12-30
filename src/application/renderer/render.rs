@@ -237,7 +237,7 @@ impl Renderer {
             //    `GlyphRun` at its own canvas position, one instanced
             //    draw, straight onto the cleared background (a map
             //    draws no fill, V1-B12): the glyph layers' — sections,
-            //    frames, connections, labels, portals, then the chrome
+            //    frames, connections, labels, voices, then the chrome
             //    layer — each over the ones before it. Canvas content,
             //    so under the screen-space chrome below.
             self.glyph_runs.render(&mut pass);

@@ -141,7 +141,7 @@ fn test_document_owning_node() {
 }
 
 /// The owning node is the nearest node at or above: the node itself,
-/// the node a span, ring, label or portal end belongs to; none for the
+/// the node a span, ring or label belongs to; none for the
 /// map's own children.
 pub fn do_document_owning_node() {
     let (builder, ids) = example();
@@ -151,7 +151,7 @@ pub fn do_document_owning_node() {
     assert_eq!(doc.owning_node(ids.b_span), Some(ids.b));
     assert_eq!(doc.owning_node(ids.ring_span), Some(ids.a));
     assert_eq!(doc.owning_node(ids.b_label), Some(ids.b));
-    assert_eq!(doc.owning_node(ids.portal_source), Some(ids.a));
+    assert_eq!(doc.owning_node(ids.far_label), Some(ids.a));
     assert_eq!(doc.owning_node(theme), None);
     assert_eq!(doc.owning_node(doc.root()), None);
 }

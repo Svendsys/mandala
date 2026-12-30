@@ -11,7 +11,7 @@
 //! - [`RunShape::Box`](crate::gfx_structs::run::RunShape::Box) is a box flow (a section, a label) — the shaped
 //!   box, drawn whole with its top-left at the run's `origin`.
 //! - [`RunShape::Path`](crate::gfx_structs::run::RunShape::Path) is a path flow (a frame ring, a connection, a
-//!   portal marker) — the shaped run and the placement of its glyphs on
+//!   far line's words) — the shaped run and the placement of its glyphs on
 //!   the canvas, one position per placed glyph. Point placement
 //!   ([`place_at_point`](crate::flow::place_at_point)) is also this
 //!   shape.

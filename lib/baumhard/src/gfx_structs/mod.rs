@@ -65,6 +65,6 @@ pub mod tree;
 pub mod util;
 /// `ZoomVisibility` — per-`GlyphArea` lower/upper bound on
 /// `camera.zoom` controlling whether the element renders. Orthogonal
-/// to the connection / portal font-size clamps that reshape *size*
+/// to the connection font-size clamps that reshape *size*
 /// with zoom.
 pub mod zoom_visibility;

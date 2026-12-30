@@ -19,7 +19,6 @@ use crate::document::mutation::compose::{create_root, delete, remove, remove_lin
 use crate::document::shape::cardinality;
 use crate::document::tests::test_support::{example, path_data, DocumentBuilder};
 use crate::document::tests::writer_support::{assert_consistent, children_of};
-use crate::document::values::LinkKind;
 use crate::document::writer::feed::{steps, ADDRESS_STEPS};
 use crate::document::writer::transaction::TransactionKind;
 use crate::document::writer::{ChangeSource, EditRequest};
@@ -37,7 +36,7 @@ fn steps_of(f: impl FnOnce()) -> usize {
     steps::taken() + row_steps() - before
 }
 
-/// A map of two root nodes, the first holding [`WIDE`] line links to the
+/// A map of two root nodes, the first holding [`WIDE`] links to the
 /// second: one run of one key, [`WIDE`] long.
 fn linked() -> (crate::document::ids::Document, NodeId, Vec<NodeId>) {
     let mut builder = DocumentBuilder::new();
@@ -50,7 +49,6 @@ fn linked() -> (crate::document::ids::Document, NodeId, Vec<NodeId>) {
                 holder,
                 DocElement::Link(LinkData {
                     to: target,
-                    kind: LinkKind::Line,
                     path: path_data(),
                 }),
             )
@@ -139,9 +137,7 @@ fn longest_chain_below_a_node() -> usize {
             })
             .flat_map(|kind| {
                 let of_kind = samples.iter().filter(move |sample| sample.kind() == kind);
-                // A link's row depends on whether it is a line or a
-                // portal, so both are asked.
-                of_kind.take(if kind == DocKind::Link { usize::MAX } else { 1 })
+                of_kind.take(1)
             })
             .map(|child| 1 + below(child, samples))
             .max()
@@ -154,7 +150,7 @@ fn longest_chain_below_a_node() -> usize {
 /// further: one parent read per step of its path, at most
 /// [`ADDRESS_STEPS`], with the node a thousand child nodes down. No
 /// element can be deeper below its node than an address holds, so none
-/// is cut short; the deepest, a span in a portal end's label, is among
+/// is cut short; the deepest, a span in a link's label, is among
 /// those removed here.
 #[test]
 fn test_writer_feed_climbs_to_the_owning_node_only() {
@@ -167,16 +163,15 @@ fn test_writer_feed_climbs_to_the_owning_node_only() {
     for _ in 0..WIDE {
         deep = builder.node(deep);
     }
-    let portal = builder.link(deep, target, LinkKind::Portal);
-    let end = portal.children(builder.tree().arena()).next().unwrap();
-    builder.span(end, "marker");
-    let label = builder.add(end, DocElement::Label(Default::default()));
+    let link = builder.link(deep, target);
+    builder.span(link, "body");
+    let label = builder.add(link, DocElement::Label(Default::default()));
     let label_span = builder.span(label, "label");
     let mut doc = builder.build().unwrap();
 
     let before = steps::parents();
     doc.apply(
-        EditRequest::new(vec![remove_links(vec![portal])], "unlink"),
+        EditRequest::new(vec![remove_links(vec![link])], "unlink"),
         ChangeSource::Action,
     )
     .unwrap();
@@ -197,13 +192,12 @@ fn test_writer_feed_climbs_to_the_owning_node_only() {
         deepest,
         Some([
             Some((DocKind::Link, 0)),
-            Some((DocKind::PortalEnd, 0)),
             Some((DocKind::Label, 0)),
             Some((DocKind::Span, 0)),
         ])
     );
-    // The link, its two ends, the marker span, the label and its span.
-    assert_eq!(lengths.iter().sum::<usize>(), 1 + 2 + 2 + 3 + 3 + 4);
+    // The link, its span, the label and its span.
+    assert_eq!(lengths.iter().sum::<usize>(), 1 + 2 + 2 + 3);
     assert_eq!(read, lengths.iter().sum::<usize>(), "one parent read per step");
 }
 
@@ -220,7 +214,6 @@ fn wide() -> (crate::document::ids::Document, Vec<NodeId>, NodeId) {
         nodes[0],
         DocElement::Link(LinkData {
             to: nodes[1],
-            kind: LinkKind::Line,
             path: path_data(),
         }),
     );
@@ -248,7 +241,6 @@ fn test_writer_feed_never_walks_a_nodes_child_nodes() {
                 holder,
                 DocElement::Link(LinkData {
                     to: target,
-                    kind: LinkKind::Line,
                     path: path_data(),
                 }),
             )

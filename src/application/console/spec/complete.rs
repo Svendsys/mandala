@@ -238,8 +238,8 @@ fn key_rows(grammar: &'static Grammar, names: &[&'static str], partial: &str) ->
 /// Closed words and sentinels filter case-insensitively. The parsers
 /// read the sentinels `reset` and `unset` case-insensitively too
 /// (`eq_ignore_ascii_case`), but not `none`: it is matched exactly
-/// wherever it sits beside free text — a path's, a cap's or a portal
-/// end's content, a node's palette — so that `None` can be text or a
+/// wherever it sits beside free text — a path's or a cap's content, a
+/// node's palette — so that `None` can be text or a
 /// name (ruling 7082892169 on #247). A row the popup offers is inserted
 /// in its own spelling, so accepting `none` from it always reads as the
 /// keyword. Document-derived rows own their own filtering, because only

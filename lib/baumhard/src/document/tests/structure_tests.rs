@@ -8,15 +8,14 @@
 
 use crate::arena::NodeId;
 use crate::document::element::{
-    ConnectorData, DocElement, DocKind, FrameData, LinkData, MapData, PortalEndData, SectionData, SpanData,
-    TextStyle,
+    ConnectorData, DocElement, DocKind, FrameData, MapData, SectionData, SpanData, TextStyle,
 };
 use crate::document::ids::Document;
 use crate::document::mutation::inherited::inherited_seed;
 use crate::document::mutation::ops::DocMutation;
 use crate::document::shape::{Cardinality, RowError, ShapeError};
 use crate::document::tests::test_support::{node_data, path_data, span, DocumentBuilder};
-use crate::document::values::{LinkKind, LinkTarget};
+use crate::document::values::LinkTarget;
 use crate::engine::anchor::Anchors;
 use crate::engine::element::TreeElement;
 use crate::engine::journal::JournalBuilder;
@@ -233,26 +232,6 @@ fn connector() -> DocElement {
     DocElement::Connector(ConnectorData { path: path_data() })
 }
 
-/// A portal link to `to` with ends on the given channels.
-fn portal(to: NodeId, ends: [u8; 2]) -> Subtree<DocElement> {
-    Subtree {
-        root: DocElement::Link(LinkData {
-            to,
-            kind: LinkKind::Portal,
-            path: path_data(),
-        }),
-        children: ends
-            .iter()
-            .map(|&end| {
-                Subtree::leaf(DocElement::PortalEnd(PortalEndData {
-                    end,
-                    ..PortalEndData::default()
-                }))
-            })
-            .collect(),
-    }
-}
-
 /// The row error `validate_subtree` reports, with where it sits.
 fn row_error(subtree: &Subtree<DocElement>) -> Result<(), (Vec<usize>, RowError)> {
     match Document::validate_subtree(subtree) {
@@ -275,12 +254,11 @@ fn test_document_validate_subtree_judges_every_row() {
 /// - a map inside the subtree (`MapNotRoot`);
 /// - a span directly under a node (`ChildNotAllowed`);
 /// - two frames under a node (`Count`);
-/// - a child node with no connector (`Count`), and a root with two;
-/// - a portal link whose ends are both channel 0 (`PortalEnds`).
+/// - a child node with no connector (`Count`), and a root with two.
 pub fn do_document_validate_subtree_judges_every_row() {
     let mut builder = DocumentBuilder::new();
     let root = builder.root();
-    let target = builder.node(root);
+    builder.node(root);
     assert_eq!(row_error(&node_subtree(false)), Ok(()));
     assert_eq!(row_error(&node_subtree(true)), Ok(()));
 
@@ -373,10 +351,4 @@ pub fn do_document_validate_subtree_judges_every_row() {
             }
         ))
     );
-
-    let mut bad_portal = node_subtree(false);
-    bad_portal.children.push(portal(target, [0, 0]));
-    assert_eq!(row_error(&bad_portal), Err((vec![3], RowError::PortalEnds)));
-    bad_portal.children[3] = portal(target, [1, 0]);
-    assert_eq!(row_error(&bad_portal), Ok(()), "control: one end on each channel");
 }

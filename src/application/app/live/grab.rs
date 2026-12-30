@@ -6,8 +6,8 @@
 //! **A handle first.** The chrome is drawn over the map, so a press asks
 //! the handle chrome before it asks the projector what it landed on
 //! (`MapView::handle_at`, then `MapView::hit`): a resize handle, then a
-//! selected path's handle. Then a label or a portal end the press landed
-//! on, which a drag slides. Every other press grabs nothing here, and its
+//! selected path's handle. Then a label the press landed on, which a
+//! drag slides. Every other press grabs nothing here, and its
 //! drag moves the node it landed on, or is whatever `LeftDrag` is bound
 //! to (`event_cursor_moved`).
 //!
@@ -35,16 +35,8 @@ pub(in crate::application::app) enum Grab {
     Label {
         /// The label.
         label: NodeId,
-        /// The connector or line link it is on.
+        /// The connector or link it is on.
         path: NodeId,
-    },
-    /// A portal end, by its marker or its label.
-    PortalEnd {
-        /// The end.
-        end: NodeId,
-        /// The end's label, when the press landed on it rather than on
-        /// the marker.
-        label: Option<NodeId>,
     },
     /// A section of the node NodeEdit edits (#248's ruling C2: the
     /// section move's entry is node editing's): a drag of it moves the
@@ -70,14 +62,13 @@ impl Grab {
             Grab::Handle(Handle::Section { .. }) => "section_resize_handle",
             Grab::Handle(Handle::Path { .. }) => "path_handle",
             Grab::Label { .. } => "label",
-            Grab::PortalEnd { .. } => "portal_end",
             Grab::Section { .. } => "section",
         }
     }
 }
 
 /// What a press at `canvas` grabs: a handle within `tolerance` (canvas
-/// units) of the pointer, or else the label or portal end `landed` — the
+/// units) of the pointer, or else the label `landed` — the
 /// press's one hit test — is on, or, in NodeEdit on `node_edit`, the
 /// section of it the press is on. `None` for anything else.
 ///
@@ -99,23 +90,9 @@ pub(in crate::application::app) fn press_grab(
             Some(Grab::Section { section: element })
         }
         DocKind::Label => {
-            let host = doc.parent(element)?;
-            match kind_of(doc, host)? {
-                DocKind::Connector | DocKind::Link => Some(Grab::Label {
-                    label: element,
-                    path: host,
-                }),
-                DocKind::PortalEnd => Some(Grab::PortalEnd {
-                    end: host,
-                    label: Some(element),
-                }),
-                _ => None,
-            }
+            let path = doc.parent(element)?;
+            Some(Grab::Label { label: element, path })
         }
-        DocKind::PortalEnd => Some(Grab::PortalEnd {
-            end: element,
-            label: None,
-        }),
         _ => None,
     }
 }
@@ -144,17 +121,6 @@ pub(in crate::application::app) fn gesture_for(
             .then(|| projector.label_pos(label))
             .flatten()
             .map(|start| Gesture::Label { label, path, start }),
-        Grab::PortalEnd { end, label } => {
-            let start = match label {
-                None => projector.portal_end_pos(doc, end),
-                Some(label) => projector.label_pos(label),
-            }?;
-            Some(Gesture::PortalEnd {
-                end,
-                by_label: label.is_some(),
-                start,
-            })
-        }
         Grab::Section { section } => move_section(doc, section),
     }
 }

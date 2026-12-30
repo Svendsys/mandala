@@ -233,8 +233,8 @@ fn test_document_interpolation_follows_the_listed_fields() {
 /// and spacing are on the list (ruling R34 on #291).
 pub fn do_document_interpolation_follows_the_listed_fields() {
     use crate::document::element::{
-        ConnectorData, FrameData, FrameStyle, LabelData, LabelStyle, PaletteData, PathData, PortalEndData,
-        PortalEndStyle, RingData, RingLayoutStyle, RingStyle, SectionData, ThemeData, ThemeVariant,
+        ConnectorData, FrameData, FrameStyle, LabelData, LabelStyle, PaletteData, PathData, RingData,
+        RingLayoutStyle, RingStyle, SectionData, ThemeData, ThemeVariant,
     };
     use crate::document::tests::test_support::{palette_group, path_data};
     use crate::document::values::{
@@ -418,24 +418,6 @@ pub fn do_document_interpolation_follows_the_listed_fields() {
     };
     let (end, _) = halves(&label(0.0), &label(1.0));
     assert!(matches!(end, DocElement::Label(l) if l.style.t == Some(0.5) && l.style.offset == Some(5.0)));
-
-    let portal = |t: f32| {
-        DocElement::PortalEnd(PortalEndData {
-            end: 0,
-            style: PortalEndStyle {
-                border_t: Some(t),
-                offset: Some(t),
-                size: Some(10.0 + t * 10.0),
-                ..PortalEndStyle::default()
-            },
-        })
-    };
-    let (end, _) = halves(&portal(0.0), &portal(1.0));
-    let DocElement::PortalEnd(end) = end else { panic!("a portal end") };
-    assert_eq!(
-        (end.style.border_t, end.style.offset, end.style.size),
-        (Some(0.5), Some(0.5), Some(15.0))
-    );
 
     let theme = |v: u8| {
         DocElement::Theme(ThemeData {

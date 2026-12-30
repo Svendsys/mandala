@@ -9,8 +9,8 @@ use crate::arena::NodeId;
 use crate::document::deps::{inputs_changed, InputKind};
 use crate::document::element::{DocElement, DocKind};
 use crate::document::resolve::{
-    resolve_background, resolve_frame, resolve_label, resolve_node, resolve_path, resolve_portal_end,
-    resolve_ring, resolve_text, Input,
+    resolve_background, resolve_frame, resolve_label, resolve_node, resolve_path, resolve_ring, resolve_text,
+    Input,
 };
 use crate::document::tests::test_support::{example, DocumentBuilder, Example};
 use crate::document::values::{ColorRef, FontSize, PaletteId, Rgba};
@@ -169,14 +169,6 @@ pub fn do_document_inputs_changed_by_kind() {
         }),
         none
     );
-    assert_eq!(
-        touched(&mut builder, ids.portal_target, |e| {
-            if let DocElement::PortalEnd(end) = e {
-                end.end = 0;
-            }
-        }),
-        vec![InputKind::ParentRow]
-    );
     let theme = builder.theme_id();
     assert_eq!(
         touched(&mut builder, theme, |e| {
@@ -218,33 +210,6 @@ pub fn do_document_inputs_changed_by_kind() {
     );
     assert_eq!(
         touched(&mut builder, ids.b_label, label(|s| s.text.italic = Some(true))),
-        vec![InputKind::Style]
-    );
-    let end = |f: fn(&mut crate::document::element::PortalEndStyle)| {
-        move |e: &mut DocElement| {
-            if let DocElement::PortalEnd(end) = e {
-                f(&mut end.style)
-            }
-        }
-    };
-    assert_eq!(
-        touched(&mut builder, ids.portal_source, end(|s| s.border_t = Some(0.3))),
-        vec![InputKind::Placement]
-    );
-    assert_eq!(
-        touched(&mut builder, ids.portal_source, end(|s| s.offset = Some(1.0))),
-        vec![InputKind::Placement]
-    );
-    assert_eq!(
-        touched(&mut builder, ids.portal_source, end(|s| s.size = Some(40.0))),
-        vec![InputKind::Style]
-    );
-    assert_eq!(
-        touched(
-            &mut builder,
-            ids.portal_source,
-            end(|s| s.content = Some("*".to_string()))
-        ),
         vec![InputKind::Style]
     );
     let frame = |f: fn(&mut crate::document::element::FrameStyle)| {
@@ -299,7 +264,7 @@ type Resolution = (NodeId, &'static str, String, Vec<Input>);
 
 /// Every resolution of every element of `tree` that resolves: text for
 /// every element below the map's own children, and each element's own
-/// resolver — node, frame, ring, path, label, portal end.
+/// resolver — node, frame, ring, path, label.
 fn resolve_all(tree: &Tree<DocElement>) -> Vec<Resolution> {
     let mut out = Vec::new();
     for id in tree.descendants() {
@@ -326,10 +291,6 @@ fn resolve_all(tree: &Tree<DocElement>) -> Vec<Resolution> {
                 Some(("path", format!("{:?}", resolve_path(tree, id, &mut reads))))
             }
             DocKind::Label => Some(("label", format!("{:?}", resolve_label(tree, id, &mut reads)))),
-            DocKind::PortalEnd => Some((
-                "portal end",
-                format!("{:?}", resolve_portal_end(tree, id, &mut reads)),
-            )),
             _ => None,
         };
         if let Some((resolver, result)) = own {
@@ -386,13 +347,6 @@ fn edits() -> Vec<Edit> {
             change(b, ids.b_label, |e| {
                 if let DocElement::Label(l) = e {
                     l.style.t = Some(0.25);
-                }
-            })
-        }),
-        ("portal border_t", true, |b, ids| {
-            change(b, ids.portal_source, |e| {
-                if let DocElement::PortalEnd(end) = e {
-                    end.style.border_t = Some(0.3);
                 }
             })
         }),
@@ -480,13 +434,12 @@ fn test_document_records_and_changes_agree() {
 }
 
 /// The two halves of the contract agree, over every resolver — text,
-/// node, frame, ring, path, label, portal end — and a set of
-/// single-field edits:
+/// node, frame, ring, path, label — and a set of single-field edits:
 ///
 /// - every resolution an edit changes recorded an input the edit
 ///   touched (no stale projection);
 /// - an edit that only moves something — a node's position, a label's
-///   `t`, a portal end's `border_t`, a frame's `gap` — touches no input
+///   `t`, a frame's `gap` — touches no input
 ///   any **text** resolution recorded (no reshaping on a drag).
 ///
 /// Controls: a node's position touches no input at all and changes no

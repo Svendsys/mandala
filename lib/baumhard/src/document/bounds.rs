@@ -302,9 +302,8 @@ pub fn check_rel_size(value: f32) -> Result<f32, BoundError> {
     }
 }
 
-/// A value in `0.0..=1.0`: a node's `opacity`, a label's `t` along
-/// its path, and a portal end's `border_t` around its node's outline.
-/// O(1).
+/// A value in `0.0..=1.0`: a node's `opacity`, and a label's `t` along
+/// its path. O(1).
 pub fn check_unit_interval(value: f32) -> Result<f32, BoundError> {
     in_closed(value, 0.0, 1.0)
 }

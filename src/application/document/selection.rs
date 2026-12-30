@@ -154,8 +154,7 @@ pub fn kind_of(doc: &Document, id: NodeId) -> Option<DocKind> {
 }
 
 /// The element a click on `hit` selects: the path a glyph of a
-/// connector, a link, a cap or a label belongs to — a portal end's
-/// link — and otherwise the node. Sections, frames and rings select
+/// connector, a link, a cap or a label belongs to, and otherwise the node. Sections, frames and rings select
 /// their node: editing inside a node is NodeEdit mode's
 /// (`InteractionMode::NodeEdit`).
 /// O(the depth from the element hit to its path, at most three).

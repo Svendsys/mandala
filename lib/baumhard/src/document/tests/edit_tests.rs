@@ -36,7 +36,7 @@ fn refusal(json: &str) -> (String, LoadErrorKind) {
 
 /// A map to reach into. Node 1 (top level) has two sections — spans
 /// "a" (30 pt) and "b" (inheriting), and "c" — a frame with two rings, a
-/// line link to node 5 with a label, and children 2 and 3; node 2 has a
+/// link to node 5 with a label, and children 2 and 3; node 2 has a
 /// connector with a label, and child 4; node 5 is the other top-level
 /// node.
 const MAP: &str = r##"{"format":1,"name":"t","theme":{"active":"d","variants":{"d":{"accent":"#ff0000","bg":"#000000"}}},
@@ -44,7 +44,7 @@ const MAP: &str = r##"{"format":1,"name":"t","theme":{"active":"d","variants":{"
 "nodes":[
 {"id":1,"position":[0,0],"size":20.0,"sections":[{"spans":[{"text":"a","size":30.0},{"text":"b"}]},{"channel":1,"spans":[{"text":"c"}]}],
  "frame":{"rings":[{"spans":[{"text":"r0"}]},{"channel":1,"spans":[{"text":"r1"}]}]},
- "links":[{"to":5,"kind":"line","label":{"spans":[{"text":"l"}]}}]},
+ "links":[{"to":5,"label":{"spans":[{"text":"l"}]}}]},
 {"id":2,"parent":1,"position":[300,0],"sections":[{"spans":[{"text":"two"}]}],"connector":{"label":{"spans":[{"text":"k"}]}}},
 {"id":4,"parent":2,"position":[600,0],"sections":[{"spans":[{"text":"four"}]}]},
 {"id":3,"parent":1,"channel":1,"position":[300,200],"sections":[{"spans":[{"text":"three"}]}]},
@@ -382,7 +382,7 @@ fn test_a_load_refuses_what_no_map_could_run() {
     // move or an insert, so either is an unknown variant, at its path.
     for op in [
         r#"{"node":{"move":{"to":1}}}"#,
-        r#"{"link":{"set_kind":"portal"}}"#,
+        r#"{"structure":{"remove":true}}"#,
     ] {
         let (path, kind) = refusal(&format!(r#"{{{base},"target":"node","mutations":[{op}]}}"#));
         assert!(path.starts_with("edits[0].mutations[0]"), "{op}: {path}");
@@ -2188,13 +2188,6 @@ fn test_the_names_an_edit_mentions_are_the_ones_a_run_refuses() {
             "set_color",
             "mutations[0].path.set_color".into(),
             format!(r#""target":"connector","mutations":[{{"path":{color}}}]"#),
-        ),
-        (
-            "portal end color",
-            Named::Variable,
-            "set_color",
-            format!("{macro_path}.portal_end.set_color"),
-            below("links", "portal_end", &format!(r#"{{"portal_end":{color}}}"#)),
         ),
         (
             "ring sides color",

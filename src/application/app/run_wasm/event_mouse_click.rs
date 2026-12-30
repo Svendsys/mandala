@@ -126,8 +126,8 @@ impl super::Borrowed<'_> {
                 if matches!(outcome, DispatchOutcome::Unhandled) && single_line {
                     // The sanctioned carve-out: the single-line editor is
                     // native-only (CLAUDE.md "Single-line editor"), so a
-                    // double-click on a label, a ring, a cap, a portal end
-                    // or a path's content opens nothing here. Expected, so
+                    // double-click on a label, a ring, a cap or
+                    // a path's content opens nothing here. Expected, so
                     // `debug!`, not a warning on every such double-click.
                     log::debug!(
                         "run_wasm: double-click on {:?} opens the single-line editor, which is native-only",

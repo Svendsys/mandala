@@ -51,7 +51,7 @@ use super::refusal::{no_loaded_document, refuse, Refusal};
 use super::sidecar::{parse_to_file, write_sidecar};
 
 /// The element kinds `scene.dump` reports, in reply order.
-const KINDS: [&str; 4] = ["nodes", "paths", "labels", "portals"];
+const KINDS: [&str; 3] = ["nodes", "paths", "labels"];
 
 const SPACE_DOC: &str = "The coordinate space of x and y: \"canvas\" (default) or \"surface\".";
 
@@ -60,7 +60,7 @@ pub(super) const FAMILY: Family = Family {
     commands: &[
         CommandSpec {
             name: "scene.dump",
-            summary: "The drawn scene: every drawn node (with its sections), path, label and portal end, \
+            summary: "The drawn scene: every drawn node (with its sections), path and label, \
                       with canvas and surface rects, the draw verdict and the displayed text.",
             params: &[
                 ParamSpec::new(
@@ -74,8 +74,8 @@ pub(super) const FAMILY: Family = Family {
                     "kinds",
                     ParamType::Array,
                     false,
-                    "Which element kinds to report, as strings: nodes, paths, labels, portals. \
-                     Default: all four.",
+                    "Which element kinds to report, as strings: nodes, paths, labels. \
+                     Default: all three.",
                 ),
                 // Native: the browser has no filesystem.
                 #[cfg(not(target_arch = "wasm32"))]
@@ -117,11 +117,6 @@ pub(super) const FAMILY: Family = Family {
                     "Drawn path labels: {element, canvas, surface, visibility, text}.",
                 ),
                 ResultSpec::new(
-                    "portals",
-                    ParamType::Array,
-                    "Drawn portal ends: {element, canvas, surface, visibility, text}.",
-                ),
-                ResultSpec::new(
                     "path",
                     ParamType::String,
                     "With to_file only: the absolute path written.",
@@ -145,7 +140,6 @@ pub(super) const FAMILY: Family = Family {
                 ResultSpec::new("sections", ParamType::Array, "Visible sections."),
                 ResultSpec::new("paths", ParamType::Array, "Visible connectors and links."),
                 ResultSpec::new("labels", ParamType::Array, "Visible path labels."),
-                ResultSpec::new("portals", ParamType::Array, "Visible portal ends."),
             ],
             support: Support::Everywhere,
             run: visible_set,
@@ -236,7 +230,7 @@ pub(super) const FAMILY: Family = Family {
         },
         CommandSpec {
             name: "scene.find_text",
-            summary: "Locate drawn sections, path labels and portal ends by the text they display.",
+            summary: "Locate drawn sections and path labels by the text they display.",
             params: &[
                 ParamSpec::new(
                     "text",
@@ -261,7 +255,7 @@ pub(super) const FAMILY: Family = Family {
                 "matches",
                 ParamType::Array,
                 "Every drawn element whose displayed text matches, in document order, visible or not: \
-                 {kind: section | label | portal_end, element, text, canvas, surface, visibility}.",
+                 {kind: section | label, element, text, canvas, surface, visibility}.",
             )],
             support: Support::Everywhere,
             run: find_text,
@@ -275,7 +269,6 @@ struct Kinds {
     nodes: bool,
     paths: bool,
     labels: bool,
-    portals: bool,
 }
 
 impl Kinds {
@@ -283,7 +276,6 @@ impl Kinds {
         nodes: true,
         paths: true,
         labels: true,
-        portals: true,
     };
 }
 
@@ -359,9 +351,6 @@ fn read_scene(view: &SceneView<'_>, kinds: Kinds, all: bool) -> Value {
     if kinds.labels {
         out.insert("labels".into(), list(&[DocKind::Label], true));
     }
-    if kinds.portals {
-        out.insert("portals".into(), list(&[DocKind::PortalEnd], true));
-    }
     Value::Object(out)
 }
 
@@ -405,14 +394,12 @@ fn parse_kinds(kinds: Option<&Value>) -> Result<Kinds, Refusal> {
         nodes: false,
         paths: false,
         labels: false,
-        portals: false,
     };
     for word in words {
         let flag = match word.as_str() {
             Some("nodes") => &mut parsed.nodes,
             Some("paths") => &mut parsed.paths,
             Some("labels") => &mut parsed.labels,
-            Some("portals") => &mut parsed.portals,
             _ => {
                 return Err(Refusal::Invalid(
                     "kinds",
@@ -472,7 +459,6 @@ fn visible_set(call: &mut Call<'_>) -> Reply {
             "sections": visible_names(view, &[DocKind::Section]),
             "paths": visible_names(view, &[DocKind::Connector, DocKind::Link]),
             "labels": visible_names(view, &[DocKind::Label]),
-            "portals": visible_names(view, &[DocKind::PortalEnd]),
         }))
     })
 }
@@ -598,15 +584,14 @@ impl TextMatch {
     }
 }
 
-/// Every drawn section, label and portal end whose text `matcher` finds,
+/// Every drawn section and label whose text `matcher` finds,
 /// in document order, visible or not.
 fn find_matches(view: &SceneView<'_>, matcher: &TextMatch) -> Vec<Value> {
-    elements_of(view, &[DocKind::Section, DocKind::Label, DocKind::PortalEnd])
+    elements_of(view, &[DocKind::Section, DocKind::Label])
         .filter_map(|element| {
             let kind = match view.document.doc().get(element)?.kind() {
                 DocKind::Section => "section",
-                DocKind::Label => "label",
-                _ => "portal_end",
+                _ => "label",
             };
             let mut entry = placed(view, element, true)?;
             let text = entry.get("text")?.as_str()?;
@@ -708,7 +693,6 @@ mod tests {
             nodes: true,
             paths: true,
             labels: true,
-            portals: true,
         };
         let run = || -> Vec<String> {
             let (mut doc, mut view, mut camera) = fixture();
@@ -1084,7 +1068,7 @@ mod tests {
         let nodes = names(&dump["result"]["nodes"]);
         assert!(!nodes.is_empty(), "control: the fit camera shows nodes");
         assert_eq!(set["result"]["nodes"].as_array().expect("nodes"), &nodes);
-        for kind in ["paths", "labels", "portals"] {
+        for kind in ["paths", "labels"] {
             assert_eq!(
                 set["result"][kind].as_array().expect(kind),
                 &names(&dump["result"][kind]),

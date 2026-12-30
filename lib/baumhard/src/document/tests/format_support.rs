@@ -8,7 +8,6 @@
 use crate::arena::NodeId;
 use crate::document::element::{DocElement, DocKind, NodeData};
 use crate::document::ids::{Document, NodeIdent};
-use crate::document::values::LinkKind;
 
 /// The fixture corpus, by name: every key at least once
 /// (`test_the_fixtures_use_every_key_the_format_defines`), every fit,
@@ -19,7 +18,7 @@ use crate::document::values::LinkKind;
 pub const FIXTURES: [(&str, &str); 9] = [
     ("minimal", include_str!("../format/fixtures/minimal.mandala.json")),
     ("full", include_str!("../format/fixtures/full.mandala.json")),
-    ("portals", include_str!("../format/fixtures/portals.mandala.json")),
+    ("far", include_str!("../format/fixtures/far.mandala.json")),
     ("frames", include_str!("../format/fixtures/frames.mandala.json")),
     ("fits", include_str!("../format/fixtures/fits.mandala.json")),
     ("starts", include_str!("../format/fixtures/starts.mandala.json")),
@@ -105,11 +104,7 @@ pub fn same_document(a: &Document, b: &Document) -> Result<(), String> {
                             Some(DocElement::Node(node)) => Some(node.ident),
                             _ => None,
                         };
-                        // A portal link's path is kept within a session and
-                        // never saved (`LinkData::path`): it is the one
-                        // thing a save and a load do not carry over.
-                        let same_path = p.kind == LinkKind::Portal || p.path == q.path;
-                        if target(a, p.to) != target(b, q.to) || p.kind != q.kind || !same_path {
+                        if target(a, p.to) != target(b, q.to) || p.path != q.path {
                             return Err(format!("a link differs: {p:?} against {q:?}"));
                         }
                     }

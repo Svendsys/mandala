@@ -1729,6 +1729,9 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("document_inspect_text_fields_across_kinds", |b| {
         b.iter(do_document_inspect_text_fields_across_kinds)
     });
+    c.bench_function("document_inspect_a_paths_switches", |b| {
+        b.iter(do_document_inspect_a_paths_switches)
+    });
     c.bench_function("document_field_json_spelling", |b| {
         b.iter(do_document_field_json_spelling)
     });
@@ -1765,8 +1768,8 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("document_resolve_built_in_by_flow", |b| {
         b.iter(do_document_resolve_built_in_by_flow)
     });
-    c.bench_function("document_resolve_path_and_portal_text_tiers", |b| {
-        b.iter(do_document_resolve_path_and_portal_text_tiers)
+    c.bench_function("document_resolve_path_text_tiers", |b| {
+        b.iter(do_document_resolve_path_text_tiers)
     });
     c.bench_function("document_resolve_ring_size_never_reads_points", |b| {
         b.iter(do_document_resolve_ring_size_never_reads_points)
@@ -1801,11 +1804,8 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("document_resolve_connector_content", |b| {
         b.iter(do_document_resolve_connector_content)
     });
-    c.bench_function("document_resolve_portal_end_content_and_position", |b| {
-        b.iter(do_document_resolve_portal_end_content_and_position)
-    });
-    c.bench_function("document_resolve_portal_beyond_chain", |b| {
-        b.iter(do_document_resolve_portal_beyond_chain)
+    c.bench_function("document_resolve_far_beyond_chain", |b| {
+        b.iter(do_document_resolve_far_beyond_chain)
     });
     c.bench_function("document_resolve_frame_ring_path_and_label", |b| {
         b.iter(do_document_resolve_frame_ring_path_and_label)
@@ -1860,8 +1860,8 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("document_path_ops_write_their_field", |b| {
         b.iter(do_document_path_ops_write_their_field)
     });
-    c.bench_function("document_cap_label_and_portal_end_ops_write_their_field", |b| {
-        b.iter(do_document_cap_label_and_portal_end_ops_write_their_field)
+    c.bench_function("document_cap_and_label_ops_write_their_field", |b| {
+        b.iter(do_document_cap_and_label_ops_write_their_field)
     });
     c.bench_function(
         "document_map_theme_palette_and_defaults_ops_write_their_field",
@@ -1906,9 +1906,6 @@ fn criterion_benchmark(c: &mut Criterion) {
         "document_validate_refuses_positional_and_spatial_instructions",
         |b| b.iter(do_document_validate_refuses_positional_and_spatial_instructions),
     );
-    c.bench_function("document_validate_refuses_a_bare_kind_switch", |b| {
-        b.iter(do_document_validate_refuses_a_bare_kind_switch)
-    });
     c.bench_function("document_presentations_change_fields_only", |b| {
         b.iter(do_document_presentations_change_fields_only)
     });
@@ -2157,9 +2154,6 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("edit_buffer_joins_a_crlf_as_main_did", |b| {
         b.iter(do_edit_buffer_joins_a_crlf_as_main_did)
     });
-    c.bench_function("document_compose_switches_link_kind", |b| {
-        b.iter(do_document_compose_switches_link_kind)
-    });
     c.bench_function("document_compose_styles_a_range", |b| {
         b.iter(do_document_compose_styles_a_range)
     });
@@ -2229,15 +2223,7 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("document_shape_connector_row", |b| {
         b.iter(do_document_shape_connector_row)
     });
-    c.bench_function("document_shape_line_link_row", |b| {
-        b.iter(do_document_shape_line_link_row)
-    });
-    c.bench_function("document_shape_portal_link_row", |b| {
-        b.iter(do_document_shape_portal_link_row)
-    });
-    c.bench_function("document_shape_portal_end_row", |b| {
-        b.iter(do_document_shape_portal_end_row)
-    });
+    c.bench_function("document_shape_link_row", |b| b.iter(do_document_shape_link_row));
     c.bench_function("document_shape_leaf_rows", |b| {
         b.iter(do_document_shape_leaf_rows)
     });

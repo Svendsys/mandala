@@ -188,7 +188,6 @@ impl DragState {
                         json!({ "element": named(*path), "handle": handle.word() })
                     }
                     super::live::Gesture::Label { label, .. } => json!({ "element": named(*label) }),
-                    super::live::Gesture::PortalEnd { end, .. } => json!({ "element": named(*end) }),
                 };
                 if let (Some(out), Value::Object(acting)) = (out.as_object_mut(), acting) {
                     out.extend(acting);

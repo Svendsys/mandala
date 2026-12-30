@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! `ArcPath::nearest` allocates nothing (#394, review of #398), on any
-//! kind of piece: a portal end's walls search it once a sample of each
-//! path near a node, on every frame of a drag there.
+//! kind of piece: where a far line leaves its node is the nearest place on
+//! the outline to the way it goes, sought on every frame of a drag there.
 //!
 //! Counted by `allocation_counter`, on the measuring thread alone, in a
 //! binary of its own (`tests/arena_alloc.rs` says why). The fixture's own

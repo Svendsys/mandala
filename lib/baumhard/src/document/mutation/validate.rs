@@ -17,13 +17,11 @@
 //! judges what the walks did, from their journal: what only the walk
 //! knows — which element a key reached — decides these. The rows the
 //! structural commands changed and the nodes they moved or inserted
-//! keep the shape rules, a link whose kind changed holds the children
-//! its kind needs, an inserted link leads to another node, and every
+//! keep the shape rules, an inserted link leads to another node, and every
 //! text size the request wrote is in the unit its place takes, so an
 //! edit never leaves a map a load would refuse. It runs once the last
 //! step has run, because a request's intermediate states need not be
-//! valid: a line link switched to a portal holds its first portal end
-//! for one step before it holds both (ruling R10 on #237).
+//! valid (ruling R10 on #237).
 
 use crate::arena::NodeId;
 use crate::document::bounds::{
@@ -32,19 +30,19 @@ use crate::document::bounds::{
 };
 use crate::document::element::{
     DefaultsData, DocElement, DocKind, FlowStyle, FrameStyle, LabelStyle, NodeStyle, PaletteGroup, PathData,
-    PortalEndStyle, RingLayoutStyle, TextStyle,
+    RingLayoutStyle, TextStyle,
 };
 use crate::document::ids::{owning_node, Document, NodeIdent};
 use crate::document::mutation::error::{MutationError, MutatorPath, StructureRule};
 use crate::document::mutation::ops::{
-    DefaultsOp, DocMutation, DocMutatorTree, FrameOp, LabelOp, LayoutOp, LinkOp, MapOp, NodeOp, PaletteOp,
-    PathOp, PortalEndOp, RingOp, SectionOp, SpanOp, TextOp, ThemeOp,
+    DefaultsOp, DocMutation, DocMutatorTree, FrameOp, LabelOp, LayoutOp, MapOp, NodeOp, PaletteOp, PathOp,
+    RingOp, SectionOp, SpanOp, TextOp, ThemeOp,
 };
 use crate::document::place::{name_fault, nameable_font, sizes_its_own_text, Unit};
 use crate::document::shape::validate_shape;
 use crate::document::values::{
-    check_link_url, ColorRef, FitMode, FontRef, FontSize, LinkKind, LinkRefusal, LinkTarget, PaletteId,
-    PlainColor, Sides, StartPoint, VarId, VerbId, ZoomWindow,
+    check_link_url, ColorRef, FitMode, FontRef, FontSize, LinkRefusal, LinkTarget, PaletteId, PlainColor,
+    Sides, StartPoint, VarId, VerbId, ZoomWindow,
 };
 use crate::engine::journal::{Journal, Touch};
 use crate::engine::key::BranchKey;
@@ -164,10 +162,10 @@ impl<'d> Validator<'d> {
         let key = mutator.key();
         match mutator {
             Mutator::Void { .. } => {}
-            Mutator::Single { mutation, .. } => self.payload(tree, id, mutation, key)?,
+            Mutator::Single { mutation, .. } => self.payload(mutation, key)?,
             Mutator::Macro { mutations, .. } => {
                 for mutation in mutations {
-                    self.payload(tree, id, mutation, key)?;
+                    self.payload(mutation, key)?;
                 }
             }
             Mutator::Instruction {
@@ -179,7 +177,7 @@ impl<'d> Validator<'d> {
                     return Err(MutationError::Instruction { at: self.at() });
                 }
                 if let Some(mutation) = mutation {
-                    self.payload(tree, id, mutation, key)?;
+                    self.payload(mutation, key)?;
                 }
             }
             Mutator::Structure { op, .. } => {
@@ -192,14 +190,8 @@ impl<'d> Validator<'d> {
         Ok(())
     }
 
-    /// Judge one payload on the mutator `id`, keyed `key`.
-    fn payload(
-        &self,
-        tree: &DocMutatorTree,
-        id: NodeId,
-        mutation: &DocMutation,
-        key: BranchKey<DocKind>,
-    ) -> Result<(), MutationError> {
+    /// Judge one payload on the mutator keyed `key`.
+    fn payload(&self, mutation: &DocMutation, key: BranchKey<DocKind>) -> Result<(), MutationError> {
         let kind = key.kind;
         if !mutation.applies_to(kind) {
             return Err(MutationError::PayloadKind {
@@ -265,19 +257,11 @@ impl<'d> Validator<'d> {
                 RingOp::SetCorners(corners) => self.corners(corners.as_ref()),
             },
             DocMutation::Path(op) => self.path_op(op),
-            DocMutation::Link(LinkOp::SetKind(link_kind)) => self.kind_switch(tree, id, *link_kind),
             DocMutation::Cap(op) => self.text_op(op, Unit::of_tier(DocKind::CapStart)),
             DocMutation::Label(op) => match op {
                 LabelOp::SetT(t) => self.unit_interval("label.t", *t),
                 LabelOp::SetOffset(offset) => self.canvas_scalar("label.offset", *offset),
                 LabelOp::Text(op) => self.text_op(op, Unit::of_tier(DocKind::Label)),
-            },
-            DocMutation::PortalEnd(op) => match op {
-                PortalEndOp::SetBorderT(t) => self.unit_interval("portal_end.border_t", *t),
-                PortalEndOp::SetOffset(offset) => self.canvas_scalar("portal_end.offset", *offset),
-                PortalEndOp::SetColor(color) => self.color(color.as_ref()),
-                PortalEndOp::SetSize(size) => self.points("portal_end.size", *size),
-                PortalEndOp::SetContent(_) => Ok(()),
             },
         }
     }
@@ -540,7 +524,8 @@ impl<'d> Validator<'d> {
             PathOp::SetContent(_)
             | PathOp::SetAnchors(..)
             | PathOp::SetVisible(_)
-            | PathOp::SetStraight(_) => Ok(()),
+            | PathOp::SetStraight(_)
+            | PathOp::SetFar(_) => Ok(()),
             PathOp::SetControlPoints(points) => self.control_points(points, false),
             PathOp::MoveControlPoint { index, to } => {
                 // The point must be one a path can have; whether the
@@ -657,13 +642,6 @@ impl<'d> Validator<'d> {
         self.text_style(&style.text, Unit::of_tier(DocKind::Label))
     }
 
-    fn portal_end_style(&self, style: &PortalEndStyle) -> Result<(), MutationError> {
-        self.unit_interval("portal_end.border_t", style.border_t)?;
-        self.canvas_scalar("portal_end.offset", style.offset)?;
-        self.color(style.color.as_ref())?;
-        self.points("portal_end.size", style.size)
-    }
-
     /// Every default, each in the unit its tier serves: the frame's and
     /// the ring's relative, every other one in points (ruling R10 on
     /// #237).
@@ -677,10 +655,9 @@ impl<'d> Validator<'d> {
         self.flow(&defaults.connector)?;
         self.flow(&defaults.link)?;
         self.label_style(&defaults.label)?;
-        self.portal_end_style(&defaults.portal_end)?;
         self.text_style(&defaults.span, Unit::of_tier(DocKind::Span))?;
-        defaults.portal_beyond.map_or(Ok(()), |v| {
-            self.bound("defaults.portal_beyond", check_non_negative(v))
+        defaults.far_beyond.map_or(Ok(()), |v| {
+            self.bound("defaults.far_beyond", check_non_negative(v))
         })
     }
 
@@ -755,7 +732,6 @@ impl<'d> Validator<'d> {
                 self.text_style(&cap.text, Unit::of_tier(DocKind::CapStart))
             }
             DocElement::Label(label) => self.label_style(&label.style),
-            DocElement::PortalEnd(end) => self.portal_end_style(&end.style),
             DocElement::Theme(theme) => {
                 for variant in &theme.variants {
                     self.name("theme variant", &variant.name)?;
@@ -844,40 +820,6 @@ impl<'d> Validator<'d> {
             }
         }
     }
-
-    /// A `SetKind` on the mutator `id` comes with a `Remove` for every
-    /// kind of child the new kind does not hold, as children of the same
-    /// mutator: the structural half of the switch, which the composite
-    /// builder [`set_link_kind`](crate::document::mutation::compose::set_link_kind)
-    /// writes. Whether the link ends up with the children its kind needs
-    /// is [`validate_applied`]'s, once every step has run.
-    fn kind_switch(&self, tree: &DocMutatorTree, id: NodeId, kind: LinkKind) -> Result<(), MutationError> {
-        let required: &[BranchKey<DocKind>] = match kind {
-            LinkKind::Portal => &[
-                BranchKey::new(DocKind::Span, 0),
-                BranchKey::new(DocKind::CapStart, 0),
-                BranchKey::new(DocKind::CapEnd, 0),
-                BranchKey::new(DocKind::Label, 0),
-            ],
-            LinkKind::Line => &[
-                BranchKey::new(DocKind::PortalEnd, 0),
-                BranchKey::new(DocKind::PortalEnd, 1),
-            ],
-        };
-        let removes = |key: &BranchKey<DocKind>| {
-            id.children(tree.arena()).any(|child| {
-                matches!(
-                    tree.arena()[child].get(),
-                    Mutator::Structure { key: k, op: StructOp::Remove } if k == key
-                )
-            })
-        };
-        if required.iter().all(removes) {
-            Ok(())
-        } else {
-            Err(MutationError::BareKindSwitch { at: self.at(), kind })
-        }
-    }
 }
 
 /// Judge what the steps of a request did, from `journal`, against
@@ -887,7 +829,6 @@ impl<'d> Validator<'d> {
 ///   ([`Journal::parents`]) that is still in the tree, and on every node
 ///   that joined a row — inserted at the top of its subtree, or moved —
 ///   since a node's connector rule depends on where it sits;
-/// - `validate_shape` on every link whose kind changed;
 /// - every inserted link — at the top of an inserted subtree or nested
 ///   inside one — leads to a node in the tree other than its own;
 /// - every inserted or changed element's text size is in the unit its
@@ -942,11 +883,6 @@ pub fn validate_applied(tree: &Tree<DocElement>, journal: &Journal<DocElement>) 
             continue;
         };
         if let DocElement::Link(link) = element {
-            let switched =
-                matches!(journal.before(id), Some(DocElement::Link(before)) if before.kind != link.kind);
-            if switched {
-                shape(id)?;
-            }
             if touch == Touch::Inserted {
                 let target_is_node = tree.get(link.to).map(|n| n.get().kind()) == Some(DocKind::Node)
                     && members.contains(tree, link.to);

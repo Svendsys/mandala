@@ -19,8 +19,7 @@
 
 use crate::document::element::{
     DefaultsData, DirectionalGlyphs, DocElement, FlowStyle, FrameData, FrameStyle, MapData, PaletteData,
-    PortalEndData, PortalEndStyle, RingData, RingLayoutStyle, RingStyle, SpanData, TextStyle, ThemeData,
-    ThemeVariant,
+    RingData, RingLayoutStyle, RingStyle, SpanData, TextStyle, ThemeData, ThemeVariant,
 };
 use crate::document::format::{WASM32_BYTES_PER_ELEMENT, WASM32_BYTES_PER_STRING_BYTE};
 use crate::document::values::{FitMode, FontRef, LinkTarget, Sides};
@@ -125,7 +124,7 @@ fn grouped(n: u64) -> String {
 /// The bytes of every string `element` holds: the installed font family
 /// its text style names, a span's text and URL, the
 /// map's name, the theme's variable and variant names, a palette's name,
-/// a path's or a portal end's content, a fit mode's filler — on the
+/// a path's content, a fit mode's filler — on the
 /// element and, for the defaults, in every style they carry. Every
 /// struct that holds a string is taken apart field by field, with no
 /// rest pattern, so a string field added to one is a compile error here.
@@ -169,9 +168,8 @@ fn strings(element: &DocElement) -> u64 {
                 connector,
                 link,
                 label,
-                portal_end,
                 span,
-                portal_beyond: _,
+                far_beyond: _,
             } = &**defaults;
             text_style(&node.text)
                 + text_style(section)
@@ -183,7 +181,6 @@ fn strings(element: &DocElement) -> u64 {
                 + ring_style(ring)
                 + flow(connector)
                 + flow(link)
-                + portal_end_style(portal_end)
         }
         DocElement::Span(SpanData { text, style: _, link }) => {
             len(text)
@@ -200,7 +197,6 @@ fn strings(element: &DocElement) -> u64 {
         }) => ring_style(style) + directional.as_deref().map_or(0, directional_glyphs),
         DocElement::Connector(connector) => flow(&connector.path.flow),
         DocElement::Link(link) => flow(&link.path.flow),
-        DocElement::PortalEnd(PortalEndData { end: _, style }) => portal_end_style(style),
         DocElement::Section(_)
         | DocElement::CapStart(_)
         | DocElement::CapEnd(_)
@@ -291,15 +287,4 @@ fn ring_layout_style(style: &RingLayoutStyle) -> u64 {
         Some(Sides::On { content, color: _ }) => len(content),
         Some(Sides::Off) | None => 0,
     }
-}
-
-fn portal_end_style(style: &PortalEndStyle) -> u64 {
-    let PortalEndStyle {
-        border_t: _,
-        offset: _,
-        color: _,
-        size: _,
-        content,
-    } = style;
-    content.as_deref().map_or(0, len)
 }

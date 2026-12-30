@@ -73,7 +73,7 @@ use super::bind::KeyBind;
 /// arm for the values that stay stringly-typed.
 ///
 /// Args are positional rather than keyed so the same shape covers
-/// single-payload (1 arg, e.g. `set_link_kind(["portal"])`),
+/// single-payload (1 arg, e.g. `set_path_content(["·"])`),
 /// from/to (2 args, e.g. `set_path_anchor(["top", "auto"])`), and
 /// field/value (2 args) variants. Per-variant arg names come from
 /// the payload field names in the `keybind_surface!` table and are

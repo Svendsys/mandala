@@ -403,7 +403,6 @@ fn payloads(kind: &str, dir: &TempDir) -> Vec<Value> {
             .into_iter()
             .map(|axis| json!({ kind: {"axis": axis, "value": "#ff0000"} }))
             .collect(),
-        "SetLinkKind" => one(json!("portal")),
         "SetFontFamily" => one(json!("Galatia SIL")),
         "ReplaceFontFamily" => one(json!({"family": "Nope Sans", "with": "Galatia SIL"})),
         "SetFont" => [("size", "20"), ("weight", "bold"), ("italic", "true")]
@@ -553,9 +552,8 @@ const LINES: &[(&str, &[&str])] = &[
             "path cap start=< end=>",
         ],
     ),
-    ("link", &["link kind=portal"]),
+    ("link", &["link 3 far"]),
     ("label", &["label text=hi t=0.3"]),
-    ("portal", &[PORTAL_LINE]),
     ("theme", &["theme variant light"]),
     (
         "defaults",
@@ -577,10 +575,6 @@ const REFUSED_LINES: &[(&str, &str)] = &[
     ),
 ];
 
-/// A portal end's line: the fixture holds no portal link, so it runs
-/// after `link kind=portal` makes one ([`sequences`]).
-const PORTAL_LINE: &str = "portal end=0 content=x size=12";
-
 /// The Actions and console lines that do nothing alone, each run after
 /// the step it needs by one of [`sequences`].
 const AFTER_ANOTHER: &[&str] = &[
@@ -596,7 +590,6 @@ const AFTER_ANOTHER: &[&str] = &[
     "EnterSectionEdit",
     // A label is placed once a path has one.
     "SetLabelPosition",
-    PORTAL_LINE,
     // The picker's keys act on an open picker (V1-C7).
     "PickerCancel",
     "PickerCommit",
@@ -708,7 +701,7 @@ fn sequences() -> Vec<Vec<Step>> {
             Step::Act(json!({"SetLabelText": "hello"})),
             Step::Act(json!({"SetLabelPosition": {"t": "end", "offset": "6"}})),
         ],
-        vec![line("link kind=portal"), line(PORTAL_LINE), act("Undo")],
+        vec![line("path far on"), line("path far toggle"), act("Undo")],
         // The contextual picker: a nudge staged on the selection, then
         // committed as one entry, or canceled; and the standalone
         // palette's commit, one `apply` (V1-C7).

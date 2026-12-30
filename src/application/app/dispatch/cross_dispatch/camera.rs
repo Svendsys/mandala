@@ -94,7 +94,7 @@ pub(in crate::application::app) fn selection_center(
             Some(DocKind::Connector | DocKind::Link) => projector
                 .curve(id)
                 .and_then(|curves| baumhard::flow::chain_point(curves, 0.5))
-                .or_else(|| projector.portal_marks(id).map(|[start, _]| start)),
+                .or_else(|| projector.far_marks(id).map(|[start, _]| start)),
             _ => None,
         };
         if let Some(at) = at {

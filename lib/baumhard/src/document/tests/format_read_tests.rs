@@ -40,7 +40,7 @@ fn test_format_reads_what_the_loader_defaults() {
 fn test_a_path_without_anchors_or_visibility_reads_as_auto_and_drawn() {
     // The defaults for fields that are not `Option`: anchors `auto,auto`,
     // visible `true`, no control points, no zoom.
-    let doc = load(&map_of_two(r#","links":[{"to":2,"kind":"line"}]"#, r#""#)).unwrap();
+    let doc = load(&map_of_two(r#","links":[{"to":2}]"#, r#""#)).unwrap();
     let (one, _) = node(&doc, 1);
     let DocElement::Link(link) = kid(&doc, one, DocKind::Link, 0).1 else { panic!("a link") };
     assert_eq!(link.path.anchors, (Anchor::Auto, Anchor::Auto));
@@ -50,7 +50,7 @@ fn test_a_path_without_anchors_or_visibility_reads_as_auto_and_drawn() {
     // And an explicit default is the same document: it reads, and saves
     // without the key.
     let explicit = load(&map_of_two(
-        r#","links":[{"to":2,"kind":"line","anchors":["auto","auto"],"visible":true}]"#,
+        r#","links":[{"to":2,"anchors":["auto","auto"],"visible":true}]"#,
         r#""#,
     ))
     .unwrap();
@@ -114,9 +114,9 @@ fn test_a_size_is_points_or_a_fraction_by_where_it_sits() {
     assert_eq!(frame_data.style.text.size, Some(FontSize::Rel(0.5)));
     let DocElement::Ring(ring) = kid(&doc, frame, DocKind::Ring, 0).1 else { panic!("a ring") };
     assert_eq!(ring.style.text.size, Some(FontSize::Rel(0.25)));
-    // A path's and a portal end's `size` is points too.
+    // A path's `size` is points too.
     let doc = load(&map_of_two(
-        r#","links":[{"to":2,"kind":"line","size":15}]"#,
+        r#","links":[{"to":2,"size":15}]"#,
         r#","connector":{"size":16}"#,
     ))
     .unwrap();
@@ -282,11 +282,7 @@ fn test_a_font_reads_by_family_name_and_saves_by_family_name() {
 fn test_a_link_may_name_a_node_that_comes_later() {
     let doc = load(&map_with(
         "",
-        &format!(
-            "{},{}",
-            node_of(1, r#","links":[{"to":9,"kind":"line"}]"#),
-            node_of(9, "")
-        ),
+        &format!("{},{}", node_of(1, r#","links":[{"to":9}]"#), node_of(9, "")),
     ))
     .unwrap();
     let (one, _) = node(&doc, 1);

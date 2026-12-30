@@ -50,7 +50,7 @@
       "sections": [{"spans": [{"text": "n40", "size": 18.0, "color": "#ffffff"}]}],
       "frame": {"inset": 7.0, "rings": [{"fit": "repeat", "size": 0.23333333, "color": "#8030b0", "spans": [{"text": "─"}], "vertical": "│", "corners": ["┌", "┐", "┘", "└"]}]},
       "connector": {"color": "#4a7a9c"},
-      "links": [{"to": 121, "kind": "line", "color": "#aa88cc"}, {"to": 120, "kind": "line", "color": "#aa88cc"}, {"to": 119, "kind": "line", "color": "#aa88cc"}]
+      "links": [{"to": 121, "color": "#aa88cc"}, {"to": 120, "color": "#aa88cc"}, {"to": 119, "color": "#aa88cc"}]
     },
     {
       "id": 6,
@@ -61,7 +61,7 @@
       "sections": [{"spans": [{"text": "n41", "size": 18.0, "color": "#ffffff"}]}],
       "frame": {"inset": 7.0, "rings": [{"fit": "repeat", "size": 0.23333333, "color": "#8030b0", "spans": [{"text": "─"}], "vertical": "│", "corners": ["┌", "┐", "┘", "└"]}]},
       "connector": {"color": "#4a7a9c"},
-      "links": [{"to": 121, "kind": "line", "color": "#aa88cc"}]
+      "links": [{"to": 121, "color": "#aa88cc"}]
     },
     {
       "id": 7,

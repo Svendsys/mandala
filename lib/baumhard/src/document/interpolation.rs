@@ -9,14 +9,15 @@
 //! palette group's and the map's background included), a frame's gap and inset, a
 //! frame's or ring's `span` and `spacing` (#291), a path's spacing and
 //! size, its control points when both sides have as many, a label's `t`
-//! and offset, a portal end's `border_t`, offset and size, and the
+//! and offset, and the
 //! theme's variant values — each moves along the straight line from
 //! before to after. Everything else switches whole at the snap point:
 //! text, fonts, weights, flags, ids, links, a color given by a theme
 //! variable or a palette, and every enum, with what it carries — a
 //! shape and its corner radius, a fit mode and its range, a frame's
 //! start point, a frame's or ring's `sides` — a zoom window, and the
-//! distance past which the map draws a path as portals. A field
+//! distance past which the map draws a path at its two
+//! ends alone. A field
 //! interpolates only when both sides hold a value of the same form;
 //! otherwise it snaps, so a field that appears or disappears switches
 //! rather than inventing a value. (B1 blended fit ranges, corner radii,
@@ -28,7 +29,7 @@
 //! Every interpolated element starts as a clone of the side the snap
 //! picks ([`Snap::pick`](crate::engine::interpolate::Snap::pick)), and
 //! only the interpolating fields are overwritten. The **key** — a
-//! node's, section's or ring's channel, a portal end's `end` — is
+//! node's, section's or ring's channel — is
 //! never one of them, so it always comes from the same side as the
 //! element's place in its row, which keeps every row sorted at every
 //! `t` (the `Interpolable` contract). At `t = 0`
@@ -37,7 +38,7 @@
 
 use crate::document::element::{
     DefaultsData, DocElement, FlowStyle, FrameStyle, LabelStyle, NodeStyle, PaletteGroup, PathData,
-    PortalEndStyle, RingLayoutStyle, RingStyle, TextStyle, ThemeData,
+    RingLayoutStyle, RingStyle, TextStyle, ThemeData,
 };
 use crate::document::values::{ColorRef, FontSize, LineSpan, PlainColor, Rgba};
 use crate::engine::interpolate::{Interpolable, Interpolate, Snap};
@@ -136,13 +137,6 @@ fn label(value: &mut LabelStyle, from: &LabelStyle, to: &LabelStyle, t: f32) {
     text(&mut value.text, &from.text, &to.text, t);
 }
 
-fn portal_end(value: &mut PortalEndStyle, from: &PortalEndStyle, to: &PortalEndStyle, t: f32) {
-    opt(&mut value.border_t, &from.border_t, &to.border_t, t);
-    opt(&mut value.offset, &from.offset, &to.offset, t);
-    color_ref(&mut value.color, &from.color, &to.color, t);
-    opt(&mut value.size, &from.size, &to.size, t);
-}
-
 fn path(value: &mut PathData, from: &PathData, to: &PathData, t: f32) {
     flow(&mut value.flow, &from.flow, &to.flow, t);
     if from.control_points.len() == to.control_points.len()
@@ -190,7 +184,6 @@ fn defaults(value: &mut DefaultsData, from: &DefaultsData, to: &DefaultsData, t:
     flow(&mut value.connector, &from.connector, &to.connector, t);
     flow(&mut value.link, &from.link, &to.link, t);
     label(&mut value.label, &from.label, &to.label, t);
-    portal_end(&mut value.portal_end, &from.portal_end, &to.portal_end, t);
     text(&mut value.span, &from.span, &to.span, t);
 }
 
@@ -231,9 +224,6 @@ impl Interpolable for DocElement {
                 text(&mut v.text, &a.text, &b.text, t)
             }
             (E::Label(v), E::Label(a), E::Label(b)) => label(&mut v.style, &a.style, &b.style, t),
-            (E::PortalEnd(v), E::PortalEnd(a), E::PortalEnd(b)) => {
-                portal_end(&mut v.style, &a.style, &b.style, t)
-            }
             // A change of kind, or of one side's kind: snap whole.
             _ => {}
         }

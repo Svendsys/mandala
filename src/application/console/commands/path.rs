@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! `path` — the selected connectors and line links, on the one writer
+//! `path` — the selected connectors and links, on the one writer
 //! (V1-C6, #247; design §5.6, §6.1, D8, D13, D34). One line is one
 //! request, so one undo entry, however many paths are selected.
 //!
@@ -11,22 +11,24 @@
 //! - `path straight` makes each one straight segment, dropping its
 //!   control points; `path curve` makes it the default curve again;
 //! - `path reset` gives back every field it inherits, the default curve
-//!   and `auto` anchors, and keeps its spans, caps, label, visibility and
-//!   zoom;
+//!   and `auto` anchors, and keeps its spans, caps, label, visibility, `far`
+//!   and zoom;
 //! - `path cap start=… end=…` sets a cap's text, one span, or removes it
 //!   with `none`;
+//! - `path far on` draws each one as a far line — a short fading trail
+//!   and the other node's words at each end — however near its ends are,
+//!   `path far off` draws it whole again, and `path far toggle` turns
+//!   that over: whole when all of them are far, far otherwise;
 //! - `path edit` opens the single-line editor on the one selected path's
 //!   content spans, and `path label edit` on its label — inserted first
 //!   when it has none (V1-C8; ruling K3 on #249).
 //!
-//! A portal link draws no path, so it is passed over
-//! (`crate::application::fields::path`). Values are read in the
-//! console's spellings (`crate::application::fields::values`); `reset`
-//! inherits.
+//! Values are read in the console's spellings
+//! (`crate::application::fields::values`); `reset` inherits.
 
 use super::Command;
 use crate::application::console::parser::Args;
-use crate::application::console::predicates::line_path_selected;
+use crate::application::console::predicates::path_selected;
 use crate::application::console::spec::descent::Stop;
 use crate::application::console::spec::kvs::{self, Pair};
 use crate::application::console::spec::route::{self, Routes};
@@ -104,6 +106,12 @@ const SUBVERBS: &[Subverb] = &[
     ),
     Subverb::bare("cap", "caps", "set or remove the caps at its ends")
         .taking(&[Form::opt(&["start", "end"])]),
+    Subverb::nested(
+        "far",
+        "far line",
+        "a trail and the other node's words at each end, in place of the line",
+        &FAR,
+    ),
     Subverb::bare(
         "edit",
         "editor",
@@ -111,6 +119,24 @@ const SUBVERBS: &[Subverb] = &[
     ),
     Subverb::nested("label", "editor", "edit the path's label", &LABEL),
 ];
+
+const FAR_SUBVERBS: &[Subverb] = &[
+    Subverb::bare("on", "far line", "draw each as a far line, however near its ends"),
+    Subverb::bare("off", "far line", "draw each whole again"),
+    Subverb::bare(
+        "toggle",
+        "far line",
+        "draw each whole when all are far lines, and as a far line otherwise",
+    ),
+];
+
+/// `path far …`: `on`, `off` and `toggle`.
+pub static FAR: Grammar = Grammar {
+    label: "path far",
+    subverb_sets: &[FAR_SUBVERBS],
+    key_sets: &[],
+    bare: None,
+};
 
 const LABEL_SUBVERBS: &[Subverb] = &[Subverb::bare(
     "edit",
@@ -173,13 +199,34 @@ pub(crate) fn label_routed_names() -> Vec<&'static str> {
     route::names(LABEL_ROUTES)
 }
 
+/// Which handler each subverb of [`FAR`] runs.
+#[derive(Clone, Copy)]
+enum FarRoute {
+    On,
+    Off,
+    Toggle,
+}
+
+const FAR_ROUTES: &Routes<FarRoute> = &[
+    ("on", FarRoute::On),
+    ("off", FarRoute::Off),
+    ("toggle", FarRoute::Toggle),
+];
+
+/// The names [`FAR_ROUTES`] handles, for the registry test in
+/// `console::spec::tests`.
+#[cfg(test)]
+pub(crate) fn far_routed_names() -> Vec<&'static str> {
+    route::names(FAR_ROUTES)
+}
+
 pub const COMMAND: Command = Command {
     name: "path",
     aliases: &[],
-    summary: "Set the selected connectors' and line links' content, fit, spacing, size, color, anchors and caps; straighten, curve or reset them",
-    applicable: line_path_selected,
+    summary: "Set the selected connectors' and links' content, fit, spacing, size, color, anchors and caps; straighten, curve or reset them, or draw them as far lines",
+    applicable: path_selected,
     grammar: &GRAMMAR,
-    synonyms: &["connector", "edge", "line", "body", "glyph", "dotted", "dashed", "anchor", "arrow"],
+    synonyms: &["connector", "edge", "line", "body", "glyph", "dotted", "dashed", "anchor", "arrow", "far"],
     execute: execute_path,
 };
 
@@ -206,6 +253,16 @@ fn execute_path(args: &Args, eff: &mut ConsoleEffects) -> ExecResult {
             None => ExecResult::err(route::miss(descent.level, subverb)),
         };
     }
+    if std::ptr::eq(descent.level, &FAR) {
+        let to = match route::lookup(FAR_ROUTES, subverb) {
+            Some(FarRoute::On) => Some(true),
+            Some(FarRoute::Off) => Some(false),
+            Some(FarRoute::Toggle) => None,
+            None => return ExecResult::err(route::miss(descent.level, subverb)),
+        };
+        let steps = path::far(eff.document(), to);
+        return super::edit(eff, steps, "path far");
+    }
     let doc = eff.document();
     let (steps, label) = match route::lookup(ROUTES, subverb) {
         Some(Route::Straight) => (path::geometry(doc, Geometry::Straight), "path straight"),
@@ -230,14 +287,14 @@ fn execute_path(args: &Args, eff: &mut ConsoleEffects) -> ExecResult {
 }
 
 /// `path edit` and `path label edit`: the single-line editor on the one
-/// selected connector's or line link's content spans, or on its label.
+/// selected connector's or link's content spans, or on its label.
 fn edit_path(eff: &mut ConsoleEffects, on_label: bool) -> ExecResult {
     use crate::application::console::EditorOpen;
     let verb = if on_label { "path label edit" } else { "path edit" };
     let doc = eff.document();
     let path = match super::only_selected(doc) {
-        Some(only) if crate::application::view::handles::is_line_path(doc.doc(), only) => only,
-        _ => return ExecResult::err(format!("{verb}: select one connector or line link")),
+        Some(only) if crate::application::view::handles::is_path(doc.doc(), only) => only,
+        _ => return ExecResult::err(format!("{verb}: select one connector or link")),
     };
     match on_label {
         true => super::open_editor(

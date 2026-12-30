@@ -13,7 +13,7 @@ use crate::document::bounds::BoundError;
 use crate::document::element::DocKind;
 use crate::document::ids::NodeIdent;
 use crate::document::shape::ShapeError;
-use crate::document::values::{FontSize, LinkKind};
+use crate::document::values::FontSize;
 use crate::engine::tree::TreeError;
 use std::fmt;
 
@@ -225,15 +225,6 @@ pub enum MutationError {
         /// Which rule.
         rule: StructureRule,
     },
-    /// A `LinkOp::SetKind` without the commands that remove the
-    /// children the new kind does not hold: a bare kind switch would
-    /// leave the link's row broken.
-    BareKindSwitch {
-        /// Where.
-        at: MutatorPath,
-        /// The kind switched to.
-        kind: LinkKind,
-    },
     /// A structural command in a presentation, which changes fields only
     /// (D17).
     PresentationStructure {
@@ -353,10 +344,6 @@ impl fmt::Display for MutationError {
                 ident.0
             ),
             MutationError::Structure { at, rule } => write!(f, "{at}: {rule}"),
-            MutationError::BareKindSwitch { at, kind } => write!(
-                f,
-                "{at}: switching a link to {kind:?} needs the commands that remove what it no longer holds"
-            ),
             MutationError::PresentationStructure { at } => {
                 write!(f, "{at}: a presentation changes fields only, never structure")
             }

@@ -1,20 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The single-line editor's lifecycle, renderer-free (TEST_CONVENTIONS
-//! §T8), on every owner it reaches — a label, a portal end's marker and
-//! its label, a ring, a connector's and a line link's content, a cap —
-//! as a transaction: typing stages, commit is one entry whose saved map
+//! §T8), on every owner it reaches — a label, a ring, a connector's and a
+//! link's content, a cap — as a transaction: typing stages, commit is one entry whose saved map
 //! is one `replace_spans`, cancel leaves the map byte-identical. A label
 //! it opens on that is not there yet is inserted into the transaction's
 //! base (ruling K3 on #249); emptied, a label is removed, or canceled
-//! away when the session made it; a portal link's label is refused
-//! (ruling K4).
+//! away when the session made it.
 
 use baumhard::arena::NodeId;
-use baumhard::document::element::{DocElement, DocKind, LinkData};
+use baumhard::document::element::DocKind;
 use baumhard::document::ids::NodeIdent;
 use baumhard::document::mutation::compose::replace_spans;
-use baumhard::document::values::LinkKind;
 use baumhard::document::writer::EditRequest;
 
 use super::{LineRefusal, LineSession, SingleLineTarget};
@@ -39,10 +36,11 @@ fn child(doc: &MindMapDocument, of: NodeId, kind: DocKind) -> NodeId {
         .expect("the fixture holds it")
 }
 
-/// Node 1's link of `kind`.
-fn link(doc: &MindMapDocument, kind: LinkKind) -> NodeId {
+/// Node 1's link `at` places down: the first drawn whole, the second a
+/// far line with a label.
+fn link(doc: &MindMapDocument, at: usize) -> NodeId {
     children_of_kind(doc.doc(), node(doc, 1), DocKind::Link)
-        .find(|&l| matches!(doc.doc().get(l), Some(DocElement::Link(LinkData { kind: k, .. })) if *k == kind))
+        .nth(at)
         .expect("the fixture holds the link")
 }
 
@@ -65,8 +63,7 @@ fn type_into(session: &mut LineSession, doc: &mut MindMapDocument, text: &str) {
 /// Every owner the single-line editor reaches, on the fixture.
 fn owners(doc: &MindMapDocument) -> Vec<(&'static str, NodeId)> {
     let connector = child(doc, node(doc, 2), DocKind::Connector);
-    let portal = link(doc, LinkKind::Portal);
-    let end = child(doc, portal, DocKind::PortalEnd);
+    let far = link(doc, 1);
     vec![
         ("a connector's label", child(doc, connector, DocKind::Label)),
         ("a connector's content", connector),
@@ -75,9 +72,9 @@ fn owners(doc: &MindMapDocument) -> Vec<(&'static str, NodeId)> {
             "a ring",
             child(doc, child(doc, node(doc, 1), DocKind::Frame), DocKind::Ring),
         ),
-        ("a line link's content", link(doc, LinkKind::Line)),
-        ("a portal end's marker", end),
-        ("a portal end's label", child(doc, end, DocKind::Label)),
+        ("a link's content", link(doc, 0)),
+        ("a far line's content", far),
+        ("a far line's label", child(doc, far, DocKind::Label)),
     ]
 }
 
@@ -138,12 +135,12 @@ fn test_every_owner_edits_as_one_transaction() {
 #[test]
 fn test_a_new_label_is_inserted_into_the_session_and_leaves_with_it() {
     let mut doc = text_fixture();
-    let path = link(&doc, LinkKind::Line);
+    let path = link(&doc, 0);
     let before = doc.save_json().expect("saves");
     let labels = |doc: &MindMapDocument| children_of_kind(doc.doc(), path, DocKind::Label).count();
-    assert_eq!(labels(&doc), 0, "precondition: the line link has no label");
+    assert_eq!(labels(&doc), 0, "precondition: the link has no label");
 
-    let target = SingleLineTarget::label_of(doc.doc(), path).expect("a line link takes a label");
+    let target = SingleLineTarget::label_of(doc.doc(), path).expect("a link takes a label");
     assert_eq!(target, SingleLineTarget::NewLabel { host: path });
     let mut session = LineSession::open(&mut doc, target, false).expect("opens");
     assert!(session.created_label());
@@ -198,10 +195,9 @@ fn test_an_emptied_label_is_removed_and_other_owners_stay() {
     );
 }
 
-/// **What the editor opens on**: a press on a ring, a label, a cap, a
-/// portal end or a path edits it; a section, a node, a frame and a
-/// portal link are none of its owners. A portal link's label is refused
-/// with the way in named (ruling K4); a connector's is its own.
+/// **What the editor opens on**: a press on a ring, a label, a cap or
+/// a path edits it; a section, a node and a frame are none of its
+/// owners. A node has no label to edit; a connector's is its own.
 #[test]
 fn test_what_the_single_line_editor_opens_on() {
     let doc = text_fixture();
@@ -212,17 +208,16 @@ fn test_what_the_single_line_editor_opens_on() {
             "{what}"
         );
     }
-    let portal = link(&doc, LinkKind::Portal);
     for not_one in [
         node(&doc, 1),
         child(&doc, node(&doc, 1), DocKind::Section),
-        portal,
+        child(&doc, node(&doc, 1), DocKind::Frame),
     ] {
         assert_eq!(SingleLineTarget::of_element(doc.doc(), not_one), None);
     }
     assert_eq!(
-        SingleLineTarget::label_of(doc.doc(), portal),
-        Err(LineRefusal::PORTAL_LABEL)
+        SingleLineTarget::label_of(doc.doc(), node(&doc, 1)),
+        Err(LineRefusal::NOT_A_LINE)
     );
     let connector = child(&doc, node(&doc, 2), DocKind::Connector);
     assert_eq!(

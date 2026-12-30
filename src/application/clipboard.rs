@@ -11,7 +11,7 @@
 //! | a section | its text, and its spans and style ([`SectionFragment`]) | empties its spans | the fragment's spans and style; other text as one unstyled span |
 //! | part of a section ([`Selection::range`]) | that text | deletes it | replaces it with the text |
 //! | a node | its sections' text, joined by `\n` | empties every section | the text as section 0's one span |
-//! | a connector, link, label or portal end | its resolved color, as hex | clears its own color | a color as its own — hex of 3, 4, 6 or 8 digits in either case, `var(name)`, `palette(text)`; empty text clears it |
+//! | a connector, link or label | its resolved color, as hex | clears its own color | a color as its own — hex of 3, 4, 6 or 8 digits in either case, `var(name)`, `palette(text)`; empty text clears it |
 //!
 //! Several elements copy as their texts joined by
 //! `MULTI_TARGET_SEPARATOR`; a paste onto as many elements as the text
@@ -40,9 +40,7 @@ use baumhard::document::format;
 use baumhard::document::ids::Document;
 use baumhard::document::mutation::compose::{delete_text, insert_text, replace_spans};
 use baumhard::document::mutation::error::MutationError;
-use baumhard::document::mutation::ops::{
-    DocMutation, DocMutatorTree, LabelOp, PathOp, PortalEndOp, SectionOp, TextOp,
-};
+use baumhard::document::mutation::ops::{DocMutation, DocMutatorTree, LabelOp, PathOp, SectionOp, TextOp};
 use baumhard::document::mutation::step::{DocStep, DocWalk};
 use baumhard::document::resolve::resolve_text;
 use baumhard::document::values::{Align, ColorRef, LinkTarget, Rgba, VarId, VerbId};
@@ -201,7 +199,7 @@ pub fn take(
                     emptied.extend(sections);
                 }
             }
-            Some(kind @ (DocKind::Connector | DocKind::Link | DocKind::Label | DocKind::PortalEnd)) => {
+            Some(kind @ (DocKind::Connector | DocKind::Link | DocKind::Label)) => {
                 pieces.push(format::hex(resolve_text(doc.tree(), id, &mut ()).color));
                 group(&mut cleared, kind, id);
             }
@@ -257,15 +255,13 @@ pub fn paste(
                     group(&mut plain, piece.trim_end(), first);
                 }
             }
-            Some(kind @ (DocKind::Connector | DocKind::Link | DocKind::Label | DocKind::PortalEnd)) => {
-                match color(doc, piece) {
-                    Some(color) => group(&mut colored, (kind, color), id),
-                    None => log::debug!(
-                        "clipboard: {:?} is not a color; not pasted",
-                        baumhard::util::log::excerpt(piece)
-                    ),
-                }
-            }
+            Some(kind @ (DocKind::Connector | DocKind::Link | DocKind::Label)) => match color(doc, piece) {
+                Some(color) => group(&mut colored, (kind, color), id),
+                None => log::debug!(
+                    "clipboard: {:?} is not a color; not pasted",
+                    baumhard::util::log::excerpt(piece)
+                ),
+            },
             _ => {}
         }
     }
@@ -364,11 +360,10 @@ fn section_style(align: Option<Align>, style: &TextStyle, sections: Vec<NodeId>)
 }
 
 /// The walk that sets the own color of `ids`, elements of `kind`: a
-/// path's text, a label's text, a portal end's marker.
+/// path's text or a label's text.
 fn set_color(kind: DocKind, color: Option<ColorRef>, ids: Vec<NodeId>) -> DocStep {
     let mutation = match kind {
         DocKind::Label => DocMutation::Label(LabelOp::Text(TextOp::SetColor(color))),
-        DocKind::PortalEnd => DocMutation::PortalEnd(PortalEndOp::SetColor(color)),
         _ => DocMutation::Path(PathOp::SetColor(color)),
     };
     let mutator = DocMutatorTree::new_with(Mutator::new(mutation, BranchKey::new(kind, 0)));

@@ -5,10 +5,9 @@
 //! Native-only, as on `main` (CLAUDE.md "Single-line editor").
 //!
 //! Its owners are the text-bearing elements that are not sections
-//! ([`SingleLineTarget`]): a **label** — on a connector, a line link or a
-//! portal end — a **portal end**'s marker spans, a frame's **ring** (its
-//! poem), a **connector**'s or a **line link**'s content spans, and a
-//! **cap** at either end of a path. It is the section editor's scheme
+//! ([`SingleLineTarget`]): a **label** — on a connector or a link — a
+//! frame's **ring** (its poem), a **connector**'s or a **link**'s content
+//! spans, and a **cap** at either end of a path. It is the section editor's scheme
 //! ([`super::text_edit`]) on one line: a [`Draft`] of the owner's spans,
 //! each change one `stage(replace_spans(owner, buffer.spans()))`, commit
 //! one history entry, cancel the document exactly as it was.
@@ -51,10 +50,9 @@ use crate::application::platform::input::{Key, Modifiers};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::application::app) enum SingleLineTarget {
     /// An element that holds spans and is not a section: a label, a
-    /// portal end, a ring, a connector, a line link or a cap.
+    /// ring, a connector, a link or a cap.
     Owner(NodeId),
-    /// The label of `host` — a connector, a line link or a portal end —
-    /// which has none yet: inserted when the editor opens.
+    /// The label of `host` — a connector or a link — which has none yet: inserted when the editor opens.
     NewLabel {
         /// The element the label is to be on.
         host: NodeId,
@@ -71,11 +69,7 @@ impl LineRefusal {
         crate::application::document::TRANSACTION_OPEN_STATUS;
     /// The element is not one the single-line editor edits.
     pub(in crate::application::app) const NOT_A_LINE: &'static str =
-        "the single-line editor edits a label, a ring, a cap, a portal end or a path's content";
-    /// `LabelEditOnSelection` on a portal link, whose labels are its
-    /// ends' (ruling K4 on #249).
-    pub(in crate::application::app) const PORTAL_LABEL: &'static str =
-        "a portal link's labels are its ends': double-click the label beside an end to edit it";
+        "the single-line editor edits a label, a ring, a cap or a path's content";
     /// The writer refused the label the editor was to open on.
     pub(in crate::application::app) const NO_LABEL: &'static str = "a label could not be added there";
 }
@@ -83,48 +77,38 @@ impl LineRefusal {
 impl SingleLineTarget {
     /// What the single-line editor edits for a press on `element`: the
     /// element itself, when it holds spans and is not a section. `None`
-    /// for a section, a node, a frame, a portal link and anything else.
+    /// for a section, a node, a frame and anything else.
     /// O(1).
     pub(in crate::application::app) fn of_element(
         doc: &baumhard::document::ids::Document,
         element: NodeId,
     ) -> Option<Self> {
         match kind_of(doc, element)? {
-            DocKind::Ring | DocKind::CapStart | DocKind::CapEnd | DocKind::Label | DocKind::PortalEnd => {
-                Some(SingleLineTarget::Owner(element))
-            }
-            DocKind::Connector => Some(SingleLineTarget::Owner(element)),
-            DocKind::Link if is_line_link(doc, element) => Some(SingleLineTarget::Owner(element)),
+            DocKind::Ring
+            | DocKind::CapStart
+            | DocKind::CapEnd
+            | DocKind::Label
+            | DocKind::Connector
+            | DocKind::Link => Some(SingleLineTarget::Owner(element)),
             _ => None,
         }
     }
 
-    /// The label of `host` — a connector, a line link or a portal end —
-    /// as the editor opens on it: the label it has, or a new one. Refused
-    /// for a portal link, whose labels are its ends' (ruling K4), and for
-    /// anything that holds no label. O(the host's children).
+    /// The label of `host` — a connector or a link — as the editor opens
+    /// on it: the label it has, or a new one. Refused for anything that
+    /// holds no label. O(the host's children).
     pub(in crate::application::app) fn label_of(
         doc: &baumhard::document::ids::Document,
         host: NodeId,
     ) -> Result<Self, &'static str> {
-        match kind_of(doc, host) {
-            Some(DocKind::Link) if !is_line_link(doc, host) => return Err(LineRefusal::PORTAL_LABEL),
-            Some(DocKind::Connector | DocKind::Link | DocKind::PortalEnd) => {}
-            _ => return Err(LineRefusal::NOT_A_LINE),
+        if !matches!(kind_of(doc, host), Some(DocKind::Connector | DocKind::Link)) {
+            return Err(LineRefusal::NOT_A_LINE);
         }
         Ok(match label_child(doc, host) {
             Some(label) => SingleLineTarget::Owner(label),
             None => SingleLineTarget::NewLabel { host },
         })
     }
-}
-
-/// Whether `id` is a line link. O(1).
-fn is_line_link(doc: &baumhard::document::ids::Document, id: NodeId) -> bool {
-    matches!(
-        doc.get(id),
-        Some(DocElement::Link(link)) if link.kind == baumhard::document::values::LinkKind::Line
-    )
 }
 
 /// The label `host` holds, if it holds one. O(its children).
