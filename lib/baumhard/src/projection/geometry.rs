@@ -845,9 +845,9 @@ pub(crate) fn untangle(lanes: &[Lane], words: bool) -> Vec<f32> {
 /// halving moves nearer another's such samples than [`CLEARANCE`] times
 /// the wider of their `widths` — a straight lane's every one, as it was
 /// `taken` in the first round and in each since, and a curved lane's
-/// `fixed_samples`; of a band's lane, none. A round can keep fewer paths too near than this no
-/// more than any other. O(the curved lanes' leads' samples, and the
-/// samples measured as a round measures them).
+/// `fixed_samples`; of a band's lane, none. A round can keep fewer paths
+/// too near than this no more than any other. O(the curved lanes' leads'
+/// samples, and the samples measured as a round measures them).
 fn always_near(lanes: &[Lane], widths: &[f32], taken: &[Vec<Vec2>]) -> usize {
     let fixed: Vec<std::borrow::Cow<'_, [Vec2]>> = lanes
         .iter()

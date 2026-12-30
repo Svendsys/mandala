@@ -275,11 +275,9 @@ pub const MAX_UNITS: usize = 2048;
 /// projection of the check together: past it the check is abandoned and
 /// the map counted as cut short (see the module docs). Chosen from
 /// counts: the two seeds this bound was made for, each a link beside
-/// a connector (`line_link_beside_connector_*`), take 769,760 and 461,832
-/// in a check and are projected where a face draws the first's keycap a
-/// color emoji wide (its node is narrower where none does, and its check
-/// is cut short); the input that timed the target out took
-/// 9,326,695 (#346).
+/// a connector (`line_link_beside_connector_*`), take some 95,000 each in
+/// a check, and the first 745,896 where a face draws its keycap narrow;
+/// the input that timed the target out took 9,326,695 (#346).
 pub const MAX_UNTANGLE_SAMPLES: usize = 2_000_000;
 
 thread_local! {

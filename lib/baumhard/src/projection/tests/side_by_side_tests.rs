@@ -187,7 +187,7 @@ fn test_projection_lines_between_two_sides_run_side_by_side() {
             let lone = way(&lone, joined(&lone)[0]);
             for count in 2..=4 {
                 // By turns from either node, and all from one.
-                let onward = |k: usize| k % 2 == 0 || n % 3 == 2;
+                let onward = |k: usize| k.is_multiple_of(2) || n % 3 == 2;
                 let said = |k: usize| (texts[k % 2], onward(k));
                 let pair = Pair {
                     stand,
