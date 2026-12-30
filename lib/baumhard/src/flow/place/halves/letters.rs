@@ -733,7 +733,8 @@ pub(in crate::flow::place) fn place_letter_ring(
 
 /// How far from an end of its path a line of repeated letters keeps them:
 /// a space and a letter's gap, which grows with how steep the line runs
-/// there ([`Band::air`]); and which way its letters are read there.
+/// there ([`Band::air`]); how much room the line takes across itself there
+/// ([`across`](Self::across)); and which way its letters are read.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct EndAir {
     space: f32,
@@ -746,6 +747,9 @@ pub(crate) struct EndAir {
     size: f32,
     leftward: bool,
     pub(crate) nested: bool,
+    /// How far its tallest and its lowest letter reach from the path, the
+    /// further of the two.
+    tall: f32,
 }
 
 impl EndAir {
@@ -758,20 +762,45 @@ impl EndAir {
             size: pattern.size,
             leftward: pattern.leftward,
             nested: false,
+            tall: 0.0,
         }
     }
 
-    /// What a line of `run`, laid with its inks and with `spacing`, keeps;
-    /// `None` where no letter of it is drawn. O(its glyphs).
-    pub(crate) fn of_line(run: &ShapedRun, spacing: f32) -> Option<EndAir> {
-        let pattern = Pattern::of(run)?;
+    /// What a line of `run`, laid with `spacing`, keeps; `None` where no
+    /// letter of it is drawn. An inking of the run.
+    pub(crate) fn of_line(run: &ShapedRun, spacing: f32, fs: &mut FontSystem) -> Option<EndAir> {
+        let (drawn, centers) = inked_with_bands(run, fs);
+        let pattern = Pattern::of(&drawn)?;
         let wanted = pattern.wanted(open_spacing(spacing));
+        let band = Band {
+            offset: 0.0,
+            centers: centers.into(),
+            stacked: pattern.stacked(),
+        };
+        let reach = |glyph: &GlyphMetrics| {
+            let ink = glyph.ink?;
+            let path = band.anchor(glyph, ink);
+            Some((path - ink.min.y).max(ink.max.y - path))
+        };
         Some(EndAir {
             // `run` is listed as it is drawn, whichever way it is read.
             leftward: leftward::is_leftward(run),
             nested: leftward::is_nested(run),
+            tall: drawn.glyphs.iter().filter_map(reach).fold(0.0, f32::max),
             ..EndAir::of(&pattern, wanted)
         })
+    }
+
+    /// How far apart this line and one beside it lie where they run along
+    /// `way`, center to center, for no letter of the one to come nearer a
+    /// letter of the other than its own end air: its letters stand
+    /// upright, so a level line takes their height, twice what the tallest
+    /// or the lowest reaches from the path, whichever is more, for the line
+    /// beside it may hold a letter that reaches as far the other way; and
+    /// one that climbs or falls takes their width. O(1).
+    pub(crate) fn across(&self, way: Vec2) -> f32 {
+        let way = way.abs();
+        2.0 * self.tall * way.x + self.wide * way.y + self.space + self.wanted
     }
 
     /// At an end where the line runs along `way`.

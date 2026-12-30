@@ -1697,7 +1697,7 @@ fn test_the_untangle_ceiling_is_overshot_by_one_lane_at_most() {
         })
         .collect();
     UNTANGLE_SAMPLED.with(|c| c.set(0));
-    let (_, cut) = under_ceiling(|| untangle(&lanes));
+    let (_, cut) = under_ceiling(|| untangle(&lanes, false));
     let sampled = UNTANGLE_SAMPLED.with(std::cell::Cell::get);
     assert!(
         cut && 128 * 65_536 > 4 * MAX_UNTANGLE_SAMPLES,
