@@ -4213,9 +4213,11 @@ fn test_the_flow_properties_find_a_frame_past_its_work() {
 /// that reports nothing — capped silently — and one whose setup counted
 /// a table of other samples than `setup_table_samples` said it builds
 /// (ruling B16.3a). A ring cut before one copy is the path's cut, owed no
-/// report.
+/// report, and so is one of letters that lacks a letter of its copy,
+/// however many glyphs it lays (#425).
 ///
-/// Control: with each of the five never failing, red (that one).
+/// Control: with each of the five never failing, red (that one); with a
+/// copy told by its count of glyphs alone, red (a letter of its one copy).
 #[test]
 fn test_the_flow_properties_find_a_ring_past_its_work() {
     use crate::flow::place::halves::frame_budget;
@@ -4285,6 +4287,30 @@ fn test_the_flow_properties_find_a_ring_past_its_work() {
     assert!(
         ring(&laid(run.glyphs.len() - 1, true), &trace).is_ok(),
         "precondition: a ring the path cut before one copy, reporting nothing, holds"
+    );
+    // Of letters: `ab—` cut to `a`, its dash at both meetings, counts a
+    // copy's glyphs and keeps none; with its `b` it keeps one.
+    let run = with_fonts(|fs| real_run("ab\u{2014}", &flow, fs));
+    trace.spent = 0;
+    let ring = |glyphs: &[u32]| {
+        let glyphs = glyphs.iter().map(|&glyph| PlacedGlyph {
+            glyph,
+            pos: Vec2::ZERO,
+        });
+        let placed = PlacedRun {
+            glyphs: glyphs.collect(),
+            truncated: true,
+            pushed: 0.0,
+        };
+        InputWork::default().ring(&run, cap, 0, 0, &placed, &trace, "a ring")
+    };
+    assert!(
+        run.glyphs.len() == 3 && ring(&[0, 2, 2]).is_ok(),
+        "a ring the path cut before a letter of its one copy, reporting nothing, holds"
+    );
+    assert!(
+        ring(&[0, 2, 1, 2]).is_err(),
+        "a ring of letters cut past its first copy, reporting nothing, fails"
     );
     // Its path's table (ruling B16.3a): within what it may take, and
     // counted as `setup_table_samples` says it is built.
@@ -4596,6 +4622,19 @@ fn test_the_flow_properties_find_an_open_placement_past_its_work() {
         pitched(&capped, &reported).is_ok(),
         "precondition: a whole-glyph placement held to its cap and reported holds"
     );
+}
+
+/// What `flow_raw` found on CI: a ring that repeats a text ending in six
+/// rules, round a frame too short for one copy. It lacks the text's last
+/// two letters and lays the rules at both its meetings: 50 glyphs where a
+/// copy has 46, cut by its path alone, so it owes no report (#425).
+///
+/// Control: with a copy told by its count of glyphs alone, red ("a ring
+/// cut at 50 glyphs of 46 a copy, its cap 154, reported nothing").
+#[test]
+fn test_flow_raw_finding_a_ring_of_letters_cut_by_its_path_owes_no_report() {
+    let found = "IIIIIIIIIIIIIIIIIIII\u{2500}\u{2500}\u{2500}aaabaaacaaaaaaaaa\u{2550}\u{2550}\u{2550}\u{2501}\u{2501}\u{2501}";
+    check_flow_bytes(found.as_bytes()).unwrap_or_else(|why| panic!("{why}"));
 }
 
 /// R45.1's property: an input whose frames may take more than one input

@@ -1784,26 +1784,29 @@ element.
     an arc may hold fewer copies than at the origin. A `Once` or
     `Spread` line is never cut to the level part; only a line its half
     cannot hold at its font's gap is cut, a `Fit` frame shrunk first.
-  - **A pattern and a connector read stretch by stretch**. On a `Repeat`
-    ring and every connector, the walk (the fit mode) decides which
+  - **A connector reads stretch by stretch**. Along one, but for a
+    `Repeat` of letters (below), the walk (the fit mode) decides which
     clusters are placed and which stretch — rightward, leftward,
     downward, upward, by each step's dominant direction — each lies in,
     a word a boundary would tear moved whole to one side; then the same
     clusters are laid in reading order, each leftward and upward
     stretch's last to first, each stretch in its own part of the path,
     borrowing room only from a neighbor read its way. A tight turn
-    through vertical makes no stretch of its own (a hysteresis); a loop
-    reads like a seal. An ornament, with no letter or digit, has no
-    reading direction and is placed as walked, each glyph stepped by
-    its ink, not a line-high box, and set as far from the last glyph's
-    ink as a line would set them, so a ring's gaps are even where its
-    outline runs steep and round its corners (ruling R31). Two marks the
-    font sets touching, as it does `──`, keep a beat instead: as far
-    from center to center as in a row, plus the spacing, all the way
-    round, and never nearer than where their inks just touch (ruling
-    B52.5, `kept_gap`). The one exception to
-    keeping the walk's glyphs:
-    with no slack and a zero gap, the end is cut — filler copies or
+    through vertical makes no stretch of its own (a hysteresis). A
+    `Repeat` of letters is [one
+    thread](format/schema.md#rings-of-letters) of whole words, read from
+    its left end to its right end, parted only where the path runs back
+    for longer than a word, a word left out where it would lie over
+    another (ruling B63.1). An ornament, with no letter
+    or digit, has no reading direction and is placed as walked, each
+    glyph stepped by its ink, not a line-high box, and set as far from
+    the last glyph's ink as a line would set them, so a ring's gaps are
+    even where its outline runs steep and round its corners (ruling
+    R31). Two marks the font sets touching, as it does `──`, keep a beat
+    instead: as far from center to center as in a row, plus the spacing,
+    all the way round, and never nearer than where their inks just touch
+    (ruling B52.5, `kept_gap`). The one exception to keeping the walk's
+    glyphs: with no slack and a zero gap, the end is cut — filler copies or
     repeat clusters first.
 
   - **A directional ring** (#324; `flow/place/directional.rs`,
@@ -1851,26 +1854,26 @@ element.
 - **Fit modes** say what happens when text and path differ in length:
   `Once` (with an optional filler, appended to the run in the flow's
   style), `Repeat` (reusing the run's glyph indices; around a closed
-  outline, whole copies evenly spaced so the ring closes without a
-  seam, rulings R29 and R31, a ring's `spacing` more between every two
-  steps, the whole ring pushed out by the least one distance at which
-  every ink's box clears the outline, ruling B52.2,
-  `flow/place/clear.rs`, its work under a frame's budget, #310; along an open path every
-  mode's work is under one too, and a connector's whole-glyph pattern's,
-  #313), `Spread` and `Fit`
+  outline, whole copies evenly spaced so the ring closes without a seam,
+  rulings R29 and R31 — copies of a text with letters as two lines that
+  read, ruling B63.1, `flow/place/halves/letters.rs` — a ring's
+  `spacing` more between every two steps, the whole ring pushed out by
+  the least one distance at which every ink's box clears the outline,
+  ruling B52.2, `flow/place/clear.rs`, its work under a frame's budget,
+  #310; along an open path every mode's work is under one too, and a
+  connector's whole-glyph pattern's, #313), `Spread` and `Fit`
   (rescaling the run), the last two solved so the last cluster ends at
-  the path's end. On a frame they part and size its two lines, which
-  its `span` then lays along its halves.
-  Text too long is cut to the longest prefix, in reading order, that
-  fits — a right-to-left run keeps its beginning — and never
-  overlaps. A rescale — `Fit`'s probes, R27's sizing of a frame's
-  lines — shapes nothing (#304): the rescaled buffer takes the run's
-  shaping and is only laid out at the new size, glyph for glyph what
-  shaping it again lays out (`flow::shape::resized_buffer`); only a
-  filler, or text holding a tab, is shaped again. An ornament's inks
-  are read off its outlines once per glyph and size, and kept
-  (`fonts::cached_outline_bounds`, per thread, used under the font
-  lock's guard).
+  the path's end. On a frame they part and size its two lines, which its
+  `span` then lays along its halves. Text too long is cut to the longest
+  prefix, in reading order, that fits — a right-to-left run keeps its
+  beginning — and never overlaps. A rescale — `Fit`'s probes, R27's
+  sizing of a frame's lines — shapes nothing (#304): the rescaled buffer
+  takes the run's shaping and is only laid out at the new size, glyph
+  for glyph what shaping it again lays out
+  (`flow::shape::resized_buffer`); only a filler, or text holding a tab,
+  is shaped again. An ornament's inks are read off its outlines once per
+  glyph and size, and kept (`fonts::cached_outline_bounds`, per thread,
+  used under the font lock's guard).
 - **Hit mapping.** Every glyph names its span and its bytes of that
   span's text (`GlyphMetrics`, `ShapedBox::glyph_spans`); a filler
   glyph names `FILLER_SPAN`. No paragraph separator is drawn. A box

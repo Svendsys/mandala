@@ -1230,6 +1230,49 @@ impl ArcPath {
         ArcPath::from_stretches(stretches, origin, 0.0)
     }
 
+    /// The path walked from its end to its start, through the tables it
+    /// was built with: it builds none of its own
+    /// ([`table_samples`](Self::table_samples) is 0).
+    ///
+    /// Cost: O(samples), copied.
+    pub(crate) fn reversed(&self) -> Self {
+        let turned = |stretch: &Stretch| match stretch {
+            Stretch::Line { from, dir, len } => Stretch::Line {
+                from: *from + *dir * *len,
+                dir: -*dir,
+                len: *len,
+            },
+            Stretch::Arc {
+                center,
+                radius,
+                angle,
+                turn,
+                len,
+            } => Stretch::Arc {
+                center: *center,
+                radius: *radius,
+                angle: angle + turn * len / radius,
+                turn: -turn,
+                len: *len,
+            },
+            Stretch::Table {
+                param,
+                params,
+                distances,
+                ..
+            } => Stretch::Table {
+                param: *param,
+                params: params.iter().rev().copied().collect(),
+                distances: distances.iter().rev().map(|d| stretch.len() - d).collect(),
+                cursor: Cell::new(0),
+            },
+        };
+        let (end, _) = self.at(self.length);
+        let mut path = ArcPath::from_stretches(self.stretches.iter().rev().map(turned), end, -self.winding);
+        path.table_samples = 0;
+        path
+    }
+
     /// The path's length, `P`: finite, and at most [`MAX_PATH_LENGTH`] to
     /// the rounding of its stretches' `f32` sum — the limit is held on
     /// their sum in `f64`, and each of their additions in `f32` may round

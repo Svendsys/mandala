@@ -31,6 +31,9 @@ pub mod flow_fuzz;
 #[cfg(test)]
 mod flow_fuzz_tests;
 pub mod halves_tests;
+/// Repeated letters, round a ring and along a line (#425).
+#[cfg(test)]
+mod letters_tests;
 /// The longest path placement lays (#363).
 pub mod limit_tests;
 pub mod lines_tests;
