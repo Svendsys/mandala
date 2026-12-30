@@ -17,6 +17,7 @@ use crate::document::tests::writer_support::{request, single};
 use crate::document::writer::EditRequest;
 use crate::flow::Rect;
 use crate::gfx_structs::run::RunShape;
+use crate::projection::behind::meet;
 use crate::projection::stages::glyph_ink;
 use crate::projection::tests::maps::{ident, kid, kids, load_map, merged, node, text_section};
 use crate::projection::tests::support::Projected;
@@ -661,4 +662,39 @@ fn test_voice_in_a_crowd_of_lines_asks_within_its_bound() {
         assert!(tried > 0, "it asks");
         assert!(tried < 60_000, "{lines} lines, {tried} tried");
     }
+}
+
+/// **What a line keeps of itself finds every box of it again**: asked about
+/// small texts all over a map of lines straight and curved, of dots, of
+/// letters with a gap after them and with labels, the index says what every
+/// box of every line says.
+///
+/// Control, seen red: the box between two glyphs found from the second of
+/// them alone.
+#[test]
+fn test_whole_lines_are_found_from_the_glyphs_kept() {
+    let body = |text: &str| json!([{"text": text}]);
+    let link = |to: u32, of: Value| merged(json!({"to": to}), of);
+    let p = Projected::new(load_map(json!({"nodes": [
+        node(1, None, json!({"position": [0.0, 0.0], "links": [
+            link(2, json!({"straight": true, "label": {"spans": body("a label of it")}})),
+            link(3, json!({"spans": body("ab   ")})),
+            link(4, json!({"spans": body("·"), "size": 30.0})),
+        ]})),
+        node(2, None, json!({"position": [900.0, 500.0]})),
+        node(3, None, json!({"position": [-700.0, 600.0]})),
+        node(4, None, json!({"position": [100.0, 900.0]})),
+    ]})));
+    let (whole, boxes) = (&p.projector.whole, p.projector.whole.all_boxes());
+    let mut met = [0, 0];
+    for x in -350..500 {
+        for y in 0..240 {
+            let at = Vec2::new(2.0 * x as f32, 4.0 * y as f32);
+            let text = Rect::new(at, Vec2::splat(1.0));
+            let through = whole.through(text).0;
+            assert_eq!(through, boxes.iter().any(|b| meet(b, &text)), "{text:?}");
+            met[usize::from(through)] += 1;
+        }
+    }
+    assert!(met.iter().all(|&n| n > 1_000), "{met:?}");
 }

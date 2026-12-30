@@ -39,7 +39,6 @@ use crate::projection::state::{
 };
 use crate::projection::structure::element;
 use crate::projection::voice;
-use crate::projection::whole;
 use crate::projection::Projector;
 
 /// The phases of an update, in order.
@@ -1296,7 +1295,7 @@ impl Projector {
     /// O(the paths there).
     pub(crate) fn leave_junctions(&mut self, id: NodeId, work: &mut PhaseWork) {
         self.come_near(id, work);
-        self.whole.set(id, &[], &mut work.unsettled);
+        self.whole.set(id, Vec::new(), 0.0, &mut work.unsettled);
         let keys: Vec<JunctionKey> = match self.units.get_mut(&id).map(|u| &mut u.body) {
             Some(UnitBody::Line(line)) => std::mem::take(&mut line.attach)
                 .iter()
@@ -1736,8 +1735,8 @@ impl Projector {
         };
         // For the voices (#427): at an opacity of 0 it draws nothing.
         let shown = line.laid.iter().flatten().filter(|_| opacity > 0.0);
-        let boxes = whole::line_boxes(shown, line_points(line));
-        self.whole.set(id, &boxes, &mut work.unsettled);
+        let (shown, points) = (shown.cloned().collect(), line_points(line));
+        self.whole.set(id, shown, points, &mut work.unsettled);
     }
 
     /// Draw the line `id` as a far line (#316): at each end a voice
@@ -1788,7 +1787,7 @@ impl Projector {
         }
         line.label.center = None;
         line.laid = Default::default();
-        self.whole.set(id, &[], &mut work.unsettled);
+        self.whole.set(id, Vec::new(), 0.0, &mut work.unsettled);
         let key = line.flows[0].flow.as_ref().map(|f| f.key.clone());
         let spans = key.as_ref().map_or(&[][..], |key| &key.spans);
         let styles = [spans.first(), spans.last()].map(|span| span.map_or(text, |(_, style)| style));
