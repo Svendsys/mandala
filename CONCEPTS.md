@@ -1796,7 +1796,8 @@ element.
     `Repeat` of letters is [one
     thread](format/schema.md#rings-of-letters) of whole words, read from
     its left end to its right end, parted only where the path runs back
-    for longer than a word (ruling B63.1). An ornament, with no letter
+    for longer than a word, a word left out where it would lie over
+    another (ruling B63.1). An ornament, with no letter
     or digit, has no reading direction and is placed as walked, each
     glyph stepped by its ink, not a line-high box, and set as far from
     the last glyph's ink as a line would set them, so a ring's gaps are

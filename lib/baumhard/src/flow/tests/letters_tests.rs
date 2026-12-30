@@ -1099,19 +1099,21 @@ fn test_flow_letters_a_line_that_turns_back_reads_onward() {
 /// Beside a node a line runs level for a word or two before it turns: no
 /// whole word there is laid backward where the pattern's longest has room,
 /// at the length the font sets it, a space and two gaps between the end and
-/// the bend, and a letter in the bend. Random S lines and hooks with such
-/// ends, drawn either way and mirrored. And where few letters stand there,
-/// they stand no further apart than a line is opened.
+/// the bend, and a letter in the bend, and such a run holds a word, but
+/// where another part of the line fills its place. Random S lines and hooks
+/// with such ends, drawn either way and mirrored. And where few letters
+/// stand there, they stand no further apart than a line is opened.
 ///
 /// Controls, each red for the words quoted: a level end that has to be as
 /// long as the word and a space, the level run alone as its room, or as much
 /// kept free on it at the turn as beyond ("is laid backward"); few letters
-/// opened out from end to end ("apart, and stand alone").
+/// opened out from end to end ("apart, and stand alone"); a line's last
+/// word left out ("nothing stands in").
 #[test]
 fn test_flow_letters_a_short_end_beside_a_node_reads_onward() {
     let v = Vec2::new;
     let mut seeded = Seeded(0x51ed);
-    let (mut roomy, mut along_with) = (0, 0);
+    let (mut roomy, mut along_with, mut taken) = (0, 0, 0);
     for text in PATTERNS.into_iter().cycle().take(40 * PATTERNS.len()) {
         let points = seeded.within(9.0, 20.0);
         let level = along(
@@ -1158,6 +1160,7 @@ fn test_flow_letters_a_short_end_beside_a_node_reads_onward() {
         let read = along(text, points, &path, 0.0);
         let onward = if text.starts_with('ש') { -1.0 } else { 1.0 };
         let at = places(&path, &read.inks);
+        let table = crate::flow::path::ArcPath::open(&path, 1.0);
         let copy: Vec<&str> = text.split_whitespace().collect();
         let begins = begins(&copy, &read.inks);
         let starts: Vec<usize> = (0..at.len()).filter(|&k| begins[k]).collect();
@@ -1167,10 +1170,20 @@ fn test_flow_letters_a_short_end_beside_a_node_reads_onward() {
         // end of the word round the bend.
         let has_room = |part: &(f32, f32, f32)| room_of(&path, part, 0.7 * points) >= word + 0.35 * points;
         for part in parts.iter().filter(|part| has_room(part)) {
-            assert!(
-                at.iter().any(|at| part.0 <= *at && *at <= part.1),
-                "{what}: nothing stands in {part:?}, where {word} has room"
-            );
+            // Unless another part of the line reads within a letter of it.
+            if !at.iter().any(|at| part.0 <= *at && *at <= part.1) {
+                let on = [0.25, 0.5, 0.75].map(|share| table.at(part.0 + share * (part.1 - part.0)).0);
+                let near = |on: &Vec2| {
+                    let off = |ink: &Ink| (on.clamp(ink.at.0, ink.at.1) - on).length();
+                    read.inks.iter().any(|ink| off(ink) < points)
+                };
+                let filled = on.iter().any(near);
+                assert!(
+                    filled,
+                    "{what}: nothing stands in {part:?}, where {word} has room"
+                );
+                taken += 1;
+            }
             roomy += 1;
         }
         for (start, end) in starts.iter().copied().zip(ends) {
@@ -1210,28 +1223,27 @@ fn test_flow_letters_a_short_end_beside_a_node_reads_onward() {
         }
     }
     assert!(
-        roomy > 200 && along_with > 10,
-        "the sweep has {roomy} level parts with room for a word and {along_with} words that go along"
+        roomy > 200 && along_with > 10 && 50 * taken < roomy,
+        "the sweep has {roomy} level parts with room for a word, {taken} of them taken by another part \
+         of the line, and {along_with} words that go along"
     );
 }
 
 /// Patterns of other scripts and marks lie as evenly: words read leftward
-/// with an ornament, words of ideographs, a line break and a tab
-/// between words.
+/// with an ornament, square signs written with spaces and without, a line
+/// break and a tab between words.
 ///
 /// Control: the letters set by their advances, red ("is even").
 #[test]
 fn test_flow_letters_every_script_is_evenly_set() {
-    // Whatever face draws the ideographs, their ink is read from it.
-    let _any = crate::util::test_faces::any_face();
     // A tab reaches the next of its text's stops: one, of one width, and
     // wide enough to round a small outline's corner whole.
     let small = (90.0, 60.0);
     let large = (240.0, 150.0);
     let texts = [
         ("עת לכל ✦ ", small),
-        ("春夏 秋冬 ", small),
-        ("春夏秋冬", small),
+        ("\u{13000}\u{13153} \u{131CB}\u{13216} ", small),
+        ("\u{13000}\u{13153}\u{131CB}\u{13216}", small),
         ("a\nseason ", small),
         ("season\t", large),
     ];
@@ -1271,18 +1283,61 @@ fn test_flow_letters_every_script_is_evenly_set() {
     assert!(level > 30, "letters lie level in {level} of them");
 }
 
-/// An emoji of several characters among letters, whose picture has no
-/// outline to read: every copy is laid whole, and no two neighbors' cells
-/// leave a hole, round a ring and along a line.
+/// An emoji of several characters among letters, whose pictures have no
+/// outline to read, stands whole and as evenly as a letter, by its cell:
+/// round a ring and along a line.
 ///
-/// Control: a part of the laid glyphs left out, of the ring's and then of
-/// the line's, red ("two neighbors stand").
+/// Control: the cell of a glyph with no outline not read, so that it is
+/// laid as a space, red ("torn at").
 #[test]
-fn test_flow_letters_an_emoji_leaves_no_hole() {
-    // Whatever face draws the emoji, its cell is read from the run.
-    let _any = crate::util::test_faces::any_face();
+fn test_flow_letters_an_emoji_is_evenly_set() {
     let points = 12.0;
-    for text in ["a season 👩\u{200d}👩\u{200d}👧 ", "a👩\u{200d}👩\u{200d}👧"] {
+    let emoji = "🌸\u{200d}🌸\u{200d}🌸";
+    // Its cluster's cell, as one ink of the emoji's bytes.
+    let read = |text: &str, read: &Read| -> Vec<Ink> {
+        let from = text.find(emoji).expect("the text holds it");
+        let drawn = inks(&read.run, &read.placed);
+        let (mut all, mut after_space): (Vec<Ink>, bool) = (Vec::new(), false);
+        let mut pictures = 0;
+        for (of, ink) in read.placed.glyphs.iter().zip(drawn) {
+            let glyph = &read.run.glyphs[of.glyph as usize];
+            let first = text[glyph.bytes.clone()]
+                .chars()
+                .next()
+                .expect("a glyph is of some text");
+            let cell = (of.pos, of.pos + Vec2::new(glyph.advance, read.run.line_height));
+            if first.is_whitespace() {
+                after_space = true;
+            } else if !glyph.bytes.contains(&from) {
+                let at = ink.expect("a letter is drawn");
+                all.push(Ink {
+                    glyph: first,
+                    at,
+                    after_space,
+                });
+                after_space = false;
+            } else if pictures % 3 == 0 {
+                all.push(Ink {
+                    glyph: first,
+                    at: cell,
+                    after_space,
+                });
+                (pictures, after_space) = (pictures + 1, false);
+            } else {
+                let last = all.last_mut().expect("its first picture");
+                assert!(
+                    (last.at.1.x - cell.0.x).abs() < 0.01,
+                    "{text:?}: torn at {}",
+                    cell.0
+                );
+                last.at.1 = cell.1;
+                pictures += 1;
+            }
+        }
+        assert!(pictures > 6 && pictures % 3 == 0, "{text:?}: {pictures} pictures");
+        all
+    };
+    for text in ["a season 🌸\u{200d}🌸\u{200d}🌸 ", "so🌸\u{200d}🌸\u{200d}🌸"] {
         let rect = Rect::new(Vec2::ZERO, Vec2::new(240.0, 150.0));
         let radius = Percent::new(60);
         let ring_ = Ring {
@@ -1296,33 +1351,134 @@ fn test_flow_letters_an_emoji_leaves_no_hole() {
         let round = ring(&ring_, TOP, Direction::Clockwise);
         let bent = level_ended(Vec2::new(480.0, -150.0));
         let line = along(text, points, &[bent], 0.0);
-        for (what, read, closed) in [("round", &round, true), ("along a line", &line, false)] {
-            assert!(
-                !read.trace.capped && !read.placed.truncated,
-                "{text:?} {what}: laid"
-            );
-            let cell = |of: &PlacedGlyph| {
-                let glyph = &read.run.glyphs[of.glyph as usize];
-                let size = Vec2::new(glyph.advance, read.run.line_height);
-                let white = text[glyph.bytes.clone()].trim().is_empty();
-                (!white && glyph.advance > 0.0).then_some((of.pos, of.pos + size))
-            };
-            let mut cells: Vec<_> = read.placed.glyphs.iter().filter_map(cell).collect();
-            assert!(cells.len() > 20, "{text:?} {what}: {} glyphs", cells.len());
-            if closed {
-                // Its two lines lie one after the other: read all round.
-                let angle = |cell: &(Vec2, Vec2)| (center(*cell) - rect.center()).to_angle();
-                cells.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
-                cells.push(cells[0]);
-            }
-            for two in cells.windows(2) {
-                let apart = gap(two[0], two[1]);
-                assert!(
-                    apart < read.space(text) + 0.5 * points,
-                    "{text:?} {what}: two neighbors stand {apart} apart at {}",
-                    two[0].0
-                );
-            }
-        }
+        assert!(!round.trace.capped && !line.trace.capped, "{text:?}: laid");
+        let laid = read(text, &round);
+        let (first, second) = lines_of(&laid);
+        let pairs = all_round(&ring_, first, second);
+        assert!(assert_even(&ring_.what, &pairs, points, round.space(text)).is_some());
+        let laid = read(text, &line);
+        let pairs: Vec<Neighbors> = laid
+            .windows(2)
+            .map(|two| neighbors(&two[0], &two[1], two[1].after_space))
+            .collect();
+        let what = format!("{text:?} along {bent:?}");
+        assert!(assert_even(&what, &pairs, points, line.space(text)).is_some());
     }
+}
+
+/// Two of `inks` of which one lies over the other by more than `over` each
+/// way.
+fn one_over_another(inks: &[Ink], over: f32) -> Option<(&Ink, &Ink)> {
+    let lies = |a: &Ink, b: &Ink| (a.at.1.min(b.at.1) - a.at.0.max(b.at.0)).min_element() > over;
+    let mut pairs = (0..inks.len()).flat_map(|i| (i + 1..inks.len()).map(move |j| (&inks[i], &inks[j])));
+    pairs.find(|(a, b)| lies(a, b))
+}
+
+/// How far the barest place of a path lies from the nearest of `inks`, and
+/// that place.
+fn barest(path: &[Curve], inks: &[Ink]) -> (f32, Vec2) {
+    let table = crate::flow::path::ArcPath::open(path, 1.0);
+    let bare = |s: f32| {
+        let at = table.at(s).0;
+        let off = |ink: &Ink| (at.clamp(ink.at.0, ink.at.1) - at).length();
+        (inks.iter().map(off).fold(f32::INFINITY, f32::min), at)
+    };
+    let steps = (0..=(table.length() / 4.0) as usize).map(|k| bare(k as f32 * 4.0));
+    steps.max_by(|a, b| a.0.total_cmp(&b.0)).unwrap()
+}
+
+/// No letter lies over another, however sharp a line's turns and wherever
+/// it crosses itself, along random connectors, needles narrower than a
+/// line is high, and zigzags; and no place on it is bare further than a
+/// word reaches. A line that turns sharply back holds every word that a
+/// longer way round the turn makes room for.
+///
+/// Controls: turns with no room for a space parted by no more than that
+/// along the line, and no word left out, as before #428's review ("one
+/// letter lies over another"); no word left out alone, for the same words;
+/// words left out well before they touch ("bare at"); such turns parted by
+/// no more than a space, the words over one another left out ("a word left
+/// out").
+#[test]
+fn test_flow_letters_no_letter_lies_over_another() {
+    let mut seeded = Seeded(0x6b63);
+    let doubled_back = (
+        "a season \u{2726} ",
+        19.47,
+        vec![
+            Curve::Cubic(
+                Vec2::ZERO,
+                Vec2::new(-165.0, 0.0),
+                Vec2::new(-361.0, 81.0),
+                Vec2::new(-412.0, 94.0),
+            ),
+            Curve::Cubic(
+                Vec2::new(-412.0, 94.0),
+                Vec2::new(-463.0, 107.0),
+                Vec2::new(-260.0, 80.0),
+                Vec2::new(-304.0, 80.0),
+            ),
+        ],
+    );
+    let random = (0..200).map(|n| {
+        let text = *seeded.one(&[
+            "a season \u{2726} ",
+            "to everything there is ",
+            "season ",
+            "HELLO WORLD ",
+        ]);
+        let points = seeded.within(9.0, 20.0);
+        let mut to = |x: f32, y: f32| Vec2::new(seeded.within(-x, x), seeded.within(-y, y));
+        let path = match n % 3 {
+            // A connector with bent control points.
+            0 => {
+                let end = to(500.0, 300.0);
+                vec![Curve::Cubic(
+                    Vec2::ZERO,
+                    to(350.0, 200.0),
+                    end + to(350.0, 200.0),
+                    end,
+                )]
+            }
+            // One narrower than a line is high.
+            1 => {
+                let end = to(300.0, 60.0);
+                vec![Curve::Cubic(
+                    Vec2::ZERO,
+                    to(500.0, 60.0),
+                    end + to(500.0, 60.0),
+                    end,
+                )]
+            }
+            // A zigzag.
+            _ => {
+                let mut at = Vec2::ZERO;
+                let mut on = || {
+                    let from = at;
+                    at += to(300.0, 120.0);
+                    Curve::Line(from, at)
+                };
+                (0..4).map(|_| on()).collect()
+            }
+        };
+        (text, points, path)
+    });
+    for (text, points, path) in std::iter::once(doubled_back.clone()).chain(random) {
+        let read = along(text, points, &path, 0.0);
+        let what = format!("{text:?} at {points} along {path:?}");
+        let over = one_over_another(&read.inks, 0.03 * points);
+        assert!(over.is_none(), "{what}: one letter lies over another: {over:?}");
+        let (far, at) = barest(&path, &read.inks);
+        let long = read.longest_word(text);
+        assert!(
+            far <= 1.25 * long,
+            "{what}: bare at {at}, {far} off the next letter, the longest word {long}"
+        );
+    }
+    let (text, points, path) = doubled_back;
+    let whole = along(text, points, &path, 0.0).inks.len();
+    assert!(
+        whole >= 38,
+        "a word left out where a longer way round the turn clears it: {whole} letters"
+    );
 }

@@ -750,10 +750,12 @@ pub(in crate::flow::place) fn place_letter_ring(
 
 /// `run`, which holds letters, repeated along an open path, at most `cap`
 /// glyphs, its work within a placement's budget: one thread, read from its
-/// left end to its right end, parted where the path runs back with
-/// room for its longest word ([`LetterLine::stretches`]). Each part holds whole copies,
-/// or else whole words, at the font's own gap and `spacing`, and the next
-/// goes on with the word after. `None` where no letter of it is drawn.
+/// left end to its right end, parted where the path runs back with room
+/// for its longest word ([`LetterLine::stretches`]). Each part holds whole
+/// copies, or else whole words, at the font's own gap and `spacing`, and
+/// the next goes on with the word after; a word that would lie over one
+/// before it is left out ([`LetterLine::apart`]). `None` where no letter of
+/// it is drawn.
 ///
 /// Cost: an inking of the run, the path's tables, a lay or two of the
 /// longest words for each stretch that may turn, and O(glyphs laid) a lay:
@@ -825,7 +827,7 @@ pub(in crate::flow::place) fn place_letter_line(
             let (path, stretch) = turned(stretch);
             line.spare(&line_walk(path, &drawn, false), &stretch, cap)
         };
-        let mut placed = Vec::new();
+        let (mut placed, mut words) = (Vec::new(), Vec::new());
         let mut next = 0;
         let walk = line_walk(&ahead, &drawn, false);
         for stretch in line.stretches(&walk, run.line_height, spare) {
@@ -833,12 +835,13 @@ pub(in crate::flow::place) fn place_letter_line(
             let walk = line_walk(path, &drawn, false);
             let laid;
             (laid, next) = line.stretch(&walk, &stretch, next, cap - placed.len());
+            words.extend(line.words_in(&laid, placed.len()));
             placed.extend(laid);
         }
         if line.pattern.leftward {
             mirror(&mut placed, &drawn, 0.0);
         }
-        placed
+        line.apart(placed, &words)
     });
     let placed = PlacedRun {
         truncated: glyphs.is_empty() || line.cut.get() || line.loss.get() == Some(RingLoss::Short),
@@ -972,6 +975,11 @@ const PLUMB: f32 = 0.05;
 /// apart they lie, as a share of the size.
 const CLEARANCES: usize = 16;
 const CLEARANCE_STEP: f32 = 0.125;
+
+/// How far one ink of a line may reach over another before its word is
+/// left out ([`LetterLine::apart`]), as a share of the size: what two that
+/// stand by one another in a bend may touch.
+const TOUCHING: f32 = 0.02;
 
 /// The most clusters of a stretch that end with a whole copy, with a whole
 /// word and with any, and how far short of its end each ends.
@@ -1264,20 +1272,21 @@ impl LetterLine<'_> {
     /// at most as far as `most` of each, for the two to stand a space
     /// apart, beside one another or one above the other: each the same,
     /// but that the short arm of a hook keeps the room its word needs, and
-    /// the long one makes up for it. Only as far as a space takes along
-    /// the line where its arms are nowhere near the turn so far apart, and
-    /// `None` where the two have less.
+    /// the long one makes up for it. Where its arms are nowhere near the
+    /// turn so far apart, the least that clears one ink of the other; where
+    /// that is nowhere either, as far as a space takes along the line, and
+    /// [`apart`](Self::apart) leaves out what lies over another. `None`
+    /// where the two have less than that space.
     ///
-    /// Cost: at most [`CLEARANCES`] pairs of path lookups.
+    /// Cost: at most twice [`CLEARANCES`] pairs of path lookups.
     fn clear(&self, walk: &PathWalk<'_>, s: f32, most: [f32; 2]) -> Option<[f32; 2]> {
-        let owed = self.ink + self.space + self.wanted;
         let half = 0.5 * self.space + self.gap(walk, s);
         let step = CLEARANCE_STEP * self.pattern.size;
         let kept = |k: usize| {
             let each = most.map(|most| most.min(half + k as f32 * step));
             [0, 1].map(|arm| each[arm].max(2.0 * half - each[1 - arm]).min(most[arm]))
         };
-        let clears = |kept: &[f32; 2]| {
+        let clears = |kept: &[f32; 2], owed: Vec2| {
             self.work.track_read(4);
             let middle = |way: f32, kept: f32| {
                 let edge = s + way * kept;
@@ -1291,7 +1300,9 @@ impl LetterLine<'_> {
         if most[0] + most[1] < 2.0 * half {
             return None;
         }
-        Some((0..CLEARANCES).map(kept).find(clears).unwrap_or_else(|| kept(0)))
+        let least = |owed: Vec2| (0..CLEARANCES).map(kept).find(|kept| clears(kept, owed));
+        let spaced = least(self.ink + self.space + self.wanted);
+        Some(spaced.or_else(|| least(self.ink)).unwrap_or_else(|| kept(0)))
     }
 
     /// How many of the pattern's clusters, repeated from cluster `next`
@@ -1359,14 +1370,106 @@ impl LetterLine<'_> {
         held
     }
 
+    /// The words of a stretch's glyphs `laid`, the first of which is the
+    /// line's glyph `first`, each as the glyphs of its clusters.
+    ///
+    /// Cost: O(glyphs).
+    fn words_in(&self, laid: &[PlacedGlyph], first: usize) -> Vec<Vec<Range<usize>>> {
+        let begins = |c: &Cluster| {
+            laid.first()
+                .is_some_and(|glyph| c.glyphs.start == glyph.glyph as usize)
+        };
+        let from = self.copy.iter().position(begins).unwrap_or(0);
+        let mut words: Vec<Vec<Range<usize>>> = Vec::new();
+        let (mut at, mut goes_on) = (0, false);
+        for k in (0..self.copy.len()).cycle().skip(from) {
+            if at >= laid.len() {
+                break;
+            }
+            let glyphs = first + at..first + at + self.copy[k].glyphs.len();
+            at += glyphs.len();
+            match words.last_mut() {
+                _ if self.copy[k].blank => {}
+                Some(word) if goes_on && k > 0 => word.push(glyphs),
+                _ => words.push(vec![glyphs]),
+            }
+            goes_on = !self.copy[k].blank;
+        }
+        self.work.walked(laid.len());
+        words
+    }
+
+    /// `placed` without the words that would lie over what is read before
+    /// them, by more than [`TOUCHING`]: where the line comes back within a
+    /// letter of itself, or crosses itself, it has room for one of the two.
+    /// Its first word stays whatever it does. All of them past the work's
+    /// budget.
+    ///
+    /// Cost: O(glyphs), each ink looked up among those within an ink of it.
+    fn apart(&self, placed: Vec<PlacedGlyph>, words: &[Vec<Range<usize>>]) -> Vec<PlacedGlyph> {
+        let over = TOUCHING * self.pattern.size;
+        let inks = self.copy.iter().filter_map(|c| c.ink);
+        let cell = inks
+            .map(|ink| (ink.max - ink.min).max_element())
+            .fold(over, f32::max);
+        // The inks kept, each with its word and its cluster in that, by the
+        // cell its middle lies in: no two further apart than a cell meet.
+        let mut kept: FxHashMap<[i32; 2], Vec<(Ink, usize, usize)>> = FxHashMap::default();
+        let mut out = vec![false; placed.len()];
+        for (word, clusters) in words.iter().enumerate() {
+            let mut stood = Vec::new();
+            let mut lies = false;
+            let glyphs = clusters.iter().enumerate();
+            for (cluster, at) in glyphs.flat_map(|(k, range)| range.clone().map(move |at| (k, at))) {
+                let glyph = &placed[at];
+                let Some(ink) = self.run.glyphs[glyph.glyph as usize].ink else {
+                    continue;
+                };
+                let ink = Ink {
+                    min: glyph.pos + ink.min,
+                    max: glyph.pos + ink.max,
+                };
+                let middle = (0.5 * (ink.min + ink.max) / cell).floor();
+                let [x, y] = [middle.x as i32, middle.y as i32];
+                let near =
+                    (-1..=1).flat_map(|i| (-1..=1).map(move |j| [x.saturating_add(i), y.saturating_add(j)]));
+                let near = near.filter_map(|cell| kept.get(&cell));
+                let looked = near.clone().map(Vec::len).sum();
+                if !self.work.affords(looked) {
+                    return placed;
+                }
+                self.work.walked(looked);
+                lies = word > 0
+                    && near.flatten().any(|(other, of, k)| {
+                        let shared = ink.max.min(other.max) - ink.min.max(other.min);
+                        (*of != word || k + 1 < cluster) && shared.min_element() > over
+                    });
+                if lies {
+                    break;
+                }
+                stood.push([x, y]);
+                kept.entry([x, y]).or_default().push((ink, word, cluster));
+            }
+            if lies {
+                for cell in stood {
+                    kept.entry(cell).and_modify(|inks| inks.truncate(inks.len() - 1));
+                }
+                clusters.iter().for_each(|at| out[at.clone()].fill(true));
+            }
+        }
+        let mut out = out.into_iter();
+        placed.into_iter().filter(|_| out.next() == Some(false)).collect()
+    }
+
     /// One stretch, from the pattern's cluster `next` on, or, where the
     /// word there is too long for it, from its shortest: whole copies, as
     /// many as it holds at the gap wanted, opened out evenly to its end
     /// ([`room`](Self::room)); where that would set the letters further
     /// apart than [`MOST_OPENED`], as many whole words as it holds, and
     /// where it holds none, as much of the first as it does. So few that
-    /// they would stand further apart, or a single ink, stand in its middle. With it, the cluster the next stretch goes on
-    /// from, where a word begins.
+    /// they would stand further apart, or a single ink, stand in its middle.
+    /// With it, the cluster the next stretch goes on from, where a word
+    /// begins.
     fn stretch(
         &self,
         walk: &PathWalk<'_>,

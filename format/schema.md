@@ -911,6 +911,8 @@ reads right to left, all of this is mirrored):
   the one that reads it downward.
 - A line nowhere level for two letters reads from its top to its bottom,
   and so does one whose ends lie one above the other.
+- Where a line comes back within a letter of itself, or crosses itself, a
+  word that would lie over one read before it is left out, its place free.
 
 `start` and `direction` have no meaning for such a ring.
 
