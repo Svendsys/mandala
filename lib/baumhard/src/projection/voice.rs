@@ -90,25 +90,35 @@ fn dimmed(style: &ResolvedText, size: f32, alpha: f32) -> ResolvedText {
 /// The spans a trail is shaped from, one a beat, of a body's `spans`: its
 /// characters in their own styles, over and over, each smaller and
 /// fainter than the one before; from the body's end back with `back`, as
-/// the line comes in there. Empty for a body of blanks.
+/// the line comes in there, so that what is read from left to right is the
+/// body either way, each blank between the characters it is between in the
+/// text. Empty for a body of blanks.
 pub(crate) fn trail_spans(
     spans: &[(String, ResolvedText)],
     count: usize,
     back: bool,
 ) -> Vec<(String, ResolvedText)> {
-    // The characters, each with the blanks after it.
+    let mut graphemes: Vec<(&str, &ResolvedText)> = spans
+        .iter()
+        .flat_map(|(text, style)| text.graphemes(true).map(move |grapheme| (grapheme, style)))
+        .collect();
+    if back {
+        graphemes.reverse();
+    }
+    // The characters, each with the blanks the trail comes to after it:
+    // the ones before the first come after the last, as the text goes
+    // round.
     let mut beats: Vec<(String, &ResolvedText)> = Vec::new();
-    for (text, style) in spans {
-        for grapheme in text.graphemes(true) {
-            match beats.last_mut() {
-                Some((beat, _)) if grapheme.trim().is_empty() => beat.push_str(grapheme),
-                None if grapheme.trim().is_empty() => {}
-                _ => beats.push((grapheme.to_owned(), style)),
-            }
+    let mut before = String::new();
+    for (grapheme, style) in graphemes {
+        match beats.last_mut() {
+            _ if !grapheme.trim().is_empty() => beats.push((grapheme.to_owned(), style)),
+            Some((beat, _)) => beat.push_str(grapheme),
+            None => before.push_str(grapheme),
         }
     }
-    if back {
-        beats.reverse();
+    if let Some((beat, _)) = beats.last_mut() {
+        beat.push_str(&before);
     }
     (0..count)
         .zip(beats.iter().cycle())
@@ -517,7 +527,8 @@ thread_local! {
 
 #[cfg(test)]
 mod tests {
-    use super::opening;
+    use super::{opening, trail_spans};
+    use crate::flow::tests::support::style;
 
     /// **The words read no more of a node's text than they are decided
     /// by**, a word or a node of any length, and say what the whole says.
@@ -541,5 +552,36 @@ mod tests {
             assert_eq!(said, opening(start.chars()), "{start:?}");
             assert!(said.is_some_and(|said| said.ends_with(" …")), "{start:?}");
         }
+    }
+
+    /// **A trail of words reads as they do**, from the body's start or
+    /// back from its end: every blank is between the characters it is
+    /// between in the text, one at the text's end or start between two
+    /// rounds of it.
+    ///
+    /// Control, seen red: a blank going with the character before it in
+    /// the text, both ways (`rive rrive r`), and a leading one dropped.
+    #[test]
+    fn test_a_trail_keeps_the_blanks_of_its_words_in_their_places() {
+        let read = |parts: &[&str], count: usize, back: bool| {
+            let spans: Vec<_> = parts
+                .iter()
+                .map(|part| ((*part).to_owned(), style(12.0)))
+                .collect();
+            let beats = trail_spans(&spans, count, back);
+            assert_eq!(beats.len(), count, "{parts:?}");
+            let walked: String = beats.into_iter().map(|(beat, _)| beat).collect();
+            if back {
+                walked.chars().rev().collect()
+            } else {
+                walked
+            }
+        };
+        assert_eq!(read(&["river "], 10, false), "river river ");
+        assert_eq!(read(&["river "], 10, true), " river river");
+        assert_eq!(read(&["a ti", "me ", "to "], 7, false), "a time to ");
+        assert_eq!(read(&["a ti", "me ", "to "], 7, true), " a time to");
+        assert_eq!(read(&[" sea"], 6, false), "sea sea ");
+        assert_eq!(read(&[" sea"], 6, true), " sea sea");
     }
 }
