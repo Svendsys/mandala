@@ -132,8 +132,12 @@ node to the node it leads to.
   it nears the other node. The band lies evenly to both sides of that way.
   Between two neighbors in it there is air of twice the height of the
   taller one's letters, for a path of marks twice the greater side of one
-  mark, or the gap the two need to be told apart if that is more. In a
-  bend the inner path comes to its place sooner and the outer later. A
+  mark, or the gap the two need to be told apart if that is more. Where
+  another path leaves either node so near that they would meet, the band
+  draws closer together, evenly and only as far as it must, down to half
+  that height of air; and where that is not enough it runs straighter from
+  node to node. In a bend the inner path comes to its place sooner and the
+  outer later. A
   path with [control points](./schema.md#control-points) of its own, or a
   straight one, takes its place in the fan and none in the band. Where the
   nodes stand too near each other for a path to come all the way over, it

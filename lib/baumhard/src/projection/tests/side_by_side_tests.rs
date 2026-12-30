@@ -4,6 +4,8 @@
 //! band (#438, ruling B68.1), whichever node each starts from. Read from
 //! the inks the projector placed and the ways its lines take.
 
+use std::f32::consts::TAU;
+
 use glam::Vec2;
 use serde_json::{json, Value};
 
@@ -13,6 +15,7 @@ use crate::document::mutation::compose;
 use crate::document::mutation::ops::{DocMutation, SpanOp};
 use crate::document::tests::writer_support::{place, request, single};
 use crate::document::writer::EditRequest;
+use crate::projection::geometry::Room;
 use crate::projection::state::{LineState, UnitBody};
 use crate::projection::tests::maps::{ident, kid, kids, load_map, node};
 use crate::projection::tests::support::Projected;
@@ -168,10 +171,11 @@ fn tall(text: &'static str) -> f32 {
 /// and marks, and of marks, level, slanted, bent and hooked, long and short,
 /// each started from either node: no two letters overlap and no two lines
 /// cross. Four lines of words between nodes 300 units apart have no room to
-/// come over, and are not asked for the letters. Where the nodes stand far enough apart for them to run on, there
-/// lies two to three times the height of their letters between each two
-/// neighbors, for marks of their own size up to four, which clear each other
-/// by their gap; and the band runs evenly about the way one line alone takes.
+/// come over, and are not asked for the letters. Where the nodes stand far
+/// enough apart for them to run on, there lies two to three times the height
+/// of their letters between each two neighbors, for marks of their own size
+/// up to four, which clear each other by their gap; and the band runs evenly
+/// about the way one line alone takes.
 #[test]
 fn test_projection_lines_between_two_sides_run_side_by_side() {
     let talls = TEXTS.map(|texts| texts.map(tall));
@@ -246,9 +250,171 @@ fn test_projection_lines_between_two_sides_run_side_by_side() {
     assert!(read > 2000, "{read} places read");
 }
 
+/// What `a` and `b` do that two lines should not: their letters overlap, by
+/// how much, or they cross.
+fn meet(p: &Projected, a: (NodeId, bool), b: (NodeId, bool)) -> Option<String> {
+    let (inks_a, inks_b) = (inks(p, a.0), inks(p, b.0));
+    let most = inks_a.iter().flat_map(|x| inks_b.iter().map(|y| over(x, y)));
+    let most = most.fold(f32::MIN, f32::max);
+    let crosses = cross(&way(p, a), &way(p, b));
+    (most > 0.0 || crosses).then(|| format!("overlap by {most}, cross: {crosses}"))
+}
+
+/// Node 1 with nodes 3, 2 and 4 round it, `step` degrees apart and `away`
+/// from it, the middle one in the `turn`th sixteenth of a turn: each other
+/// one with its connector, and the middle one with `count` lines, started
+/// from either node by turns. All of words of one `size`.
+fn beside(turn: usize, away: f32, step: f32, count: usize, size: f32) -> Value {
+    let said = ["the first day ", "joy and gladness ", "light by day "];
+    let line = |to: u32, k: usize| json!({"size": size, "to": to, "spans": [{"text": said[k]}]});
+    let from = |odd: usize| (0..count).filter(move |k| k % 2 == odd);
+    let round = |id: u32, by: f32, mut fields: Value| {
+        let at = Vec2::from_angle(turn as f32 * TAU / 16.0 + (by * step).to_radians()) * away;
+        fields["min_size"] = json!([120.0, 80.0]);
+        fields["position"] = json!(at.to_array());
+        node(id, Some(1), fields)
+    };
+    let own = || json!({"connector": {"size": size, "spans": [{"text": said[0]}]}});
+    let onward: Vec<Value> = from(0).map(|k| line(2, k)).collect();
+    let back: Vec<Value> = from(1).map(|k| line(1, k)).collect();
+    json!({ "nodes": [
+        node(1, None, json!({"min_size": [120.0, 80.0], "position": [0.0, 0.0], "links": onward})),
+        round(2, 0.0, json!({"links": back})),
+        round(3, -1.0, own()),
+        round(4, 1.0, own()),
+    ] })
+}
+
+/// What room the band of nodes 1 and 2 has: the smaller of its two ends'.
+fn room(p: &Projected) -> Room {
+    let fans = state(p, joined(p)[0].0).fans;
+    let [one, two] = fans.map(|f| f.band.expect("a line of a band").room);
+    one.least(two)
+}
+
+/// A band beside near siblings' lines gives way to them: its lines draw
+/// closer together, and none crosses a sibling's or another of its own, or
+/// lies over its letters. Where the siblings stand clear, and where there is
+/// none, it keeps all its room.
+#[test]
+fn test_projection_a_band_gives_way_to_the_lines_beside_it() {
+    let mut wrong = Vec::new();
+    let mut gave = 0;
+    let crowds = [
+        (600.0, 20.0, 2),
+        (700.0, 20.0, 2),
+        (400.0, 26.0, 2),
+        (500.0, 26.0, 3),
+    ];
+    for turn in 0..16 {
+        for (away, step, count) in crowds {
+            for size in [12.0, 14.0, 17.0] {
+                let p = Projected::new_shared(load_map(beside(turn, away, step, count, size)));
+                let beside = [3, 4].map(|id| (kid(&p.doc, ident(&p.doc, id), DocKind::Connector), true));
+                let lines = joined(&p);
+                assert_eq!(lines.len(), count);
+                for (k, &line) in lines.iter().enumerate() {
+                    for &other in beside.iter().chain(&lines[..k]) {
+                        let met = meet(&p, line, other);
+                        wrong.extend(met.map(|m| format!("{turn} {away} {step} {count} {size}: {m}")));
+                    }
+                }
+                gave += usize::from(room(&p) != Room::ALL);
+            }
+        }
+        let clear = Projected::new_shared(load_map(beside(turn, 500.0, 60.0, 3, 17.0)));
+        assert_eq!(room(&clear), Room::ALL, "{turn}: nothing is near");
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(gave > 50, "{gave} bands gave way");
+}
+
+/// As a sibling is moved toward a band and away again, the band gives way in
+/// place as in a full projection, and takes its room back.
+#[test]
+fn test_projection_a_band_gives_way_in_place_as_in_full() {
+    let mut p = Projected::new_shared(load_map(beside(1, 500.0, 60.0, 2, 17.0)));
+    let sibling = ident(&p.doc, 4);
+    let mut rooms = vec![room(&p)];
+    for by in [40.0_f32, 26.0, 20.0, 26.0, 60.0] {
+        let at = Vec2::from_angle(TAU / 16.0 + by.to_radians()) * 500.0;
+        p.apply(place(vec![sibling], at)).unwrap();
+        p.check().unwrap_or_else(|e| panic!("{by}: {e}"));
+        rooms.push(room(&p));
+    }
+    assert_eq!([rooms[0], rooms[5]], [Room::ALL; 2], "{rooms:?}");
+    assert!(rooms[3].air < rooms[0].air, "{rooms:?}");
+}
+
+/// A band gives way in place too where the path beside it changes for what
+/// is moved at that path's other end: node 5, beside the line from node 1 to
+/// node 2, whose band leads on to node 4.
+#[test]
+fn test_projection_a_band_gives_way_to_a_path_changed_at_its_other_end() {
+    let mut gave = 0;
+    for turn in 0..16 {
+        for between in [20.0_f32, 26.0] {
+            let out = |by: f32| Vec2::from_angle(turn as f32 * TAU / 16.0 + by.to_radians()) * 500.0;
+            let at = |to: Vec2| json!({"min_size": [120.0, 80.0], "position": to.to_array()});
+            let line = json!({"size": 17.0, "spans": [{"text": "the first day "}]});
+            let mut child = [out(0.0), out(170.0), out(0.0) - out(between)].map(at);
+            child[0]["connector"] = line.clone();
+            child[1]["connector"] = line.clone();
+            child[2]["connector"] = json!({"spans": []});
+            let mut link = line;
+            link["to"] = json!(4);
+            child[0]["links"] = json!([link, link]);
+            let [two, five, four] = child;
+            let mut p = Projected::new_shared(load_map(json!({ "nodes": [
+                node(1, None, at(Vec2::ZERO)),
+                node(2, Some(1), two),
+                node(5, Some(1), five),
+                node(4, Some(1), four),
+            ] })));
+            let (banded, moved) = (kid(&p.doc, ident(&p.doc, 2), DocKind::Link), ident(&p.doc, 5));
+            let room = |p: &Projected| state(p, banded).fans[0].band.expect("a band").room;
+            for by in [8.0, -8.0, 30.0, -30.0, 170.0] {
+                let before = room(&p);
+                p.apply(place(vec![moved], out(by))).unwrap();
+                p.check().unwrap_or_else(|e| panic!("{turn} {between} {by}: {e}"));
+                gave += usize::from(before != room(&p));
+            }
+        }
+    }
+    assert!(gave > 10, "{gave} changes of room");
+}
+
+/// A line with control points beside one without, each of its own size, and
+/// so with a lead of its own at the far node: it takes the side it bends to,
+/// and neither crosses the other or lies over its letters.
+#[test]
+fn test_projection_a_bent_line_of_another_size_crosses_none() {
+    for sizes in [
+        [17.0, 12.0],
+        [14.0, 17.0],
+        [20.0, 12.0],
+        [12.0, 24.0],
+        [14.0, 14.0],
+    ] {
+        for bend in [120.0, -120.0] {
+            let fields = |at: [f32; 2]| json!({"min_size": [120.0, 80.0], "position": at});
+            let mut far = fields([600.0, 100.0]);
+            far["connector"] = json!({"size": sizes[0], "spans": [{"text": "the first day ✦ "}]});
+            far["links"] = json!([{"size": sizes[1], "to": 1, "control_points": [[0.0, bend]],
+                "spans": [{"text": "joy and gladness ✦ "}]}]);
+            let nodes = [node(1, None, fields([0.0, 0.0])), node(2, Some(1), far)];
+            let p = Projected::new_shared(load_map(json!({ "nodes": nodes })));
+            let two = ident(&p.doc, 2);
+            let [plain, bent] =
+                [DocKind::Connector, DocKind::Link].map(|kind| (kid(&p.doc, two, kind), true));
+            assert_eq!(meet(&p, plain, bent), None, "{sizes:?} {bend}");
+        }
+    }
+}
+
 /// The places of the lines in their band, in the order of [`joined`].
 fn places(p: &Projected) -> Vec<Option<f32>> {
-    let aside = |(id, _)| state(p, id).fans[0].band.map(|b| b.aside);
+    let aside = |(id, _)| state(p, id).fans[0].band.map(|b| b.aside[1]);
     joined(p).into_iter().map(aside).collect()
 }
 

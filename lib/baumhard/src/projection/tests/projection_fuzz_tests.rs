@@ -1507,7 +1507,8 @@ fn seed_copies(copies: u32) -> crate::document::ids::Document {
 }
 
 /// What `check_projects` did with `doc`: whether it projected it, and
-/// whether it abandoned it as cut short, and the samples `untangle` took.
+/// whether it abandoned it as cut short, and the samples `untangle` and
+/// `band_room` took.
 fn checked(doc: &crate::document::ids::Document) -> (bool, bool, usize) {
     use crate::projection::geometry::UNTANGLE_SAMPLED;
     let (projected0, _, cut0) = projection_counts();
@@ -1523,11 +1524,12 @@ fn checked(doc: &crate::document::ids::Document) -> (bool, bool, usize) {
 
 #[test]
 fn test_a_map_whose_untangling_reaches_the_ceiling_is_abandoned_and_counted() {
-    // One copy of the first seed's map takes fewer samples in a check than `MAX_UNTANGLE_SAMPLES`, and is
-    // projected and checked; three take more, and the check is abandoned
-    // when they reach it, counted as cut short and not as projected, and
-    // no more samples are taken than the ceiling and the one lane that
-    // reached it — here at most three curves at the sampling's cap (#346).
+    // One copy of the first seed's map takes fewer samples in a check than
+    // `MAX_UNTANGLE_SAMPLES`, and is projected and checked; three take
+    // more, and the check is abandoned when they reach it, counted as cut
+    // short and not as projected, and no more samples are taken than the
+    // ceiling and the one lane that reached it — here at most three curves
+    // at the sampling's cap (#346).
     // The failing inputs are a ceiling of 900,000, which abandons the
     // one copy; samples never taken from it, which projects the three; and
     // samples not counted, though a cut means more than the ceiling was

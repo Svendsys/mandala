@@ -338,8 +338,13 @@ pub(crate) struct Fanned {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Banded {
     /// How far beside the middle it runs, positive to the right of the way
-    /// from the node of the lower id to the other, seen on the screen.
-    pub(crate) aside: f32,
+    /// from the node of the lower id to the other, seen on the screen: with
+    /// the least air between the band's lines, and with all of it.
+    pub(crate) aside: [f32; 2],
+    /// What the other paths at this end's node leave the band
+    /// ([`band_room`](super::geometry::band_room)); the line keeps to the smaller
+    /// of its two ends'.
+    pub(crate) room: super::geometry::Room,
     /// How the middle leaves this end: its turn from the side's normal, and
     /// how far it runs straight.
     pub(crate) turn: f32,

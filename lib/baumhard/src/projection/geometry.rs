@@ -639,7 +639,7 @@ pub(crate) struct Beside {
     /// Which of the junction's bands.
     pub(crate) id: usize,
     /// How far beside the band's middle it runs, to the right of the way it
-    /// leaves the junction.
+    /// leaves the junction, where the band is as narrow as it comes.
     pub(crate) aside: f32,
     /// How the middle leaves the junction: its way, and how far it runs
     /// straight there and at its other end.
@@ -719,7 +719,9 @@ impl Lane {
 ///
 /// The lines of one band ([`Beside`]) are not too near each other, whatever
 /// is between them, which their places in it say; and they keep the least
-/// handles of any of them, as they bend together (#438).
+/// handles of any of them, as they bend together (#438). They are read as
+/// near each other as the band comes, so that no path turns sooner for the
+/// air between them: that gives way instead ([`band_room`]).
 ///
 /// Cost: at most [`UNTANGLE_ROUNDS`] rounds. The first samples every
 /// lane's curves, each to at most the sampling's cap (`sample`), and each
@@ -838,6 +840,134 @@ pub(crate) fn untangle(lanes: &[Lane], words: bool) -> Vec<f32> {
         }
     }
     best.1
+}
+
+/// A path that passes a node's bands, or runs in one, as [`band_room`]
+/// reads it.
+pub(crate) struct Passing {
+    /// Its width, as a [`Lane`]'s.
+    pub(crate) width: f32,
+    /// How far its fan holds it out.
+    pub(crate) hold: f32,
+    /// Which band it is of.
+    pub(crate) band: Option<usize>,
+}
+
+/// How much a band gives of the air between its lines at a time.
+const AIR_STEP: f32 = 0.25;
+
+/// The least share a band's middle keeps of its handles, halved down to
+/// from all of them.
+const LEAST_BAND_HANDLES: f32 = 0.25;
+
+/// What the paths beside a band leave it (#438), as shares of what it takes
+/// where it has a node to itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Room {
+    /// Of the air between its lines that it can give.
+    pub(crate) air: f32,
+    /// Of its middle's handles: the fewer, the straighter it runs between
+    /// its leads.
+    pub(crate) handles: f32,
+}
+
+impl Room {
+    /// Nothing beside it is near.
+    pub(crate) const ALL: Room = Room {
+        air: 1.0,
+        handles: 1.0,
+    };
+
+    /// The smaller of two of each: a band has a node at either end.
+    pub(crate) fn least(self, other: Room) -> Room {
+        Room {
+            air: self.air.min(other.air),
+            handles: self.handles.min(other.handles),
+        }
+    }
+}
+
+/// The room of each of `bands` bands, so that none of its lines comes
+/// nearer a path beside it than [`untangle`] has two paths come (#438): all
+/// of it where they clear it so. Where not, a band gives first of its air,
+/// a step at a time, and once that is gone it runs straighter, down to the
+/// least of its handles, where it may still come near. `paths` are those
+/// that leave one node, from any of its sides, and `curves` those that one
+/// of them runs along where its band has the room given; their first and
+/// last steps, where they meet at their nodes, are not read.
+///
+/// Cost: nothing where one band is all there is; else every path sampled
+/// once, and gridded, and the lines of a band that gives way once more
+/// for each step it gives, at most six, against what lies round them
+/// ([`NearGrid::near_lanes`]).
+pub(crate) fn band_room(
+    paths: &[Passing],
+    bands: usize,
+    curves: impl Fn(usize, Room) -> Vec<Curve>,
+) -> Vec<Room> {
+    let mut room = vec![Room::ALL; bands];
+    // One band alone has no path beside it.
+    if bands == 1 && paths.iter().all(|path| path.band.is_some()) {
+        return room;
+    }
+    let lay = |k: usize, room: Room| {
+        // Once the fuzz harness's ceiling has cut a check short, what is
+        // laid out is discarded: no samples are taken for it.
+        #[cfg(any(test, fuzzing))]
+        if UNTANGLE_CUT.with(std::cell::Cell::get) {
+            return Vec::new();
+        }
+        let path = &paths[k];
+        let (curves, skip) = (curves(k, room), CLEARANCE * path.hold.max(path.width));
+        let mut taken = sample(&curves, 0.25 * path.width, skip);
+        #[cfg(test)]
+        UNTANGLE_SAMPLED.with(|count| count.set(count.get() + taken.len()));
+        #[cfg(any(test, fuzzing))]
+        if !within_ceiling(taken.len()) {
+            return Vec::new();
+        }
+        let end = curves.last().map_or(Vec2::ZERO, |c| c.point(1.0));
+        while taken.last().is_some_and(|p| p.distance(end) < skip) {
+            taken.pop();
+        }
+        taken
+    };
+    let widths: Vec<f32> = paths.iter().map(|path| path.width).collect();
+    let mut samples: Vec<Vec<Vec2>> = (0..paths.len()).map(|k| lay(k, Room::ALL)).collect();
+    let mut grid = NearGrid::new(&widths);
+    grid.bands = paths.iter().map(|path| path.band).collect();
+    for (k, points) in samples.iter().enumerate() {
+        grid.insert(k, points);
+    }
+    let mut fresh: Vec<bool> = paths.iter().map(|path| path.band.is_some()).collect();
+    let mut near = vec![None; paths.len()];
+    loop {
+        near = grid.near_lanes(&samples, &fresh, &near);
+        let mut gives = vec![false; bands];
+        for (k, j) in near.iter().enumerate().filter_map(|(k, j)| Some((k, (*j)?))) {
+            for b in [k, j].into_iter().filter_map(|k| paths[k].band) {
+                gives[b] = room[b].handles > LEAST_BAND_HANDLES;
+            }
+        }
+        if !gives.contains(&true) {
+            break;
+        }
+        for (room, _) in room.iter_mut().zip(&gives).filter(|(_, gives)| **gives) {
+            match room.air > 0.0 {
+                true => room.air = (room.air - AIR_STEP).max(0.0),
+                false => room.handles *= 0.5,
+            }
+        }
+        for (k, path) in paths.iter().enumerate() {
+            fresh[k] = path.band.is_some_and(|b| gives[b]);
+            if let (true, Some(b)) = (fresh[k], path.band) {
+                grid.remove(k, &samples[k]);
+                samples[k] = lay(k, room[b]);
+                grid.insert(k, &samples[k]);
+            }
+        }
+    }
+    room
 }
 
 /// How many of `lanes` come too near another in every round of
@@ -1390,17 +1520,17 @@ pub(crate) fn near_lanes(
 
 #[cfg(any(test, fuzzing))]
 thread_local! {
-    /// The fuzz harness's ceiling on the samples [`untangle`] takes on
-    /// this thread, and how many are left of it: `None`, as it is unless
-    /// a harness sets it, for no ceiling. A lane whose samples would take
-    /// more than is left is not gridded, and [`untangle`] grids no
-    /// further lane, takes no further round, and sets [`UNTANGLE_CUT`]:
-    /// so it samples at most the ceiling and one lane. Test and fuzz
+    /// The fuzz harness's ceiling on the samples [`untangle`] and
+    /// [`band_room`] take on this thread, and how many are left of it:
+    /// `None`, as it is unless a harness sets it, for no ceiling. A lane
+    /// whose samples would take more than is left is not gridded,
+    /// [`UNTANGLE_CUT`] is set, and neither takes a further sample: so
+    /// they sample at most the ceiling and one lane. Test and fuzz
     /// builds only (`cfg(test)`, and the `cfg(fuzzing)` `cargo fuzz`
     /// builds with): a shipped build has no ceiling and reads none.
     pub(crate) static UNTANGLE_CEILING: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-    /// Whether [`UNTANGLE_CEILING`] has cut an [`untangle`] short on this
-    /// thread since it was last cleared: what was laid out then is not
+    /// Whether [`UNTANGLE_CEILING`] has cut an [`untangle`] or a
+    /// [`band_room`] short on this thread since it was last cleared: what was laid out then is not
     /// what the map lays out. Test and fuzz builds only.
     pub(crate) static UNTANGLE_CUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -1433,8 +1563,8 @@ thread_local! {
     /// grid on this thread: every lane's once, and after that a lane's
     /// again only when its curve changed.
     pub(crate) static UNTANGLE_GRIDDED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Test counter: the samples [`untangle`] has taken on this thread,
-    /// gridded or not.
+    /// Test counter: the samples [`untangle`] and [`band_room`] have
+    /// taken on this thread, gridded or not.
     pub(crate) static UNTANGLE_SAMPLED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Test counter: the entries of the tables [`NearGrid::near_lanes`]
     /// has allocated on this thread to know which lanes it has met.
