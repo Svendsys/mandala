@@ -387,6 +387,8 @@ fn test_voice_reads_a_nodes_text_once_whatever_its_sections() {
         let mut sections = vec![json!({}); blanks];
         sections.push(text_section("two"));
         map["nodes"][1]["sections"] = json!(sections);
+        // As large whatever its text: no move of its own tells the line.
+        map["nodes"][1]["min_size"] = json!([600.0, 4_000.0]);
         let p = Projected::new(load_map(map));
         assert_eq!(voices(&p, link(&p))[0].said(), "two");
         p
