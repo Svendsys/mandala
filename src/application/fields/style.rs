@@ -13,7 +13,7 @@
 //! | a connector or a link | its text | its text | — | its text | its window |
 //! | a label or a cap | its text | its text | — | its text | — |
 //!
-//! **An element's text is the whole of it** ([`text`](super::text)):
+//! **An element's text is the whole of it** ([`text`]):
 //! what is given to the element is what every part of its text then has,
 //! a part with a value of its own included, and a size keeps the text's
 //! proportions. A selected range takes exactly what is given.

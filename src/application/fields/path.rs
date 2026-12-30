@@ -30,7 +30,7 @@
 //! drawn, whether it is drawn as a far line and the zoom it draws in,
 //! which are `path visible=`, `path far` and `zoom`'s.
 //!
-//! **A size and a color are the whole text's** ([`text`](super::text)):
+//! **A size and a color are the whole text's** ([`text`]):
 //! a span of the path with a color of its own gives it up, and a size
 //! keeps the proportions its spans have. Its caps and its label are texts
 //! of their own.
