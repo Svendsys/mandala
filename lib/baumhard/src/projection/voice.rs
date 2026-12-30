@@ -8,7 +8,9 @@
 //! What keeps the voices of a map apart: two at one node each turn a
 //! little from their own way where they would meet, by what `Taken`
 //! holds of what is round the node; the two of one line, which face each
-//! other, draw no more than fits between them (`share`).
+//! other, draw no more than fits between them as they lie, and neither
+//! turns to where it would reach past its share of the air between them
+//! (`Projector::face`, `furthest`).
 
 use glam::Vec2;
 use rustc_hash::FxHashMap;
@@ -19,14 +21,14 @@ use crate::document::element::{DocElement, DocKind};
 use crate::document::resolve::{resolve_text_in, Binding, Input as DocInput, ResolvedText};
 use crate::document::values::{FontSize, Rgba};
 use crate::engine::tree::Tree;
-use crate::flow::{Curve, Rect, ShapedRun, TrailEnd};
+use crate::flow::{Curve, Rect, TrailEnd};
 use crate::projection::geometry::{left_normal, reach};
 use crate::projection::input::{ProjectionInput, Reads};
 use crate::projection::state::Attach;
 
 /// How long a trail is, in sizes of the line's glyphs, and the fewest and
 /// the most inks it is made of.
-const LENGTH: f32 = 6.5;
+pub(crate) const LENGTH: f32 = 6.5;
 const FEWEST: usize = 7;
 const MOST: usize = 24;
 
@@ -112,11 +114,13 @@ pub(crate) fn trail_spans(
         .collect()
 }
 
-/// The first words of `text`: as many whole ones as [`WORDS_LEN`]
-/// characters hold, no further than the line that brings it to two, and
-/// ` …` where there is more. `None` for a text of blanks.
-fn opening(text: &str) -> Option<String> {
-    let text = text.trim();
+/// The first words of a text of these `chars`: as many whole ones as
+/// [`WORDS_LEN`] characters hold, no further than the line that brings it
+/// to two, and ` …` where there is more; of a first word longer than that,
+/// as many of its characters. `None` for a text of blanks. Reads `chars`
+/// no further than what it says is decided by, however long they are.
+fn opening(chars: impl Iterator<Item = char>) -> Option<String> {
+    let text = head(chars);
     let mut words = String::new();
     let mut count = 0;
     let mut more = false;
@@ -156,14 +160,48 @@ fn opening(text: &str) -> Option<String> {
     Some(words)
 }
 
+/// Of a text of these `chars`, as far as an [`opening`] can depend on: its
+/// blanks at the start left out, each run of them after that one, a new
+/// line where it holds any, and no more of it than two characters past
+/// [`WORDS_LEN`], or few more. O(the chars it reads).
+fn head(chars: impl Iterator<Item = char>) -> String {
+    let mut head = String::new();
+    let mut blank = None;
+    // Counted anew each time it is twice as long.
+    let mut look = 2 * WORDS_LEN;
+    for c in chars {
+        if c.is_whitespace() {
+            blank = if c == '\n' || blank == Some('\n') {
+                Some('\n')
+            } else {
+                Some(' ')
+            };
+            continue;
+        }
+        if !head.is_empty() {
+            head.extend(blank);
+        }
+        blank = None;
+        head.push(c);
+        if head.len() >= look {
+            // The last may yet go on.
+            if head.graphemes(true).nth(WORDS_LEN + 2).is_some() {
+                break;
+            }
+            look = 2 * head.len();
+        }
+    }
+    head
+}
+
 /// The words that name `node` at the far end of a line whose glyphs there
 /// are in `own`: its first text's first words, in its font and the line's
 /// color. `None` for a node with no text. Records what it reads: the
 /// rows and the text it looks for them in, and the style of the span
 /// their font is.
 ///
-/// Cost: O(the node's sections and spans, and their text, as far as the
-/// first section that holds any).
+/// Cost: O(the node's blank sections, and their spans; and of the first
+/// with a text its spans and characters as far as the words are decided).
 pub(crate) fn words(
     tree: &Tree<DocElement>,
     node: NodeId,
@@ -171,35 +209,36 @@ pub(crate) fn words(
     reads: &mut Vec<ProjectionInput>,
 ) -> Option<(String, ResolvedText)> {
     let arena = tree.arena();
-    let of = |id: NodeId, kind: DocKind| -> Vec<NodeId> {
-        id.children(arena)
-            .filter(|&c| arena[c].get().kind() == kind)
-            .collect()
-    };
+    let of = |id: NodeId, kind: DocKind| id.children(arena).filter(move |&c| arena[c].get().kind() == kind);
     reads.push(ProjectionInput::Doc(DocInput::Row(node)));
     for section in of(node, DocKind::Section) {
         reads.push(ProjectionInput::Doc(DocInput::Row(section)));
         reads.push(ProjectionInput::Text(section));
-        let mut text = String::new();
+        // The span the first of the words is in.
         let mut first = None;
-        for span in of(section, DocKind::Span) {
-            if let DocElement::Span(data) = arena[span].get() {
-                if first.is_none() && !data.text.trim().is_empty() {
+        let chars = of(section, DocKind::Span)
+            .filter_map(|span| match arena[span].get() {
+                DocElement::Span(data) => Some(data.text.chars().map(move |c| (span, c))),
+                _ => None,
+            })
+            .flatten()
+            .inspect(|&(span, c)| {
+                if first.is_none() && !c.is_whitespace() {
                     first = Some(span);
                 }
-                text.push_str(&data.text);
-            }
-        }
-        if let (Some(span), Some(words)) = (first, opening(&text)) {
-            let font = resolve_text_in(tree, span, Binding::Climb, &mut Reads(reads));
-            let line = dimmed(own, WORDS_SIZE, WORDS_ALPHA);
-            let style = ResolvedText {
-                size: line.size,
-                color: line.color,
-                ..font
-            };
-            return Some((words, style));
-        }
+            })
+            .map(|(_, c)| c);
+        let Some(words) = opening(chars) else {
+            continue;
+        };
+        let font = resolve_text_in(tree, first?, Binding::Climb, &mut Reads(reads));
+        let line = dimmed(own, WORDS_SIZE, WORDS_ALPHA);
+        let style = ResolvedText {
+            size: line.size,
+            color: line.color,
+            ..font
+        };
+        return Some((words, style));
     }
     None
 }
@@ -309,105 +348,14 @@ pub(crate) fn turns() -> impl Iterator<Item = f32> {
 const TURN_STEP: f32 = std::f32::consts::PI / 30.0;
 const TURNS: usize = 12;
 
-/// How far a trail reaches from where its line is anchored, at most and
-/// whichever way it leans.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Extent {
-    /// Where its first ink may lie at the furthest.
-    start: f32,
-    /// How far each beat goes on at most, and all of them.
-    each: f32,
-    all: f32,
-    /// How many beats it has.
-    count: usize,
-    /// The size of its last ink, and half the diagonal of its largest.
-    last: Vec2,
-    widest: f32,
-}
-
-impl Extent {
-    /// Of the trail `run` of `count` beats, its first ink no further out
-    /// than `start` but for its own size, its beats `spacing` further
-    /// apart than their letters set them. O(its glyphs).
-    pub(crate) fn of(run: &ShapedRun, count: usize, start: f32, spacing: f32) -> Self {
-        let slack = loose(run.line_height / 1.2);
-        let (mut longest, mut all, mut inks, mut last) = (0.0_f32, 0.0, 0_usize, Vec2::ZERO);
-        let mut widest = 0.0_f32;
-        let mut step = 0.0;
-        for g in &run.glyphs {
-            // A blank widens the beat before it.
-            let mut more = g.advance.max(0.0);
-            if let Some(ink) = g.ink {
-                last = ink.max - ink.min;
-                widest = widest.max(0.5 * last.length());
-                more = (g.advance - last.x).max(0.0) + last.length() + spacing.max(0.0);
-                step = 0.0;
-                inks += 1;
-            }
-            all += more;
-            step += more;
-            longest = longest.max(step);
-        }
-        let (count, first) = (count.max(1), run.glyphs.iter().find_map(|g| g.ink));
-        Self {
-            start: start + first.map_or(0.0, |i| (i.max - i.min).length()),
-            each: longest * inks.div_ceil(count) as f32 + slack,
-            all: all + 0.5 * slack * count as f32,
-            count,
-            last,
-            widest,
-        }
-    }
-
-    /// How far all of it reaches.
-    fn reach(&self) -> f32 {
-        self.start + self.all
-    }
-
-    /// How far along `axis`, a unit way, it reaches with words of `size`,
-    /// shaped `points` high, past it.
-    pub(crate) fn with_words(&self, axis: Vec2, size: Vec2, points: f32) -> f32 {
-        let size = Vec2::new(size.x, WORDS_HIGH * points);
-        let clear = (size + self.last) * 0.5 + Vec2::splat(WORDS_GAP * points);
-        self.reach() + axis.abs().dot(clear + 0.5 * size)
-    }
-
-    /// How far along `axis`, a unit way, a label of `size` beside its
-    /// middle reaches, `offset` off it.
-    pub(crate) fn with_label(&self, axis: Vec2, size: Vec2, offset: f32, gap: f32, points: f32) -> f32 {
-        let off = 0.5 * label_reach(size, gap, points).length() + self.widest;
-        let off = offset.abs().max(off);
-        self.start + 0.5 * self.all + off + axis.abs().dot(0.5 * size)
-    }
-}
-
 /// The air two facing voices leave between them, in their sizes.
-const FACING_AIR: f32 = 1.5;
+pub(crate) const FACING_AIR: f32 = 1.5;
 
-/// What the two voices of a line draw whose anchors are `distance` apart
-/// (#421): whether their words, and how many beats of each trail. All of
-/// it where that leaves air between the two, given how far each reaches
-/// `with` its words; else no words, and of the trails as many beats as
-/// leave it, as many of the one as of the other; and where not one beat
-/// of each does, a beat or more at the start alone, for a line is drawn.
-///
-/// Each reaches no further than its [`Extent`], whichever way it turns, so
-/// a line across the middle of the air parts them.
-pub(crate) fn share(distance: f32, points: f32, trails: [Extent; 2], with: [f32; 2]) -> (bool, [usize; 2]) {
-    let room = distance - FACING_AIR * points;
-    let [a, b] = trails;
-    if with[0] + with[1] <= room {
-        return (true, [a.count, b.count]);
-    }
-    if a.reach() + b.reach() <= room {
-        return (false, [a.count, b.count]);
-    }
-    let fits = |room: f32, each: f32| (room / each.max(f32::MIN_POSITIVE)).floor() as usize;
-    let both = fits(room - a.start - b.start, a.each + b.each);
-    if both > 0 {
-        return (false, [both.min(a.count), both.min(b.count)]);
-    }
-    (false, [fits(room - a.start, a.each).clamp(1, a.count), 0])
+/// How far along `axis`, a unit way, the furthest of `boxes` reaches from
+/// `from`: none for no boxes, or for those behind it. O(`boxes`).
+pub(crate) fn furthest(boxes: impl Iterator<Item = Rect>, from: Vec2, axis: Vec2) -> f32 {
+    let to = |b: Rect| (b.center() - from).dot(axis) + reach(axis, b.size);
+    boxes.map(to).fold(0.0, f32::max)
 }
 
 /// A part of what a voice covers: the ink of a beat of its trail, or a
@@ -512,6 +460,8 @@ impl Taken {
                         (own.0.max(low.0), own.1.max(low.1)) == (x, y)
                     };
                     let held = self.cells.get(&(x, y)).into_iter().flatten();
+                    #[cfg(test)]
+                    LOOKED.with(|n| n.set(n.get() + held.clone().count()));
                     hits += held.filter(first).filter(|o| near(o)).count();
                 }
             }
@@ -523,3 +473,38 @@ impl Taken {
 /// The most trails one node's voices try between them past the first of
 /// each: past it, the rest go their own way.
 pub(crate) const MOST_TRIES: usize = 4096;
+
+#[cfg(test)]
+thread_local! {
+    /// How many boxes [`Taken::hits`] has looked at on this thread.
+    pub(crate) static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::opening;
+
+    /// **The words read no more of a node's text than they are decided
+    /// by**, a word or a node of any length, and say what the whole says.
+    ///
+    /// Control, seen red: `head` reading on to the end of its text.
+    #[test]
+    fn test_voice_words_read_a_bounded_part_of_a_text() {
+        let long = [
+            "a".repeat(1_000_000),
+            "é".repeat(1_000_000),
+            "a time to weep ".repeat(100_000),
+            "one\nword\n".repeat(100_000),
+            "e\u{301}".repeat(1_000_000),
+        ];
+        for text in long {
+            let read = std::cell::Cell::new(0);
+            let said = opening(text.chars().inspect(|_| read.set(read.get() + 1)));
+            let read = read.get();
+            let start: String = text.chars().take(200).collect();
+            assert!(read <= 200, "{read} characters read of {start:?}");
+            assert_eq!(said, opening(start.chars()), "{start:?}");
+            assert!(said.is_some_and(|said| said.ends_with(" …")), "{start:?}");
+        }
+    }
+}

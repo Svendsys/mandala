@@ -658,16 +658,19 @@ soon as it is within both limits. What it draws at each of its nodes:
   those it ends with.
 - **Words** at the trail's end: the first words of the node the line
   leads to, upright and on one line, whole words of 24 characters at
-  most, with ` …` where there is more. They follow that node's text, in
-  its font, dimmed, in the line's color and about its size. A node
-  with no text has none, and the trail stands alone.
+  most, with ` …` where there is more. A first word longer than that is
+  cut inside, at its 24th character (`https://example.com/a/ve …`). They
+  follow that node's text, in its font, dimmed, in the line's color and
+  about its size. A node with no text has none, and the trail stands
+  alone.
 - **The line's label**, beside the middle of the trail, or off it by
   its `offset`.
 
 Trails at one node turn a little aside where they, their words or their
-labels would meet. Where the two nodes are too near for both, the words
-are left out first and then the two trails grow shorter, evenly. All of
-it goes behind a node in its way, as a line does. The line's caps and
+labels would meet. Where the two nodes are too near for all of it, the
+label is left out at the target first, then the words at both, and then
+the two trails grow shorter, evenly: air stays between them, and neither
+turns so far aside that it would reach past its half. All of it goes behind a node in its way, as a line does. The line's caps and
 its control points are not drawn. The line keeps its place among the
 lines on its nodes' sides, so no other line moves when this one changes
 form. None of [`defaults.portal_end`](#defaults) applies: that is for

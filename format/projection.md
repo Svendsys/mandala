@@ -180,7 +180,19 @@ toward the other node. It takes the first of 25 turns, the nearest to
 its own way first and none past 72 degrees, that keeps it, its words and
 its label clear of the node, of the lines that leave it and of the
 trails before it round the node, a text by at least the air between the
-line's own glyphs; where none does, the one that meets the fewest.
+line's own glyphs; where none does, the one that meets the fewest. The
+trails round one node try 4,096 turns between them at most, past the
+first of each: the lines after those, in their order round the node,
+keep to their own way, and what they draw may overlap.
+
+Its two ends are judged as they lie before they turn, by how far each
+reaches on the way between where the line meets its two nodes. Where
+less than one and a half times the line's size would stay between them,
+the target goes without the label, then both without their words, then
+both trails have fewer beats, as many the one as the other, and where
+not one beat of each leaves that much, the source alone draws. What
+stays past that air is halved between them, and no trail takes a turn
+that would reach further, so the two never meet.
 
 The ends with `border_t` unset at one node are held apart along the
 outline, no two nearer, center to center, than half the larger sides of

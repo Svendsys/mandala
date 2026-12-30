@@ -393,6 +393,10 @@ pub(crate) struct PortalState {
     /// Of a line drawn as portals (#421), how far each end's trail turns
     /// from the way to the other node, to keep clear of what is there.
     pub(crate) lean: [f32; 2],
+    /// Of a line drawn as portals (#421), how far each end may reach on the
+    /// way between where the line is anchored at its nodes, whichever way
+    /// its trail turns.
+    pub(crate) room: [f32; 2],
     /// Of a line drawn as portals (#421), its runs as laid, in its portal
     /// slots' order: what its hide stage leaves its glyphs behind other
     /// nodes out of, as it does of [`LineState::laid`].

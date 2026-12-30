@@ -1984,13 +1984,16 @@ the layers to learn what the document is, and nothing flows back.
   a node: a **trail**, the line's own text as one run of a few beats
   that shrink and fade toward the other node (`place_trail`, one span a
   beat), then the **words**, the first whole words of the node it leads
-  to, and the line's label beside the trail. `voice::share` divides what
-  lies between the two nodes: the words go first, then both trails
-  shorten evenly. Once every line at a node is laid, its voices are
+  to, and the line's label beside the trail. `Projector::face` fits the
+  two to what lies between the nodes, by what each really reaches along
+  the way as it lies: the second label goes first, then the words, then
+  both trails shorten evenly. Once every line at a node is laid, its voices are
   leaned apart round it (`lean`): each takes the least of a fixed set of
   turns that keeps it clear of the node, its lines, the voices before
-  it and their texts, and a budget shared by the node bounds how many
-  are tried. The words read the other node's text (`Text` of its
+  it and their texts, and never reaches past its half of the way to the
+  line's other voice; a budget shared by the node (`MOST_TRIES`) bounds
+  how many are tried, and the voices past it go their own way and look
+  at nothing. The words read the other node's text (`Text` of its
   section), so an edit there re-shapes them and nothing else of the map.
   A far voice hides behind a node in its way as a path does.
 - **Nodes hide the paths behind them** (#332, `projection/behind.rs`). A

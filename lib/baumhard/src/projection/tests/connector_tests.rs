@@ -2556,7 +2556,7 @@ struct EndRead {
     along: f32,
     /// The end's gap, and the one it is owed: the median gap between two
     /// inks; of a glyph that touches the next in a row none on the level,
-    /// and up to half a beat the steeper its path runs there.
+    /// and up to half its beat the steeper its path runs there.
     gap: f32,
     own: f32,
 }
@@ -2577,7 +2577,8 @@ fn ends_read(p: &Projected, state: &LineState, at_least: usize) -> Option<([EndR
     };
     // A glyph whose ink is as wide as its advance touches the next in a row:
     // it is laid by a beat, no gap at its ends (ruling B52.5).
-    // But where the path runs steeply it stands half a beat off (#421).
+    // But where the path runs steeply it stands half a beat off, of the
+    // beat as it is drawn (#421).
     let touching = own[0].size.x >= body.run.glyphs[0].advance;
     let between = if touching {
         0.0
@@ -2624,7 +2625,7 @@ fn ends_read(p: &Projected, state: &LineState, at_least: usize) -> Option<([EndR
         .iter()
         .flat_map(|c| (0..=2000_u16).map(move |i| c.point(f32::from(i) / 2000.0)))
         .collect();
-    let reads = [0, 1].map(|k| {
+    let ways = [0, 1].map(|k| {
         let ink = if k == 0 { own[0] } else { own[own.len() - 1] };
         let (first, towards) = if k == 0 {
             (points[0], state.path[0].derivative(0.0))
@@ -2633,11 +2634,6 @@ fn ends_read(p: &Projected, state: &LineState, at_least: usize) -> Option<([EndR
             (points[points.len() - 1], -state.path[last].derivative(1.0))
         };
         let towards = towards.normalize_or(Vec2::X);
-        let owed = if touching {
-            0.5 * ink.size.x * (2.0 * towards.y.abs()).min(1.0)
-        } else {
-            between
-        };
         let center = ink.center();
         // Back past the end it lies on straight; else at the nearest point
         // of the path, walked to from the end.
@@ -2667,6 +2663,21 @@ fn ends_read(p: &Projected, state: &LineState, at_least: usize) -> Option<([EndR
                 walked += step.length();
             }
             nearest.1
+        };
+        (ink, towards, along)
+    });
+    // The median, as of the gaps: a bend sets two inks further apart.
+    let beat = median(
+        own.windows(2)
+            .map(|w| w[0].center().distance(w[1].center()))
+            .collect(),
+    );
+    let reads = [0, 1].map(|k| {
+        let (ink, towards, along) = ways[k];
+        let owed = if touching {
+            0.5 * beat * (2.0 * towards.y.abs()).min(1.0)
+        } else {
+            between
         };
         let half = 0.5 * (ink.max() - ink.origin);
         let edge = (half.x / towards.x.abs().max(1e-6))
