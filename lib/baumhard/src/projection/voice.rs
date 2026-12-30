@@ -24,7 +24,7 @@ use crate::engine::tree::Tree;
 use crate::flow::{Curve, Rect, TrailEnd};
 use crate::projection::geometry::{left_normal, reach};
 use crate::projection::input::{ProjectionInput, Reads};
-use crate::projection::state::Attach;
+use crate::projection::state::{Attach, Lean};
 
 /// How long a trail is, in sizes of the line's glyphs, and the fewest and
 /// the most inks it is made of.
@@ -243,19 +243,18 @@ pub(crate) fn words(
     None
 }
 
-/// The path a trail about `length` long takes from `attach`: out of its
-/// side turned by `turn`, as the line leaves it, then straight toward
-/// `toward`, turned by `lean` from there; a `straight` line's straight
-/// there from the start.
+/// The path a trail about `length` long takes from `attach`: straight out
+/// of its side, then straight toward `toward`, turned by `turn` from there;
+/// a `straight` line's straight there from the start.
 pub(crate) fn trail_path(
     attach: &Attach,
-    (turn, lean): (f32, f32),
+    turn: f32,
     toward: Vec2,
     length: f32,
     straight: bool,
 ) -> Vec<Curve> {
     let way = (toward - attach.point).try_normalize().unwrap_or(attach.normal);
-    let way = Vec2::from_angle(lean).rotate(way);
+    let way = Vec2::from_angle(turn).rotate(way);
     // Never back over its own node.
     let across = way - attach.normal * way.dot(attach.normal);
     let way = match across.try_normalize() {
@@ -268,8 +267,7 @@ pub(crate) fn trail_path(
     if straight {
         return vec![Curve::Line(from, from + way * length)];
     }
-    let out = Vec2::from_angle(turn).rotate(attach.normal);
-    let bend = from + out * (LEAN * length);
+    let bend = from + attach.normal * (LEAN * length);
     let to = bend + way * (LEAN * length);
     vec![Curve::Quadratic(from, bend, to)]
 }
@@ -337,16 +335,41 @@ const LEVEL: f32 = 0.1;
 /// trail's sizes.
 const LABEL_GAP: f32 = 0.1;
 
-/// The turns a voice may take from its own way to keep clear of what is
-/// round it, the nearest first: its own, then either way by
-/// [`TURN_STEP`] more at a time, as far as [`TURNS`] steps.
-pub(crate) fn turns() -> impl Iterator<Item = f32> {
-    std::iter::once(0.0).chain((1..=TURNS).flat_map(|k| [1.0, -1.0].map(|side| side * k as f32 * TURN_STEP)))
+/// The ways a voice may leave its node, the nearest its line's own first:
+/// from its side's middle on its own way, then ever further along the
+/// side, no more than `half` from the middle, and ever further turned, by
+/// [`TURN_STEP`] at a time as far as [`TURNS`] steps either way. One
+/// `outward`, `1.0` or `-1.0` along the side, is where the way itself goes,
+/// and is the nearer of the two. O([`WAYS`]).
+pub(crate) fn ways(points: f32, half: f32, outward: f32) -> Vec<Lean> {
+    let step = (0.5 * points).max(half / SHIFTS as f32);
+    let shifts = (half / step) as i32;
+    let mut ways = Vec::with_capacity(WAYS);
+    for shift in -shifts..=shifts {
+        for turn in -TURNS..=TURNS {
+            let back = shift as f32 * outward < 0.0;
+            // A trail that starts aside still points at its other node, and
+            // one turned far points elsewhere: a turn costs ever more.
+            let along = shift.unsigned_abs() as f32 * if back { 3.0 } else { 2.0 };
+            let turned = turn.unsigned_abs() as f32;
+            let lean = Lean {
+                along: shift as f32 * step,
+                turn: turn as f32 * TURN_STEP,
+            };
+            ways.push((along + turned + 0.25 * turned * turned, lean));
+        }
+    }
+    ways.sort_by(|a, b| a.0.total_cmp(&b.0));
+    ways.into_iter().map(|(_, lean)| lean).collect()
 }
 
 /// Six degrees.
 const TURN_STEP: f32 = std::f32::consts::PI / 30.0;
-const TURNS: usize = 12;
+const TURNS: i32 = 12;
+/// The most steps along its side a voice starts from the middle.
+const SHIFTS: i32 = 8;
+/// The most ways a voice may take.
+const WAYS: usize = (2 * SHIFTS as usize + 1) * (2 * TURNS as usize + 1);
 
 /// The air two facing voices leave between them, in their sizes.
 pub(crate) const FACING_AIR: f32 = 1.5;

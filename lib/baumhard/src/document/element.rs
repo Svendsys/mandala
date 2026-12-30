@@ -265,8 +265,9 @@ pub struct DefaultsData {
     pub span: TextStyle,
     /// How far apart, in canvas units and straight from end to end, a
     /// connector's or line link's two ends may be before it draws as a
-    /// trail at each end instead of along its whole path (#316, #421). A
-    /// map's own: no element sets it.
+    /// trail at each end instead of along its whole path (#316, #421), as
+    /// one whose own `far` is set does at any distance. A map's own: no
+    /// element sets it.
     pub portal_beyond: Option<f32>,
 }
 
@@ -454,6 +455,10 @@ pub struct PathData {
     /// (#296): no control points then, which a load and a mutation refuse
     /// ([`check_control_points`](crate::document::bounds::check_control_points)).
     pub straight: bool,
+    /// Whether it is always drawn as a far line (#427), however near its
+    /// ends: a trail at each end, fading on its way to the other, instead
+    /// of along its whole path.
+    pub far: bool,
     /// Whether it is drawn.
     pub visible: bool,
     /// The zoom range it renders in.

@@ -435,7 +435,7 @@
       "shape": "ellipse",
       "hidden": true,
       "sections": [{"spans": [{"text": "the heaven and the earth"}]}],
-      "connector": {"fit": "once", "spacing": 0.0, "size": 12.0, "color": "#888888", "content": "·", "anchors": ["bottom", "top"], "control_points": [[10.0, 10.0]], "visible": false, "zoom": {"max": 4.0}, "spans": [{"text": "─"}], "cap_start": {"spans": [{"text": "("}]}, "cap_end": {"spans": [{"text": ")"}]}, "label": {"t": 0.5, "spans": [{"text": "child of"}]}}
+      "connector": {"fit": "once", "spacing": 0.0, "size": 12.0, "color": "#888888", "content": "·", "anchors": ["bottom", "top"], "control_points": [[10.0, 10.0]], "far": true, "visible": false, "zoom": {"max": 4.0}, "spans": [{"text": "─"}], "cap_start": {"spans": [{"text": "("}]}, "cap_end": {"spans": [{"text": ")"}]}, "label": {"t": 0.5, "spans": [{"text": "child of"}]}}
     },
     {
       "id": 4,

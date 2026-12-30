@@ -293,15 +293,16 @@ fn classify(before: &DocElement, after: &DocElement) -> Touched {
 }
 
 /// Whether a path's style changed: its flow style is what resolution
-/// reads; its anchors, control points, straightness, visibility and zoom
-/// window are
-/// geometry and visibility, read by no resolver.
+/// reads; its anchors, control points, straightness, whether it is always a
+/// far line, visibility and zoom window are geometry and visibility, read by
+/// no resolver.
 fn path_style_changed(a: &PathData, b: &PathData) -> bool {
     let PathData {
         flow,
         anchors: _,
         control_points: _,
         straight: _,
+        far: _,
         visible: _,
         zoom: _,
     } = a;

@@ -587,8 +587,8 @@ key is unset when absent; the built-in values that then apply are
 The line to a node's parent, and the shape of a line link's path keys.
 A connector is always a line (D22): a parent-child relation shown as a
 portal is a connector with `visible: false` plus a portal link. A
-connector too long to follow is drawn at its two ends alone
-([far lines](#far-lines)).
+connector too long to follow, or with `far: true`, is drawn at its two
+ends alone ([far lines](#far-lines)).
 
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
@@ -600,6 +600,7 @@ connector too long to follow is drawn at its two ends alone
 | `anchors` | `[from, to]`, each `"auto"`, `"top"`, `"right"`, `"bottom"` or `"left"` | no | `["auto", "auto"]` | Where it attaches at its start and at its end. |
 | `control_points` | array of `[x, y]` | no | `[]` | [Points the path passes through](#control-points): at most 8, and none on a straight path. |
 | `straight` | boolean | no | `false` | One straight segment from its start's side midpoint to its end's. At a shared side it leaves in its own direction, the other paths [fan round it](./projection.md#where), and its first glyphs are held out as any path's are. Two straight paths that leave one side in exactly one direction cannot be told apart, and overlap (put to the owner on #326). A straight path takes no `control_points`: a file that gives it some is refused at the first. |
+| `far` | boolean | no | `false` | Always draws as a [far line](#far-lines), however near its two ends are. |
 | `visible` | boolean | no | `true` | Whether it is drawn. |
 | `zoom` | [zoom](#zoom) | no | none | |
 | `spans` | array of [spans](#span) | no | `[]` | The line's content (`"─"`, `"·"`, a line of poetry). |
@@ -627,6 +628,7 @@ line link only; naming one on a portal link is an error, and so is
 | `anchors` | `[from, to]` | no | `["auto", "auto"]` | Line only. |
 | `control_points` | array of `[x, y]` | no | `[]` | Line only. At most 8, and none when straight. |
 | `straight` | boolean | no | `false` | Line only. |
+| `far` | boolean | no | `false` | Line only. |
 | `visible` | boolean | no | `true` | Line only. |
 | `zoom` | [zoom](#zoom) | no | none | Line only. |
 | `spans` | array of [spans](#span) | no | `[]` | Line only. |
@@ -637,9 +639,10 @@ line link only; naming one on a portal link is an error, and so is
 
 #### Far lines
 
-A connector or a line link that is too long to follow is drawn at its
-two ends alone, instead of along its path:
+A connector or a line link that is far is drawn at its two ends alone,
+instead of along its path. It is far:
 
+- when it says so with `far: true`, or
 - when its two ends, as laid out, lie further apart than
   [`defaults.portal_beyond`](#defaults), measured straight from the one
   to the other, or
@@ -648,7 +651,7 @@ two ends alone, instead of along its path:
 
 Only the drawing differs. In the file, in edits and to a reader of the
 map it stays the line it is, and it is drawn along its path again as
-soon as it is within both limits. What it draws at each of its nodes:
+soon as none of the three holds. What it draws at each of its nodes:
 
 - **A trail**: the line's own text, a few beats of it (7 at least),
   leaving the node where the line would and as clear of it, then leaning
@@ -666,14 +669,16 @@ soon as it is within both limits. What it draws at each of its nodes:
 - **The line's label**, beside the middle of the trail, or off it by
   its `offset`.
 
-Trails at one node turn a little aside where they, their words or their
-labels would meet. Where the two nodes are too near for all of it, the
+Far lines hold no place among the lines on a node's side: those drawn
+along their paths lie as if no far line were there, and the trails take
+the room between them. (One that is far for its glyphs alone keeps its
+place.) A trail moves along its side or turns a little
+aside where it, its words or its label would meet another trail or a
+line drawn at the same node. Where the two nodes are too near for all of it, the
 label is left out at the target first, then the words at both, and then
 the two trails grow shorter, evenly: air stays between them, and neither
 turns so far aside that it would reach past its half. All of it goes behind a node in its way, as a line does. The line's caps and
-its control points are not drawn. The line keeps its place among the
-lines on its nodes' sides, so no other line moves when this one changes
-form. None of [`defaults.portal_end`](#defaults) applies: that is for
+its control points are not drawn. None of [`defaults.portal_end`](#defaults) applies: that is for
 portal links.
 
 ### Cap

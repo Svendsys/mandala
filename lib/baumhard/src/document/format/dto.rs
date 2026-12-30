@@ -1218,6 +1218,13 @@ pub(crate) struct PathDto<'a> {
         deserialize_with = "present"
     )]
     pub straight: Option<bool>,
+    /// Whether it is always drawn as a far line, however near its ends.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub far: Option<bool>,
     /// Whether it is drawn.
     #[serde(
         default,
@@ -1319,6 +1326,13 @@ pub(crate) struct LinkDto<'a> {
         deserialize_with = "present"
     )]
     pub straight: Option<bool>,
+    /// Whether it is always drawn as a far line, however near its ends.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub far: Option<bool>,
     /// Whether it is drawn.
     #[serde(
         default,

@@ -399,6 +399,7 @@ pub fn do_format_full_fixture_reads_as_written() {
             anchors: (Anchor::Auto, Anchor::Auto),
             control_points: Vec::new(),
             straight: false,
+            far: false,
             visible: true,
             zoom: None,
         },

@@ -269,8 +269,8 @@ pub(crate) struct LineState {
     /// How far apart its ends may be: past that it is drawn as portals
     /// (#316).
     pub(crate) beyond: f32,
-    /// Whether its ends are farther apart than that, as its geometry
-    /// stage found them.
+    /// Whether it is a far line by choice (#427), or by its ends farther
+    /// apart than that, as its geometry stage found them.
     pub(crate) apart: bool,
     /// What it draws at each end, while it is too long to follow (#316,
     /// #421): its ends too far apart, or its body too many glyphs. Its curves are then empty, and
@@ -298,6 +298,16 @@ pub(crate) struct LineState {
     /// (#332), and the glyphs within its gap of its own drawn label
     /// (#340).
     pub(crate) laid: [Option<GlyphRunData>; 4],
+}
+
+/// How a far line's trail leaves its node (#427): the free room it takes
+/// there. Nothing for one that leaves as its line would.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Lean {
+    /// How far along its side it starts from the side's middle.
+    pub(crate) along: f32,
+    /// How far its way turns from the way to the other node.
+    pub(crate) turn: f32,
 }
 
 /// How one end of a path leaves its junction (#296), as the junction's
@@ -390,9 +400,10 @@ pub(crate) struct PortalState {
     /// Where along its outline each end with no `border_t` sits, held
     /// apart from the others there as its junction was last fanned.
     pub(crate) held: [f32; 2],
-    /// Of a line drawn as portals (#421), how far each end's trail turns
-    /// from the way to the other node, to keep clear of what is there.
-    pub(crate) lean: [f32; 2],
+    /// Of a line drawn as portals (#421), where each end's trail starts on
+    /// its side and how far it turns from the way to the other node, to
+    /// keep clear of what is there.
+    pub(crate) lean: [Lean; 2],
     /// Of a line drawn as portals (#421), how far each end may reach on the
     /// way between where the line is anchored at its nodes, whichever way
     /// its trail turns.

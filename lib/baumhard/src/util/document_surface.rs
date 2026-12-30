@@ -2290,6 +2290,7 @@ hidden_items!();
             anchors: (Anchor::Auto, Anchor::Auto),
             control_points: Vec::new(),
             straight: false,
+            far: false,
             visible: true,
             zoom: None,
         };

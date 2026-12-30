@@ -53,6 +53,7 @@ pub fn path_data() -> PathData {
         anchors: (Anchor::Auto, Anchor::Auto),
         control_points: Vec::new(),
         straight: false,
+        far: false,
         visible: true,
         zoom: None,
     }

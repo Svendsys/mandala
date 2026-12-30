@@ -32,9 +32,10 @@ nodes do, so a node's glyphs are under its parent's in each layer.
 - A link is drawn when both its node and the node it leads to are
   drawn; a line link also needs its `visible`. A link to a node that is
   not drawn draws nothing until that node is drawn again.
-- A connector or a line link too long to follow
-  ([schema](./schema.md#far-lines)) is drawn at its two ends alone, a
-  trail and the other node's first words at each: when its two ends, where it meets its nodes, lie further
+- A far line, a connector or a line link
+  ([schema](./schema.md#far-lines)), is drawn at its two ends alone, a
+  trail and the other node's first words at each: when it says
+  `far: true`, when its two ends, where it meets its nodes, lie further
   apart in a straight line than the map's `portal_beyond`, or when its
   text needs more than 16,384 glyphs to fill its path. A text its path
   is too short for is cut there, and stays a line.

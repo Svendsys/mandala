@@ -301,7 +301,7 @@ impl Builder {
             flow_in!(dto),
             dto.anchors,
             &dto.control_points,
-            dto.straight,
+            (dto.straight, dto.far),
             dto.visible,
             dto.zoom.as_ref(),
         )?;
@@ -327,7 +327,7 @@ impl Builder {
         flow: crate::document::format::load_style::FlowIn<'_>,
         anchors: Option<[AnchorDto; 2]>,
         control_points: &[[f32; 2]],
-        straight: Option<bool>,
+        (straight, far): (Option<bool>, Option<bool>),
         visible: Option<bool>,
         zoom: Option<&crate::document::format::dto::ZoomDto>,
     ) -> LoadResult<PathData> {
@@ -354,6 +354,7 @@ impl Builder {
             anchors: anchors.map_or(AUTO_ANCHORS, |[from, to]| (Anchor::from(from), Anchor::from(to))),
             control_points: points,
             straight: straight == Some(true),
+            far: far == Some(true),
             visible: visible.unwrap_or(true),
             zoom: zoom.map(|zoom| self.zoom("zoom", zoom)).transpose()?,
         })
@@ -425,7 +426,7 @@ impl Builder {
                     flow_in!(dto),
                     dto.anchors,
                     &dto.control_points,
-                    dto.straight,
+                    (dto.straight, dto.far),
                     dto.visible,
                     dto.zoom.as_ref(),
                 )?
@@ -494,6 +495,7 @@ impl Builder {
             ("anchors", dto.anchors.is_some()),
             ("control_points", !dto.control_points.is_empty()),
             ("straight", dto.straight.is_some()),
+            ("far", dto.far.is_some()),
             ("visible", dto.visible.is_some()),
             ("zoom", dto.zoom.is_some()),
             ("spans", !dto.spans.is_empty()),
@@ -536,6 +538,7 @@ fn default_path() -> PathData {
         anchors: AUTO_ANCHORS,
         control_points: Vec::new(),
         straight: false,
+        far: false,
         visible: true,
         zoom: None,
     }

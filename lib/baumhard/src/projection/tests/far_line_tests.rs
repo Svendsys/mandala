@@ -281,6 +281,57 @@ fn test_far_line_crossing_moves_no_other_line() {
     }
 }
 
+/// `far: true` draws a line, a link or a connector, as a far one however
+/// near its ends (#427), and the file keeps it.
+#[test]
+fn test_far_line_by_choice_at_any_distance() {
+    for chosen in [false, true] {
+        let mut map = pair(300.0, json!({}), json!({"far": chosen}));
+        map["nodes"][1]["parent"] = json!(1);
+        map["nodes"][1]["connector"] = json!({"far": chosen});
+        let mut p = Projected::new(load_map(map));
+        for (path, unit) in &p.projector.units {
+            if matches!(unit.body, UnitBody::Line(_)) {
+                assert_eq!(far(&p, *path), chosen);
+            }
+        }
+        p.check().unwrap();
+        let saved: Value = serde_json::from_str(&save(&p.doc).unwrap()).unwrap();
+        let kept = chosen.then_some(&Value::Bool(true));
+        assert_eq!(saved["nodes"][0]["links"][0].get("far"), kept);
+        assert_eq!(saved["nodes"][1]["connector"].get("far"), kept);
+        put(&mut p, 2, Vec2::new(340.0, 20.0));
+        p.check().unwrap();
+    }
+}
+
+/// A far line holds no place among the lines on its node's side (#427):
+/// another is drawn there as if it were alone.
+#[test]
+fn test_far_line_by_choice_leaves_the_others_their_course() {
+    let course = |links: Value| {
+        let small = json!({"min_size": [100.0, 50.0]});
+        let p = Projected::new(load_map(json!({"nodes": [
+            node(1, None, merged(small.clone(), json!({"links": links}))),
+            node(2, None, merged(small.clone(), json!({"position": [500.0, 200.0]}))),
+            node(3, None, merged(small, json!({"position": [900.0, -100.0]}))),
+        ]})));
+        let path = link(&p);
+        p.projector.curve(path).unwrap().to_vec()
+    };
+    let near = json!({"to": 2, "kind": "line"});
+    let alone = course(json!([near]));
+    assert_eq!(
+        alone,
+        course(json!([near, {"to": 3, "kind": "line", "far": true}]))
+    );
+    assert_ne!(
+        alone,
+        course(json!([near, {"to": 3, "kind": "line"}])),
+        "two whole lines fan"
+    );
+}
+
 /// What the ends carry (#421): the first words of the node the line leads
 /// to past a trail of the line itself, a node with no text its trail
 /// alone, with the line's label beside each; a click on either end finds

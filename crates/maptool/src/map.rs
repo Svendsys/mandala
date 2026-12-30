@@ -490,6 +490,7 @@ fn walk_path<'d>(
         anchors: _,
         control_points: _,
         straight: _,
+        far: _,
         visible: _,
         zoom: _,
     } = path;

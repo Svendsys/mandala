@@ -18,7 +18,7 @@ use crate::font::fonts::AppFont;
 use crate::gfx_structs::run::{GlyphRunData, RunShape};
 use crate::projection::geometry::{boxes_along, Leaving};
 use crate::projection::stages::glyph_ink;
-use crate::projection::state::{LineState, UnitBody, LINE_SLOTS};
+use crate::projection::state::{Lean, LineState, UnitBody, LINE_SLOTS};
 use crate::projection::tests::maps::{ident, kid, load_map, merged, node, text_section};
 use crate::projection::tests::support::Projected;
 use crate::projection::voice::{FACING_AIR, LOOKED, MOST_TRIES};
@@ -510,7 +510,7 @@ fn test_voice_turned_aside_keeps_its_half_of_the_way() {
                     "{way} {far}: line {i}: air between them, {air}"
                 );
                 let leans = line(&p, path).far.as_ref().expect("far").lean;
-                turned += usize::from(leans.iter().any(|&l| l != 0.0));
+                turned += usize::from(leans.iter().any(|&l| l != Lean::default()));
             }
         }
     }
@@ -786,7 +786,7 @@ fn test_voice_a_crowd_is_bounded() {
         let [a, b] = voices(&p, path);
         assert!(a.beats.len() <= 24 && b.beats.len() <= 24);
         assert!(a.said().chars().count() <= 26, "{:?}", a.said());
-        turned += usize::from(line(&p, path).far.as_ref().unwrap().lean[0] != 0.0);
+        turned += usize::from(line(&p, path).far.as_ref().unwrap().lean[0] != Lean::default());
     }
     assert!(turned > 0, "the first keep apart");
     // A voice that turns tries one turn at least, one among many most.

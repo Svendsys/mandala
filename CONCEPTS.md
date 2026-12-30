@@ -1968,17 +1968,18 @@ the layers to learn what the document is, and nothing flows back.
   a path's other end changes the path. Portal ends never move a path,
   so a drag that sets an end's `border_t` moves no connector.
 - **Far lines** (#316, `Projector::line_place`). A connector or a line
-  link whose ends lie further apart than `defaults.portal_beyond`
+  link that says `far: true` (#427), whose ends lie further apart than `defaults.portal_beyond`
   (`PORTAL_BEYOND`, 50,000 units) or whose body needs more than
   `MAX_LINE_GLYPHS` (16,384) is drawn at its two ends alone, kept in
   its `LineState::far`.
-  The first is read from its ends before anything is laid; the second is
+  The first two are read before anything is laid; the third is
   what its one lay reports when it stops there (`Trace::capped`), so
-  nothing is counted ahead of it or laid twice. Both are read from the
+  nothing is counted ahead of it or laid twice. All are read from the
   line as it is and never from how it was drawn before, so an edit and a
   full projection agree, and a drag across a limit changes the form
-  once. A far line keeps its place in its sides' junctions, so the lines
-  beside it do not move. The document holds the same line either way:
+  once. A far line holds no place in its sides' junctions (#427): the
+  lines drawn whole lie as if it were not there (one far for its glyphs
+  alone, known only once laid, keeps its place). The document holds the same line either way:
   `Projector::portal_marks` is where its ends are, for the view.
 - **Far voices** (#421, `projection/voice.rs`). What a far line draws at
   a node: a **trail**, the line's own text as one run of a few beats
@@ -1989,7 +1990,7 @@ the layers to learn what the document is, and nothing flows back.
   the way as it lies: the second label goes first, then the words, then
   both trails shorten evenly. Once every line at a node is laid, its voices are
   leaned apart round it (`lean`): each takes the least of a fixed set of
-  turns that keeps it clear of the node, its lines, the voices before
+  shifts along its side and turns that keeps it clear of the node, its lines, the voices before
   it and their texts, and never reaches past its half of the way to the
   line's other voice; a budget shared by the node (`MOST_TRIES`) bounds
   how many are tried, and the voices past it go their own way and look
