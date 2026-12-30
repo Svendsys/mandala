@@ -11,7 +11,7 @@ use glam::Vec2;
 use crate::arena::NodeId;
 use crate::document::resolve::{CarriedBinding, ResolvedText};
 use crate::document::values::{Align, Shape, ZoomWindow};
-use crate::flow::{Curve, Outline, PlacedRun, Rect, ShapedBox, ShapedRun};
+use crate::flow::{Curve, EndAir, Outline, PlacedRun, Reading, Rect, ShapedBox, ShapedRun};
 use crate::gfx_structs::run::GlyphRunData;
 use crate::projection::layers::Layer;
 
@@ -92,7 +92,7 @@ pub(crate) struct RunSlot {
     /// The layer it is drawn in.
     pub(crate) layer: Layer,
     /// The document element it draws: the section, ring, path, cap,
-    /// label or portal end. Set when the unit resolves.
+    /// label. Set when the unit resolves.
     pub(crate) element: Option<NodeId>,
     /// Its spans, in the order shaping numbered them: the span a glyph's
     /// span index names. Empty when it draws a `content` text.
@@ -186,7 +186,7 @@ pub(crate) struct LabelState {
     pub(crate) center: Option<Vec2>,
 }
 
-/// One flow of a path: a body, a cap or a portal marker.
+/// One flow of a path: a body, a cap, a trail or a voice's words.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PathFlow {
     /// The element it draws.
@@ -257,7 +257,7 @@ pub(crate) struct RingResolved {
     pub(crate) ring: crate::document::resolve::ResolvedRing,
 }
 
-/// What a connector or a line link keeps.
+/// What a connector or a link keeps.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LineState {
     /// The node it starts at and the node it ends at.
@@ -266,16 +266,16 @@ pub(crate) struct LineState {
     pub(crate) drawn: bool,
     /// Its fit, spacing and text style.
     pub(crate) resolved: Option<(crate::document::resolve::ResolvedPath, ResolvedText)>,
-    /// How far apart its ends may be: past that it is drawn as portals
-    /// (#316).
+    /// How far apart its ends may be: past that it is drawn as two
+    /// voices (#316, #421), as it is at any distance by choice (#427).
     pub(crate) beyond: f32,
-    /// Whether its ends are farther apart than that, as its geometry
-    /// stage found them.
+    /// Whether it is a far line by choice (#427), or by its ends farther
+    /// apart than that, as its geometry stage found them.
     pub(crate) apart: bool,
-    /// What it draws at each end, while it is too long to follow (#316,
-    /// #421): its ends too far apart, or its body too many glyphs. Its curves are then empty, and
-    /// its first four slots want nothing.
-    pub(crate) far: Option<Box<PortalState>>,
+    /// What it draws at each end, while it is a far line (#316, #421): by
+    /// choice (#427), its ends too far apart, or its body too many glyphs.
+    /// Its curves are then empty, and its first four slots want nothing.
+    pub(crate) far: Option<Box<FarState>>,
     /// Its body, its start cap and its end cap.
     pub(crate) flows: [PathFlow; 3],
     /// Its label.
@@ -298,6 +298,16 @@ pub(crate) struct LineState {
     /// (#332), and the glyphs within its gap of its own drawn label
     /// (#340).
     pub(crate) laid: [Option<GlyphRunData>; 4],
+}
+
+/// How a far line's trail leaves its node (#427): the free room it takes
+/// there.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Lean {
+    /// Where it starts.
+    pub(crate) stand: super::geometry::Stand,
+    /// How far its way turns from the way to the other node.
+    pub(crate) turn: f32,
 }
 
 /// How one end of a path leaves its junction (#296), as the junction's
@@ -324,10 +334,10 @@ impl Default for Fanned {
 }
 
 /// A junction (#296): the paths that leave one side of a node, or with no
-/// side the portal ends at a node.
+/// side the voices at a node.
 pub(crate) type JunctionKey = (NodeId, Option<crate::document::values::Anchor>);
 
-/// Where one end of a connector or a line link leaves its node (#296):
+/// Where one end of a connector or a link leaves its node (#296):
 /// the side of the node's reach box, the side's midpoint and outward
 /// normal, and what the paths that share the side are fanned by.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -336,6 +346,9 @@ pub(crate) struct Attach {
     pub(crate) node: NodeId,
     /// The side, never [`Anchor::Auto`](crate::document::values::Anchor::Auto).
     pub(crate) side: crate::document::values::Anchor,
+    /// Whether the side was found, not set: a far line's voice is bound to
+    /// none (#427).
+    pub(crate) free: bool,
     /// The side's midpoint.
     pub(crate) point: Vec2,
     /// The side's outward normal.
@@ -355,81 +368,83 @@ pub(crate) struct Attach {
     pub(crate) lead: f32,
 }
 
-/// One end of a portal link.
+/// One end of a far line (#421): a voice.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EndState {
-    /// Of a line drawn as portals (#421): the few beats of it drawn here.
-    pub(crate) trail: PathFlow,
-    /// The trail's run with its inks.
-    pub(crate) inked: Option<Arc<ShapedRun>>,
-    /// Its marker, or of a line drawn as portals the words past its
-    /// trail (#421).
-    pub(crate) marker: PathFlow,
+    /// The few beats of the line drawn here, as they are read away from its
+    /// node, and as they are read toward it: one of them for a line of
+    /// marks; both of one of letters, whose lean says which is drawn. Then
+    /// the same two for a steep way, where the text is laid in another
+    /// order there ([`TrailLay::read`](crate::flow::TrailLay)).
+    pub(crate) trails: [TrailFlow; 4],
+    /// The placement of the one drawn.
+    pub(crate) trail: Option<Placed>,
+    /// The words past its trail.
+    pub(crate) words: PathFlow,
     /// Its label.
     pub(crate) label: LabelState,
-    /// Where its marker centers, once placed; of a line drawn as portals,
-    /// where its words do, or its trail's last ink, or, with neither, where
-    /// it is anchored.
+    /// Where its words center, once placed, or its trail's last ink, or,
+    /// with neither, where it is anchored; at the end of a line of one mark,
+    /// that mark.
     pub(crate) center: Option<Vec2>,
 }
 
-/// What a portal link keeps, or a line drawn as portals (#316).
+/// A shaping of a trail.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct PortalState {
-    /// The node it starts at and the node it leads to.
-    pub(crate) ends: Option<(NodeId, NodeId)>,
-    /// Whether it is drawn: both ends visible.
-    pub(crate) drawn: bool,
-    /// End 0, beside its own node, and end 1, beside the node it leads
-    /// to.
-    pub(crate) end: [EndState; 2],
-    /// Where each end is along its node's outline, as its geometry stage
-    /// found it: what the ends with no `border_t` that face one way at a
-    /// node are held apart by (#296), and clear of those with one (#394).
-    pub(crate) at: [Option<PortalAt>; 2],
-    /// Where along its outline each end with no `border_t` sits, held
-    /// apart from the others there as its junction was last fanned.
-    pub(crate) held: [f32; 2],
-    /// Of a line drawn as portals (#421), how far each end's trail turns
-    /// from the way to the other node, to keep clear of what is there.
-    pub(crate) lean: [f32; 2],
-    /// Of a line drawn as portals (#421), how far each end may reach on the
-    /// way between where the line is anchored at its nodes, whichever way
-    /// its trail turns.
-    pub(crate) room: [f32; 2],
-    /// Of a line drawn as portals (#421), its runs as laid, in its portal
-    /// slots' order: what its hide stage leaves its glyphs behind other
-    /// nodes out of, as it does of [`LineState::laid`].
-    pub(crate) laid: [Option<GlyphRunData>; 6],
+pub(crate) struct TrailFlow {
+    pub(crate) flow: Option<RunFlow>,
+    /// Its run with its inks.
+    pub(crate) inked: Option<Arc<ShapedRun>>,
+    /// Whether it is laid from its last glyph back
+    /// ([`TrailLay::last`](crate::flow::TrailLay)).
+    pub(crate) last: bool,
+    /// Whether they are laid in the order they are read in
+    /// ([`TrailLay::read`](crate::flow::TrailLay)).
+    pub(crate) read: bool,
 }
 
-/// Where a portal end is along its node's outline — where its `border_t`
-/// says, or with none where it faces —, how wide its marker and label are
-/// (#296), and how far out they reach (#394).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct PortalAt {
-    /// The node.
-    pub(crate) node: NodeId,
-    /// Its place along the outline, by arc length from the start of its
-    /// top side, clockwise.
-    pub(crate) along: f32,
-    /// The outline's perimeter: where its seam closes.
-    pub(crate) perimeter: f32,
-    /// The larger side of its marker's box and its label's.
-    pub(crate) width: f32,
-    /// Whether its `border_t` is set: it is drawn at `along`, no other end
-    /// moves it, and it is a wall to those with none.
-    pub(crate) set: bool,
-    /// How far past the outline, along its normal, its marker and label
-    /// reach at most, at any place along it: with the farthest end at its
-    /// node, the outer edge of the band the ends there keep clear in
-    /// (`geometry::portal_walls`).
-    pub(crate) depth: f32,
-    /// How near the outline they come, as a distance past it: less than
-    /// zero for an end drawn inward, and then how far inside it they reach
-    /// at most. With the most inward end at its node, the band's inner
-    /// edge, or the outline itself where none is drawn inward.
-    pub(crate) inner: f32,
+impl EndState {
+    /// Whether it has a trail.
+    pub(crate) fn trails(&self) -> bool {
+        self.trails.iter().any(|trail| trail.inked.is_some())
+    }
+}
+
+/// What a line drawn as two voices keeps (#316, #421).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FarState {
+    /// The voice at its start, and the one at its end.
+    pub(crate) end: [EndState; 2],
+    /// The body's shaping, and for one of letters what a line of it keeps
+    /// clear at each end, and how it is read there ([`EndAir`]).
+    pub(crate) air: Option<(Arc<ShapedRun>, f32, Option<EndAir>)>,
+    /// How a line of letters would be read, drawn whole with no path beside
+    /// it: what its trails are read by.
+    pub(crate) thread: Option<Reading>,
+    /// The nodes whose voices' junction each end is in.
+    pub(crate) at: [Option<NodeId>; 2],
+    /// Where each end's voice starts with nothing in its way: where its
+    /// node's outline faces the other node, or, at a set anchor, at that
+    /// side's middle (#427).
+    pub(crate) own: [super::geometry::Stand; 2],
+    /// Where each end's trail starts and how far it turns, to keep clear of
+    /// what is there.
+    pub(crate) lean: [Lean; 2],
+    /// The place its texts would take with nothing in their way — the
+    /// words at its start, the label there, and those at its end — which
+    /// the voices at other nodes keep their texts clear of (#427), as
+    /// [`Projector::stills`](super::Projector) holds them.
+    pub(crate) still: [Option<Rect>; 4],
+    /// Whether its nodes nearly touch, so its ends share one mark in the
+    /// middle between them, its start's (#427).
+    pub(crate) shared: bool,
+    /// How far each end may reach from where it starts on the way to where
+    /// the other does, whichever way its trail turns.
+    pub(crate) room: [f32; 2],
+    /// Its runs as laid, in its voices' slots' order: what its hide stage
+    /// leaves its glyphs behind other nodes out of, as it does of
+    /// [`LineState::laid`].
+    pub(crate) laid: [Option<GlyphRunData>; 6],
 }
 
 /// What a unit is, and what it keeps.
@@ -439,18 +454,17 @@ pub(crate) enum UnitBody {
     Section(SectionState),
     /// A ring: one path run in the frames layer.
     Ring(Box<RingState>),
-    /// A connector or a line link: body, start cap, end cap in the
+    /// A connector or a link: body, start cap, end cap in the
     /// connections layer, its label in the labels layer.
     Line(Box<LineState>),
-    /// A portal link: each end's marker and label in the portals layer.
-    Portal(Box<PortalState>),
 }
 
 impl UnitBody {
     /// Whether any shaping the unit keeps looked for its text in every
     /// face the font system holds ([`ShapedRun::last_pass`]). O(its flows).
     pub(crate) fn reached_last_pass(&self) -> bool {
-        let run = |flow: &PathFlow| flow.flow.as_ref().is_some_and(|flow| flow.shaped.last_pass);
+        let shaped = |flow: &Option<RunFlow>| flow.as_ref().is_some_and(|flow| flow.shaped.last_pass);
+        let run = |flow: &PathFlow| shaped(&flow.flow);
         let boxed = |flow: &Option<BoxFlow>| flow.as_ref().is_some_and(|flow| flow.shaped.last_pass);
         match self {
             UnitBody::Section(section) => boxed(&section.flow),
@@ -460,30 +474,17 @@ impl UnitBody {
                     || boxed(&line.label.flow)
                     || line
                         .far
-                        .as_ref()
-                        .is_some_and(|far| far.end.iter().any(|end| run(&end.marker) || run(&end.trail)))
+                        .iter()
+                        .flat_map(|far| &far.end)
+                        .any(|end| run(&end.words) || end.trails.iter().any(|trail| shaped(&trail.flow)))
             }
-            UnitBody::Portal(portal) => portal
-                .end
-                .iter()
-                .any(|end| run(&end.marker) || boxed(&end.label.flow)),
         }
     }
 
-    /// The ends the unit draws in place of a path: a portal link's, or
-    /// the two voices of a line too long to follow (#421). O(1).
-    pub(crate) fn portal(&self) -> Option<&PortalState> {
+    /// The two voices the unit draws in place of a path (#421), to change.
+    /// O(1).
+    pub(crate) fn far_mut(&mut self) -> Option<&mut FarState> {
         match self {
-            UnitBody::Portal(portal) => Some(portal),
-            UnitBody::Line(line) => line.far.as_deref(),
-            _ => None,
-        }
-    }
-
-    /// [`Self::portal`], to change.
-    pub(crate) fn portal_mut(&mut self) -> Option<&mut PortalState> {
-        match self {
-            UnitBody::Portal(portal) => Some(portal),
             UnitBody::Line(line) => line.far.as_deref_mut(),
             _ => None,
         }
@@ -505,14 +506,10 @@ impl UnitBody {
                 }
                 line.label.flow = None;
                 for end in line.far.iter_mut().flat_map(|far| &mut far.end) {
-                    end.trail.flow = None;
-                    end.marker.flow = None;
-                    end.label.flow = None;
-                }
-            }
-            UnitBody::Portal(portal) => {
-                for end in &mut portal.end {
-                    end.marker.flow = None;
+                    for trail in &mut end.trails {
+                        trail.flow = None;
+                    }
+                    end.words.flow = None;
                     end.label.flow = None;
                 }
             }
@@ -521,7 +518,7 @@ impl UnitBody {
 }
 
 /// The layers of a line's slots, in slot order. While it is drawn as
-/// portals, [`PORTAL_SLOTS`] come after them (#316).
+/// two voices, [`VOICE_SLOTS`] come after them (#316).
 pub(crate) const LINE_SLOTS: [Layer; 4] = [
     Layer::Connections,
     Layer::Connections,
@@ -529,11 +526,11 @@ pub(crate) const LINE_SLOTS: [Layer; 4] = [
     Layer::Labels,
 ];
 
-/// The layers of a portal's slots: end 0's marker and label, end 1's.
-pub(crate) const PORTAL_SLOTS: [Layer; 4] = [Layer::Portals; 4];
+/// The layers of a far line's voices: the words and the label at its start,
+/// then at its end.
+pub(crate) const VOICE_SLOTS: [Layer; 4] = [Layer::Voices; 4];
 
-/// The layers of the two trails of a line drawn as portals (#421), after
-/// those.
+/// The layers of a far line's two trails (#421), after those.
 pub(crate) const TRAIL_SLOTS: [Layer; 2] = [Layer::Connections; 2];
 
 /// A unit: a document element the projector projects into glyph
@@ -544,8 +541,8 @@ pub(crate) struct ProjectedUnit {
     pub(crate) node: NodeId,
     /// Its glyph elements.
     pub(crate) slots: Vec<RunSlot>,
-    /// Slots of the kind it was before — a link switched between line and
-    /// portal — whose elements the next write removes.
+    /// Slots given up — a far line drawn along its path again — whose
+    /// elements the next write removes.
     pub(crate) retired: Vec<RunSlot>,
     /// What it keeps.
     pub(crate) body: UnitBody,
@@ -560,8 +557,8 @@ pub(crate) struct ProjectedUnit {
 /// the element with these unchanged changed only what placement reads
 /// — a section's offset, a path's anchors, control points and zoom
 /// window — so it is placed and not resolved (B1's granularity note; the
-/// review of #317). A label's and a portal end's own fields are all
-/// named by an input kind, so neither has any here.
+/// review of #317). A label's own fields are all named by an
+/// input kind, so it has none here.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) enum OwnFields {
     /// Not resolved yet.
@@ -576,12 +573,12 @@ pub(crate) enum OwnFields {
     },
     /// A ring: nothing beyond what its input kinds name.
     Ring,
-    /// A path's visibility, and a link's target and kind.
+    /// A path's visibility, and a link's target.
     Path {
         /// Its `visible`.
         visible: bool,
-        /// A link's `to` and `kind`; `None` for a connector.
-        link: Option<(NodeId, crate::document::values::LinkKind)>,
+        /// A link's `to`; `None` for a connector.
+        link: Option<NodeId>,
     },
 }
 
@@ -601,7 +598,7 @@ impl OwnFields {
             },
             E::Link(l) => OwnFields::Path {
                 visible: l.path.visible,
-                link: Some((l.to, l.kind)),
+                link: Some(l.to),
             },
             _ => OwnFields::Unread,
         }
@@ -614,7 +611,6 @@ fn slots_for(body: &UnitBody) -> Vec<RunSlot> {
         UnitBody::Section(_) => vec![RunSlot::new(Layer::Sections)],
         UnitBody::Ring(_) => vec![RunSlot::new(Layer::Frames)],
         UnitBody::Line(_) => LINE_SLOTS.iter().map(|&l| RunSlot::new(l)).collect(),
-        UnitBody::Portal(_) => PORTAL_SLOTS.iter().map(|&l| RunSlot::new(l)).collect(),
     }
 }
 
@@ -630,21 +626,11 @@ impl ProjectedUnit {
         }
     }
 
-    /// Become `body`, another kind: the old slots that hold an element are
-    /// retired for the next write to remove, and the new kind's slots
-    /// start empty.
-    pub(crate) fn rebody(&mut self, body: UnitBody) {
-        let old = std::mem::replace(&mut self.slots, slots_for(&body));
-        self.retired
-            .extend(old.into_iter().filter(|slot| slot.glyph.is_some()));
-        self.body = body;
-    }
-
-    /// Take the slots of a line's portal ends: empty, after its own.
+    /// Take the slots of a line's two voices: empty, after its own.
     /// O(1).
-    pub(crate) fn add_portal_slots(&mut self) {
+    pub(crate) fn add_far_slots(&mut self) {
         self.slots.extend(
-            PORTAL_SLOTS
+            VOICE_SLOTS
                 .iter()
                 .chain(&TRAIL_SLOTS)
                 .map(|&layer| RunSlot::new(layer)),
@@ -653,7 +639,7 @@ impl ProjectedUnit {
 
     /// Give those slots up again, those that hold an element retired for
     /// the next write to remove. O(1).
-    pub(crate) fn drop_portal_slots(&mut self) {
+    pub(crate) fn drop_far_slots(&mut self) {
         let gone = self.slots.drain(LINE_SLOTS.len()..);
         self.retired.extend(gone.filter(|slot| slot.glyph.is_some()));
     }

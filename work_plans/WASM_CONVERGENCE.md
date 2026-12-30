@@ -136,8 +136,8 @@ contributor adds an Action to the denylist.
 
 ## What's deferred today (and tracked here)
 
-- The inline label / portal-text editors and the color picker on
-  WASM. Track A on individual Actions.
+- The inline label editor and the color picker on WASM. Track A on
+  individual Actions.
 - The console on WASM. Track A.
 - Reparent / Connect modes on WASM. `AppMode` is gone — its
   variants are `InteractionMode::Reparent` / `Connect`
@@ -168,7 +168,7 @@ for the helper name to find both call sites.
 
 | Behavior | Shared body |
 | --- | --- |
-| Double-click routing (node / portal / edge-label / empty) | `cross_dispatch::pointer::resolve_double_click_route` + `apply_double_click_activate` |
+| Double-click routing (node / far line / edge-label / empty) | `cross_dispatch::pointer::resolve_double_click_route` + `apply_double_click_activate` |
 | Create-orphan-and-edit (was 3 copies) | `cross_dispatch::apply_create_orphan_node_and_edit` |
 | Text-edit click-outside containment | `text_edit::release_stays_inside_edited_node` |
 | Already-editing guard | `app::already_editing_same_target` |
@@ -211,8 +211,8 @@ Three funnel gaps closed with them:
 
 **The text Actions stay `wasm = NativeOnly`, as on `main`.**
 `DoubleClickActivate` and `EditSelection*` each have a branch — a
-double-click on, or a selection of, a label, a ring, a cap, a portal
-end or a path's content — that reaches the single-line editor
+double-click on, or a selection of, a label, a ring, a cap or
+a path's content — that reaches the single-line editor
 (`families::text::dispatch_native`), which the browser lacks, and the
 "ANY NativeOnly branch" rule classifies on that; `EnterNodeEdit*` and
 `EnterSectionEdit` keep `main`'s classification. Flipping them to

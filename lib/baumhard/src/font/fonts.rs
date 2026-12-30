@@ -413,7 +413,7 @@ pub fn clamp_font_metric(value: f32, fallback: f32) -> f32 {
 /// **`f32::clamp` panics when its bounds cross**, and the size
 /// cascades hand it a `min` and a `max` that need not come from the
 /// same place: a label may set only its minimum and inherit the
-/// maximum from its path, a portal end from its defaults. Checking
+/// maximum from its path, a link from its defaults. Checking
 /// each struct's own pair at load therefore cannot see every window
 /// the cascade can build — the two halves are individually valid and
 /// jointly inverted.

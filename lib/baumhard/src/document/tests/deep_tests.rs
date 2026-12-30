@@ -425,13 +425,11 @@ const BELOW: usize = DEEP / 4;
 /// removed addresses and the indexes all walk the journal.
 pub fn do_document_deep_chain_through_the_writer() {
     use crate::document::element::LinkData;
-    use crate::document::values::LinkKind;
     use crate::document::writer::{ChangeSource, EditRequest};
     let mut chain = chain();
     let (top, leaf, other) = (chain.nodes[0], chain.leaf(), chain.other);
     let link = DocElement::Link(LinkData {
         to: leaf,
-        kind: LinkKind::Line,
         path: path_data(),
     });
     let insert = |subtree, at: NodeId| {

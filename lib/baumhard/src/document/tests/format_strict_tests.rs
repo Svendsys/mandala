@@ -129,7 +129,6 @@ fn test_every_type_the_format_reads_denies_unknown_fields() {
         "LinkDto",
         "CapDto",
         "LabelDto",
-        "PortalEndDto",
         "ZoomDto",
         "OnDto",
         "VerbDto",
@@ -373,7 +372,7 @@ fn test_the_fixtures_use_every_key_the_format_defines() {
         "edge",
         "url",
         "verb",
-        "border_t",
+        "far",
         "control_points",
     ] {
         assert!(defined.contains(key), "precondition: the walk knows `{key}`");
@@ -499,12 +498,12 @@ fn value_depth(value: &Value) -> usize {
 }
 
 #[test]
-fn test_a_node_nests_at_most_nine_levels_by_its_schema() {
+fn test_a_node_nests_at_most_seven_levels_by_its_schema() {
     // Derived from the types a node is read into, which must reach no
     // type twice on one path: a node's JSON nesting is bounded by its
     // schema, never by the tree it is in (design B.7).
     let graph = TypeGraph::build(&crate_src_root());
-    assert_eq!(dto_depth(&graph, "NodeDto", &mut Vec::new()), Ok(9));
+    assert_eq!(dto_depth(&graph, "NodeDto", &mut Vec::new()), Ok(7));
     // And the header's values are bounded too, `edits` aside: the
     // deepest but the definitions is `defaults.frame.fit` as
     // `{"fit": {"min", "max"}}`, four below the top-level object (design
@@ -557,11 +556,11 @@ fn test_a_node_nests_at_most_nine_levels_by_its_schema() {
         let value: Value = serde_json::from_str(text).unwrap();
         for node in value["nodes"].as_array().into_iter().flatten() {
             let depth = value_depth(node);
-            assert!(depth <= 9, "{name}: a node nests {depth} deep");
+            assert!(depth <= 7, "{name}: a node nests {depth} deep");
             deepest = deepest.max(depth);
         }
     }
-    assert_eq!(deepest, 9, "deep_leaf reaches the bound");
+    assert_eq!(deepest, 7, "deep_leaf reaches the bound");
 }
 
 #[test]

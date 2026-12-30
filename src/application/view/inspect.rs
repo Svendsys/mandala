@@ -7,8 +7,8 @@
 //!
 //! **An element's extent is the union of its glyph runs.** The projector
 //! knows which runs every element produced (`Projector::glyphs_of`), and
-//! each run knows its bounds, so a node, a section, a path, a label and
-//! a portal end are measured the same way: by what the renderer draws for
+//! each run knows its bounds, so a node, a section, a path and a label
+//! are measured the same way: by what the renderer draws for
 //! them, and nothing else. An element that draws nothing (a hidden node,
 //! an empty section) has no extent.
 //!
@@ -175,7 +175,6 @@ fn kind_word(kind: DocKind) -> Option<(&'static str, bool)> {
         DocKind::CapEnd => ("cap_end", true),
         DocKind::Label => ("label", false),
         DocKind::Link => ("link", false),
-        DocKind::PortalEnd => ("portal_end", false),
         DocKind::Map | DocKind::Theme | DocKind::Palette | DocKind::Defaults | DocKind::Node => return None,
     })
 }

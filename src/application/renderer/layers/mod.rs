@@ -45,7 +45,7 @@
 //!   no layer is walked: the cost is the touches, the subtrees removals
 //!   take out, and O(1) per splice.
 //! - [`LayerRenderer::encode`]: every frame, the runs in draw order —
-//!   sections, frames, connections, labels, portals (`Layer::ALL`), each
+//!   sections, frames, connections, labels, voices (`Layer::ALL`), each
 //!   layer in tree order — handed to the frame's positioned-glyph pass,
 //!   which applies the camera and evaluates each run's zoom window and
 //!   cull **at draw time** (`glyph_runs::emit`). It takes `&self`: a pan

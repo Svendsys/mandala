@@ -19,8 +19,8 @@
 //!   says why.
 //! - **Every cursor move** updates the drag's total since the press, and
 //!   nothing else ([`Live::moved`]): input never writes the document. A
-//!   label and a portal end are moved by it too, from where they were
-//!   drawn at the press — what the press grabbed goes where the pointer
+//!   label is moved by it too, from where it was drawn at the press —
+//!   what the press grabbed goes where the pointer
 //!   goes, at the place on it the press held, so a press that does not
 //!   move moves nothing.
 //! - **Once per frame** the drain stages the request for that total
@@ -54,7 +54,7 @@ use baumhard::arena::NodeId;
 use baumhard::document::element::{DocElement, DocKind};
 use baumhard::document::ids::Document;
 use baumhard::document::mutation::compose;
-use baumhard::document::mutation::ops::{DocMutation, LabelOp, NodeOp, PathOp, PortalEndOp, SectionOp};
+use baumhard::document::mutation::ops::{DocMutation, LabelOp, NodeOp, PathOp, SectionOp};
 use baumhard::document::mutation::step::DocStep;
 use baumhard::document::values::Anchor;
 use baumhard::document::writer::transaction::TransactionKind;
@@ -118,7 +118,7 @@ pub(in crate::application::app) enum Gesture {
     },
     /// One of a path's handles.
     PathHandle {
-        /// The connector or line link.
+        /// The connector or link.
         path: NodeId,
         /// Its kind: what its path ops are written to.
         kind: DocKind,
@@ -135,17 +135,6 @@ pub(in crate::application::app) enum Gesture {
         /// The path it is on.
         path: NodeId,
         /// Where its box centered at the press.
-        start: Vec2,
-    },
-    /// A portal end slid round its node's outline and off it, by its
-    /// marker or by its label.
-    PortalEnd {
-        /// The end.
-        end: NodeId,
-        /// Whether the press grabbed its label rather than its marker:
-        /// what the drag puts where the pointer goes.
-        by_label: bool,
-        /// Where what the press grabbed centered at the press.
         start: Vec2,
     },
 }
@@ -174,7 +163,6 @@ impl Gesture {
             Gesture::ResizeSection { .. } => "resize section",
             Gesture::PathHandle { .. } => "path handle",
             Gesture::Label { .. } => "label",
-            Gesture::PortalEnd { .. } => "portal end",
         }
     }
 
@@ -187,22 +175,19 @@ impl Gesture {
             Gesture::ResizeSection { .. } => "ResizeSection",
             Gesture::PathHandle { .. } => "PathHandle",
             Gesture::Label { .. } => "Label",
-            Gesture::PortalEnd { .. } => "PortalEnd",
         }
     }
 
     /// The steps the drag stages for `total`, its travel since the press
     /// in canvas units: built from what the press recorded, so the same
     /// total always stages the same request (never an accumulation). A
-    /// label and a portal end are staged where they draw what the press
-    /// grabbed at `start + total`, through the projector's inverse of
-    /// where it draws them. Geometry the request needs — a path's curve,
-    /// a node's outline — is the projector's. `Err` names why it cannot
+    /// label is staged where it draws at `start + total`, through the
+    /// projector's inverse of where it draws one. Geometry the request needs — a path's
+    /// curve — is the projector's. `Err` names why it cannot
     /// be built (an element gone, a path no longer drawn).
     ///
-    /// Cost: one step per node moved; O(1) otherwise, and for a label or
-    /// a portal end one nearest-point search (and for a portal end one of
-    /// its offset curve).
+    /// Cost: one step per node moved; O(1) otherwise, and for a label
+    /// one nearest-point search.
     pub(in crate::application::app) fn steps(
         &self,
         doc: &Document,
@@ -300,19 +285,6 @@ impl Gesture {
                         DocMutation::Label(LabelOp::SetOffset(snapped(offset))),
                     ],
                     *label,
-                )
-            }
-            Gesture::PortalEnd { end, by_label, start } => {
-                let (border_t, offset) = projector
-                    .portal_place_at(doc, *end, *by_label, *start + total)
-                    .ok_or("the portal end is not drawn")?;
-                set(
-                    DocKind::PortalEnd,
-                    vec![
-                        DocMutation::PortalEnd(PortalEndOp::SetBorderT(Some(border_t))),
-                        DocMutation::PortalEnd(PortalEndOp::SetOffset(snapped(offset))),
-                    ],
-                    *end,
                 )
             }
         }

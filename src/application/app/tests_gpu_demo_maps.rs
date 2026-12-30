@@ -8,11 +8,11 @@
 //! sections as boxes, each frame's rings round the node's outline with
 //! the ring's resolved fit, span, sides and spacing (`RingLayout::of`),
 //! and every run drawn at its node's opacity times its ancestors'. Each
-//! connector and line link is the projector's own
+//! connector and link is the projector's own
 //! (`Projector::project_full`, #296): its ends, its curve through its
 //! control points and its glyphs as the app lays them. The rest is a
 //! test's projection, not the app's: it reads what the demo maps hold
-//! and nothing more (no palettes' own projection, no portal ends), on
+//! and nothing more (no palettes' own projection), on
 //! the map's one background: the frame is cleared to it (V1-B12), and a
 //! demo map gives none, so it is black. It plays no presentation: what
 //! it draws is the map with nothing playing.
@@ -51,7 +51,7 @@ use baumhard::document::resolve::{
     resolve_background, resolve_frame, resolve_node, resolve_path, resolve_ring, resolve_text, Content,
     ResolvedText,
 };
-use baumhard::document::values::{Align, FitMode, FontRef, FontSize, LinkKind};
+use baumhard::document::values::{Align, FitMode, FontRef, FontSize};
 use baumhard::engine::tree::Placement;
 use baumhard::flow::{
     offset, outline, place_on_closed, ring_offset, shape_box, shape_run, FlowSpan, PlacedRun, Rect,
@@ -246,7 +246,7 @@ fn opacity_of(doc: &Document, node: NodeId) -> f32 {
 }
 
 /// Project `doc`: every node's sections and frame, then every
-/// connector and line link.
+/// connector and link.
 pub(super) fn project(doc: &Document, fs: &mut FontSystemLease) -> Projected {
     let tree = doc.tree();
     let mut out = Projected {
@@ -357,7 +357,7 @@ pub(super) fn project(doc: &Document, fs: &mut FontSystemLease) -> Projected {
             out.bounds.1.max(grown.origin + grown.size),
         );
     }
-    // Each connector and line link as the projector the app draws with
+    // Each connector and link as the projector the app draws with
     // lays it (`Projector::project_full`): its ends, its curve and its
     // glyphs are the projector's own, moved to where this projection
     // draws the map.
@@ -381,7 +381,7 @@ pub(super) fn project(doc: &Document, fs: &mut FontSystemLease) -> Projected {
         };
         let ends = match doc.get(path) {
             Some(DocElement::Connector(_)) => doc.parent(own).map(|up| (up, own)),
-            Some(DocElement::Link(l)) if l.kind == LinkKind::Line => Some((own, l.to)),
+            Some(DocElement::Link(l)) => Some((own, l.to)),
             _ => None,
         };
         let Some((from, to)) = ends else {

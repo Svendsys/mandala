@@ -10,7 +10,7 @@ the app's other file and wire formats.
   `lib/baumhard/src/document/format/`.
 - [`projection.md`](./projection.md) — where a V1 map is drawn: its five
   glyph layers, what is drawn, and the geometry of rectangles, paths,
-  labels and portal ends. The projector is
+  labels and far lines. The projector is
   `lib/baumhard/src/projection/`.
 
 This is the only map format. The concept explainers for it are written

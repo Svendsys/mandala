@@ -7,12 +7,11 @@
 //! field the format gains fails to compile there until it is searched or
 //! listed as not drawn. Today that is:
 //!
-//! - the spans of sections, frame rings, connectors and line links with
-//!   their caps and labels, and portal ends with theirs;
-//! - the `content` a connector, a line link or a portal end sets of its
-//!   own, which is what it draws when it has no spans;
-//! - a `once` fit's `filler`, on a frame, a ring, a connector or a line
-//!   link;
+//! - the spans of sections, frame rings, connectors and links with their
+//!   caps and labels;
+//! - the `content` a connector or a link sets of its own, which is what
+//!   it draws when it has no spans;
+//! - a `once` fit's `filler`, on a frame, a ring, a connector or a link;
 //! - a frame's or a ring's `sides` ornament, and a ring's `vertical` and
 //!   `corners` texts.
 //!
@@ -78,9 +77,9 @@ mod tests {
     use baumhard::document::format;
 
     /// One hit per place that holds text, each named by its path, in the
-    /// saved file's key order: a section's second line, a ring, a line
-    /// link's filler, `content`, spans, caps and label, a portal end's
-    /// `content`, spans and label, and a connector's filler, `content`,
+    /// saved file's key order: a section's second line, a ring, a
+    /// link's filler, `content`, spans, caps and label, a second link's
+    /// `content` and label, and a connector's filler, `content`,
     /// spans, caps and label. A line that does not match is not printed,
     /// and neither is a default's `content` or filler.
     ///
@@ -96,10 +95,10 @@ mod tests {
               {"id": 1, "position": [0, 0],
                "sections": [{"spans": [{"text": "no\nx sec"}]}],
                "frame": {"rings": [{"spans": [{"text": "x ring"}]}]},
-               "links": [{"to": 2, "kind": "line", "fit": {"once": {"filler": "x line filler"}}, "content": "x line content", "spans": [{"text": "x line"}],
+               "links": [{"to": 2, "fit": {"once": {"filler": "x line filler"}}, "content": "x line content", "spans": [{"text": "x line"}],
                           "cap_start": {"spans": [{"text": "x link start"}]}, "cap_end": {"spans": [{"text": "x link end"}]},
                           "label": {"spans": [{"text": "x link label"}]}},
-                         {"to": 2, "kind": "portal", "ends": [{"content": "x marker"}, {"spans": [{"text": "x end"}], "label": {"spans": [{"text": "x end label"}]}}]}]},
+                         {"to": 2, "far": true, "content": "x far", "label": {"spans": [{"text": "x far label"}]}}]},
               {"id": 2, "parent": 1, "position": [0, 0],
                "connector": {"fit": {"once": {"filler": "x con filler"}}, "content": "x con content", "spans": [{"text": "x con"}], "cap_start": {"spans": [{"text": "x start"}]},
                              "cap_end": {"spans": [{"text": "x cap"}]}, "label": {"spans": [{"text": "x", "weight": "bold"}, {"text": " label"}]}}}
@@ -117,9 +116,8 @@ mod tests {
              #1 links[0].cap_start: x link start\n\
              #1 links[0].cap_end: x link end\n\
              #1 links[0].label: x link label\n\
-             #1 links[1].ends[0].content: x marker\n\
-             #1 links[1].ends[1]: x end\n\
-             #1 links[1].ends[1].label: x end label\n\
+             #1 links[1].content: x far\n\
+             #1 links[1].label: x far label\n\
              #2 connector.fit.once.filler: x con filler\n\
              #2 connector.content: x con content\n\
              #2 connector: x con\n\
@@ -127,7 +125,7 @@ mod tests {
              #2 connector.cap_end: x cap\n\
              #2 connector.label: x label\n"
         );
-        assert_eq!(hits, 17);
+        assert_eq!(hits, 16);
     }
 
     /// An empty section is one empty line: `^$` finds it, and finds no

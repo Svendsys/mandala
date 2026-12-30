@@ -7,7 +7,7 @@
 //! `dispatch/families/fixtures/text.mandala.json`:
 //!
 //! ```text
-//! 1 "Head" "line"(bold) | "Body"; a ring; a line link and a portal to 3
+//! 1 "Head" "line"(bold) | "Body"; a ring; a link and a far line to 3
 //! └─ 2 "Child"; a ring; connector "─", cap ">", label "child"
 //! 3 "Lone"
 //! ```
@@ -266,6 +266,41 @@ fn any_handle(init: &InitState) -> bool {
         .is_some()
 }
 
+/// **A double-click on a far line's trail goes to its other node** (B64.1
+/// point 3, what it did on a marker): from either end the camera centers on
+/// the node at the other, and no editor opens and nothing is written.
+///
+/// Control, seen red: the jump going to the end the click was at.
+#[test]
+fn test_a_double_click_on_a_far_lines_trail_goes_to_its_other_node() {
+    let Some(mut app) = headless_app(&fixture()) else { return };
+    let init = &mut app.init;
+    let baseline = bytes(init);
+    let (from, to) = (node(init, 1), node(init, 3));
+    let link = child(init, from, DocKind::Link, 1);
+    let marks = init
+        .view
+        .as_ref()
+        .unwrap()
+        .projector()
+        .far_marks(link)
+        .expect("a far line drawn at both ends");
+    for (mark, other) in [(marks[0], to), (marks[1], from)] {
+        init.renderer.set_camera_center(mark);
+        click(init, EMPTY);
+        double_click(init, mark);
+        let there = init.view.as_ref().unwrap().projector().node_rect(other).unwrap();
+        assert!(
+            init.renderer.camera().position.distance(there.center()) < 0.01,
+            "the camera is on the other node"
+        );
+        assert!(!init.single_line_edit.is_open(), "no editor");
+        assert!(!init.text_edit.is_open(), "no editor");
+    }
+    assert_eq!(entries(init), 0);
+    assert_eq!(bytes(init), baseline);
+}
+
 /// **The single-line editor on a connector's label, by a double-click at
 /// its center** (ruling K3: the element hit; ruling on #249: a double-click
 /// resolves against its first press's hit). The first click selects the
@@ -437,10 +472,9 @@ fn test_a_paths_handles_stand_down_while_its_text_is_edited() {
 
 /// **A ring's poem through the console** (`frame ring 0 edit`): the
 /// single-line editor opens on the ring, typing stages it, Enter commits
-/// one entry. A portal link's label is refused with the way in named
-/// (ruling K4), and leaves the status line saying so.
+/// one entry.
 #[test]
-fn test_a_ring_edits_from_the_console_and_a_portal_label_is_refused() {
+fn test_a_ring_edits_from_the_console() {
     let Some(mut app) = headless_app(&fixture()) else { return };
     let init = &mut app.init;
     let a = node(init, 1);
@@ -457,18 +491,6 @@ fn test_a_ring_edits_from_the_console_and_a_portal_label_is_refused() {
     tap(init, "Enter");
     assert_eq!(entries(init), 1);
     assert!(bytes(init).contains("a ring of words anew"));
-
-    let portal = children_of_kind(document(init).doc(), a, DocKind::Link)
-        .find(|&l| !crate::application::view::handles::is_line_path(document(init).doc(), l))
-        .expect("a portal link");
-    init.document.as_mut().unwrap().selection.select_only(portal);
-    let outcome = act(init, json!("LabelEditOnSelection"));
-    assert_eq!(outcome, "unhandled", "refused");
-    assert!(!init.single_line_edit.is_open());
-    assert_eq!(
-        document(init).status(),
-        Some(crate::application::app::single_line_edit::LineRefusal::PORTAL_LABEL)
-    );
 }
 
 /// **`LabelEditOnSelection` on a path with no label inserts one** (ruling
@@ -481,8 +503,8 @@ fn test_label_edit_on_a_path_with_no_label_inserts_one() {
     let baseline = bytes(init);
     let a = node(init, 1);
     let line = children_of_kind(document(init).doc(), a, DocKind::Link)
-        .find(|&l| crate::application::view::handles::is_line_path(document(init).doc(), l))
-        .expect("a line link");
+        .find(|&l| crate::application::view::handles::is_path(document(init).doc(), l))
+        .expect("a link");
     let labels = |init: &InitState| children_of_kind(document(init).doc(), line, DocKind::Label).count();
     init.document.as_mut().unwrap().selection.select_only(line);
 

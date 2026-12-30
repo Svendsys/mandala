@@ -36,7 +36,7 @@ pub struct DispatchHit {
     )]
     pub click_hit: ClickHit,
     /// The element the press landed on itself — a section, a ring, a
-    /// label, a cap, a portal end, a path, or a node's body — where
+    /// label, a cap, a path, or a node's body — where
     /// `click_hit` holds what a click there selects: what
     /// `DoubleClickActivate` edits (ruling K3 on #249). `None` over empty
     /// canvas, and from a gesture that recorded no hit test.

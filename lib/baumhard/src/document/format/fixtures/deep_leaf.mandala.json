@@ -12,7 +12,7 @@
       "parent": 1,
       "position": [0.0, 200.0],
       "sections": [{"spans": [{"text": "the deepest content a node holds"}]}],
-      "links": [{"to": 1, "kind": "portal", "ends": [{}, {"label": {"spans": [{"text": "nine levels down", "link": {"url": "https://example.org/deep"}}]}}]}]
+      "links": [{"to": 1, "label": {"spans": [{"text": "seven levels down", "link": {"url": "https://example.org/deep"}}]}}]
     }
   ]
 }

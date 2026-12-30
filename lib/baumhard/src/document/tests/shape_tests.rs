@@ -7,11 +7,10 @@
 
 use crate::arena::NodeId;
 use crate::document::element::{
-    CapData, DocElement, DocKind, FrameData, LabelData, MapData, PortalEndData, RingData, ThemeData,
+    CapData, DocElement, DocKind, FrameData, LabelData, MapData, RingData, ThemeData,
 };
 use crate::document::shape::{validate_row, validate_shape, Cardinality, RowError, ShapeError};
 use crate::document::tests::test_support::{example, span, DocumentBuilder};
-use crate::document::values::LinkKind;
 use crate::engine::tree::Tree;
 
 /// `validate_shape` at `id` in `builder`'s tree, as the row error it
@@ -298,25 +297,24 @@ pub fn do_document_shape_connector_row() {
         })
     );
     let (mut builder, ids) = example();
-    let end = builder.add(ids.b_connector, DocElement::PortalEnd(PortalEndData::default()));
+    let ring = builder.add(ids.b_connector, DocElement::Ring(RingData::default()));
     assert_eq!(
         check(&builder, ids.b_connector),
         Err(RowError::ChildNotAllowed {
             parent_kind: DocKind::Connector,
-            position: position(&builder, ids.b_connector, end),
-            child_kind: DocKind::PortalEnd,
+            position: position(&builder, ids.b_connector, ring),
+            child_kind: DocKind::Ring,
         })
     );
 }
 
 #[test]
-fn test_document_shape_line_link_row() {
-    do_document_shape_line_link_row();
+fn test_document_shape_link_row() {
+    do_document_shape_link_row();
 }
 
-/// Link, kind Line: Span*, CapStart ≤ 1, CapEnd ≤ 1, Label ≤ 1; no
-/// portal end.
-pub fn do_document_shape_line_link_row() {
+/// Link: Span*, CapStart ≤ 1, CapEnd ≤ 1, Label ≤ 1; nothing else.
+pub fn do_document_shape_link_row() {
     let (mut builder, ids) = example();
     assert_eq!(check(&builder, ids.line), Ok(()));
     builder.add(ids.line, DocElement::Label(LabelData::default()));
@@ -329,105 +327,13 @@ pub fn do_document_shape_line_link_row() {
         })
     );
     let (mut builder, ids) = example();
-    let end = builder.add(ids.line, DocElement::PortalEnd(PortalEndData::default()));
+    let ring = builder.add(ids.line, DocElement::Ring(RingData::default()));
     assert_eq!(
         check(&builder, ids.line),
         Err(RowError::ChildNotAllowed {
             parent_kind: DocKind::Link,
-            position: position(&builder, ids.line, end),
-            child_kind: DocKind::PortalEnd,
-        })
-    );
-}
-
-#[test]
-fn test_document_shape_portal_link_row() {
-    do_document_shape_portal_link_row();
-}
-
-/// Link, kind Portal: exactly two portal ends, channels 0 and 1, and
-/// nothing else.
-pub fn do_document_shape_portal_link_row() {
-    let (mut builder, ids) = example();
-    assert_eq!(check(&builder, ids.portal), Ok(()));
-    builder.add(
-        ids.portal,
-        DocElement::PortalEnd(PortalEndData {
-            end: 1,
-            ..Default::default()
-        }),
-    );
-    assert_eq!(
-        check(&builder, ids.portal),
-        Err(RowError::Count {
-            kind: DocKind::PortalEnd,
-            found: 3,
-            allowed: Cardinality::Exactly(2),
-        })
-    );
-
-    let (mut builder, ids) = example();
-    let stray = builder.span(ids.portal, "stray");
-    assert_eq!(
-        check(&builder, ids.portal),
-        Err(RowError::ChildNotAllowed {
-            parent_kind: DocKind::Link,
-            position: position(&builder, ids.portal, stray),
-            child_kind: DocKind::Span,
-        })
-    );
-
-    // Two ends, but both the source.
-    let (mut builder, ids) = example();
-    builder.edit(ids.portal_target, |e| {
-        if let DocElement::PortalEnd(end) = e {
-            end.end = 0;
-        }
-    });
-    assert_eq!(check(&builder, ids.portal), Err(RowError::PortalEnds));
-
-    // The same row is a line link's when the kind says so.
-    let (mut builder, ids) = example();
-    builder.edit(ids.portal, |e| {
-        if let DocElement::Link(link) = e {
-            link.kind = LinkKind::Line;
-        }
-    });
-    assert!(matches!(
-        check(&builder, ids.portal),
-        Err(RowError::ChildNotAllowed {
-            child_kind: DocKind::PortalEnd,
-            ..
-        })
-    ));
-}
-
-#[test]
-fn test_document_shape_portal_end_row() {
-    do_document_shape_portal_end_row();
-}
-
-/// PortalEnd: Span* (the marker), Label ≤ 1.
-pub fn do_document_shape_portal_end_row() {
-    let (mut builder, ids) = example();
-    assert_eq!(check(&builder, ids.portal_source), Ok(()));
-    builder.add(ids.portal_source, DocElement::Label(LabelData::default()));
-    assert_eq!(
-        check(&builder, ids.portal_source),
-        Err(RowError::Count {
-            kind: DocKind::Label,
-            found: 2,
-            allowed: Cardinality::AtMost(1),
-        })
-    );
-    let (mut builder, ids) = example();
-    let cap = builder.add(ids.portal_source, DocElement::CapStart(CapData::default()));
-    assert_eq!(
-        check(&builder, ids.portal_source),
-        Err(RowError::ChildNotAllowed {
-            parent_kind: DocKind::PortalEnd,
-            position: position(&builder, ids.portal_source, cap),
-            child_kind: DocKind::CapStart,
+            position: position(&builder, ids.line, ring),
+            child_kind: DocKind::Ring,
         })
     );
 }
@@ -472,32 +378,12 @@ fn test_document_validate_row_is_order_independent_and_names_no_id() {
 }
 
 /// `validate_row` judges a row given as elements, in any order, as a
-/// detached subtree's row is: portal ends are accepted as the set
-/// {0, 1} whichever comes first, and refused as {0, 0}; a node's
+/// detached subtree's row is: a node's
 /// connector rule follows the `under_node` it is given; a child out of
 /// place is named by its position in the row as given.
 pub fn do_document_validate_row_is_order_independent_and_names_no_id() {
-    use crate::document::element::{LinkData, PortalEndData};
-    use crate::document::tests::test_support::{node_data, path_data};
-    use crate::document::values::LinkKind;
+    use crate::document::tests::test_support::node_data;
     let (builder, ids) = example();
-    let portal = DocElement::Link(LinkData {
-        to: ids.d,
-        kind: LinkKind::Portal,
-        path: path_data(),
-    });
-    let end = |end| {
-        DocElement::PortalEnd(PortalEndData {
-            end,
-            ..PortalEndData::default()
-        })
-    };
-    assert_eq!(validate_row(&portal, false, true, [&end(1), &end(0)]), Ok(()));
-    assert_eq!(validate_row(&portal, false, true, [&end(0), &end(1)]), Ok(()));
-    assert_eq!(
-        validate_row(&portal, false, true, [&end(0), &end(0)]),
-        Err(RowError::PortalEnds)
-    );
 
     let node = DocElement::Node(node_data(9));
     let connector = builder.tree().arena()[ids.b_connector].get().clone();

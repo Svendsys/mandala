@@ -94,7 +94,6 @@ pub mod new;
 pub mod node;
 pub mod open;
 pub mod path;
-pub mod portal;
 pub mod present;
 pub mod range;
 pub mod record;
@@ -182,7 +181,6 @@ pub const COMMANDS: &[Command] = &[
     path::COMMAND,
     link::COMMAND,
     label::COMMAND,
-    portal::COMMAND,
     theme::COMMAND,
     defaults::COMMAND,
     zoom::COMMAND,
@@ -200,9 +198,9 @@ pub fn command_by_name(name: &str) -> Option<&'static Command> {
 /// its steps as one request declared `ChangeSource::Console`, so one
 /// line is one undo entry. Answers `<label>: applied`, `<label>: no
 /// change`, or the refusal's words.
-pub(super) fn edit<E: Into<crate::application::fields::Refused>>(
+pub(super) fn edit(
     eff: &mut ConsoleEffects,
-    steps: Result<Vec<baumhard::document::mutation::step::DocStep>, E>,
+    steps: crate::application::fields::Steps,
     label: &str,
 ) -> ExecResult {
     let source = baumhard::document::writer::ChangeSource::Console;
@@ -321,7 +319,7 @@ mod tests {
         assert!(command_by_name("nope").is_none());
 
         for name in [
-            "help", "path", "link", "label", "portal", "color", "font", "fps", "save", "open", "new", "zoom",
+            "help", "path", "link", "label", "color", "font", "fps", "save", "open", "new", "zoom",
         ] {
             assert!(
                 command_by_name(name).is_some(),
@@ -343,7 +341,7 @@ mod tests {
                 "`{gone}` was replaced and must not resolve"
             );
         }
-        for name in ["path", "link", "label", "portal"] {
+        for name in ["path", "link", "label"] {
             assert_eq!(
                 command_by_name(name).map(|c| c.name),
                 Some(name),

@@ -1173,14 +1173,11 @@ while an interactive edit is open (D28); each is the line the status
 line shows. The field Actions (`SetColor`, `SetFont`, the frame,
 section and zoom Actions, and the path Actions: `SetPathAnchor`,
 `SetPathContent`, `SetPathCap`, `SetPathSpacing`, `ResetPath`,
-`SetLinkKind`, `SetLabelText`, `SetLabelPosition`) give the same D28
+`ToggleFar`, `SetLabelText`, `SetLabelPosition`) give the same D28
 reason while an interactive edit — an open frame preview among them —
 holds the document; one whose value does not read, or that reaches
 nothing selected, is `unhandled` with `null`, and the app log says
-why. Two path Actions give a reason of their own: `SetLinkKind` with
-connectors alone selected (a connector is always a line, D22), and a
-label Action with portal links alone selected (a portal's labels are
-its ends'). `FastResizeStart` is one too: the resize
+why. `FastResizeStart` gives a reason of its own too: the resize
 it starts is finalized by the release of the mouse button holding the
 gesture, and a synthetic pointer holds none, so with `x`/`y` it is
 refused with a reason saying nothing holds the gesture rather than
@@ -1443,7 +1440,7 @@ Params: none.
 | result field | type | meaning |
 |---|---|---|
 | `interaction_mode` | object | `kind`: `Default`, `Reparent`, `Connect`, `Resize` or `NodeEdit`. `Reparent` and `Connect` (native: `EnterReparentMode`, `EnterConnectMode`) carry `sources`, the nodes the next click moves or links, by integer id, in selection order (`null` for one the document no longer holds). `Resize` (native: `EnterResizeMode`) carries its `target`: `kind` `"node"` or `"section"`, and the `element` its handles resize, named as `scene` names an element (`null` for one the document no longer holds). `NodeEdit` (`EnterNodeEdit`, `EditSelection` on a node of several sections, `mode node-edit`, `node edit`) carries the `node` whose sections a click picks, by integer id (`null` for one the document no longer holds); a node of one section opens its editor at once. |
-| `drag_state` | object | `kind`: `None`, `Pending`, `PendingRight`, `Panning`, `SelectingRect` or `Dragging`. `Pending` carries `start_pos` (surface pixels), `hit`, the element the press landed on (`null` over empty canvas), and `grab`, what a drag of it past the threshold drags (`"node_resize_handle"`, `"section_resize_handle"`, `"path_handle"`, `"label"`, `"portal_end"`, or `null` for a press that grabbed none: its drag moves the node it landed on, or is the `LeftDrag` binding). `PendingRight` carries `start_pos`, `start_canvas` and `hit`. `Panning` carries its `owner`, which is what ends it: `"button"` with the `button` that holds it (`"left"`, `"right"`, `"middle"`, as `input.mouse_button` spells them) or `"key"` with the `key` name that holds it — each ends on that input's release and no other — or `"toggled"`, a pan armed by a dispatch with no release behind it (`act.action`, `act.console`, `act.macro`), which the next `PanCanvas` ends. `SelectingRect` carries `start_canvas` and `current_canvas`. `Dragging` is a drag that edits the map, on its transaction (each frame stages its total since the press; the release commits one history entry; Escape cancels): it names its `gesture` (`MoveNodes`, `MoveSection`, `ResizeNode`, `ResizeSection`, `PathHandle`, `Label`, `PortalEnd`), the `button` whose release commits it, its `total` travel in canvas units, and what it acts on — `nodes` for a move, else the `element`, with a resize's `side` (`"nw"`, `"n"`, …, `"w"`) and a path handle's `handle` (`"start"`, `"end"`, `"control:<k>"`). The values it started from are omitted: bookkeeping, not identity. |
+| `drag_state` | object | `kind`: `None`, `Pending`, `PendingRight`, `Panning`, `SelectingRect` or `Dragging`. `Pending` carries `start_pos` (surface pixels), `hit`, the element the press landed on (`null` over empty canvas), and `grab`, what a drag of it past the threshold drags (`"node_resize_handle"`, `"section_resize_handle"`, `"path_handle"`, `"label"`, or `null` for a press that grabbed none: its drag moves the node it landed on, or is the `LeftDrag` binding). `PendingRight` carries `start_pos`, `start_canvas` and `hit`. `Panning` carries its `owner`, which is what ends it: `"button"` with the `button` that holds it (`"left"`, `"right"`, `"middle"`, as `input.mouse_button` spells them) or `"key"` with the `key` name that holds it — each ends on that input's release and no other — or `"toggled"`, a pan armed by a dispatch with no release behind it (`act.action`, `act.console`, `act.macro`), which the next `PanCanvas` ends. `SelectingRect` carries `start_canvas` and `current_canvas`. `Dragging` is a drag that edits the map, on its transaction (each frame stages its total since the press; the release commits one history entry; Escape cancels): it names its `gesture` (`MoveNodes`, `MoveSection`, `ResizeNode`, `ResizeSection`, `PathHandle`, `Label`), the `button` whose release commits it, its `total` travel in canvas units, and what it acts on — `nodes` for a move, else the `element`, with a resize's `side` (`"nw"`, `"n"`, …, `"w"`) and a path handle's `handle` (`"start"`, `"end"`, `"control:<k>"`). The values it started from are omitted: bookkeeping, not identity. |
 | `modals` | array | Every open modal, in the order the keyboard handler consults them: `console`, `color_picker`, `single_line_edit` (native), `text_edit`. The console takes **every** key. The color picker claims **only its own** keys; every other key falls through. Each text editor takes every key that reaches it: a key bound in its context runs that Action, any other is typed. `query.editors` has each one's state. |
 | `key_owner` | string | Who receives an *ordinary* key right now: `console`, `single_line_edit`, `text_edit`, or `none` (normal dispatch). Never `color_picker`, which claims only its own keys. |
 | `cursor_pos` | object | `{"x", "y"}`: the last known pointer position, in surface pixels. |
@@ -1466,7 +1463,7 @@ Params: none. Each modal's live state, `null` when it is closed.
 | `console` | object | `input`, `cursor` (grapheme index), `history_len`, `history_idx`, `scrollback_len`, `scrollback` (the last 50 lines, each `{"kind": "Input"\|"Output"\|"Error", "text"}`), `completion_count`, `completion_idx`, `scroll_offset`. Omitted: each line's pinned font family, the completion rows, the wheel accumulator. |
 | `color_picker` | object | `mode` (`{"kind": "Standalone"}` or `{"kind": "Contextual", "seed_hsv": {"h", "s", "v"}, "axis"}` — a contextual picker is a transaction on the selection it opened on, its `axis` `"text"`, `"border"` or `"ring"`), `hue_deg` (`[0, 360)`), `sat` and `val` (`[0, 1]`), `size_scale`, `gesture` (`Pick`, `Move`, `Resize` or `null`), `hover_preview`. Omitted: the wheel's place in the window and what is drawn of it, which are geometry (`scene.dump` is where what it looks like lives). |
 | `text_edit` | object | The section text editor: the `element` it edits (a section, named as `scene` names an element), its `node`, the `buffer`'s text, the `caret` and the `anchor` of a shift-select (`null` without one), `created` (the session made its node — `CreateOrphanNodeAndEdit` — and a cancel removes it again) and `exit_to_default_on_close` (it was opened by `EnterNodeEdit` on a node of one section, so closing it leaves node editing too). Omitted: the buffer's spans and styles, and the spans the section held when it opened. |
-| `single_line_edit` | object | The single-line editor (native): on a label, a ring's poem, a cap, a portal end's text or a path's content. The `element` it edits, the `buffer`'s text, the `caret`, the `anchor` and `created` (it added the label it edits — `LabelEditOnSelection` or `path label edit` on a path with none — and a cancel, or a commit of an empty line, removes it again). |
+| `single_line_edit` | object | The single-line editor (native): on a label, a ring's poem, a cap or a path's content. The `element` it edits, the `buffer`'s text, the `caret`, the `anchor` and `created` (it added the label it edits — `LabelEditOnSelection` or `path label edit` on a path with none — and a cancel, or a commit of an empty line, removes it again). |
 
 The console, the picker and the single-line editor are native: the
 browser has no console shell, no picker and no single-line editor, and
@@ -1576,7 +1573,7 @@ closes the completion list).
 ## `scene` — laid-out scene introspection (IPC-05)
 
 What is *actually on screen*, as text: where each node, section, path,
-label and portal end is drawn, whether the camera shows it, and what
+and label is drawn, whether the camera shows it, and what
 text the user reads in it. Five commands: `scene.dump`,
 `scene.visible_set`, `scene.node_geometry`, `scene.hit_test`,
 `scene.find_text`. An agent answers "is node X on screen? where?
@@ -1599,8 +1596,7 @@ consulted only for what a run does not carry: a node's own `folded` and
 index among its parent's children of that kind, or `true` for a kind
 a parent has at most one of — `{"node": 2, "section": 0}`,
 `{"node": 2, "connector": true}`, `{"node": 2, "link": 1}`, `{"node":
-2, "link": 1, "label": 0}`, `{"node": 2, "link": 1, "portal_end":
-0}`. A click on an element, the selection and the capture sidecar call
+2, "link": 1, "label": 0}`. A click on an element, the selection and the capture sidecar call
 it the same.
 
 **Every element carries one placement**, three keys beside its name:
@@ -1611,19 +1607,18 @@ it the same.
 | `surface` | The same rect through the camera, in surface pixels ([Coordinate spaces](#coordinate-spaces)). Not clipped: a rect half off-screen runs past the surface edge. |
 | `visibility` | The renderer's own cull verdict, asked of the element's runs as the renderer asks it, so "visible" here and "drawn" there cannot disagree: `visible` when any run is drawn; `outside_zoom_window` when the camera's zoom falls outside every run's zoom window (no pan brings it back; checked first); or `offscreen`, when a run is inside its window but none meets the viewport (a pan would show it). |
 
-**A far line's box has nothing at its center.** A connector or a line
-link too long to follow is drawn at its two ends alone, a short trail
-and the other node's first words at each
+**A far line's box has nothing at its center.** A connector or a link
+that says `far`, or is too long to follow, is drawn at its two ends
+alone, a short trail and the other node's first words at each
 ([projection](./projection.md#what-is-drawn)), and still has one entry
 in `paths`, and one in `labels` for a label, which is drawn at both
-ends. The box of each is the union of the two ends': tens of thousands
-of units wide at the built-in distance, and empty between them. So do
+ends. The box of each is the union of the two ends', and empty between
+them: at the built-in distance, tens of thousands of units wide. So do
 not click its center or frame a capture by it. Aim beside a node
-instead: each trail leaves one of the two nodes the path joins, on the
-side facing the other. Take the node's box from
-`scene.node_geometry`, and step outward from that side with
-`scene.hit_test` until `click_hit` names the path. (The ends of a portal
-link have a box each, in `portals`.)
+instead: each trail leaves one of the two nodes the path joins, where
+the node faces the other, or on the side that the path's anchor there
+names. Take the node's box from `scene.node_geometry`, and step outward
+from there with `scene.hit_test` until `click_hit` names the path.
 
 **Displayed text, not stored text.** An element's `text` is every span
 below it, concatenated in document order: what its runs draw.
@@ -1656,7 +1651,7 @@ The laid-out scene, by kind.
 | param | type | required | meaning |
 |---|---|---|---|
 | `include` | string | no | `"visible"` (default): only what the camera shows. `"all"`: every drawn element with its verdict, so an off-screen one can be found and panned to. With `"visible"`, a node is kept when it is visible, carrying only its visible sections. |
-| `kinds` | array | no | Which kinds to report, as strings: `nodes`, `paths`, `labels`, `portals`. Default: all four. A kind not asked for is absent from the reply. Empty or unknown words are `invalid_params`. |
+| `kinds` | array | no | Which kinds to report, as strings: `nodes`, `paths`, `labels`. Default: all three. A kind not asked for is absent from the reply. Empty or unknown words are `invalid_params`. |
 | `to_file` | string | no | An absolute path: the file sidecar of [Large payloads](#large-payloads), with the same atomic, no-symlink, no-clobber write `query.document` documents. The reply is then only `path` and `bytes`. Native only. |
 | `overwrite` | boolean | no | Only with `to_file`, as for `query.document`. Native only. |
 
@@ -1666,7 +1661,6 @@ The laid-out scene, by kind.
 | `nodes` | array | `{"element", canvas, surface, visibility, "sections"}` per drawn node; each section `{"element", canvas, surface, visibility, "text"}`, in document order. |
 | `paths` | array | `{"element", canvas, surface, visibility}` per drawn connector and link. |
 | `labels` | array | `{"element", canvas, surface, visibility, "text"}` per drawn path label. |
-| `portals` | array | `{"element", canvas, surface, visibility, "text"}` per drawn portal end. |
 | `path`, `bytes` | string, integer | With `to_file` only, and then the *only* fields. |
 
 ```jsonc
@@ -1694,7 +1688,6 @@ reported.
 | `sections` | array | The visible sections. |
 | `paths` | array | The visible connectors and links. |
 | `labels` | array | The visible path labels. |
-| `portals` | array | The visible portal ends. |
 
 ### `scene.node_geometry`
 
@@ -1747,10 +1740,9 @@ reports.
 
 ### `scene.find_text`
 
-Locate drawn text: the sections, path labels and portal ends whose
-*displayed* text matches, visible or not, so an agent can find
-something off-screen and pan to it. A node hidden by a fold draws
-nothing and is not found.
+Locate drawn text: the sections and path labels whose *displayed* text
+matches, visible or not, so an agent can find something off-screen and
+pan to it. A node hidden by a fold draws nothing and is not found.
 
 | param | type | required | meaning |
 |---|---|---|---|
@@ -1760,7 +1752,7 @@ nothing and is not found.
 
 Result: `matches` (array), in document order. Each is `{"kind",
 "element", "text", canvas, surface, visibility}` where `kind` is
-`section`, `label` or `portal_end`.
+`section` or `label`.
 
 ## `input` — synthetic raw input (IPC-06)
 
@@ -1953,7 +1945,7 @@ Sugar for the drag a hand makes, paced one sample per frame: a move
 to `from`, a press, `steps` moves evenly spaced and ending exactly on
 `to`, and a release — `steps + 3` samples. What it drags is what a
 press at `from` arms: a handle's drag (a resize handle in Resize mode,
-a selected path's handle), a label's or a portal end's, a move of the
+a selected path's handle), a label's, a move of the
 node it lands on, with `"shift"` on empty canvas a rubber-band select,
 and otherwise the `LeftDrag` binding (by default a pan of the canvas).
 A drag that edits the map is a transaction: its frames stage it, its

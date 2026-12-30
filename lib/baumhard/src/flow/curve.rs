@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Open paths: the curves a connector or a line link runs along.
+//! Open paths: the curves a connector or a link runs along.
 //!
 //! An open path is one curve — a line, a quadratic or a cubic Bézier —
 //! or a chain of them, each starting where the one before it ends: the

@@ -14,11 +14,9 @@ use rustc_hash::FxHashSet;
 use crate::arena::NodeId;
 use crate::document::element::{DocElement, DocKind};
 use crate::document::ids::Document;
-use crate::document::resolve::BorderPoint;
 use crate::document::resolve::{
-    carry_binding, resolve_frame, resolve_label, resolve_node, resolve_path, resolve_portal_beyond,
-    resolve_portal_end, resolve_ring_in, resolve_text_in, Binding, Content, Input as DocInput, ReadRecorder,
-    ResolvedText,
+    carry_binding, resolve_far_beyond, resolve_frame, resolve_label, resolve_node, resolve_path,
+    resolve_ring_in, resolve_text_in, Binding, Content, Input as DocInput, ResolvedText,
 };
 use crate::document::values::{Align, Anchor, FitMode, FontSize};
 use crate::engine::tree::Tree;
@@ -26,26 +24,22 @@ use crate::flow::inked as inked_run;
 use crate::flow::{
     chain_point, offset as offset_outline, offset_keeping_corners, outline, pattern_gap, place_at_point,
     place_on_closed, place_on_open_capped, place_pitched_capped, place_ring_clear, placed_inks, shape_box,
-    shape_run, Curve, FlowSpan, PathEnd, PlacedGlyph, PlacedRun, Rect, RingLayout, ShapedRun, Trace,
+    shape_run, Curve, EndAir, FlowSpan, PathEnd, PlacedGlyph, PlacedRun, Rect, RingLayout, ShapedRun, Trace,
     MAX_LINE_GLYPHS,
 };
 use crate::font::fonts::FontSystemLease;
 use crate::gfx_structs::run::{GlyphOverrides, GlyphRunData, RunShape};
-use crate::projection::geometry::{self, drawn_rect, label_center, points, reach};
+use crate::gfx_structs::shape::NodeShape;
+use crate::projection::geometry::{self, drawn_rect, label_center, points};
 use crate::projection::input::{Dependent, ProjectionInput, Reads, Stage};
 use crate::projection::shapes::ShapeCache;
 use crate::projection::state::{
-    Attach, BoxFlow, BoxKey, EndState, Fanned, JunctionKey, LabelState, LineState, OwnFields, PathFlow,
-    Placed, PortalAt, PortalState, RingResolved, RunFlow, RunKey, UnitBody, LINE_SLOTS,
+    Attach, BoxFlow, BoxKey, EndState, Fanned, FarState, JunctionKey, LabelState, Lean, LineState, OwnFields,
+    PathFlow, Placed, ProjectedUnit, RingResolved, RunFlow, RunKey, TrailFlow, UnitBody, LINE_SLOTS,
 };
 use crate::projection::structure::element;
 use crate::projection::voice;
 use crate::projection::Projector;
-
-/// The least air between a portal marker's ink and its node's rings', as
-/// a share of the marker's largest extent (ruling B61.1 on #421): most
-/// marker glyphs are set touching by their font, so their own gap is none.
-pub(crate) const MARKER_AIR: f32 = 0.25;
 
 /// The phases of an update, in order.
 const CARRY: u8 = 0;
@@ -83,15 +77,14 @@ pub(crate) struct PhaseWork {
     /// Phase C, once every line's ends are found: the junctions whose
     /// members came, went or moved, each fanned once.
     fans: FxHashSet<JunctionKey>,
-    /// Phase C, once the sides are fanned: connectors and line links to
-    /// lay, and portal links whose ends are due.
+    /// Phase C, once the sides are fanned: connectors and links to
+    /// lay.
     lay: Vec<NodeId>,
-    /// Phase C, once every line is laid and the portal ends at each node
-    /// are held: portal links, and lines drawn as portals (#316), whose
-    /// ends to place.
+    /// Phase C, once every line is laid and the voices at each node are
+    /// leaned apart: far lines whose voices to place.
     ends: Vec<NodeId>,
-    /// Phase D, once every path is laid and every ring and section placed:
-    /// the elements whose region may have moved — whose geometry or reach
+    /// Once every path is laid and every ring and section placed, before the
+    /// voices are leaned: the elements whose region may have moved — whose geometry or reach
     /// was marked, and the nodes a section of which was placed elsewhere or
     /// dropped — and the paths to hide glyphs of (#332).
     regions_moved: FxHashSet<NodeId>,
@@ -99,6 +92,10 @@ pub(crate) struct PhaseWork {
     /// zooms, with nothing of them moved: those whose opacity went to or
     /// from 0, or whose zoom window changed (#420).
     hiding_changed: FxHashSet<NodeId>,
+    /// Phase C: where a text of a far line's voice, with nothing in its way,
+    /// came or went ([`FarState::still`]), or a line drawn whole did
+    /// ([`Projector::whole`]): what the voices look at there (#427).
+    unsettled: Vec<Rect>,
     hide: Vec<NodeId>,
     /// The phase running.
     phase: u8,
@@ -145,21 +142,6 @@ impl PhaseWork {
             true
         } else {
             false
-        }
-    }
-}
-
-/// Records every read but those `drop` refuses: for a resolver whose one
-/// call answers two stages, each stage keeping the reads of what it uses.
-struct Filtered<'a> {
-    reads: &'a mut Vec<ProjectionInput>,
-    drop: fn(&DocInput) -> bool,
-}
-
-impl ReadRecorder for Filtered<'_> {
-    fn read(&mut self, input: DocInput) {
-        if !(self.drop)(&input) {
-            self.reads.push(ProjectionInput::Doc(input));
         }
     }
 }
@@ -336,7 +318,7 @@ impl Projector {
             .get(&dep.unit)
             .is_some_and(|unit| unit.body.reached_last_pass())
         {
-            self.deps.add(dep, ProjectionInput::LastPass);
+            self.deps.add(dep, &[ProjectionInput::LastPass]);
         }
     }
 
@@ -344,7 +326,7 @@ impl Projector {
     /// O(1).
     pub(crate) fn queue(&self, work: &mut PhaseWork, dep: Dependent) {
         let body = self.units.get(&dep.unit).map(|u| &u.body);
-        let path = matches!(body, Some(UnitBody::Line(_)) | Some(UnitBody::Portal(_)));
+        let path = matches!(body, Some(UnitBody::Line(_)));
         let phase = match dep.stage {
             Stage::Carry => CARRY,
             // A section's geometry is its box: due in the sections phase,
@@ -354,15 +336,13 @@ impl Projector {
             // before any is laid (#296).
             Stage::Geometry if path => PATHS,
             Stage::Geometry => MEASURE,
-            // One phase for both kinds of path: a link switches kind in the
-            // paths phase, after what its edit marked was filed here.
             Stage::Place if path => LAY,
             Stage::Ends => ENDS,
             Stage::Hide => HIDE,
             _ => match body {
                 Some(UnitBody::Section(_)) if dep.stage == Stage::Resolve => SECTIONS,
                 Some(UnitBody::Section(_)) | Some(UnitBody::Ring(_)) => PLACE,
-                Some(UnitBody::Line(_)) | Some(UnitBody::Portal(_)) => PATHS,
+                Some(UnitBody::Line(_)) => PATHS,
                 None => return,
             },
         };
@@ -459,10 +439,10 @@ impl Projector {
             }
         }
         work.phase = FANS;
-        // The sides first: the portal ends at a node keep clear of the
-        // paths leaving it as their sides were just fanned (#394), so a
-        // node a side was fanned at, and the far node of each path a fan
-        // changed, holds its portal ends again, after.
+        // The sides first: the voices at a node keep clear of the paths
+        // leaving it as their sides were just fanned (#421), so a node a
+        // side was fanned at, and the other node of each path a fan
+        // changed, leans its voices again, after.
         let (sides, mut held): (Vec<JunctionKey>, FxHashSet<JunctionKey>) = {
             let (sides, held) = std::mem::take(&mut work.fans)
                 .into_iter()
@@ -471,7 +451,7 @@ impl Projector {
         };
         for key in sides {
             // A path whose fan changed changes its curve at its other end
-            // too, where that node's portal ends keep clear of it.
+            // too, where that node's voices keep clear of it.
             let far = self.refan(key, work);
             for node in std::iter::once(key.0).chain(far) {
                 if self.junctions.contains_key(&(node, None)) {
@@ -484,30 +464,11 @@ impl Projector {
             if !work.take(Dependent::new(id, Stage::Place)) {
                 continue;
             }
-            if matches!(self.units.get(&id).map(|u| &u.body), Some(UnitBody::Portal(_))) {
-                self.queue(work, Dependent::new(id, Stage::Ends));
-            } else {
-                self.line_place(tree, id, work, fonts);
-                self.queue(work, Dependent::new(id, Stage::Hide));
-            }
+            self.line_place(tree, id, work, fonts);
+            self.queue(work, Dependent::new(id, Stage::Hide));
         }
-        // The portal ends of a node after its lines are laid: a line is
-        // drawn as portals or not by its lay (#316), so only then is it
-        // known which lines the ends keep clear of, and which ends there
-        // are.
-        work.phase = HELD;
-        held.extend(std::mem::take(&mut work.fans));
-        for key in held {
-            self.refan(key, work);
-        }
-        work.phase = ENDS;
-        while let Some(id) = work.ends.pop() {
-            if work.take(Dependent::new(id, Stage::Ends)) {
-                self.portal_place(tree, id);
-                self.queue(work, Dependent::new(id, Stage::Hide));
-            }
-        }
-        work.phase = HIDE;
+        // Where the nodes hide what is behind them: the voices keep their
+        // texts clear of it, so it is known before they lean.
         let changed = std::mem::take(&mut work.hiding_changed);
         let mut rects = Vec::new();
         for id in std::mem::take(&mut work.regions_moved) {
@@ -522,6 +483,33 @@ impl Projector {
         self.path_cells.each_meeting(&rects, |path| {
             self.queue(work, Dependent::new(path, Stage::Hide));
         });
+        // The voices at a node after its lines are laid: a line is far or
+        // not by its lay (#316), so only then is it known which lines the
+        // voices keep clear of, and which voices there are. And those that
+        // looked where a node, a line drawn whole, or a text of a voice
+        // elsewhere came or went: they look at where each is with nothing in
+        // its way, which no lean changes, so a change goes no further than
+        // them (#427).
+        work.phase = HELD;
+        held.extend(std::mem::take(&mut work.fans));
+        rects.append(&mut work.unsettled);
+        for rect in rects {
+            self.looks.any_within(rect, |node| {
+                held.insert((node, None));
+                false
+            });
+        }
+        for key in held {
+            self.refan(key, work);
+        }
+        work.phase = ENDS;
+        while let Some(id) = work.ends.pop() {
+            if work.take(Dependent::new(id, Stage::Ends)) {
+                self.voices_place(tree, id);
+                self.queue(work, Dependent::new(id, Stage::Hide));
+            }
+        }
+        work.phase = HIDE;
         while let Some(id) = work.hide.pop() {
             if work.take(Dependent::new(id, Stage::Hide)) {
                 self.hide(id);
@@ -957,7 +945,7 @@ impl Projector {
                 // A filler or a side ornament, shaped as it is placed.
                 if last_pass {
                     self.deps
-                        .add(Dependent::new(id, Stage::Place), ProjectionInput::LastPass);
+                        .add(Dependent::new(id, Stage::Place), &[ProjectionInput::LastPass]);
                 }
                 Some(settle(prev.as_ref(), &input, replaced, placed))
             }
@@ -1020,8 +1008,7 @@ impl Projector {
 
     /// Phase C, resolution, for a connector or a link: whether it is
     /// drawn — its `visible`, both its ends drawn — and its flows'
-    /// texts, shaped again where their keys changed. A link that switched
-    /// kind retires the slots of its old kind.
+    /// texts, shaped again where their keys changed.
     fn path_resolve(
         &mut self,
         tree: &Tree<DocElement>,
@@ -1035,8 +1022,6 @@ impl Projector {
         let Some(el) = element(tree, id) else {
             return;
         };
-        let portal =
-            matches!(el, DocElement::Link(link) if link.kind == crate::document::values::LinkKind::Portal);
         let ends = match el {
             DocElement::Connector(_) => self.nodes.get(&owner).and_then(|n| n.parent).map(|p| (p, owner)),
             DocElement::Link(link) => Some((owner, link.to)),
@@ -1058,53 +1043,25 @@ impl Projector {
         }
         let drawn = ends
             .is_some_and(|(from, to)| self.nodes.contains_key(&from) && self.nodes.contains_key(&to))
-            && (portal || visible);
+            && visible;
         let binding = Binding::Carried(self.nodes.get(&owner).and_then(|n| n.binding));
-        // A path not drawn, or of the other kind now, leaves no end at a
-        // junction.
-        let was_portal = matches!(self.units.get(&id).map(|u| &u.body), Some(UnitBody::Portal(_)));
-        if !drawn || was_portal != portal {
+        if !drawn {
+            // A path not drawn leaves no end at a junction.
             self.leave_junctions(id, work);
             self.unhide(id);
-        }
-        // A link that switched kind takes on the other kind's slots, and
-        // its old kind's labels leave the label index.
-        let mut old_labels: [Option<NodeId>; 2] = [None, None];
-        if let Some(unit) = self.units.get_mut(&id) {
-            let is_portal = matches!(unit.body, UnitBody::Portal(_));
-            if is_portal != portal {
-                old_labels = match &unit.body {
-                    UnitBody::Line(line) => [line.label.id, None],
-                    UnitBody::Portal(p) => [p.end[0].label.id, p.end[1].label.id],
-                    _ => [None, None],
-                };
-                let body = if portal {
-                    UnitBody::Portal(Box::default())
-                } else {
-                    UnitBody::Line(Box::default())
-                };
-                unit.rebody(body);
-            }
-        }
-        for label in old_labels.into_iter().flatten() {
-            if self.label_hosts.get(&label) == Some(&id) {
-                self.label_hosts.remove(&label);
-            }
-        }
-        if !drawn {
             self.deps.record(Dependent::new(id, Stage::Resolve), &reads);
             self.deps.clear(Dependent::new(id, Stage::Geometry));
             self.deps.clear(Dependent::new(id, Stage::Place));
-            // Its labels are not drawn either, so they leave the label
-            // index: a label of a path not drawn has no position. They
-            // keep their ids, so drawing the path again indexes them anew.
-            let mut labels: [Option<NodeId>; 2] = [None, None];
+            // Its label is not drawn either, so it leaves the label
+            // index: a label of a path not drawn has no position. It
+            // keeps its id, so drawing the path again indexes it anew.
+            let mut label = None;
             if let Some(unit) = self.units.get_mut(&id) {
                 for slot in &mut unit.slots {
                     slot.want = None;
                 }
-                // Nor does it keep its shapings — a line's body, caps and
-                // label, a portal's markers and labels. It reads no text
+                // Nor does it keep its shapings — its body's, its caps'
+                // and its label's. It reads no text
                 // while it is not drawn, so it reads no installed family,
                 // and a rescan that finds one does not reach it
                 // (`Projector::update_faces`): kept, a shaping in the
@@ -1113,37 +1070,23 @@ impl Projector {
                 // the faces the font system has then (#329, the review of
                 // #390). Once per hide and show.
                 unit.body.forget_shapings();
-                match &mut unit.body {
-                    UnitBody::Line(line) => {
-                        line.drawn = false;
-                        line.ends = ends;
-                        labels = [line.label.id, None];
-                    }
-                    UnitBody::Portal(p) => {
-                        p.drawn = false;
-                        p.ends = ends;
-                        labels = [p.end[0].label.id, p.end[1].label.id];
-                    }
-                    _ => {}
+                if let UnitBody::Line(line) = &mut unit.body {
+                    line.drawn = false;
+                    line.ends = ends;
+                    label = line.label.id;
                 }
             }
-            for label in labels.into_iter().flatten() {
-                if self.label_hosts.get(&label) == Some(&id) {
-                    self.label_hosts.remove(&label);
-                }
+            if let Some(label) = label.filter(|label| self.label_hosts.get(label) == Some(&id)) {
+                self.label_hosts.remove(&label);
             }
             return;
         }
-        if portal {
-            self.portal_resolve(tree, id, ends, binding, reads, fonts);
-        } else {
-            self.line_resolve(tree, id, ends, binding, reads, fonts);
-        }
+        self.line_resolve(tree, id, ends, binding, reads, fonts);
         self.note_last_pass(Dependent::new(id, Stage::Resolve));
         self.queue(work, Dependent::new(id, Stage::Geometry));
     }
 
-    /// [`Self::path_resolve`] for a connector or a line link.
+    /// [`Self::path_resolve`] for a connector or a link.
     fn line_resolve(
         &mut self,
         tree: &Tree<DocElement>,
@@ -1155,7 +1098,7 @@ impl Projector {
     ) {
         let resolved = resolve_path(tree, id, &mut Reads(&mut reads));
         let text = resolve_text_in(tree, id, binding, &mut Reads(&mut reads));
-        let beyond = resolve_portal_beyond(tree, &mut Reads(&mut reads));
+        let beyond = resolve_far_beyond(tree, &mut Reads(&mut reads));
         let arena = tree.arena();
         let mut caps = [None, None];
         let mut label = None;
@@ -1263,132 +1206,20 @@ impl Projector {
         }
     }
 
-    /// [`Self::path_resolve`] for a portal link: each end's marker text and
-    /// label. A portal end's placement fields are read when it is placed,
-    /// never here, and a touch of an end seeds its link's placement alone
-    /// (`touch_stage`), so a marker drag resolves no text.
-    fn portal_resolve(
-        &mut self,
-        tree: &Tree<DocElement>,
-        id: NodeId,
-        ends: Option<(NodeId, NodeId)>,
-        binding: Binding,
-        mut reads: Vec<ProjectionInput>,
-        fonts: &mut FontSystemLease,
-    ) {
-        reads.push(ProjectionInput::Doc(DocInput::Row(id)));
-        let arena = tree.arena();
-        let end_ids: Vec<NodeId> = id
-            .children(arena)
-            .filter(|&c| arena[c].get().kind() == DocKind::PortalEnd)
-            .collect();
-        type Resolved = (
-            NodeId,
-            Vec<NodeId>,
-            Vec<(String, ResolvedText)>,
-            Option<(NodeId, Vec<NodeId>, Vec<(String, ResolvedText)>)>,
-        );
-        let mut resolved_ends: [Option<Resolved>; 2] = [None, None];
-        for &end in &end_ids {
-            let k = usize::from(arena[end].get().channel() == 1);
-            let content = resolve_portal_end(
-                tree,
-                end,
-                &mut Filtered {
-                    reads: &mut reads,
-                    drop: |i| matches!(i, DocInput::Placement(_)),
-                },
-            )
-            .content;
-            let text = resolve_text_in(tree, end, binding, &mut Reads(&mut reads));
-            let (marker_ids, marker_spans) = match content {
-                Content::Spans => resolve_spans(tree, end, binding, NO_RECT, &mut reads),
-                Content::Text(content) => (Vec::new(), vec![(content, in_points(text, NO_RECT))]),
-            };
-            let label = end
-                .children(arena)
-                .find(|&c| arena[c].get().kind() == DocKind::Label)
-                .map(|label| {
-                    let (ids, spans) = resolve_spans(tree, label, binding, NO_RECT, &mut reads);
-                    (label, ids, spans)
-                });
-            resolved_ends[k] = Some((end, marker_ids, marker_spans, label));
-        }
-        self.deps.record(Dependent::new(id, Stage::Resolve), &reads);
-        let Some(unit) = self.units.get_mut(&id) else {
-            return;
-        };
-        let UnitBody::Portal(portal) = &mut unit.body else {
-            return;
-        };
-        portal.ends = ends;
-        portal.drawn = true;
-        let mut relabels = Vec::new();
-        for (k, resolved) in resolved_ends.into_iter().enumerate() {
-            let state: &mut EndState = &mut portal.end[k];
-            let old_label = state.label.id;
-            match resolved {
-                Some((end, marker_ids, marker_spans, label)) => {
-                    state.marker.id = Some(end);
-                    shaped_run(
-                        &mut state.marker.flow,
-                        RunKey { spans: marker_spans },
-                        &mut self.shapes,
-                        fonts,
-                    );
-                    unit.slots[2 * k].element = Some(end);
-                    unit.slots[2 * k].spans = marker_ids;
-                    match label {
-                        Some((label, ids, spans)) => {
-                            state.label.id = Some(label);
-                            shaped_box(
-                                &mut state.label.flow,
-                                BoxKey {
-                                    spans,
-                                    min: None,
-                                    align: Align::Center,
-                                },
-                                &mut self.shapes,
-                                fonts,
-                            );
-                            unit.slots[2 * k + 1].element = Some(label);
-                            unit.slots[2 * k + 1].spans = ids;
-                        }
-                        None => {
-                            state.label = LabelState::default();
-                            unit.slots[2 * k + 1].element = None;
-                            unit.slots[2 * k + 1].spans.clear();
-                        }
-                    }
-                }
-                None => {
-                    *state = EndState::default();
-                    unit.slots[2 * k].element = None;
-                    unit.slots[2 * k + 1].element = None;
-                }
-            }
-            relabels.push((old_label, portal.end[k].label.id));
-        }
-        for (old, new) in relabels {
-            self.relabel(id, old, new);
-        }
-    }
-
-    /// Phase C for a connector's or line link's geometry (#296): where it
+    /// Phase C for a connector's or link's geometry (#296): where it
     /// leaves each of its nodes — the side of the node's reach box its
     /// `anchors` name, or that faces the other end; the side's midpoint
     /// and normal — and how far it must turn from a neighbor leaving the
     /// same point. Marks the junctions an end moved at, so the paths
     /// that share them are laid again, and queues its own lay. O(1).
     fn line_ends(&mut self, tree: &Tree<DocElement>, id: NodeId, work: &mut PhaseWork) {
-        let Some((anchors, via, straight)) = element(tree, id)
+        let Some((anchors, via, straight, far)) = element(tree, id)
             .and_then(DocElement::as_path)
-            .map(|p| (p.anchors, p.control_points.clone(), p.straight))
+            .map(|p| (p.anchors, p.control_points.clone(), p.straight, p.far))
         else {
             return;
         };
         let Some(UnitBody::Line(line)) = self.units.get(&id).map(|u| &u.body) else {
-            self.portal_ends(tree, id, work);
             return;
         };
         let Some((from, to)) = line.ends.filter(|_| line.drawn) else {
@@ -1423,6 +1254,7 @@ impl Projector {
             Attach {
                 node,
                 side,
+                free: anchor == Anchor::Auto,
                 point,
                 normal,
                 spread,
@@ -1434,37 +1266,41 @@ impl Projector {
             return;
         };
         let [start, end] = attach.map(|a| a.point.as_dvec2());
-        line.apart = start.distance(end) > f64::from(line.beyond);
+        line.apart = far || start.distance(end) > f64::from(line.beyond);
+        let apart = line.apart;
+        if apart {
+            line.fans = Default::default();
+        }
         let old = std::mem::replace(&mut line.attach, attach.map(Some));
         (line.via, line.straight) = (via, straight);
         let key = |a: &Attach| (a.node, Some(a.side));
         // Both its junctions are fanned again, whatever changed: how its
         // neighbors there keep clear of it reads its whole curve.
+        // A far line holds no place there: its voice takes the room the
+        // lines drawn along their paths leave (#427).
         for (was, now) in old.into_iter().zip(attach) {
             // The side it left, unless its other end is there now.
-            if let Some(was) = was.filter(|w| attach.iter().all(|a| key(a) != key(w))) {
+            if let Some(was) = was.filter(|w| apart || attach.iter().all(|a| key(a) != key(w))) {
                 self.unjoin(key(&was), id, work);
             }
-            self.join(key(&now), id, work);
+            if !apart {
+                self.join(key(&now), id, work);
+            }
         }
         self.queue(work, Dependent::new(id, Stage::Place));
     }
 
     /// Take the path `id` out of every junction it has an end at, each to
-    /// be fanned again, and a line drawn as portals (#316) back to none.
+    /// be fanned again, and a far line drawn along its path again.
     /// O(the paths there).
     pub(crate) fn leave_junctions(&mut self, id: NodeId, work: &mut PhaseWork) {
         self.come_near(id, work);
+        self.whole.set(id, Vec::new(), 0.0, &mut work.unsettled);
         let keys: Vec<JunctionKey> = match self.units.get_mut(&id).map(|u| &mut u.body) {
             Some(UnitBody::Line(line)) => std::mem::take(&mut line.attach)
                 .iter()
                 .flatten()
                 .map(|a| (a.node, Some(a.side)))
-                .collect(),
-            Some(UnitBody::Portal(portal)) => std::mem::take(&mut portal.at)
-                .iter()
-                .flatten()
-                .map(|a| (a.node, None))
                 .collect(),
             _ => return,
         };
@@ -1507,30 +1343,35 @@ impl Projector {
         Some(rings.reduce(|a, b| a.union(&b)).unwrap_or(n.rect))
     }
 
-    /// How far past `node`'s outline, out along `normal`, the box of a
-    /// portal's `marker` stands before its own offset (#421): so that the
-    /// marker's ink, not its box, is past the box round the node's rings'
-    /// inks by the marker's own gap, as a line's end keeps its own from
-    /// them, and by [`MARKER_AIR`] of its size where the font sets it
-    /// nearer than that. Negative where the marker's box is the larger.
-    /// O(its units, and the marker's glyphs).
-    pub(crate) fn stand_off(&self, node: NodeId, marker: &ShapedRun, normal: Vec2) -> f32 {
-        let (Some(reach), Some(n)) = (self.reach(node), self.nodes.get(&node)) else {
-            return 0.0;
+    /// The outline of `node` and how far its rings stand out past it: what
+    /// a voice bound to none of its sides starts from (#427). `None` for a
+    /// node not drawn. O(its units), and an ellipse's arc-length table.
+    fn rim(&self, node: NodeId) -> Option<geometry::Rim<'_>> {
+        let reach = self.reach(node)?;
+        Some(geometry::Rim::new(&self.nodes.get(&node)?.outline, reach))
+    }
+
+    /// Where the voice at `line`'s end `k` starts with nothing in its way
+    /// (#427): where its node's `rim` faces the other node, or, at a side
+    /// its line's anchor names, where the line would leave it. O(1), but on
+    /// an ellipse a nearest-point search.
+    fn stand(&self, line: &LineState, k: usize, rim: &geometry::Rim) -> geometry::Stand {
+        let [Some(at), Some(to)] = [line.attach[k], line.attach[1 - k]] else {
+            return geometry::Stand::default();
         };
-        let (before, past) = (n.rect.origin - reach.origin, reach.max() - n.rect.max());
-        let side = |n: f32, before: f32, past: f32| n * n * if n < 0.0 { before } else { past }.max(0.0);
-        let rings = side(normal.x, before.x, past.x) + side(normal.y, before.y, past.y);
-        let Some((gap, size)) = pattern_gap(marker, 0.0) else {
-            return rings;
+        if !at.free {
+            return geometry::Stand {
+                point: at.point,
+                normal: at.normal,
+                back: self.back(&at),
+            };
+        }
+        // A line from a node to itself leaves from the side it would.
+        let toward = match self.nodes.get(&to.node).filter(|_| to.node != at.node) {
+            Some(other) => other.rect.center(),
+            None => at.point,
         };
-        let placed = place_at_point(marker, Vec2::ZERO);
-        let inks = placed.glyphs.iter().filter_map(|g| glyph_ink(marker, g));
-        let Some(ink) = inks.reduce(|a, b| a.union(&b)) else {
-            return rings;
-        };
-        let near = ink.center().dot(normal) - geometry::reach(normal, ink.size);
-        rings + gap.max(MARKER_AIR * size) - near - geometry::reach(normal, geometry::marker_size(marker))
+        rim.stand(rim.facing(toward))
     }
 
     /// The boxes a path's end glyph at `node` keeps its gap from: every
@@ -1569,16 +1410,15 @@ impl Projector {
     /// by their turn toward their other ends (a straight path by its own
     /// direction), given their turns and holds ([`geometry::fan`]), and
     /// untangled along their whole length ([`geometry::untangle`]); the
-    /// portal ends with no `border_t` at a node, ordered round its
-    /// outline, are held apart there and clear of the ends there with one
-    /// and of the paths leaving it ([`geometry::held_clear`], #394) — read
-    /// as their sides were last fanned, which phase C fans first. Each
+    /// voices at a node are leaned apart, and clear of what is there
+    /// ([`Self::lean`], #421) — the paths leaving it read as their sides
+    /// were last fanned, which phase C fans first. Each
     /// member whose value changed is queued to be laid again, and no
     /// other: a drag that keeps the order lays the dragged path alone.
     ///
     /// Returns the nodes at the other ends of the paths a side's fan
-    /// changed, whose curves there changed with it: what phase C holds
-    /// the portal ends of again.
+    /// changed, whose curves there changed with it: what phase C leans
+    /// the voices of again.
     ///
     /// Cost: a side is fanned and untangled whole on every update that
     /// marks it — every frame of a drag of one of its paths' far ends
@@ -1592,23 +1432,15 @@ impl Projector {
     /// differ. Fewer rounds when the members too near in every round to
     /// come are certain, from the samples no halving moves, to be as many
     /// as the fewest so far; members that meet only along curves a halving
-    /// moves may take every round, while they stay too near (#346). Portal
-    /// ends: O(the members, log them) with no path leaving the node and no
-    /// end there with a `border_t`; with one, `held_clear`'s: O(the members
-    /// and the walls, log them) while the free stretches between them have
-    /// room for the ends facing them. Where one has not, that much and
-    /// O(the members log² them) for each time an end on a wall is given a
-    /// free place, at most twice an end; and O(the free stretches) for each
-    /// end shed, for each round of visits, and for each visit in one of a
-    /// stretch left overflowing, whether it sheds or not, unless none has
-    /// the room for either of its outermost ends to go. With a path, an
-    /// arc-length walk of the outline and a nearest-point search of it for
-    /// each sample of each path's curves near it
-    /// (`geometry::portal_walls`).
+    /// moves may take every round, while they stay too near (#346). Voices:
+    /// [`Self::lean`]'s.
     ///
     /// [`UNTANGLE_ROUNDS`]: geometry::UNTANGLE_ROUNDS
     fn refan(&mut self, key: JunctionKey, work: &mut PhaseWork) -> Vec<NodeId> {
         let Some(members) = self.junctions.get(&key) else {
+            if key.1.is_none() {
+                self.looks.remove(key.0);
+            }
             return Vec::new();
         };
         let at = |p: &NodeId| self.units.get(p).map(|u| &u.body);
@@ -1682,69 +1514,24 @@ impl Projector {
                 }
             }
             None => {
-                let mut leaving = self.leaving(key.0);
-                let leans = self.lean(key.0, &mut leaving);
-                // Every portal end here: those with no `border_t`, held
-                // below, and those with one, which stay.
-                let (set, mut ends): (Vec<_>, Vec<_>) = members
-                    .iter()
-                    .filter_map(|p| match at(p) {
-                        // A path with both ends here has two.
-                        Some(UnitBody::Portal(portal)) => Some((*p, portal)),
-                        _ => None,
-                    })
-                    .flat_map(|(p, portal)| {
-                        portal
-                            .at
-                            .iter()
-                            .enumerate()
-                            .filter_map(move |(k, a)| a.filter(|a| a.node == key.0).map(|a| (a, p, k)))
-                    })
-                    .partition(|(a, ..)| a.set);
-                ends.sort_by(|a, b| a.0.along.total_cmp(&b.0.along).then((a.1, a.2).cmp(&(b.1, b.2))));
-                let perimeter = ends.first().map_or(0.0, |e| e.0.perimeter);
-                // The band the ends reach over: as far out as the farthest
-                // of them and as far in as the most inward one, the
-                // outline itself within it (#394).
-                let band = ends.iter().fold((0.0_f32, 0.0_f32), |b, e| {
-                    (b.0.min(e.0.inner), b.1.max(e.0.depth))
-                });
-                // The paths leaving the node, and the ends that stay,
-                // walled off where they come within it.
-                let mut walls = match self.nodes.get(&key.0).filter(|_| !ends.is_empty()) {
-                    Some(n) => geometry::portal_walls(&n.outline, &leaving, band),
-                    None => Vec::new(),
-                };
-                walls.extend(
-                    set.iter()
-                        .filter(|e| e.0.inner <= band.1 && e.0.depth >= band.0)
-                        .map(|e| (e.0.along, e.0.width)),
-                );
-                let held = geometry::held_clear(
-                    &ends.iter().map(|e| (e.0.along, e.0.width)).collect::<Vec<_>>(),
-                    &walls,
-                    perimeter,
-                );
-                for (id, k, lean) in leans {
-                    if let Some(portal) = self.units.get_mut(&id).and_then(|u| u.body.portal_mut()) {
-                        if portal.lean[k] != lean {
-                            portal.lean[k] = lean;
-                            changed.push(id);
-                        }
-                    }
+                let leaving = self.leaving(key.0);
+                let (leans, looked) = self.lean(key.0, &leaving);
+                match looked {
+                    Some(rect) => self.looks.set(key.0, rect, NodeShape::Rectangle),
+                    None => self.looks.remove(key.0),
                 }
-                for (e, along) in ends.iter().zip(held) {
-                    if let Some(portal) = self.units.get_mut(&e.1).and_then(|u| u.body.portal_mut()) {
-                        if portal.held[e.2] != along {
-                            portal.held[e.2] = along;
-                            changed.push(e.1);
+                for (id, k, lean) in leans {
+                    if let Some(far) = self.units.get_mut(&id).and_then(|u| u.body.far_mut()) {
+                        if far.lean[k] != lean {
+                            far.lean[k] = lean;
+                            changed.push(id);
                         }
                     }
                 }
             }
         }
-        // A side's change turns a line's curves; a node's portal ends' only
-        // where the ends are, a line's drawn as portals among them.
+        // A side's change turns a line's curves; a node's voices' only
+        // where they are.
         let stage = match key.1 {
             None => Stage::Ends,
             Some(_) => Stage::Place,
@@ -1759,12 +1546,11 @@ impl Projector {
     /// once: its curves as its lay draws them — from its ends' attaches,
     /// turned by their fans, through its control points (`line_place`),
     /// as its geometry stage and the last fan of its two junctions left
-    /// them, which phase C has fanned before it holds portal ends — and
+    /// them, which phase C has fanned before it leans voices — and
     /// how far its body's and its caps' ink reach either side of them:
     /// half its own gap and the larger glyph's diagonal, what
-    /// [`Attach::clear`] keeps first glyphs apart by. What the portal ends
-    /// there keep clear of. A line drawn as portals (#316) draws no such
-    /// curve: its trails there are added by [`Self::lean`]. O(the paths there, and their control points).
+    /// [`Attach::clear`] keeps first glyphs apart by. What the voices there
+    /// keep clear of. A far line draws no such curve. O(the paths there, and their control points).
     fn leaving(&self, node: NodeId) -> Vec<geometry::Leaving> {
         let mut seen: FxHashSet<NodeId> = FxHashSet::default();
         let mut leaving = Vec::new();
@@ -1788,7 +1574,7 @@ impl Projector {
                     line.flows[k]
                         .flow
                         .as_ref()
-                        .map_or(0.0, |f| geometry::marker_size(&f.shaped).length())
+                        .map_or(0.0, |f| geometry::run_size(&f.shaped).length())
                 });
                 leaving.push(geometry::Leaving {
                     curves: line_curves(&start, &end, line.fans, &line.via, line.straight),
@@ -1799,16 +1585,16 @@ impl Projector {
         leaving
     }
 
-    /// Phase C, a connector's or line link's lay: its curves from end to
+    /// Phase C, a connector's or link's lay: its curves from end to
     /// end, each end leaving its side turned by its fan (#296), through
     /// its control points; its body along them — an ornament `repeat` as
     /// whole glyphs gapped evenly from frame to frame, anything else as its
     /// fit mode walks it — its caps at its ends, its label at its position
     /// along it.
     ///
-    /// Or, for one whose ends are farther apart than the map's portal
-    /// distance, or whose body needs more than [`MAX_LINE_GLYPHS`], a portal
-    /// at each end ([`Projector::go_far`], #316). The body is laid once and
+    /// Or, for one whose ends are farther apart than the map's
+    /// `far_beyond`, or whose body needs more than [`MAX_LINE_GLYPHS`], a
+    /// voice at each end ([`Projector::go_far`], #316). The body is laid once and
     /// never past that many glyphs, and one too far apart not at all: the
     /// lay that stops there is what says so, so nothing is counted ahead
     /// of it. Which it is is read from its ends and its lay alone, never
@@ -1887,7 +1673,7 @@ impl Projector {
             };
             if last_pass {
                 self.deps
-                    .add(Dependent::new(id, Stage::Place), ProjectionInput::LastPass);
+                    .add(Dependent::new(id, Stage::Place), &[ProjectionInput::LastPass]);
             }
             #[cfg(test)]
             LINE_LAYS.with(|lays| {
@@ -1947,9 +1733,13 @@ impl Projector {
             }
             _ => None,
         };
+        // For the voices (#427): at an opacity of 0 it draws nothing.
+        let shown = line.laid.iter().flatten().filter(|_| opacity > 0.0);
+        let (shown, points) = (shown.cloned().collect(), line_points(line));
+        self.whole.set(id, shown, points, &mut work.unsettled);
     }
 
-    /// Draw the line `id` as portals (#316): at each end a far voice
+    /// Draw the line `id` as a far line (#316): at each end a voice
     /// (#421, [`voice`]) — a few beats of the line itself, its body's own
     /// characters in their own styles, those of its end from its end back,
     /// smaller and fainter on their way to the other node; past them the
@@ -1959,10 +1749,11 @@ impl Projector {
     /// is as it was.
     ///
     /// Its two voices face each other, and draw no more than fits between
-    /// them ([`Self::face`]): the words go first.
+    /// them ([`Self::face`]): their trails shorten first.
     ///
-    /// It stays in the junctions of the sides it leaves from, so the lines
-    /// there fan as they did: what a line is drawn as moves no other line.
+    /// It is in no junction of the sides it leaves from, unless its body's
+    /// glyphs alone are too many: the lines drawn along their paths there
+    /// fan without it, and its voices take the room they leave ([`Self::lean`]).
     /// Queues its voices' placement, after those at its nodes are leaned
     /// apart. Cost: O(its trails' beats, and the texts [`voice::words`]
     /// reads), a constant number of both, and its nodes' rings' glyphs, a
@@ -1996,6 +1787,7 @@ impl Projector {
         }
         line.label.center = None;
         line.laid = Default::default();
+        self.whole.set(id, Vec::new(), 0.0, &mut work.unsettled);
         let key = line.flows[0].flow.as_ref().map(|f| f.key.clone());
         let spans = key.as_ref().map_or(&[][..], |key| &key.spans);
         let styles = [spans.first(), spans.last()].map(|span| span.map_or(text, |(_, style)| style));
@@ -2008,26 +1800,37 @@ impl Projector {
                 .iter()
                 .filter(|g| g.ink.is_some() || g.letter)
                 .count();
-            let beat = geometry::marker_size(&f.shaped).x / drawn.max(1) as f32 + spacing;
+            let beat = geometry::run_size(&f.shaped).x / drawn.max(1) as f32 + spacing;
             voice::beats(beat, points)
         });
         let mut far = line.far.take().unwrap_or_default();
-        (far.ends, far.drawn) = (Some((from, to)), true);
         let mut reads = Vec::new();
         for (k, (end, own)) in far.end.iter_mut().zip(styles).enumerate() {
-            end.marker.id = Some(id);
+            end.words.id = Some(id);
             match voice::words(tree, [to, from][k], own, &mut reads) {
                 Some(words) => {
                     let key = RunKey { spans: vec![words] };
-                    shaped_run(&mut end.marker.flow, key, &mut self.shapes, fonts);
+                    shaped_run(&mut end.words.flow, key, &mut self.shapes, fonts);
                 }
-                None => end.marker.flow = None,
+                None => end.words.flow = None,
             }
             end.label.id = line.label.id;
             (end.label.t, end.label.offset) = (line.label.t, line.label.offset);
             end.label.flow = line.label.flow.clone();
         }
+        let Some(line) = self.line(id) else {
+            return;
+        };
+        for (k, node) in [from, to].into_iter().enumerate() {
+            if let Some(rim) = self.rim(node) {
+                far.own[k] = self.stand(line, k, &rim);
+            }
+            let stand = far.own[k];
+            far.lean[k] = Lean { stand, turn: 0.0 };
+        }
         self.face(id, &mut far, spans, count, fonts);
+        let still = self.still(id, &far);
+        self.settle_still(id, std::mem::replace(&mut far.still, still), still, work);
         let Some(unit) = self.units.get_mut(&id) else {
             return;
         };
@@ -2036,7 +1839,7 @@ impl Projector {
         };
         line.far = Some(far);
         if unit.slots.len() == LINE_SLOTS.len() {
-            unit.add_portal_slots();
+            unit.add_far_slots();
         }
         for slot in &mut unit.slots[..LINE_SLOTS.len()] {
             slot.want = None;
@@ -2048,27 +1851,24 @@ impl Projector {
             (unit.slots[at + 1].element, unit.slots[at + 1].spans) = label.clone();
             unit.slots[LINE_SLOTS.len() + 4 + k].element = Some(id);
         }
-        for read in reads {
-            self.deps.add(Dependent::new(id, Stage::Place), read);
-        }
+        self.deps.add(Dependent::new(id, Stage::Place), &reads);
         self.note_last_pass(Dependent::new(id, Stage::Place));
-        let at = [from, to].map(|node| {
-            Some(PortalAt {
-                node,
-                along: 0.0,
-                perimeter: 0.0,
-                width: 0.0,
-                set: true,
-                depth: 0.0,
-                inner: 0.0,
-            })
-        });
-        self.set_ends(id, at, work);
-        work.fans.extend([(from, None), (to, None)]);
+        let at = self
+            .units
+            .get_mut(&id)
+            .and_then(|u| u.body.far_mut())
+            .map(|far| std::mem::replace(&mut far.at, [Some(from), Some(to)]));
+        for node in at.into_iter().flatten().flatten() {
+            if node != from && node != to {
+                self.unjoin((node, None), id, work);
+            }
+        }
+        self.join((from, None), id, work);
+        self.join((to, None), id, work);
         self.queue(work, Dependent::new(id, Stage::Ends));
     }
 
-    /// Draw the line `id` as a line again: its portal ends, where it has
+    /// Draw the line `id` along its path again: its voices, where it has
     /// them, leave their nodes' junctions and its unit (#316). O(1).
     fn come_near(&mut self, id: NodeId, work: &mut PhaseWork) {
         let Some(unit) = self.units.get_mut(&id) else {
@@ -2080,190 +1880,62 @@ impl Projector {
         let Some(far) = line.far.take() else {
             return;
         };
-        unit.drop_portal_slots();
+        unit.drop_far_slots();
+        self.settle_still(id, far.still, [None; 4], work);
         for at in far.at.into_iter().flatten() {
-            self.unjoin((at.node, None), id, work);
+            self.unjoin((at, None), id, work);
         }
     }
 
-    /// Set where the portal ends of `id` are, and join or leave the
-    /// junctions of the nodes an end changed at, each to be held again.
-    /// O(1).
-    fn set_ends(&mut self, id: NodeId, at: [Option<PortalAt>; 2], work: &mut PhaseWork) {
-        let Some(portal) = self.units.get_mut(&id).and_then(|u| u.body.portal_mut()) else {
-            return;
-        };
-        let old = std::mem::replace(&mut portal.at, at);
-        let mut seen = Vec::with_capacity(4);
-        for node in old.iter().chain(&at).flatten().map(|e| e.node) {
-            if seen.contains(&node) {
-                continue;
-            }
-            seen.push(node);
-            let there = |ends: &[Option<PortalAt>; 2]| ends.map(|e| e.filter(|e| e.node == node));
-            if there(&old) == there(&at) {
-                continue;
-            }
-            if at.iter().flatten().any(|e| e.node == node) {
-                self.join((node, None), id, work);
-            } else {
-                self.unjoin((node, None), id, work);
-            }
+    /// The line `id`, while it is one.
+    fn line(&self, id: NodeId) -> Option<&LineState> {
+        match self.units.get(&id).map(|u| &u.body) {
+            Some(UnitBody::Line(line)) => Some(line),
+            _ => None,
         }
     }
 
-    /// Phase C for a portal link's geometry: where along its node's
-    /// outline each end is — where its `border_t` says, or facing the
-    /// other node — how wide its marker and label are, and how far out
-    /// they reach, its marker standing clear of the node's rings' inks
-    /// (#421), so the ends with no `border_t` at a node are held apart
-    /// (#296) and clear of those with one (#394). Marks the junctions an
-    /// end changed at, and queues its own lay. Cost: an outline walk an
-    /// end, and a nearest-point search for one with no `border_t`.
-    fn portal_ends(&mut self, tree: &Tree<DocElement>, id: NodeId, work: &mut PhaseWork) {
-        let Some(UnitBody::Portal(portal)) = self.units.get(&id).map(|u| &u.body) else {
-            return;
-        };
-        let Some((from, to)) = portal.ends.filter(|_| portal.drawn) else {
-            return;
-        };
-        let (Some(a), Some(b)) = (self.nodes.get(&from), self.nodes.get(&to)) else {
-            return;
-        };
-        let mut reads = vec![
-            ProjectionInput::Geometry(from),
-            ProjectionInput::Geometry(to),
-            ProjectionInput::Reach(from),
-            ProjectionInput::Reach(to),
-        ];
-        let sides = [
-            (from, a.outline, b.rect.center()),
-            (to, b.outline, a.rect.center()),
-        ];
-        let mut at: [Option<PortalAt>; 2] = [None, None];
-        for (k, (node, outline, toward)) in sides.into_iter().enumerate() {
-            let end = &portal.end[k];
-            let Some(end_id) = end.marker.id else {
-                continue;
-            };
-            let resolved = resolve_portal_end(
-                tree,
-                end_id,
-                &mut Filtered {
-                    reads: &mut reads,
-                    drop: |i| matches!(i, DocInput::Style(_) | DocInput::Row(_)),
-                },
-            );
-            let label = match (end.label.id, end.label.flow.as_ref()) {
-                (Some(id), Some(_)) => Some(resolve_label(tree, id, &mut Reads(&mut reads)).offset),
-                _ => None,
-            };
-            let place = (resolved.border_t, resolved.offset);
-            let stand = end.marker.flow.as_ref().map_or(0.0, |f| {
-                [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y]
-                    .map(|normal| self.stand_off(node, &f.shaped, normal))
-                    .into_iter()
-                    .fold(0.0, f32::max)
-            });
-            at[k] = Some(portal_at(end, node, &outline, toward, place, label, stand));
-        }
-        self.deps.record(Dependent::new(id, Stage::Geometry), &reads);
-        self.set_ends(id, at, work);
-        self.queue(work, Dependent::new(id, Stage::Place));
-    }
-
-    /// A portal link's placement: each end's marker on its node's outline,
-    /// where its `border_t` says, or as its junction holds it, facing the
-    /// other node and clear of what else is there; pushed off the outline
-    /// by its offset, by what stands it clear of the inks of its node's
-    /// rings as a line's end stands clear of them (#421), and by its own
-    /// reach; its label beside it. O(1), but for two outline walks.
-    fn portal_place(&mut self, tree: &Tree<DocElement>, id: NodeId) {
-        let Some(unit) = self.units.get(&id) else {
-            return;
-        };
-        let owner = unit.node;
-        let UnitBody::Portal(portal) = &unit.body else {
-            self.voices_place(tree, id);
-            return;
-        };
-        let Some((from, to)) = portal.ends else {
-            return;
-        };
-        let (Some(a), Some(b), Some(o)) =
-            (self.nodes.get(&from), self.nodes.get(&to), self.nodes.get(&owner))
-        else {
-            return;
-        };
-        let (opacity, zoom) = (o.opacity, o.zoom);
-        let mut reads = vec![
-            ProjectionInput::Geometry(from),
-            ProjectionInput::Geometry(to),
-            ProjectionInput::Reach(from),
-            ProjectionInput::Reach(to),
-            ProjectionInput::Opacity(owner),
-            ProjectionInput::Visibility(owner),
-        ];
-        let outlines = [a.outline, b.outline];
-        let mut wants: [Option<GlyphRunData>; 4] = [const { None }; 4];
-        let mut placed_markers: [Option<Placed>; 2] = [None, None];
-        let mut centers: [(Option<Vec2>, Option<Vec2>); 2] = [(None, None); 2];
-        for k in 0..2 {
-            let end = &portal.end[k];
-            let (Some(end_id), Some(at)) = (end.marker.id, &portal.at[k]) else {
-                continue;
-            };
-            let offset = resolve_portal_end(
-                tree,
-                end_id,
-                &mut Filtered {
-                    reads: &mut reads,
-                    drop: |i| matches!(i, DocInput::Style(_) | DocInput::Row(_)),
-                },
-            )
-            .offset;
-            let along = if at.set { at.along } else { portal.held[k] };
-            let (point, normal) = geometry::portal_point(&outlines[k], along, offset);
-            let Some(input) = end.marker.flow.as_ref().map(|f| f.shaped.clone()) else {
-                continue;
-            };
-            let marker_reach = reach(normal, geometry::marker_size(&input));
-            let center = point + normal * (self.stand_off(at.node, &input, normal) + marker_reach);
-            let p = settle(
-                end.marker.placed.as_ref(),
-                &input,
-                None,
-                place_at_point(&input, center),
-            );
-            wants[2 * k] = run_data(path_shape(&p), Vec2::ZERO, opacity, zoom);
-            placed_markers[k] = Some(p);
-            centers[k].0 = Some(center);
-            if let (Some(label), Some(flow)) = (end.label.id, end.label.flow.as_ref()) {
-                let label_offset = usable(resolve_label(tree, label, &mut Reads(&mut reads)).offset);
-                let size = flow.shaped.size;
-                let at = center + normal * (marker_reach + label_offset + reach(normal, size));
-                wants[2 * k + 1] =
-                    run_data(RunShape::Box(flow.shaped.clone()), at - size * 0.5, opacity, zoom);
-                centers[k].1 = Some(at);
-            }
-        }
-        self.deps.record(Dependent::new(id, Stage::Place), &reads);
-        let Some(unit) = self.units.get_mut(&id) else {
-            return;
-        };
-        for (slot, want) in unit.slots.iter_mut().zip(wants) {
-            slot.want = want;
-        }
-        let Some(portal) = unit.body.portal_mut() else {
-            return;
+    /// Where the texts of the line `id`, `far`, are with nothing in their
+    /// way ([`FarState::still`]): none, for one drawn at an opacity of 0.
+    /// O(its voices' beats, and its nodes' rings' glyphs).
+    fn still(&self, id: NodeId, far: &FarState) -> [Option<Rect>; 4] {
+        let mut still = [None; 4];
+        let shown = |u: &ProjectedUnit| self.nodes.get(&u.node).is_some_and(|n| n.opacity > 0.0);
+        let Some(line) = self.line(id).filter(|_| self.units.get(&id).is_some_and(shown)) else {
+            return still;
         };
         for k in 0..2 {
-            portal.end[k].marker.placed = placed_markers[k].take();
-            (portal.end[k].center, portal.end[k].label.center) = centers[k];
+            let inks = line.attach[k].map_or_else(Vec::new, |a| self.reach_inks(a.node));
+            if let Some(voice) = self.voice(line, far, k, far.lean[k], &inks) {
+                (still[2 * k], still[2 * k + 1]) = (voice.words, voice.label);
+            }
+        }
+        still
+    }
+
+    /// Note that the texts of the line `id` with nothing in their way went
+    /// from `was` to `now`, for the voices elsewhere that look there to be
+    /// leaned again. O(the cells of both).
+    fn settle_still(
+        &mut self,
+        id: NodeId,
+        was: [Option<Rect>; 4],
+        now: [Option<Rect>; 4],
+        work: &mut PhaseWork,
+    ) {
+        for ((held, was), now) in self.stills.iter_mut().zip(was).zip(now) {
+            if was == now {
+                continue;
+            }
+            work.unsettled.extend(was.into_iter().chain(now));
+            match now {
+                Some(rect) => held.set(id, rect, NodeShape::Rectangle),
+                None => held.remove(id),
+            }
         }
     }
 
-    /// The placement of the two voices of the line `id`, drawn as portals
+    /// The placement of the two voices of the far line `id`
     /// (#421): each its trail, turned by its lean, its words where that
     /// ends, and its label beside its middle, or what of them fits
     /// ([`Self::face`]). As laid: its hide stage draws them, less
@@ -2293,19 +1965,18 @@ impl Projector {
                 continue;
             };
             let inks = self.reach_inks(at.node);
-            let (Some(run), Some(voice)) = (end.inked.clone(), self.voice(line, end, k, far.lean[k], &inks))
-            else {
+            let Some(voice) = self.voice(line, far, k, far.lean[k], &inks) else {
                 continue;
             };
             if !voice.trail.glyphs.is_empty() {
-                let trail = settle(end.trail.placed.as_ref(), &run, None, voice.trail);
+                let trail = settle(end.trail.as_ref(), &voice.run, None, voice.trail);
                 laid[4 + k] = run_data(path_shape(&trail), Vec2::ZERO, opacity, zoom);
                 trails[k] = Some(trail);
                 centers[k].0 = Some(voice.end.ink.center());
             }
-            if let (Some(at), Some(flow)) = (voice.words, &end.marker.flow) {
+            if let (Some(at), Some(flow)) = (voice.words, &end.words.flow) {
                 let p = place_at_point(&flow.shaped, at.center());
-                let p = settle(end.marker.placed.as_ref(), &flow.shaped, None, p);
+                let p = settle(end.words.placed.as_ref(), &flow.shaped, None, p);
                 laid[2 * k] = run_data(path_shape(&p), Vec2::ZERO, opacity, zoom);
                 words[k] = Some(p);
                 centers[k].0 = Some(at.center());
@@ -2321,13 +1992,16 @@ impl Projector {
                 centers[k].1 = Some(at);
             }
         }
-        let Some(far) = self.units.get_mut(&id).and_then(|u| u.body.portal_mut()) else {
+        if far.shared {
+            centers[1].0 = centers[0].0;
+        }
+        let Some(far) = self.units.get_mut(&id).and_then(|u| u.body.far_mut()) else {
             return;
         };
         far.laid = laid;
         for k in 0..2 {
-            far.end[k].marker.placed = words[k].take();
-            far.end[k].trail.placed = trails[k].take();
+            far.end[k].words.placed = words[k].take();
+            far.end[k].trail = trails[k].take();
             (far.end[k].center, far.end[k].label.center) = centers[k];
         }
     }
@@ -2349,16 +2023,47 @@ impl Projector {
         nodes.filter(|n| *n != node).collect()
     }
 
-    /// The voice a line drawn as portals has at its end `k` (#421), `end`:
-    /// its trail, turned by `lean` from the way to its other node, laid
-    /// from its node, whose rings' inks are `inks`, as the line's end is;
-    /// and where its words and its label go. `None` with none there, and
-    /// for a line that is not placed. O(its beats, and `inks`).
-    fn voice(&self, line: &LineState, end: &EndState, k: usize, lean: f32, inks: &[Rect]) -> Option<Voice> {
-        let (attach, other) = (line.attach[k]?, line.attach[1 - k]?);
-        let run = end.inked.as_ref()?;
-        let spacing = line.resolved.as_ref().map_or(0.0, |(r, _)| r.spacing);
+    /// The voice the far line `line`, `far`, has at its end `k` (#421): its
+    /// trail, leaving as `lean` says, laid from its node, whose rings' inks
+    /// are `inks`, as the line's end is; and where its words and its label
+    /// go. The one mark of a line whose nodes nearly touch is moved to the
+    /// middle between them. `None` with none there, and for a line that is
+    /// not placed.
+    ///
+    /// Its letters are read as its line's are where it lies, were the line
+    /// drawn whole ([`EndAir::reads_back`]): along the way it takes at its
+    /// whole length, so one cut short is read no other way, and one of
+    /// words of both directions in the order that way gives them. Its marks
+    /// run as its line does, from its start to its end. O(its beats, and
+    /// `inks`).
+    fn voice(&self, line: &LineState, far: &FarState, k: usize, lean: Lean, inks: &[Rect]) -> Option<Voice> {
+        let (end, other) = (&far.end[k], line.attach[1 - k]?);
+        let (fit, spacing) = line
+            .resolved
+            .as_ref()
+            .map_or((&FitMode::Repeat, 0.0), |(r, _)| (&r.fit, r.spacing));
         let ((gap, _), points) = (gap_and_size(line), line_points(line));
+        let toward = if line.straight && !other.free {
+            other.point
+        } else {
+            self.nodes.get(&other.node)?.rect.center()
+        };
+        let path = |length: f32| voice::trail_path(&lean.stand, lean.turn, toward, length, line.straight);
+        let letters = far.air.as_ref().and_then(|(_, _, air)| *air);
+        let (reads_back, steep) = letters.zip(far.thread).map_or((k == 1, false), |(air, thread)| {
+            let trail = path(voice::LENGTH * (points + spacing.max(0.0)));
+            let start = trail.first().map_or(Vec2::ZERO, |c| c.point(0.0));
+            let way = trail.last().map_or(start, |c| c.point(1.0)) - start;
+            let thread = if k == 0 { thread } else { thread.turned() };
+            (air.reads_back(&trail, thread), way.x.abs() <= way.y.abs())
+        });
+        let [level, down] = [0, 2].map(|way| &end.trails[way + usize::from(reads_back)]);
+        let trail = if steep && down.inked.is_some() {
+            down
+        } else {
+            level
+        };
+        let run = trail.inked.as_ref()?;
         let slack = voice::loose(points);
         // A body of blanks lays none, and its words are where they would be.
         let blank = voice::LENGTH * points;
@@ -2366,52 +2071,97 @@ impl Projector {
             true => blank,
             false => run.glyphs.iter().map(|g| g.advance + spacing + 0.5 * slack).sum(),
         };
-        let toward = if line.straight {
-            other.point
-        } else {
-            self.nodes.get(&other.node)?.rect.center()
+        let path = path(length);
+        // A line laid as whole marks goes back to where its first is a gap
+        // from the rings' inks; one of letters keeps clear of where its
+        // path starts.
+        let kept = letters.filter(|_| *fit == FitMode::Repeat);
+        let (inks, back, first) = match (kept, path.first()) {
+            (Some(air), Some(way)) => (&[][..], 0.0, air.at(way.derivative(0.0))),
+            _ => (inks, lean.stand.back, gap),
         };
-        let path = voice::trail_path(&attach, (line.fans[k].turn, lean), toward, length, line.straight);
         let lay = crate::flow::TrailLay {
             start: PathEnd {
                 inks,
-                back: self.back(&attach),
-                hold: line.fans[k].hold,
+                back,
+                hold: 0.0,
             },
-            first: gap,
+            first,
             spacing,
             slack,
             blank,
+            last: trail.last,
+            read: trail.read,
         };
-        let (trail, end_at) = crate::flow::place_trail(run, &path, lay)?;
-        let words = end.marker.flow.as_ref().map(|f| {
-            let size = geometry::marker_size(&f.shaped);
+        let run = run.clone();
+        let (mut trail, mut end_at) = crate::flow::place_trail(&run, &path, lay)?;
+        if far.shared {
+            let by = (far.own[0].point + far.own[1].point) * 0.5 - end_at.ink.center();
+            for glyph in &mut trail.glyphs {
+                glyph.pos += by;
+            }
+            end_at.ink.origin += by;
+            end_at.mid.0 += by;
+        }
+        let words = end.words.flow.as_ref().map(|f| {
+            let size = geometry::run_size(&f.shaped);
             voice::words_box(&end_at, size, f.shaped.line_height / 1.2)
         });
         let label = end.label.flow.as_ref().filter(|_| end.label.id.is_some());
         let label =
             label.map(|f| voice::label_box(&end_at, f.shaped.size, label_offset(end, k), gap, points));
         Some(Voice {
+            run,
             trail,
             end: end_at,
-            path,
             words,
             label,
         })
     }
 
+    /// Read into `far` what a line of the body of `id` keeps clear at each
+    /// end, where it holds letters, and how it would be read drawn whole. An
+    /// inking of a body whose shaping is new; O(its control points) for one
+    /// it was read of.
+    fn end_air(&self, id: NodeId, far: &mut FarState, fonts: &mut FontSystemLease) {
+        let Some(UnitBody::Line(line)) = self.units.get(&id).map(|u| &u.body) else {
+            return;
+        };
+        let body = line.flows[0].flow.as_ref().zip(line.resolved.as_ref());
+        let lettered = |run: &ShapedRun| run.glyphs.iter().any(|g| g.letter);
+        let body = body.filter(|(f, _)| lettered(&f.shaped));
+        let Some((run, spacing)) = body.map(|(f, (r, _))| (&f.shaped, r.spacing)) else {
+            (far.air, far.thread) = (None, None);
+            return;
+        };
+        let known = far.air.as_ref();
+        if !known.is_some_and(|(of, at, _)| Arc::ptr_eq(of, run) && *at == spacing) {
+            let air = EndAir::of_line(&inked_run(run, fonts.fonts()), spacing);
+            far.air = Some((run.clone(), spacing, air));
+        }
+        let air = far.air.as_ref().and_then(|(_, _, air)| *air);
+        far.thread = match (air, line.attach) {
+            (Some(air), [Some(start), Some(end)]) => {
+                let whole = line_curves(&start, &end, Default::default(), &line.via, line.straight);
+                Some(air.thread(&whole))
+            }
+            _ => None,
+        };
+    }
+
     /// Decide what the two voices of the line `id`, `far`, draw, whose body
-    /// is of `spans` and whose trails are of `count` beats whole (#421):
-    /// all of both, where that leaves [`voice::FACING_AIR`] between them.
-    /// Else the end goes without the label the start has too; else both
-    /// without their words; else each trail has as many beats as leave it,
-    /// as many the one as the other; and where not one beat of each does,
-    /// the start alone has a beat or more, for a line is drawn.
+    /// is of `spans` and whose trails are of `count` beats whole (#421,
+    /// #427): all of both, where that leaves [`voice::FACING_AIR`] between
+    /// them. Else their trails shorten, as much the one as the other, to no
+    /// less than [`voice::SHORTEST`] beats; else the end goes without the
+    /// label the start has too; else both go without their words, which are
+    /// the message, and the trails take what room that leaves. Where not
+    /// one beat of each fits, they share one, in the middle between them.
     ///
-    /// Each is measured as it lies, on the way between where the line is
-    /// anchored at its nodes, before it is leaned to keep clear of what is
+    /// Each is measured as it lies, on the way between where the two start
+    /// ([`FarState::own`]), before it is leaned to keep clear of what is
     /// round it. What air is left past what they keep is halved between
-    /// them ([`PortalState::room`]), and neither leans to where it would
+    /// them ([`FarState::room`]), and neither leans to where it would
     /// reach further, so they never meet, whichever way each turns.
     ///
     /// Cost: a constant number of its voices' placements, and a shaping of
@@ -2420,7 +2170,7 @@ impl Projector {
     fn face(
         &mut self,
         id: NodeId,
-        far: &mut PortalState,
+        far: &mut FarState,
         spans: &[(String, ResolvedText)],
         count: usize,
         fonts: &mut FontSystemLease,
@@ -2429,193 +2179,319 @@ impl Projector {
             Some(UnitBody::Line(line)) => line.attach,
             _ => return,
         };
+        self.end_air(id, far, fonts);
         let inks = attach.map(|a| a.map_or_else(Vec::new, |a| self.reach_inks(a.node)));
-        let shape =
-            |me: &mut Self, far: &mut PortalState, counts: [usize; 2], fonts: &mut FontSystemLease| {
-                for (k, count) in counts.into_iter().enumerate() {
-                    let end = &mut far.end[k];
-                    if count == 0 {
-                        (end.trail.flow, end.inked, end.label.flow) = (None, None, None);
+        let shape = |me: &mut Self, far: &mut FarState, counts: [usize; 2], fonts: &mut FontSystemLease| {
+            let air = far.air.as_ref().and_then(|(_, _, air)| *air);
+            let (letters, nested) = air.map_or((false, false), |air| (true, air.nested));
+            for (k, count) in counts.into_iter().enumerate() {
+                let end = &mut far.end[k];
+                if count == 0 {
+                    end.label.flow = None;
+                }
+                for (at, trail) in end.trails.iter_mut().enumerate() {
+                    let (back, steep) = (at % 2 == 1, at >= 2);
+                    if count == 0 || !letters && (steep || back != (k == 1)) || steep && !nested {
+                        *trail = TrailFlow::default();
                         continue;
                     }
-                    let was = end.trail.flow.as_ref().map(|f| f.shaped.clone());
-                    let was = was.zip(end.inked.take());
-                    let key = RunKey {
-                        spans: voice::trail_spans(spans, count, k == 1),
-                    };
-                    let run = shaped_run(&mut end.trail.flow, key, &mut me.shapes, fonts);
-                    end.inked = Some(ring_inked(&run, true, was, fonts));
+                    let was = trail.flow.as_ref().map(|f| f.shaped.clone());
+                    let was = was.zip(trail.inked.take());
+                    let voice::TrailSpans { spans, last, read } =
+                        voice::trail_spans(spans, count, back, steep);
+                    (trail.last, trail.read) = (last, read);
+                    let run = shaped_run(&mut trail.flow, RunKey { spans }, &mut me.shapes, fonts);
+                    trail.inked = Some(ring_inked(&run, true, was, fonts));
                 }
-            };
+            }
+        };
+        far.shared = false;
         shape(self, far, [count; 2], fonts);
         let (mut reach, mut left) = self.facing(id, far, &inks);
-        if left < 0.0 && far.end[0].label.flow.is_some() {
-            far.end[1].label.flow = None;
-            (reach, left) = self.facing(id, far, &inks);
-        }
-        if left < 0.0 {
-            for end in &mut far.end {
-                end.marker.flow = None;
+        let whole = left >= 0.0;
+        // Whether both fit with as many beats as do, and no fewer than
+        // `least`.
+        let mut shorten = |me: &mut Self, far: &mut FarState, least: usize| {
+            shape(me, far, [least; 2], fonts);
+            (reach, left) = me.facing(id, far, &inks);
+            if left < 0.0 {
+                return false;
             }
-            (reach, left) = self.facing(id, far, &inks);
-        }
-        // The most beats that fit, of both, or of the start alone.
-        for ends in [2, 1] {
-            if left >= 0.0 {
-                break;
-            }
-            let counts = |n: usize| [n, if ends == 2 { n } else { 0 }];
-            let (mut fits, mut over) = (0, count + 2 - ends);
+            let (mut fits, mut over) = (least, count + 1);
             while over - fits > 1 {
                 let n = (fits + over) / 2;
-                shape(self, far, counts(n), fonts);
-                if self.facing(id, far, &inks).1 >= 0.0 {
-                    fits = n;
+                shape(me, far, [n; 2], fonts);
+                let (at, air) = me.facing(id, far, &inks);
+                if air >= 0.0 {
+                    (fits, reach, left) = (n, at, air);
                 } else {
                     over = n;
                 }
             }
-            if fits > 0 || ends == 1 {
-                shape(self, far, counts(fits.max(1)), fonts);
-                (reach, left) = self.facing(id, far, &inks);
+            shape(me, far, [fits; 2], fonts);
+            true
+        };
+        let least = voice::SHORTEST.min(count);
+        let mut fits = whole || shorten(self, far, least);
+        if !fits && far.end[0].label.flow.is_some() {
+            far.end[1].label.flow = None;
+            fits = shorten(self, far, least);
+        }
+        if !fits {
+            for end in &mut far.end {
+                end.words.flow = None;
             }
+            fits = shorten(self, far, 1);
+        }
+        if !fits {
+            shape(self, far, [1, 0], fonts);
+            far.shared = true;
         }
         far.room = reach.map(|r| r + 0.5 * left.max(0.0));
     }
 
-    /// How far each voice of the line `id`, `far`, reaches from where it is
-    /// anchored on the way to where the other is, as they lie unleaned; and
+    /// How far each voice of the line `id`, `far`, reaches from where it
+    /// starts on the way to where the other does, as they lie unleaned; and
     /// how much more than [`voice::FACING_AIR`] that leaves between them,
-    /// less than nothing for too little. `inks` are its nodes' rings'.
-    /// O(its voices' beats, and `inks`).
-    fn facing(&self, id: NodeId, far: &PortalState, inks: &[Vec<Rect>; 2]) -> ([f32; 2], f32) {
-        let Some(UnitBody::Line(line)) = self.units.get(&id).map(|u| &u.body) else {
+    /// less than nothing for too little — and for two bound to no side that
+    /// start past each other, as those of nodes that lie over each other
+    /// do. `inks` are its nodes' rings'. O(its voices' beats, and `inks`).
+    fn facing(&self, id: NodeId, far: &FarState, inks: &[Vec<Rect>; 2]) -> ([f32; 2], f32) {
+        let Some(line) = self.line(id) else {
             return ([0.0; 2], 0.0);
         };
         let [Some(a), Some(b)] = line.attach else {
             return ([0.0; 2], 0.0);
         };
         let reach = [0, 1].map(|k| {
-            let voice = self.voice(line, &far.end[k], k, 0.0, &inks[k]);
-            voice.map_or(0.0, |v| v.along(line, &far.end[k], k))
+            let voice = self.voice(line, far, k, far.lean[k], &inks[k]);
+            voice.map_or(0.0, |v| v.along(far, k))
         });
-        let distance = a.point.distance(b.point);
+        let way = far.own[1].point - far.own[0].point;
+        let [from, to] = [a, b].map(|at| self.nodes.get(&at.node).map_or(at.point, |n| n.rect.center()));
+        let past = a.free && b.free && way.dot(to - from) < 0.0;
+        let distance = if past { -way.length() } else { way.length() };
         let left = distance - voice::FACING_AIR * line_points(line) - reach[0] - reach[1];
         (reach, left)
     }
 
-    /// How far the trail of each far line at `node` turns from its own way
-    /// to keep clear of the node, the lines `leaving` it and the nodes they
-    /// lead to, and the trails before it round the node, its words and its
-    /// label with it (#421): the least turn that meets none of them, or of
+    /// How the trail of each far line at `node` leaves it, to keep clear of
+    /// the node, the lines `leaving` it and the nodes they lead to, and the
+    /// trails before it, its words and its label with it (#421, #427): the
+    /// way nearest its own ([`voice::ways`]) that meets none of them, or of
     /// those that meet the fewest; never one that reaches past its half of
-    /// the way to the line's other voice ([`Self::face`]). A text keeps
-    /// from what is round it at least the air the line's own glyphs keep
-    /// between them. What each then covers goes onto `leaving`, for the
-    /// portal ends there.
+    /// the way to the line's other voice ([`Self::face`]). The trails that
+    /// go the straightest out of the node choose first, so those that go
+    /// aside make room aside. Each keeps from what is round it at least the
+    /// air the line's own glyphs keep between them. `paths` are the paths
+    /// leaving the node as they were fanned. With them, the box round every
+    /// place it looked for what is not of the node, `None` for no place.
     ///
-    /// The turns past the first the node's voices try are bounded together
+    /// Its texts also keep clear of what they would be read against
+    /// (#427): the regions of other nodes, their text and their rings
+    /// ([`Projector::region`]), at any zoom those are drawn at; and the
+    /// texts of voices at other nodes, each as it is with nothing in its
+    /// way ([`FarState::still`]), which nothing leaned here changes. And,
+    /// as the weakest wish, of the lines drawn whole, wherever their ends
+    /// are ([`Projector::whole`]): of the ways that meet the least of all
+    /// else, the first with the fewest texts a line runs through. Those
+    /// lines are laid by nothing leaned here either.
+    ///
+    /// The ways past the first the node's voices try are bounded together
     /// ([`voice::MOST_TRIES`]); the voices after the last of them go their
-    /// own way, and look at nothing round them. Cost: O(the lines at the
+    /// own way, and look at nothing round them. What they spend to come
+    /// clear of lines is bounded beside that ([`voice::MOST_ASKS`]); past
+    /// it they lie over what lines there are. Cost: O(the lines at the
     /// node, near ones sampled where they pass it; for each trail laid, its
     /// beats; and for each tried, what is held where it lies, which no
-    /// number of near lines makes more than that place has room for).
-    fn lean(&self, node: NodeId, leaving: &mut Vec<geometry::Leaving>) -> Vec<(NodeId, usize, f32)> {
-        let Some(own) = self.reach(node) else {
-            return Vec::new();
+    /// number of near lines makes more than that place has room for, and
+    /// the nodes and texts tried where its own texts lie, none after the
+    /// first of each).
+    fn lean(&self, node: NodeId, paths: &[geometry::Leaving]) -> (Vec<(NodeId, usize, Lean)>, Option<Rect>) {
+        let (Some(own), Some(rim)) = (self.reach(node), self.rim(node)) else {
+            return (Vec::new(), None);
         };
-        let mut ends: Vec<(f32, NodeId, usize, &LineState, f32)> = Vec::new();
-        for id in self.junctions.get(&(node, None)).into_iter().flatten() {
-            if let Some(UnitBody::Line(line)) = self.units.get(id).map(|u| &u.body) {
-                for k in 0..2 {
-                    let run = line.far.as_ref().and_then(|far| far.end[k].inked.as_ref());
-                    if let (Some(at), Some(to), Some(_)) = (line.attach[k], line.attach[1 - k], run) {
-                        if at.node == node {
-                            let way = to.point - own.center();
-                            ends.push((way.y.atan2(way.x), *id, k, line, line_points(line)));
-                        }
-                    }
+        let shape = self.nodes.get(&node).map(|n| geometry::node_shape(n.shape));
+        let lines = || {
+            let ids = self.junctions.get(&(node, None)).into_iter().flatten();
+            ids.filter_map(|id| {
+                self.line(*id)
+                    .and_then(|line| Some((*id, line, line.far.as_ref()?)))
+            })
+        };
+        let mut ends: Vec<(f32, NodeId, usize, &LineState, &FarState)> = Vec::new();
+        for (id, line, far) in lines().filter(|(_, _, far)| !far.shared) {
+            for k in 0..2 {
+                if line.attach[k].is_some_and(|a| a.node == node) && far.end[k].trails() {
+                    let stand = far.own[k];
+                    let aside = geometry::turn_to(stand.normal, far.own[1 - k].point - stand.point);
+                    ends.push((aside, id, k, line, far));
                 }
             }
         }
-        if ends.is_empty() {
-            return Vec::new();
-        }
-        ends.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+        ends.sort_by(|a, b| {
+            let aside = a.0.abs().total_cmp(&b.0.abs()).then(a.0.total_cmp(&b.0));
+            aside.then((a.1, a.2).cmp(&(b.1, b.2)))
+        });
         let inks = self.reach_inks(node);
-        // What the voice covers, and none where it would reach past its half
-        // of the way to the other.
-        let covers = |line: &LineState, k: usize, lean: f32| {
-            let far = line.far.as_ref()?;
-            let end = &far.end[k];
-            let voice = self.voice(line, end, k, lean, &inks)?;
-            if lean != 0.0 && voice.along(line, end, k) > far.room[k] {
-                return Some((None, voice.path));
+        // What the voice covers, and how much of it is over its own node;
+        // and none where it would reach past its half of the way to the
+        // other.
+        let covers = |line: &LineState, far: &FarState, k: usize, lean: Lean| {
+            let voice = self.voice(line, far, k, lean, &inks)?;
+            let turned = lean.turn != 0.0 || lean.stand != far.own[k];
+            if turned && voice.along(far, k) > far.room[k] {
+                return Some(None);
             }
-            // Its first two are what its side's fan holds clear.
-            let beats = ink_boxes(end.inked.as_ref()?, &voice.trail).into_iter().skip(2);
-            let texts = [voice.words, voice.label].into_iter().flatten();
-            let covers: Vec<voice::Cover> = beats
-                .map(|rect| voice::Cover { rect, text: false })
-                .chain(texts.map(|rect| voice::Cover { rect, text: true }))
-                .collect();
-            Some((Some(covers), voice.path))
+            let covers = voice.covers();
+            // Its first two are over what its rings run round where that
+            // is wider than their ink.
+            let over = |c: &&voice::Cover| {
+                let (low, high) = (c.rect.origin - own.origin, c.rect.max() - own.origin);
+                overlap(&c.rect, &own) && shape.is_none_or(|s| s.intersects_local_aabb(low, high, own.size))
+            };
+            let over = covers.iter().skip(2).filter(over).count();
+            Some(Some((covers, over)))
         };
-        let largest = ends.iter().map(|e| e.4).fold(0.0, f32::max);
+        let largest = lines().map(|(_, line, _)| line_points(line)).fold(0.0, f32::max);
         let mut taken = voice::Taken::new(largest);
-        taken.add(own, 0.0, false);
-        for other in self.linked(node).into_iter().filter_map(|n| self.reach(n)) {
-            taken.add(other, 0.0, true);
+        let around = own.grown(40.0 * largest);
+        for other in self.linked(node) {
+            // Its rings' inks and what they are round, not the box round
+            // them: the corners an ellipse leaves are free.
+            if let Some(reach) = self.reach(other).filter(|r| overlap(r, &around)) {
+                for ink in self.reach_inks(other) {
+                    taken.add(ink, 0.0, true);
+                }
+                taken.add(reach.grown(-0.15 * reach.size.min_element()), 0.0, true);
+            }
         }
-        let paths = std::mem::take(leaving);
-        for ink in geometry::boxes_along(&paths, own, 40.0 * largest) {
-            taken.add(ink, 0.0, false);
+        for ink in geometry::boxes_along(paths, own, 40.0 * largest) {
+            taken.add(ink, 0.0, true);
         }
+        // The one mark of a line whose nodes nearly touch goes nowhere else.
+        for (_, line, far) in lines().filter(|(_, _, far)| far.shared) {
+            let from = line.attach[0].map_or_else(Vec::new, |a| self.reach_inks(a.node));
+            if let Some(voice) = self.voice(line, far, 0, far.lean[0], &from) {
+                for cover in voice.covers() {
+                    taken.add(cover.rect, 0.3 * line_points(line), cover.text);
+                }
+            }
+        }
+        let mut looked: Option<Rect> = None;
         let mut leans = Vec::new();
         let mut tries = voice::MOST_TRIES;
-        for (_, id, k, line, points) in ends {
+        let mut asks = voice::MOST_ASKS;
+        for (aside, id, k, line, far) in ends {
+            let points = line_points(line);
             let air = gap_and_size(line).0.max(0.5 * points);
+            // How much of what is not the node's its texts would be read
+            // against. A change there leans the node's voices again.
+            let mut against = |covers: &[voice::Cover]| {
+                let texts = covers.iter().filter(|c| c.text).map(|c| c.rect.grown(air));
+                let met = texts.filter(|text| {
+                    looked = Some(looked.map_or(*text, |l| l.union(text)));
+                    let elsewhere = |i: usize, id: NodeId| {
+                        let at = self.line(id).and_then(|line| line.attach[i / 2]);
+                        at.is_none_or(|a| a.node != node)
+                    };
+                    self.regions.any_within(*text, |n| n != node)
+                        || (self.stills.iter().enumerate())
+                            .any(|(i, held)| held.any_within(*text, |o| o != id && elsewhere(i, o)))
+                });
+                voice::TEXT_MET * met.count()
+            };
+            // How many of its texts a line drawn whole runs through, and what
+            // asking costs. Each lies in what was looked at above.
+            let struck = |covers: &[voice::Cover]| {
+                let texts = covers.iter().filter(|c| c.text);
+                texts.fold((0, 0), |(struck, held), text| {
+                    let (through, more) = self.whole.through(text.rect);
+                    (struck + usize::from(through), held + more)
+                })
+            };
             // With no try left it goes its own way, whatever is there.
             let spent = tries == 0;
-            let mut best: Option<(usize, f32, Vec<voice::Cover>, Vec<Curve>)> = None;
-            for lean in voice::turns() {
-                if best.is_some() {
-                    if tries == 0 {
+            // The best so far: what it meets, its texts struck through —
+            // `usize::MAX`, not asked — and where it is.
+            let mut best: Option<((usize, usize), Lean, Vec<voice::Cover>)> = None;
+            // One bound to a side goes as far along it as leaves it half a
+            // glyph from its end; one bound to none, a quarter of the way
+            // round its node.
+            let free = line.attach[k].is_some_and(|a| a.free);
+            let stand = far.own[k];
+            let tangent = geometry::left_normal(stand.normal);
+            let (half, facing, outward) = if free {
+                (0.25 * rim.length(), rim.nearest(stand.point), 0.0)
+            } else {
+                let half = 0.5 * tangent.abs().dot(own.size) - 0.5 * points;
+                (half.max(0.0), 0.0, -aside)
+            };
+            for (along, turn) in voice::ways(points, half, outward) {
+                if let Some(((met, _), ..)) = best {
+                    // Clear of all but a line, it has the ways its asks buy.
+                    let left = if met == 0 { &mut asks } else { &mut tries };
+                    if *left == 0 {
                         break;
                     }
-                    tries -= 1;
+                    *left -= 1;
                 }
-                let Some((covers, path)) = covers(line, k, lean) else {
+                let stand = match (along == 0.0, free) {
+                    (true, _) => stand,
+                    (false, true) => rim.stand(facing + along),
+                    (false, false) => geometry::Stand {
+                        point: stand.point + tangent * along,
+                        ..stand
+                    },
+                };
+                let lean = Lean { stand, turn };
+                let Some(covers) = covers(line, far, k, lean) else {
                     break;
                 };
-                let Some(covers) = covers else {
+                let Some((covers, over)) = covers else {
                     continue;
                 };
-                let most = best.as_ref().map_or(usize::MAX, |b| b.0);
-                let hits = if spent { 0 } else { taken.hits(&covers, air, most) };
-                if best.as_ref().is_none_or(|b| hits < b.0) {
-                    best = Some((hits, lean, covers, path));
+                let (most, through) = best.as_ref().map_or((usize::MAX, usize::MAX), |b| b.0);
+                // One that meets as much is better where fewer of its texts
+                // are struck through.
+                let stop = most.saturating_add(usize::from(through > 0 && asks > 0));
+                let (mut hits, mut lines) = (0, 0);
+                if !spent {
+                    hits = over + taken.hits(&covers, air, stop);
+                    if hits < stop {
+                        hits += against(&covers);
+                    }
+                    lines = usize::MAX;
+                    if hits < stop && asks > 0 {
+                        let held;
+                        (lines, held) = struck(&covers);
+                        asks = asks.saturating_sub(held / voice::BOXES_AN_ASK);
+                    }
                 }
-                if hits == 0 {
+                if best.as_ref().is_none_or(|b| (hits, lines) < b.0) {
+                    best = Some(((hits, lines), lean, covers));
+                }
+                if hits == 0 && (lines == 0 || asks == 0) {
                     break;
                 }
             }
-            let Some((_, lean, covers, path)) = best else {
+            let Some((_, lean, covers)) = best else {
                 continue;
             };
             leans.push((id, k, lean));
-            leaving.push(geometry::Leaving {
-                curves: path,
-                radius: 0.5 * points,
-            });
             for cover in covers.into_iter().filter(|_| !spent) {
                 // The next keep a little further off than its inks.
                 taken.add(cover.rect, 0.3 * points, cover.text);
             }
         }
-        leaving.extend(paths);
-        leans
+        (leans, looked)
     }
+}
+
+/// Whether `a` and `b` lie over each other. O(1).
+fn overlap(a: &Rect, b: &Rect) -> bool {
+    let (low, high) = (a.origin.max(b.origin), a.max().min(b.max()));
+    low.x < high.x && low.y < high.y
 }
 
 /// The offset of the label of a voice at its line's end `k`: the line's
@@ -2637,30 +2513,37 @@ fn path_shape(p: &Placed) -> RunShape {
     }
 }
 
-/// What a line drawn as portals draws at one of its ends, as it lies
+/// What a far line draws at one of its ends, as it lies
 /// (#421).
 struct Voice {
-    /// Its trail, where that ends, and the path it is laid along.
+    /// What its trail is laid of, the trail, and where that ends.
+    run: Arc<ShapedRun>,
     trail: PlacedRun,
     end: crate::flow::TrailEnd,
-    path: Vec<Curve>,
     /// The boxes of its words, and of its label.
     words: Option<Rect>,
     label: Option<Rect>,
 }
 
 impl Voice {
-    /// How far it, `end` of `line`'s end `k`, reaches from where the line
-    /// is anchored on the way to where its other end is. O(its beats).
-    fn along(&self, line: &LineState, end: &EndState, k: usize) -> f32 {
-        let (Some(from), Some(to)) = (line.attach[k], line.attach[1 - k]) else {
-            return 0.0;
-        };
-        let axis = (to.point - from.point).normalize_or(from.normal);
-        let run = end.inked.as_ref();
-        let beats = run.map_or_else(Vec::new, |run| ink_boxes(run, &self.trail));
+    /// How far it, the voice at `far`'s end `k`, reaches from where it
+    /// starts of its own on the way to where the other does. O(its beats).
+    fn along(&self, far: &FarState, k: usize) -> f32 {
+        let from = far.own[k];
+        let axis = (far.own[1 - k].point - from.point).normalize_or(from.normal);
+        let boxes = self.covers().into_iter().map(|c| c.rect);
+        voice::furthest(boxes, from.point, axis)
+    }
+
+    /// What it covers: its trail's inks, then its texts. O(its beats).
+    fn covers(&self) -> Vec<voice::Cover> {
+        let beats = ink_boxes(&self.run, &self.trail);
         let texts = [self.words, self.label].into_iter().flatten();
-        voice::furthest(beats.into_iter().chain(texts), from.point, axis)
+        beats
+            .into_iter()
+            .map(|rect| voice::Cover { rect, text: false })
+            .chain(texts.map(|rect| voice::Cover { rect, text: true }))
+            .collect()
     }
 }
 
@@ -2694,53 +2577,12 @@ fn usable(v: f32) -> f32 {
     }
 }
 
-/// Where the portal end `end` is on `outline`, `node`'s, facing `toward`:
-/// placed by `border_t` and `offset`, and its label, if it draws one, by
-/// `label`'s offset. How far out and how far in `portal_place` draws its
-/// marker and its label at most, along the outline's normal: the marker
-/// from its offset on, by twice its reach; the label past that by its own
-/// offset, then by twice its reach; a reach along any normal no more than
-/// half the box's diagonal, and no less than nothing. Cost: an outline
-/// walk, and a nearest-point search for `border_t` `Auto`.
-fn portal_at(
-    end: &EndState,
-    node: NodeId,
-    outline: &crate::flow::Outline,
-    toward: Vec2,
-    (border_t, offset): (BorderPoint, f32),
-    label: Option<f32>,
-    stand: f32,
-) -> PortalAt {
-    let marker = end
-        .marker
-        .flow
-        .as_ref()
-        .map_or(Vec2::ZERO, |f| geometry::marker_size(&f.shaped));
-    let size = end.label.flow.as_ref().map_or(Vec2::ZERO, |f| f.shaped.size);
-    let offset = usable(offset);
-    let marker_far = offset + marker.length();
-    let (label_near, label_far) = match label.map(usable) {
-        Some(label) => (offset + label, marker_far + label + size.length()),
-        None => (offset, marker_far),
-    };
-    let (along, perimeter) = geometry::portal_along(outline, border_t, toward);
-    PortalAt {
-        node,
-        along,
-        perimeter,
-        width: marker.max(size).max_element(),
-        set: border_t != BorderPoint::Auto,
-        depth: marker_far.max(label_far) + stand,
-        inner: offset.min(label_near),
-    }
-}
-
-/// The curves a connector or a line link runs along, from `start` to
+/// The curves a connector or a link runs along, from `start` to
 /// `end` (#296): a straight one's one segment, or each end leaving its
 /// side turned by its fan in `fans`, held out by its lead and its fan's
 /// hold, through the control points `via`, keeping the smaller of its
 /// ends' shares of its handles. What `line_place` lays it along, and what
-/// the portal ends at its nodes keep clear of (#394). O(its control
+/// the voices at its nodes keep clear of (#421). O(its control
 /// points).
 pub(crate) fn line_curves(
     start: &Attach,
@@ -2764,12 +2606,12 @@ pub(crate) fn line_curves(
 #[cfg(test)]
 thread_local! {
     /// Test counter (#316): the lays of a line's body on this thread, and
-    /// the glyphs they placed, a line's that then drew as portals counted
+    /// the glyphs they placed, a line's that then drew as a far line counted
     /// with the rest.
     pub(crate) static LINE_LAYS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
-/// Whether a connector's or a line link's body of `input`, resolved as
+/// Whether a connector's or a link's body of `input`, resolved as
 /// `resolved`, is laid as whole glyphs (`place_pitched`): a `Repeat`
 /// whose text has a gap to pitch it at (`pattern_gap`). Any other body is
 /// laid along its path as its fit says (`place_on_open`), which the

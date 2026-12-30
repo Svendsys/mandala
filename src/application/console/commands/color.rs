@@ -3,7 +3,7 @@
 //! `color text=… border=… ring=…` — the colors of every selected
 //! element, whatever its kind, on the one writer (V1-C5, #246): one line
 //! is one request, so one undo entry. `text` is a node's, section's or
-//! label's text and a path's, cap's or portal end's one color; `border`
+//! label's text and a path's or cap's one color; `border`
 //! is a node's frame, which its rings inherit (and a path's color, as on
 //! `main`); `ring` is each ring's own (`crate::application::fields::style`).
 //! A node draws no fill (D12), so `main`'s `bg` is gone.
@@ -71,11 +71,7 @@ const ON_OFF: &[Word] = &[
 ];
 
 const KEYS: &[Key] = &[
-    Key::new(
-        "text",
-        "text color; a path's, cap's or portal end's color",
-        COLOR_VOCAB,
-    ),
+    Key::new("text", "text color; a path's or cap's color", COLOR_VOCAB),
     Key::new(
         "border",
         "a node's frame color, which its rings inherit",

@@ -429,7 +429,7 @@ fn test_reparent_mode_refuses_a_descendant_and_takes_a_sibling() {
 }
 
 /// **Connect adds no second link of the same kind and direction.** 5
-/// already has a line link to 4: connecting 5 to 4 makes no entry and
+/// already has a link to 4: connecting 5 to 4 makes no entry and
 /// changes nothing. Control: connecting 5 to 6 makes one entry.
 ///
 /// **A connector alone is not deleted:** the delete makes no entry and

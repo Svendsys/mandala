@@ -66,7 +66,6 @@ fn every_default() -> DefaultsData {
     d.connector.size = Some(34.0);
     d.link.size = Some(35.0);
     d.label.text.size = Some(FontSize::Pt(36.0));
-    d.portal_end.size = Some(37.0);
     d
 }
 
@@ -81,7 +80,7 @@ fn some_defaults() -> DefaultsData {
 }
 
 /// Set the owners' sizes: the node's text, a section, the frame, the
-/// ring, a path, a cap, labels and a portal end.
+/// ring, a path, a cap and labels.
 fn set_owners(builder: &mut DocumentBuilder, ids: &Example) {
     builder.edit(ids.a, |e| set_size(e, FontSize::Pt(30.0)));
     builder.edit(ids.a_title, |e| set_size(e, FontSize::Pt(21.0)));
@@ -99,11 +98,6 @@ fn set_owners(builder: &mut DocumentBuilder, ids: &Example) {
     });
     builder.edit(ids.b_cap, |e| set_size(e, FontSize::Pt(16.0)));
     builder.edit(ids.line_label, |e| set_size(e, FontSize::Pt(17.0)));
-    builder.edit(ids.portal_source, |e| {
-        if let DocElement::PortalEnd(end) = e {
-            end.style.size = Some(45.0);
-        }
-    });
 }
 
 /// Set an element's own text size.

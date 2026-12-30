@@ -101,7 +101,7 @@ fn test_edit_buffer_reads_every_text_owner() {
 }
 
 /// Every element that holds spans gives its text — a section, a ring, a
-/// cap, a label, a portal end, a connector, a line link — and an element
+/// cap, a label, a connector, a link — and an element
 /// that holds none is refused. Control: the refusal is not a blanket one,
 /// since the section on the same map is read.
 pub fn do_edit_buffer_reads_every_text_owner() {
@@ -112,8 +112,7 @@ pub fn do_edit_buffer_reads_every_text_owner() {
         (ids.ring, "and the earth was without form"),
         (ids.b_cap, ""),
         (ids.b_label, "label"),
-        (ids.portal_source, "\u{25C6}"),
-        (ids.portal_label, "to d"),
+        (ids.far_label, "to d"),
         (ids.b_connector, "\u{2500}"),
         (ids.line, "~"),
         (ids.c_connector, ""),
@@ -122,7 +121,7 @@ pub fn do_edit_buffer_reads_every_text_owner() {
         assert_eq!(buffer.text(), text, "{owner} reads as its spans");
         assert_eq!(buffer.spans(), spans_of(&doc, owner).as_slice());
     }
-    for not_an_owner in [ids.a, ids.frame, ids.portal] {
+    for not_an_owner in [ids.a, ids.frame, ids.d] {
         assert!(
             matches!(
                 EditBuffer::from_owner(&doc, not_an_owner),

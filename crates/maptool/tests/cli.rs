@@ -74,7 +74,7 @@ fn write(dir: &TempDir, name: &str, text: &str) -> PathBuf {
 // --- show -------------------------------------------------------------
 
 /// The tree fixture, line for line: depth by indentation, both sections
-/// of node 1 with the separator, its frame and its portal, node 2's line
+/// of node 1 with the separator, its frame and its far link, node 2's
 /// link.
 #[test]
 fn test_show_prints_the_tree_fixture() {
@@ -82,7 +82,7 @@ fn test_show_prints_the_tree_fixture() {
     assert_eq!(run.status, 0, "{}", run.stderr);
     assert_eq!(
         run.stdout,
-        "#1 In the beginning │ Genesis 1:1 [frame] [portal → #6]\n\
+        "#1 In the beginning │ Genesis 1:1 [frame] [link → #6]\n\
          \x20 #2 the heaven [link → #4]\n\
          \x20   #5 the firmament\n\
          \x20 #3 the earth\n\
@@ -114,38 +114,38 @@ fn test_show_prints_every_testament_node_on_one_line() {
     assert_eq!(lines.next(), Some("  #2 commanded the man⏎Genesis 2:16"));
 }
 
-/// Portals are marked once per link, toward the node each leads to.
+/// Every link is marked, far or not, toward the node it leads to; a far
+/// connector is a parent-child relation and shows as the tree's depth.
 #[test]
-fn test_show_marks_each_portal() {
-    let run = maptool(&["show", arg(&fixture("portals"))]);
+fn test_show_marks_each_far_link() {
+    let run = maptool(&["show", arg(&fixture("far"))]);
     assert_eq!(run.status, 0, "{}", run.stderr);
     assert_eq!(
         run.stdout,
-        "#1 source [portal → #2] [portal → #3] [portal → #2]\n\
-         \x20 #2 child shown as a portal [portal → #1]\n\
+        "#1 source [link → #2] [link → #3] [link → #2]\n\
+         \x20 #2 a child drawn far [link → #1]\n\
          #3 far away\n"
     );
 }
 
 // --- grep -------------------------------------------------------------
 
-/// Every element of the portals fixture that holds text, by its path:
-/// sections, a portal end's own `content`, a portal end, an end's label,
-/// an end with only a label.
+/// Every element of the far fixture that holds text, by its path:
+/// sections, a link's own `content`, a link's label, a connector's label,
+/// a link's own spans.
 #[test]
-fn test_grep_names_each_element_of_the_portals_fixture() {
-    let run = maptool(&["grep", arg(&fixture("portals")), "."]);
+fn test_grep_names_each_element_of_the_far_fixture() {
+    let run = maptool(&["grep", arg(&fixture("far")), "."]);
     assert_eq!(run.status, 0, "{}", run.stderr);
     assert_eq!(
         run.stdout,
         "#1 sections[0]: source\n\
-         #1 links[1].ends[0].content: ◈\n\
-         #1 links[1].ends[1]: target\n\
-         #1 links[1].ends[1].label: back\n\
-         #1 links[2].ends[0].label: only the label\n\
-         #2 sections[0]: child shown as a portal\n\
-         #2 links[0].ends[0]: up\n\
-         #2 links[0].ends[1]: down\n\
+         #1 links[1].content: ~\n\
+         #1 links[1].label: target\n\
+         #1 links[2].label: a set side\n\
+         #2 sections[0]: a child drawn far\n\
+         #2 connector.label: up\n\
+         #2 links[0]: .\n\
          #3 sections[0]: far away\n"
     );
 }
@@ -296,7 +296,7 @@ fn test_verify_passes_every_fixture_and_converted_map() {
 }
 
 /// One map earning every kind of warning prints them in `warnings`' order —
-/// node 1's hidden, frame and portal, then the names an edit and a
+/// node 1's hidden and frame, then the names an edit and a
 /// presentation write that the map does not define, then the
 /// presentation no verb names, then the verb — and still exits 0.
 #[test]
@@ -306,7 +306,6 @@ fn test_verify_prints_each_kind_of_warning() {
         &dir,
         "warned.mandala.json",
         r#"{"format": 1, "name": "w",
-            "defaults": {"portal_end": {"content": ""}},
             "verbs": [{"id": "used", "name": "Used", "steps": []}, {"id": "unused", "name": "Unused", "steps": []}],
             "edits": [{"id": "tint", "name": "Tint", "reach": "self", "target": "node",
                        "mutations": [{"node": {"set_palette": "warm"}}]}],
@@ -314,7 +313,7 @@ fn test_verify_prints_each_kind_of_warning() {
                                "mutations": [{"node": {"set_hover": "nowhere"}}]}],
             "nodes": [
               {"id": 1, "position": [0, 0], "hidden": true, "on": {"click": "used"},
-               "frame": {}, "links": [{"to": 2, "kind": "portal"}]},
+               "frame": {}, "links": [{"to": 2, "far": true}]},
               {"id": 2, "position": [0, 0]}
             ]}"#,
     );
@@ -325,12 +324,11 @@ fn test_verify_prints_each_kind_of_warning() {
         format!(
             "warning: #1: hidden, and no edit in the map, verb or presentation can reveal it\n\
              warning: #1 frame: visible with no rings\n\
-             warning: #1 links[0]: a portal whose ends both have no content, and no edit in the map gives one\n\
              warning: edits[0].mutations[0].node.set_palette: edit `tint`: `set_palette` names palette `warm`, which this map does not define\n\
              warning: presentations[0].mutations[0].node.set_hover: presentation `glow`: `set_hover` names verb `nowhere`, which this map does not define\n\
              warning: presentations[0] \"glow\": defined, and no verb starts or stops it\n\
              warning: verbs[1] \"unused\": defined, and nothing refers to it\n\
-             {}: valid, 7 warning(s)\n",
+             {}: valid, 6 warning(s)\n",
             shown(&map)
         )
     );
@@ -885,7 +883,7 @@ fn test_help_lists_exactly_the_five_verbs() {
         "to match case-insensitively, start the pattern with (?i)",
         "For each section with a line the regex <pattern> matches",
         "is waited for with no time limit",
-        "the 'content' a connector, line link or portal end sets of its own",
+        "the 'content' a connector or a link sets of its own",
         "a 'once' fit's 'filler'; a frame's or ring's 'sides' ornament; and a ring's 'vertical' and 'corners'",
         "Not searched: a span's 'url' link, and what the map's defaults set",
         "named by its path below the node as the saved map spells it",

@@ -2,7 +2,7 @@
 
 //! Connector geometry (#296): the side a path attaches at, the curve it
 //! runs along, where its glyphs stop at a frame, the fan of the paths
-//! that share a side, and portal ends held apart. Each property is read
+//! that share a side. Each property is read
 //! from what the projector placed — glyph inks from the placed runs'
 //! metrics, read here and not through the projector's own reading of
 //! them — and every projector test ends on the oracle.
@@ -15,9 +15,9 @@ use crate::document::element::DocKind;
 use crate::document::values::Anchor;
 use crate::flow::{place_pitched, Curve, PathEnd, Rect, LAST_PITCHED};
 use crate::projection::geometry::{
-    fixed_samples, held_apart, near_lanes, path_through, sample, side_point, side_toward, untangle, Lane,
-    CLEARANCE, SPLAY_CAP, UNTANGLE_CLOSE, UNTANGLE_GRIDDED, UNTANGLE_GRIDS, UNTANGLE_LISTED,
-    UNTANGLE_MEASURED, UNTANGLE_ROUNDS, UNTANGLE_SCRATCH,
+    fixed_samples, near_lanes, path_through, sample, side_point, side_toward, untangle, Lane, CLEARANCE,
+    SPLAY_CAP, UNTANGLE_CLOSE, UNTANGLE_GRIDDED, UNTANGLE_GRIDS, UNTANGLE_LISTED, UNTANGLE_MEASURED,
+    UNTANGLE_ROUNDS, UNTANGLE_SCRATCH,
 };
 use crate::projection::state::{Attach, LineState, Placed, UnitBody};
 use crate::projection::tests::maps::{ident, kid, load_map, node, text_section};
@@ -997,108 +997,6 @@ fn test_projection_a_moved_branch_turns_its_neighbors() {
     p.check().unwrap();
 }
 
-/// The distance between two places round an outline `perimeter` long,
-/// the shorter way.
-fn round(a: f32, b: f32, perimeter: f32) -> f32 {
-    let d = (a - b).rem_euclid(perimeter);
-    d.min(perimeter - d)
-}
-
-#[test]
-fn test_projection_held_apart_merges_a_run_pushed_into_the_one_before() {
-    // The review's probe: ends 1..=3 overlap and are pushed apart; centered
-    // on where they faced alone, they would land on end 0. Merged with it,
-    // all four are 10 apart and centered on where the four faced.
-    let ends = [(0.0, 10.0), (10.0, 10.0), (11.0, 10.0), (12.0, 10.0)];
-    let held = held_apart(&ends, 1000.0);
-    for k in 0..3 {
-        let apart = round(held[k], held[k + 1], 1000.0);
-        assert!(
-            apart >= 10.0 - 1e-3,
-            "ends {k} and {} are {apart} apart, they need 10: {held:?}",
-            k + 1
-        );
-    }
-    let unwrapped: f32 = held.iter().map(|&h| if h > 500.0 { h - 1000.0 } else { h }).sum();
-    assert!(
-        (unwrapped - 33.0).abs() < 1e-3,
-        "centered where the four faced, 33 summed: {held:?}"
-    );
-}
-
-#[test]
-fn test_projection_held_apart_reaches_across_the_seam() {
-    // Two ends either side of the start of the top side, 7 apart round the
-    // seam and 993 apart along the perimeter: they are pushed apart across
-    // it, 1.5 each, and not left on top of one another.
-    let held = held_apart(&[(2.0, 10.0), (995.0, 10.0)], 1000.0);
-    assert!(
-        (round(held[0], held[1], 1000.0) - 10.0).abs() < 1e-3,
-        "the two ends across the seam are half their widths summed apart: {held:?}"
-    );
-    assert!(
-        (held[0] - 3.5).abs() < 1e-3 && (held[1] - 993.5).abs() < 1e-3,
-        "each moved 1.5: {held:?}"
-    );
-}
-
-#[test]
-fn test_projection_portal_ends_that_face_one_way_are_held_apart() {
-    // Three ends side by side round 100: the middle two would overlap, so
-    // they are pushed apart and centered where they faced; the first,
-    // clear, stays.
-    let ends = [(0.0, 10.0), (100.0, 20.0), (104.0, 20.0)];
-    let held = held_apart(&ends, 1000.0);
-    assert!(
-        (held[0] - 0.0).abs() < 1e-4,
-        "an end clear of the rest stays: {held:?}"
-    );
-    assert!(
-        (held[2] - held[1] - 20.0).abs() < 1e-4,
-        "two ends half their widths summed apart: {held:?}"
-    );
-    assert!(
-        (held[1] + held[2] - 204.0).abs() < 1e-3,
-        "centered where they faced: {held:?}"
-    );
-    // Projected: node 1's two portals to node 2 face it from one point.
-    let mut p = Projected::new(load_map(json!({"nodes": [
-        node(1, None, json!({"sections": [text_section("source")], "links": [
-            {"to": 2, "kind": "portal"}, {"to": 2, "kind": "portal"}
-        ]})),
-        node(2, None, json!({"position": [400.0, 0.0], "sections": [text_section("target")]})),
-    ]})));
-    let one = ident(&p.doc, 1);
-    let portals: Vec<NodeId> = p
-        .doc
-        .children(one)
-        .filter(|&c| p.doc.get(c).is_some_and(|e| e.kind() == DocKind::Link))
-        .collect();
-    let center = |id: NodeId| match &p.projector.units[&id].body {
-        UnitBody::Portal(portal) => portal.end[0].center.expect("its end is placed"),
-        _ => panic!("a portal"),
-    };
-    let (a, b) = (center(portals[0]), center(portals[1]));
-    let marker = match &p.projector.units[&portals[0]].body {
-        UnitBody::Portal(portal) => {
-            portal.end[0]
-                .marker
-                .placed
-                .as_ref()
-                .expect("placed")
-                .run
-                .line_height
-        }
-        _ => unreachable!(),
-    };
-    assert!(
-        a.distance(b) >= 0.99 * marker,
-        "the two ends {a} and {b} are {} apart, a marker is {marker} tall",
-        a.distance(b)
-    );
-    p.check().unwrap();
-}
-
 /// The pairs of `samples`, each `(lower, higher)`, nearer than
 /// [`CLEARANCE`] times the wider of their `widths`, each pair measured
 /// point by point: what [`near_lanes`] answers from one grid, for each
@@ -1598,7 +1496,7 @@ fn test_projection_untangle_measures_a_point_only_against_lanes_near_it() {
     }
 }
 
-/// Two paths from one point to one point along one line, as a line link
+/// Two paths from one point to one point along one line, as a link
 /// and the connector beside it: one as wide as a connector, one as thin
 /// as a link at the default size. Its leads are as `refan` gives them.
 fn coincident_lanes() -> Vec<Lane> {

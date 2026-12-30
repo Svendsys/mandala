@@ -16,11 +16,10 @@
 //! (`document::tests::format_strict_tests`). The authored vocabulary is
 //! the document's ([`DocMutation`](crate::document::mutation::ops::DocMutation))
 //! for every element an edit can reach below a node; the map's own rows
-//! (map, theme, palettes, defaults) are out of reach, and a link's kind
-//! changes only with the structure an authored edit cannot hold.
+//! (map, theme, palettes, defaults) are out of reach.
 
 use crate::document::element::DocKind;
-use crate::document::format::dto::{AlignDto, AnchorDto, DirectionDto, LinkKindDto, LinkTargetDto, ZoomDto};
+use crate::document::format::dto::{AlignDto, AnchorDto, DirectionDto, LinkTargetDto, ZoomDto};
 use crate::document::format::spelling::{
     ColorDto, EdgeDto, FitDto, LineSpanDto, ShapeDto, SidesDto, StartDto, WeightDto,
 };
@@ -228,6 +227,8 @@ pub(crate) enum FieldDto {
     Italic(bool),
     /// Whether a frame, connector or link is drawn.
     Visible(bool),
+    /// Whether a connector or link is drawn at its two ends alone.
+    Far(bool),
     /// The side a frame's text starts on.
     StartEdge(EdgeDto),
     /// How far along that side.
@@ -246,14 +247,10 @@ pub(crate) enum FieldDto {
     AnchorFrom(AnchorDto),
     /// Where a path attaches at its end.
     AnchorTo(AnchorDto),
-    /// Whether a link is a path or a portal.
-    LinkKind(LinkKindDto),
     /// A label's position along its path.
     LabelT(f32),
-    /// A label's or portal end's offset.
+    /// A label's offset.
     Offset(f32),
-    /// A portal end's position around its node.
-    BorderT(f32),
 }
 
 /// The advanced body: the V1-A1 mutator AST, as an edit can author it.
@@ -332,8 +329,6 @@ pub(crate) enum MutationDto {
     Cap(TextOpDto),
     /// A label.
     Label(LabelOpDto),
-    /// A portal end.
-    PortalEnd(PortalEndOpDto),
 }
 
 /// A text style op. A size is a number in the unit the element's place
@@ -513,6 +508,9 @@ pub(crate) enum PathOpDto {
         /// Where to.
         to: [f32; 2],
     },
+    /// Draw it as a far line however near its ends are, or let its
+    /// length decide.
+    SetFar(bool),
     /// Show or hide.
     SetVisible(bool),
     /// Set the zoom range.
@@ -529,22 +527,6 @@ pub(crate) enum LabelOpDto {
     SetOffset(Option<f32>),
     /// Change the text style.
     Text(TextOpDto),
-}
-
-/// A portal end op.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum PortalEndOpDto {
-    /// Set the position around the outline; `null` inherits.
-    SetBorderT(Option<f32>),
-    /// Set the distance from the outline; `null` inherits.
-    SetOffset(Option<f32>),
-    /// Set the marker color; `null` inherits.
-    SetColor(Option<ColorDto<'static>>),
-    /// Set the marker size in points; `null` inherits.
-    SetSize(Option<f32>),
-    /// Set the marker; `null` inherits.
-    SetContent(Option<String>),
 }
 
 /// A comparator: the generic predicate's own spelling (V1-A1),
@@ -620,8 +602,6 @@ pub(crate) enum KindDto {
     Label,
     /// `"link"`.
     Link,
-    /// `"portal_end"`.
-    PortalEnd,
     /// `"node"`.
     Node,
 }
@@ -643,7 +623,6 @@ spelled!(
         ("cap_end", KindDto::CapEnd),
         ("label", KindDto::Label),
         ("link", KindDto::Link),
-        ("portal_end", KindDto::PortalEnd),
         ("node", KindDto::Node),
     ]
 );
@@ -664,7 +643,6 @@ impl From<KindDto> for DocKind {
             KindDto::CapEnd => DocKind::CapEnd,
             KindDto::Label => DocKind::Label,
             KindDto::Link => DocKind::Link,
-            KindDto::PortalEnd => DocKind::PortalEnd,
             KindDto::Node => DocKind::Node,
         }
     }
@@ -686,7 +664,6 @@ impl MutationDto {
                 | (MutationDto::Path(_), K::Connector | K::Link)
                 | (MutationDto::Cap(_), K::CapStart | K::CapEnd)
                 | (MutationDto::Label(_), K::Label)
-                | (MutationDto::PortalEnd(_), K::PortalEnd)
         )
     }
 }

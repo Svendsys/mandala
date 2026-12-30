@@ -64,25 +64,23 @@ Commands:
                                 indented by depth: '#<id>', the node's
                                 section text (sections separated by ' │ ',
                                 a line break shown as '⏎'), and markers
-                                '[frame]', '[link → #<id>]' and
-                                '[portal → #<id>]'.
+                                '[frame]' and '[link → #<id>]'.
   grep <map> <pattern> [-i]     Print every line of text the regex
                                 <pattern> matches, as
                                 '#<id> <element>: <line>'. Searched:
                                 every string the map draws as glyphs —
                                 the spans of sections, frame rings,
-                                connectors and line links (and their
-                                caps and labels) and portal ends (and
-                                their labels); the 'content' a
-                                connector, line link or portal end sets
-                                of its own; a 'once' fit's 'filler'; a
-                                frame's or ring's 'sides' ornament; and
-                                a ring's 'vertical' and 'corners'. Not
+                                connectors and links (and their caps and
+                                labels); the 'content' a connector or a
+                                link sets of its own; a 'once' fit's
+                                'filler'; a frame's or ring's 'sides'
+                                ornament; and a ring's 'vertical' and
+                                'corners'. Not
                                 searched: a span's 'url' link, and what
                                 the map's defaults set. The element is
                                 named by its path below the node as the
                                 saved map spells it ('sections[0]',
-                                'links[1].ends[0]', 'connector.content',
+                                'links[1].label', 'connector.content',
                                 'frame.rings[0].corners[1]'). An empty
                                 section is one empty line. -i matches
                                 case-insensitively. No match exits 1.
@@ -110,10 +108,7 @@ Commands:
                                 (none while an edit in the map, or a
                                 presentation in it that plays on nodes,
                                 writes 'set_hidden: false'), a visible
-                                frame with no rings, a portal whose ends
-                                both have no content (none while an edit
-                                in the map writes a portal end's
-                                non-empty 'set_content'), and a verb,
+                                frame with no rings, and a verb,
                                 theme variable or palette an edit or a
                                 presentation in the map names that the
                                 map does not define (every run or start

@@ -36,7 +36,7 @@ develops it.
 | D9 | Glyphs are never rotated. Curves are made by **positioning** upright glyphs, the way ASCII art makes curves. | §6 |
 | D10 | Frame fit mode, start point and direction are per-frame settings. Frames hold rings (stanzas). Frame font size is relative to the node's size. There is no "grow the node" fit mode for frames; `fit` scales both font size and spacing so the text goes around exactly once. | §6 |
 | D11 | Corner radius is a percentage of half the node's shorter side: 0% sharp, 100% fully round (circle on a square, pill on a rectangle). Capped at 100. | §6 |
-| D12 | **One background; every other color comes from glyphs** (replaces "the node background stays a shader fill, shaped to match the frame, with a configurable soft fade"; owner, recorded on #230, V1-B12 #298). The owner: "screw background colors for nodes. It's not necessary, and it would break the ascii art feel. Let's just go for a single background color, default black, and all other colors come from glyphs". A map has exactly one `background`, a literal or a theme variable, `#000000` when unset, and every frame is cleared to it. Every other pixel a map draws is a glyph's: text, frames, rings, connectors, links, labels, portal ends, ornaments. No node, section or palette group has a fill, the glyph layers have no fill element, and the renderer has no content fill pass. A literal background is opaque (an alpha is refused); a theme variable's alpha is not applied. | §5.6, §7.1, §13.3 |
+| D12 | **One background; every other color comes from glyphs** (replaces "the node background stays a shader fill, shaped to match the frame, with a configurable soft fade"; owner, recorded on #230, V1-B12 #298). The owner: "screw background colors for nodes. It's not necessary, and it would break the ascii art feel. Let's just go for a single background color, default black, and all other colors come from glyphs". A map has exactly one `background`, a literal or a theme variable, `#000000` when unset, and every frame is cleared to it. Every other pixel a map draws is a glyph's: text, frames, rings, connectors, links, labels, ornaments. No node, section or palette group has a fill, the glyph layers have no fill element, and the renderer has no content fill pass. A literal background is opaque (an alpha is refused); a theme variable's alpha is not applied. | §5.6, §7.1, §13.3 |
 | D13 | Deleted, not deferred: node `notes`, underline, node `layout`, `show_shadow` (shadow is deferred to V2), border `padding`, edge `width`, edge `line_style`, the `OnKey` trigger, `corner_radius_percent` / `frame_thickness` as they exist today (replaced by D10/D11). Edge width and line style are expressed through connection content and relative size. | §5 |
 | D14 | Kept and made real: bold, italic, per-span font size, hyperlinks (links target a URL or a verb), node-level hover. | §5, §11 |
 | D15 | Every stage after load does work proportional to what changed. No full-scene rebuild, scan or signature pass on an edit. | §2, §12, §13 |
@@ -46,7 +46,7 @@ develops it.
 | D19 | The file extension is `.mandala.json`. | §7.2 |
 | D20 | Keys bound to map verbs wait for the V2 trigger design. | §11.2 |
 | D21 | The theme stores its variants and the *name* of the active one; the live values are read from the active variant, never stored as a second copy. | §5.3, §7 |
-| D22 | A Connector (the line to the parent) is always a line. A parent-child relation shown as a portal is a hidden connector plus a portal link. `edge_type` no longer exists. | §5.6 |
+| D22 | A path is always a line: a Connector (the line to the parent) and a Link (a line to any other node) differ in where they end, not in form. A parent-child relation not drawn whole is a connector with `far: true` (D36). `edge_type` no longer exists. Replaces "shown as a portal is a hidden connector plus a portal link": there is no portal (owner, #427, ruling B64.1). | §5.6 |
 | D23 | Neither pan nor zoom re-projects anything; screen-space min/max connection font sizes are dropped from V1 (V2-13). | §12.4 |
 | D24 | `GlyphModel` (and its `GlyphMatrix` / `GlyphLine` / `GlyphComponent` family, its commands and deltas) stays, as a first-class part of the glyph instantiation: models are stamped onto an area and have their own operations, and they are meant for building animations. V1 keeps them working and tested; it adds no use of them. Stamping models from presentations is V2-14. | §4.2, §18 |
 | D25 | A Frame element is **shown unless it says otherwise**: the built-in `visible` is `true`. A node with no Frame element draws no frame. | §5.6, §7 |
@@ -60,7 +60,7 @@ develops it.
 | D33 | **Path text is readable** (owner, #291; rulings R25, R25.1, R26, R27, R28, R31, R32, R33, R33.1, R34, B52.2, B52.5, B65.1). Every path flow reads left to right or top to bottom, and a text written right to left is its mirror image, right to left or top to bottom (B65.1, #430; §6.2 step 7). The owner, on the README samples: "In the sample images, the words are always backwards at the bottom. It's impossible to read basically. Can we instead try to make the text always straight forward?" Asked whether to keep the old look as an option: "Readable always, no option (Recommended)". **A frame's text is two lines along the outline's diagonal halves** (R27, R32, R33, R33.1, R34): a ring in `once`, `spread` or `fit` is parted into two lines as R27 parts it — the owner: "Couldn't it be formatted smarter like, defining lines for each halve, rather than one line that must be fitted to both" — and `fit` sizes it against the level parts of the outline (R27, R28); each line then follows its half of the outline split on the diagonal, the first from the top-left over the top and down the right side, the second down the left side and along the bottom, glyphs upright, so every steep run reads down — the owner: "It should follow the path of its halve, this should be adjustable in the solution". Each line is tracked evenly by its letters' inks (R31's pairwise rule, R32); `span` sets how far along its half it reaches, from its font's own gap at `natural` to the whole half at `whole`; each junction is a break of two word gaps, and `sides` sets an ornament in it (R33.1). **A pattern and a connector read stretch by stretch** (R25, R25.1, R26): on a `repeat` ring and on every connector, a leftward or upward stretch's glyphs are placed in reverse, so a loop reads like a seal, and a word is never torn across two stretches. It is the only behavior, with no field and no option. | §6.2, §6.4 |
 | D34 | **Connector geometry** (owner, #296, answered on #326). Control points are points the path passes through, at most 8, each an offset from its place along the line between the ends (amends §5.6's "0, 1 or 2 Bézier control points"); a path may instead be `straight`, one segment between its ends' side midpoints, with no control points; at a shared side it keeps the direction it leaves in, and the others fan round it, each path held out as its own neighbors need and never past a quarter of its chord (#326 review); two straight paths that leave a side in exactly one direction cannot be told apart and overlap, a question put to the owner. A connector's `repeat` ornament is whole glyphs with every gap between two inks the same, box to box, whichever way the path runs (amends §6.2/§6.4's box-step walk that cut its last copy). The paths that leave one side of a node fan from its midpoint and keep clear of each other along their whole length, so an insert or a remove there lays that side's paths again, and a drag that keeps their order lays the one dragged (amends the ruling that a connector never reads its parent's row, B7.5 on #241). | §5.6, §6.4, §12.3 |
 | D35 | **Replacing a font also rewrites the definitions that name it** (owner, #392; the one exception to §5.7). `font replace` rewrites an installed family in the map's edits and presentations, and so in what its verbs run, in the same undo step as the elements. The definitions moved from beside the tree into the Map element, so the change goes through the one engine as an op and is journaled and undone like any other. | §5.7, §9 |
-| D36 | **A line too long to follow is drawn as portals** (owner, #316). A connector or line link whose two ends, as laid out, lie further apart than a distance in map units is drawn at its two ends alone instead of along its path: at each a trail of the line itself that grows smaller and dimmer toward the other node, and past it that node's first words (a far voice, ruling B61.1, #421). The distance is a map-wide default a map can override (`defaults.portal_beyond`, built in 50,000, with no maximum; ruling B19.1). A line whose lay needs more than 16,384 glyphs is drawn the same way, and its lay stops there (ruling B19.1). Only the drawing differs: the model, the file and edits keep the line. | §6.2, §12.1, §12.3 |
+| D36 | **A far line is drawn at its two ends alone** (owner, #316, #421, #427). A connector or a link is far when it says so (`far: true`, ruling B64.1), when its two ends, as laid out, lie further apart than a distance in map units, or when its lay needs more than 16,384 glyphs, where that lay stops (ruling B19.1). The distance is a map-wide default a map can override (`defaults.far_beyond`, built in 50,000, with no maximum; ruling B19.1). At each of its nodes it draws a far voice (ruling B61.1): a trail of the line itself that grows smaller and dimmer toward the other node, and past it that node's first words. An unanchored voice starts where its node faces the other (B64.3); where room is short the trails shorten before the words go (B64.4); its texts keep clear of other nodes and of where voices elsewhere would be undisturbed (B64.5), and, as the weakest wish, of every line drawn whole (B64.7); two nodes that nearly touch share one mark (B64.6). It holds no place on a side, so when a line crosses the limit its neighbors may straighten a little (B64.2, replacing "no other line moves"). Only the drawing differs: the model, the file and edits keep the line. This replaces the portal, a second form of a link with a marker of its own at each end (`kind`, `ends`, `border_t`, `◈`), which is gone, and with it, on purpose, placing an end by hand and a caption per end. | §6.2, §12.1, §12.3 |
 
 ---
 
@@ -442,9 +442,8 @@ Map                       (root; exactly one)
     │   ├─ Span*          the line's content ("─", "·", a line of poetry)
     │   ├─ CapStart? / CapEnd?  → Span*
     │   └─ Label?         → Span*
-    ├─ Link*              a cross-link or portal to another node
-    │   ├─ Span* / CapStart? / CapEnd? / Label?        (line links)
-    │   └─ PortalEnd ×2   (portal links) → Span* (marker), Label?
+    ├─ Link*              a line to another node
+    │   └─ Span* / CapStart? / CapEnd? / Label?
     └─ Node*              children, in sibling order
 ```
 
@@ -491,7 +490,7 @@ bindings (triggers are node-level, D14).
 | Font size | `FontSize = Pt(f32) \| Rel(f32)` — `Rel` is a fraction of the node's shorter side (frames only) | `size_pt` collapsed to a max |
 | Shape | `Shape::{Rectangle { radius: Percent }, Ellipse}` | `shape: String` parsed twice per node per build |
 | Anchors | `Anchor::{Auto, Top, Right, Bottom, Left}` | `anchor_from` / `anchor_to` strings matched per frame |
-| Link kind | `LinkKind::{Line, Portal}` | `display_mode` string compared per pass |
+| Far line | `far: bool` (D36) | `display_mode` string compared per pass |
 | Weight, style | `Weight`, `italic: bool` | dropped run flags |
 | Link target | `LinkTarget::{Url(String), Verb(VerbId)}` | `hyperlink` string with no renderer |
 
@@ -566,15 +565,13 @@ V1); this is the shape.
   frame's), text defaults.
 - **Span:** `text`, `font?`, `size?`, `color?`, `weight?`, `italic?`,
   `link?`.
-- **Connector / Link (line):** `anchors`, `control_points` (points
+- **Connector / Link:** `anchors`, `control_points` (points
   the path passes through, at most 8, D34), `straight` (one segment
   between the ends' side midpoints, with no control points, D34), `fit`,
   `spacing?`,
   `size?`, `color?`, `content?` (drawn when the path has no spans),
-  `visible`, `zoom?`; a Link also has `to: NodeRef` and `kind`. A
-  Connector is always a line (D22).
-- **PortalEnd:** `border_t?`, `offset?`, `color?`, `size?`,
-  `content?` (the marker drawn when the end has no spans).
+  `visible`, `far` (drawn at its two ends alone, D36), `zoom?`; a Link
+  also has `to: NodeRef`.
 - **Label:** `t` (position along the path), `offset`, text defaults.
 
 ### §5.7 Definitions: carried by the Map element, changed in one way
@@ -606,8 +603,7 @@ edit can: the file has no spelling for an op on the Map element.
 |---|---|
 | Section, Label | **Box** — breaks lines at `\n` only, grows the box (§5.5, D26) |
 | Frame ring | **Closed path** — the node's outline, offset outward per ring |
-| Connector, line Link | **Open path** — the connection curve |
-| PortalEnd marker | **Point** — a single placed run |
+| Connector, Link | **Open path** — the connection curve |
 
 One content model (spans), one shaping cache, one placement
 primitive, one renderer path (§13). A frame can hold a poem; a
@@ -1640,7 +1636,7 @@ not a preview painted over it.
 | Node / subtree move | `position += Δ` at each moved node |
 | Section move, node / section resize | `offset += Δ`, `min_size = s` |
 | Connector / link handle drag | control point, anchor |
-| Label / portal-label drag | `t`, `offset`, `border_t` |
+| Label drag | `t`, `offset` |
 | Text editing (sections, rings, labels, path content, single-line editors) | `replace_spans` from the editor's span buffer, once per change — one undo entry per session, as today |
 | Color picker hover, frame/border preview | the previewed field |
 | Animated edit (§10) | the edit's journal interpolated at `t` |
@@ -1881,9 +1877,9 @@ glyph layers, and the glyph journals they produce.
 |---|---|---|
 | Sections | one box-flow run per section | the node tree's container + section areas |
 | Frames | one path-flow run per ring | `Borders` (one `GlyphArea` per glyph) |
-| Connections | one path-flow run per connector / line link, plus cap runs | `Connections` (one `GlyphArea` per glyph) |
+| Connections | one path-flow run per connector / link, plus cap runs | `Connections` (one `GlyphArea` per glyph) |
 | Labels | one box-flow run per label | `ConnectionLabels` |
-| Portals | marker and label runs per portal end, and per end of a line too long to follow the words and the label it draws there, then its two trails (D36, #421) | `Portals` |
+| Voices | per end of a far line the words and the label it draws there, then its two trails (D36, #421) | `Portals` |
 | Chrome | selection, handles, NodeEdit section frames, a text editor's caret, hover chrome — **view-only**, built from app state, not the document, and kept by the view itself, which writes them in its sync pass from the projector's reads (ruling K1 on #249: the caret follows the editor as the handles follow the selection, so no hook hands the pass's changes to chrome) | `EdgeHandles`, `NodeResizeHandles`, `SectionResizeHandles`, `SectionFrames` |
 
 There is no fill layer (D12): the map's background is not drawn by
@@ -1920,13 +1916,16 @@ Typical chains:
 - Span text or style → section measurement → node fitted size → node
   geometry → its frame rings (placement; `Rel` rings
   re-shape), section placement, its connector, its children's
-  connectors, links and portal ends touching it, labels on those.
-- A connector's or line link's ends → whether it is drawn along its path
-  or at its two ends alone (D36): read from its two ends and from the one lay of its
-  body, which stops at 16,384 glyphs, and never from its form before.
-  A change of form re-places what is held round its two nodes, portal
-  ends and far voices, and no other line. A far line also reads the
-  text its two nodes begin with, which its ends quote (#421).
+  connectors and links touching it, labels on those.
+- A connector's or link's `far` and its ends → whether it is drawn along
+  its path or at its two ends alone (D36): read from its own switch, its
+  two ends and the one lay of its body, which stops at 16,384 glyphs,
+  and never from its form before. A change of form fans the lines at its
+  two nodes' sides again, and re-places the far voices round them. A far
+  line also reads the text its two nodes begin with, which its ends
+  quote (#421), and a voice what its own texts were tried against: the
+  nodes there, and the undisturbed places of voices elsewhere (B64.5),
+  and the lines drawn whole there (B64.7).
 - Theme variant switch → every element that read a variable of the
   theme, the map's background among them when it is a variable — and
   nothing else.
@@ -2324,7 +2323,7 @@ levels; where they differ, the epic is updated, then this table.
 | C3 | App cut-over: the app runs on the document | B2, B7, C2 |
 | C4 | Structure editing: create, delete, reparent, connect, clipboard | C3 |
 | C5 | Field editing I: nodes, sections, frames, theme, defaults | C3 |
-| C6 | Field editing II: connectors, links, portals, labels | C3 |
+| C6 | Field editing II: connectors, links, labels | C3 |
 | C7 | Transactions: drags, resizes, color picker, previews | C3 |
 | C8 | Text editing on spans | C3 (merges after C5, C6) |
 | D1 | Edits | C3 |

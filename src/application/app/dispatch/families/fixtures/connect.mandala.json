@@ -30,13 +30,13 @@
       "id": 5,
       "position": [0.0, 400.0],
       "sections": [{"spans": [{"text": "E"}]}],
-      "links": [{"to": 4, "kind": "line"}, {"to": 3, "kind": "line"}, {"to": 1, "kind": "line"}]
+      "links": [{"to": 4}, {"to": 3}, {"to": 1}]
     },
     {
       "id": 6,
       "position": [0.0, 600.0],
       "sections": [{"spans": [{"text": "F"}]}],
-      "links": [{"to": 1, "kind": "line"}]
+      "links": [{"to": 1}]
     }
   ]
 }

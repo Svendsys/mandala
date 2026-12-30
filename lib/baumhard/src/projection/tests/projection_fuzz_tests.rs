@@ -257,7 +257,7 @@ fn bound_cases() -> Vec<(String, serde_json::Value, bool)> {
         ),
         (
             "a link's spacing at the canvas bound",
-            path(json!({"links": [{"to": 1, "kind": "line", "spacing": MAX_CANVAS_COORD}]})),
+            path(json!({"links": [{"to": 1, "spacing": MAX_CANVAS_COORD}]})),
             true,
         ),
         // A ring that lays text by direction alone (#324).
@@ -1488,20 +1488,20 @@ fn test_the_bound_reads_no_less_reach_than_the_projection_grows_an_outline_by() 
 
 /// `copies` of the first seed's map (`line_link_beside_connector_1`), a
 /// flower for the keycap no compiled face holds, side by side, 3,000
-/// apart, each with a second line link: a node 5,182.7 above its two
-/// children, with a line link at the default link size to each, beside
+/// apart, each with a second link: a node 5,182.7 above its two
+/// children, with a link at the default link size to each, beside
 /// their connectors.
 fn seed_copies(copies: u32) -> crate::document::ids::Document {
     let mut nodes = Vec::new();
     for k in 0..copies {
         let (x, id) = (3000.0 * k as f64 - 3000.0, 10 * k + 10);
         nodes.push(json!({"id": id, "position": [x, 5182.7446],
-            "links": [{"to": id + 3, "kind": "line"}, {"to": id + 7, "kind": "line"}]}));
+            "links": [{"to": id + 3}, {"to": id + 7}]}));
         nodes.push(json!({"id": id + 7, "parent": id, "position": [x, 0.0],
             "sections": [{"channel": 2, "spans": [{"text": "🌸", "size": 12.5}]}, {"channel": 3}, {"channel": 3}]}));
         nodes.push(
             json!({"id": id + 3, "parent": id, "position": [x, 0.0], "sections": [], "frame": {"rings": []},
-            "connector": {"spans": []}, "links": [{"to": id, "kind": "portal"}]}),
+            "connector": {"spans": []}}),
         );
     }
     load_map(json!({"defaults": {"link": {"size": 0.5}}, "nodes": nodes}))
@@ -1524,17 +1524,17 @@ fn checked(doc: &crate::document::ids::Document) -> (bool, bool, usize) {
 
 #[test]
 fn test_a_map_whose_untangling_reaches_the_ceiling_is_abandoned_and_counted() {
-    // One copy of the first seed's map with a second line link takes
+    // One copy of the first seed's map with a second link takes
     // fewer samples in a check than `MAX_UNTANGLE_SAMPLES`, and is
-    // projected and checked; two take more, and the check is abandoned
+    // projected and checked; three take more, and the check is abandoned
     // when they reach it, counted as cut short and not as projected, and
     // no more samples are taken than the ceiling and the one lane that
     // reached it — here at most three curves at the sampling's cap (#346).
     // The failing inputs are a ceiling half as high, which abandons the
-    // one copy; samples never taken from it, which projects the two; and
+    // one copy; samples never taken from it, which projects the three; and
     // samples not counted, though a cut means more than the ceiling was
     // sampled.
-    for doc in [seed_copies(1), seed_copies(2)] {
+    for doc in [seed_copies(1), seed_copies(3)] {
         assert!(within_bound(&doc), "precondition: inside the coordinate bound");
     }
     let (projected, cut, taken) = checked(&seed_copies(1));
@@ -1542,10 +1542,10 @@ fn test_a_map_whose_untangling_reaches_the_ceiling_is_abandoned_and_counted() {
         projected && !cut && 0 < taken && taken <= MAX_UNTANGLE_SAMPLES,
         "one copy: projected {projected}, cut {cut}, {taken} samples"
     );
-    let (projected, cut, taken) = checked(&seed_copies(2));
+    let (projected, cut, taken) = checked(&seed_copies(3));
     assert!(
         !projected && cut && MAX_UNTANGLE_SAMPLES < taken && taken <= MAX_UNTANGLE_SAMPLES + 3 * 65_536,
-        "two copies: projected {projected}, cut {cut}, {taken} samples"
+        "three copies: projected {projected}, cut {cut}, {taken} samples"
     );
 }
 
@@ -1573,7 +1573,7 @@ fn test_the_untangle_ceiling_is_unset_but_for_a_check() {
     };
     let unset = ((None, false), (None, false));
     assert_eq!(clear(), unset, "unset on a fresh thread");
-    let (_, cut, _) = checked(&seed_copies(2));
+    let (_, cut, _) = checked(&seed_copies(3));
     assert!(cut, "precondition: the check was cut short");
     assert_eq!(clear(), unset, "unset after a check cut short");
     let panicked = std::panic::catch_unwind(|| {
@@ -1710,7 +1710,7 @@ fn test_the_untangle_ceiling_is_overshot_by_one_lane_at_most() {
 }
 
 /// The two loader seeds the untangling's ceiling was made for (#346), each
-/// a line link beside a connector: each checked, and as it lays where it
+/// a link beside a connector: each checked, and as it lays where it
 /// was found, checked in full, not cut short. The first's text is a keycap
 /// emoji, which no compiled face holds (#401): where no face draws it, its
 /// node is narrower and its check reaches the ceiling, so it is laid in
@@ -1751,7 +1751,7 @@ fn test_both_seeds_of_the_untangling_timeout_are_projected_in_full() {
 
 /// **A connector's body that reshapes is held to its bound, its reshape
 /// counted** (#387). Before #387 no property of the projection read a
-/// connector's or a line link's body at all: `MOST_RING_LAY` is a closed
+/// connector's or a link's body at all: `MOST_RING_LAY` is a closed
 /// path's, and a body is laid along an open one. Now every body's lay is
 /// recorded (`flow::MOST_OPEN_LAY`) and held to the most any body of its
 /// map may take ([`line_body_steps`](crate::projection::tests::projection_fuzz::line_body_steps):

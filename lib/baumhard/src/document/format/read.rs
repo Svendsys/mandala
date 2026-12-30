@@ -20,13 +20,13 @@
 use serde::Deserialize;
 
 use crate::document::bounds;
-use crate::document::format::dto::{AlignDto, AnchorDto, DirectionDto, LinkKindDto};
+use crate::document::format::dto::{AlignDto, AnchorDto, DirectionDto};
 use crate::document::format::spelling::{
     EdgeDto, FitDto, LineSpanDto, ShapeDto, SidesDto, StartDto, WeightDto,
 };
 use crate::document::ids::Document;
 use crate::document::values::{
-    Align, Anchor, Direction, Edge, FitMode, LineSpan, LinkKind, Percent, Shape, Sides, StartPoint, Weight,
+    Align, Anchor, Direction, Edge, FitMode, LineSpan, Percent, Shape, Sides, StartPoint, Weight,
 };
 
 /// `text` as a value of the file's spelling type `T`: the text as JSON
@@ -99,14 +99,9 @@ pub fn align(text: &str) -> Option<Align> {
 }
 
 /// Where a path attaches to a node: `auto`, `top`, `right`, `bottom` or
-/// `left`, one of a connector's or a line link's `anchors`.
+/// `left`, one of a connector's or a link's `anchors`.
 pub fn anchor(text: &str) -> Option<Anchor> {
     read::<AnchorDto>(text).map(Anchor::from)
-}
-
-/// What a link draws: `line` or `portal`.
-pub fn link_kind(text: &str) -> Option<LinkKind> {
-    read::<LinkKindDto>(text).map(LinkKind::from)
 }
 
 /// A node's outline: `ellipse`, or `{"rectangle": {"radius": …}}` with

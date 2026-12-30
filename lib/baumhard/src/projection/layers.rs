@@ -27,12 +27,12 @@ pub enum Layer {
     Sections,
     /// One path run per frame ring.
     Frames,
-    /// Each connector's and line link's body and caps.
+    /// Each connector's and link's body and caps.
     Connections,
-    /// Each connector's and line link's label.
+    /// Each connector's and link's label.
     Labels,
-    /// Each portal link's two markers and their labels.
-    Portals,
+    /// What each far line says at its two ends: its words and its label.
+    Voices,
 }
 
 impl Layer {
@@ -43,14 +43,14 @@ impl Layer {
         Layer::Frames,
         Layer::Connections,
         Layer::Labels,
-        Layer::Portals,
+        Layer::Voices,
     ];
 
-    /// The order a hit test asks the layers in: top-down, portals first
+    /// The order a hit test asks the layers in: top-down, voices first
     /// (design §12.1, ruling B7.1). A point no layer's glyph holds is then
     /// tested against the nodes' bodies.
     pub const HIT_ORDER: [Layer; 5] = [
-        Layer::Portals,
+        Layer::Voices,
         Layer::Labels,
         Layer::Connections,
         Layer::Frames,
@@ -64,7 +64,7 @@ impl Layer {
             Layer::Frames => 1,
             Layer::Connections => 2,
             Layer::Labels => 3,
-            Layer::Portals => 4,
+            Layer::Voices => 4,
         }
     }
 }
@@ -79,13 +79,13 @@ pub struct GlyphLayers {
     pub sections: GfxTree,
     /// One path run per ring of a visible frame.
     pub frames: GfxTree,
-    /// Each connector's body then its caps, then each line link's.
+    /// Each connector's body then its caps, then each link's.
     pub connections: GfxTree,
-    /// Each connector's label, then each line link's.
+    /// Each connector's label, then each link's.
     pub labels: GfxTree,
-    /// For each portal link: end 0's marker and label, end 1's marker and
-    /// label.
-    pub portals: GfxTree,
+    /// For each far line: its words and its label at its start, then at its
+    /// end.
+    pub voices: GfxTree,
 }
 
 impl Default for GlyphLayers {
@@ -108,7 +108,7 @@ impl GlyphLayers {
             frames: layer(Layer::Frames),
             connections: layer(Layer::Connections),
             labels: layer(Layer::Labels),
-            portals: layer(Layer::Portals),
+            voices: layer(Layer::Voices),
         }
     }
 
@@ -119,7 +119,7 @@ impl GlyphLayers {
             Layer::Frames => &self.frames,
             Layer::Connections => &self.connections,
             Layer::Labels => &self.labels,
-            Layer::Portals => &self.portals,
+            Layer::Voices => &self.voices,
         }
     }
 
@@ -131,7 +131,7 @@ impl GlyphLayers {
             Layer::Frames => &mut self.frames,
             Layer::Connections => &mut self.connections,
             Layer::Labels => &mut self.labels,
-            Layer::Portals => &mut self.portals,
+            Layer::Voices => &mut self.voices,
         }
     }
 }
@@ -189,12 +189,12 @@ impl LayerChanges {
             per_layer,
             removed: _,
         } = self;
-        let [sections, frames, connections, labels, portals] = per_layer;
+        let [sections, frames, connections, labels, voices] = per_layer;
         sections.discard(&mut layers.sections);
         frames.discard(&mut layers.frames);
         connections.discard(&mut layers.connections);
         labels.discard(&mut layers.labels);
-        portals.discard(&mut layers.portals);
+        voices.discard(&mut layers.voices);
     }
 }
 
@@ -228,7 +228,7 @@ impl LayerBuilders {
     /// Close every builder against its layer. O(what each recorded).
     pub(crate) fn close(self, layers: &GlyphLayers) -> LayerChanges {
         let LayerBuilders { journals, removed } = self;
-        let [sections, frames, connections, labels, portals] = journals;
+        let [sections, frames, connections, labels, voices] = journals;
         LayerChanges {
             removed,
             per_layer: [
@@ -236,7 +236,7 @@ impl LayerBuilders {
                 frames.close(&layers.frames),
                 connections.close(&layers.connections),
                 labels.close(&layers.labels),
-                portals.close(&layers.portals),
+                voices.close(&layers.voices),
             ],
         }
     }

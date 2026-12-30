@@ -34,7 +34,7 @@ pub fn do_document_kind_order_is_the_declared_order() {
     use DocKind::*;
     let declared = [
         Map, Theme, Palette, Defaults, Section, Span, Frame, Ring, Connector, CapStart, CapEnd, Label, Link,
-        PortalEnd, Node,
+        Node,
     ];
     for pair in declared.windows(2) {
         assert!(pair[0] < pair[1], "{:?} must sort before {:?}", pair[0], pair[1]);
@@ -64,7 +64,7 @@ pub fn do_document_rows_are_laid_out_by_kind() {
     assert_eq!(row(tree, ids.a), vec![Section, Section, Frame, Link, Link, Node]);
     assert_eq!(row(tree, ids.b), vec![Section, Connector, Node]);
     assert_eq!(row(tree, ids.b_connector), vec![Span, CapStart, CapEnd, Label]);
-    assert_eq!(row(tree, ids.portal_source), vec![Span, Label]);
+    assert_eq!(row(tree, ids.line), vec![Span, CapStart, CapEnd, Label]);
 
     // A section added after a child node lands among the sections, and
     // a span added after a label lands before it.
@@ -75,12 +75,12 @@ pub fn do_document_rows_are_laid_out_by_kind() {
         vec![Section, Section, Connector, Node]
     );
     assert_eq!(ids.b.children(builder.tree().arena()).nth(1), Some(section));
-    let span_after = builder.span(ids.portal_source, "added after the label");
-    assert_eq!(row(builder.tree(), ids.portal_source), vec![Span, Span, Label]);
+    let span_after = builder.span(ids.line, "added after the label");
     assert_eq!(
-        ids.portal_source.children(builder.tree().arena()).nth(1),
-        Some(span_after)
+        row(builder.tree(), ids.line),
+        vec![Span, Span, CapStart, CapEnd, Label]
     );
+    assert_eq!(ids.line.children(builder.tree().arena()).nth(1), Some(span_after));
 }
 
 /// The opacity of the node at `id`.
@@ -203,7 +203,7 @@ fn test_document_element_keys() {
 }
 
 /// An element's key: its kind, and its stored channel for a node, a
-/// section and a ring, its end for a portal end, and 0 for the rest;
+/// section and a ring, and 0 for the rest;
 /// the void element is an unnamed map.
 pub fn do_document_element_keys() {
     let (mut builder, ids) = example();
@@ -213,8 +213,6 @@ pub fn do_document_element_keys() {
     let key = |id: NodeId| tree.arena()[id].get().key();
     assert_eq!(key(section), BranchKey::new(DocKind::Section, 7));
     assert_eq!(key(ids.d), BranchKey::new(DocKind::Node, 3));
-    assert_eq!(key(ids.portal_target), BranchKey::new(DocKind::PortalEnd, 1));
-    assert_eq!(key(ids.portal_source), BranchKey::new(DocKind::PortalEnd, 0));
     assert_eq!(key(ids.b_label), BranchKey::new(DocKind::Label, 0));
     assert_eq!(DocElement::void().key(), BranchKey::new(DocKind::Map, 0));
     const { assert!(!DocElement::SPATIAL) };

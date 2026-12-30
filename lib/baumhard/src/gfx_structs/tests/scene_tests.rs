@@ -181,7 +181,7 @@ pub fn test_scene_component_in_resolves_overlap_by_smallest_area() {
 }
 
 pub fn do_scene_component_in_resolves_overlap_by_smallest_area() {
-    // The rule the app's portal / label routing rests on: inside a
+    // The rule the app's label routing rests on: inside a
     // single tree, an overlap resolves to the smallest area, not to
     // insertion order and not to anything hash-derived. Registered
     // large-first here and small-first below to show the answer does

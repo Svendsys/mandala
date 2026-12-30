@@ -9,10 +9,7 @@
 //! | Section | Span\* |
 //! | Frame | Ring\* |
 //! | Ring, CapStart, CapEnd, Label | Span\* |
-//! | Connector | Span\*, CapStart (≤ 1), CapEnd (≤ 1), Label (≤ 1) |
-//! | Link, `kind = Line` | Span\*, CapStart (≤ 1), CapEnd (≤ 1), Label (≤ 1) |
-//! | Link, `kind = Portal` | PortalEnd (exactly 2: channel 0, the source end, and channel 1, the target end) |
-//! | PortalEnd | Span\* (the marker), Label (≤ 1) |
+//! | Connector, Link | Span\*, CapStart (≤ 1), CapEnd (≤ 1), Label (≤ 1) |
 //! | Span, Theme, Palette, Defaults | none |
 //!
 //! One function holds the table:
@@ -36,7 +33,6 @@
 
 use crate::arena::NodeId;
 use crate::document::element::{DocElement, DocKind};
-use crate::document::values::LinkKind;
 use crate::engine::structure::Subtree;
 use crate::engine::tree::Tree;
 
@@ -92,9 +88,6 @@ pub enum RowError {
         /// How many the parent may have.
         allowed: Cardinality,
     },
-    /// A portal link's two ends are not one on channel 0 and one on
-    /// channel 1.
-    PortalEnds,
 }
 
 impl std::fmt::Display for RowError {
@@ -112,9 +105,6 @@ impl std::fmt::Display for RowError {
             ),
             RowError::Count { kind, found, allowed } => {
                 write!(f, "{found} {kind:?} children; {allowed:?} allowed")
-            }
-            RowError::PortalEnds => {
-                f.write_str("a portal link needs one end on channel 0 and one on channel 1")
             }
         }
     }
@@ -173,28 +163,15 @@ pub fn cardinality(parent: &DocElement, under_node: bool, child: DocKind) -> Opt
         (K::Node, K::Connector) => under_node.then_some(Exactly(1)),
         (K::Section | K::Ring | K::CapStart | K::CapEnd | K::Label, K::Span) => Some(Any),
         (K::Frame, K::Ring) => Some(Any),
-        (K::Connector, K::Span) => Some(Any),
-        (K::Connector, K::CapStart | K::CapEnd | K::Label) => Some(AtMost(1)),
-        (K::Link, _) => match parent {
-            DocElement::Link(link) if link.kind == LinkKind::Portal => {
-                (child == K::PortalEnd).then_some(Exactly(2))
-            }
-            _ => match child {
-                K::Span => Some(Any),
-                K::CapStart | K::CapEnd | K::Label => Some(AtMost(1)),
-                _ => None,
-            },
-        },
-        (K::PortalEnd, K::Span) => Some(Any),
-        (K::PortalEnd, K::Label) => Some(AtMost(1)),
+        (K::Connector | K::Link, K::Span) => Some(Any),
+        (K::Connector | K::Link, K::CapStart | K::CapEnd | K::Label) => Some(AtMost(1)),
         _ => None,
     }
 }
 
 /// Judge one row: `parent` and its children, given in any order. The
 /// parent is a map exactly when `is_root`; each child is of a kind the
-/// parent may hold; each kind appears as often as it may; a portal
-/// link's ends are one on channel 0 and one on channel 1. `under_node`
+/// parent may hold; each kind appears as often as it may. `under_node`
 /// is whether the parent's own parent is a node, which decides a node's
 /// connector: exactly one under a node, none on a root node.
 ///
@@ -213,7 +190,6 @@ pub fn validate_row<'a>(
         return Err(RowError::MapNotRoot);
     }
     let mut counts = [0usize; DocKind::ALL.len()];
-    let mut ends = [false; 2];
     for (position, child) in children.into_iter().enumerate() {
         let child_kind = child.kind();
         if cardinality(parent, under_node, child_kind).is_none() {
@@ -224,11 +200,6 @@ pub fn validate_row<'a>(
             });
         }
         counts[child_kind as usize] += 1;
-        if let DocElement::PortalEnd(end) = child {
-            if let Some(seen) = ends.get_mut(usize::from(end.end)) {
-                *seen = true;
-            }
-        }
     }
     for kind in DocKind::ALL {
         let Some(allowed) = cardinality(parent, under_node, kind) else {
@@ -237,13 +208,6 @@ pub fn validate_row<'a>(
         let found = counts[kind as usize];
         if !allowed.admits(found) {
             return Err(RowError::Count { kind, found, allowed });
-        }
-    }
-    if let DocElement::Link(link) = parent {
-        // Exactly two ends, counted above; together they must be the
-        // set {0, 1}, in whatever order they come.
-        if link.kind == LinkKind::Portal && ends != [true, true] {
-            return Err(RowError::PortalEnds);
         }
     }
     Ok(())

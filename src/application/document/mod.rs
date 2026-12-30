@@ -125,7 +125,7 @@ pub enum Interaction {
     /// A frame preview (V1-C5): its stage is the previewed frame fields.
     FramePreview,
     /// A drag that edits the map — a move, a resize, a path handle, a
-    /// label, a portal end (V1-C7, `app::live`): its stage is the request
+    /// label (V1-C7, `app::live`): its stage is the request
     /// for the drag's total since the press. Native, with the drags.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Drag,
@@ -139,7 +139,7 @@ pub enum Interaction {
     /// spans as the editor's buffer holds them. Both targets.
     TextEdit,
     /// The single-line editor (V1-C8, `app::single_line_edit`) on a
-    /// label, a ring, a cap, a portal end or a path's content: its stage
+    /// label, a ring, a cap or a path's content: its stage
     /// the edited element's spans. Native, with the editor.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     SingleLineEdit,

@@ -89,8 +89,8 @@ fn far(text: &str) -> Document {
 /// A map with something in every layer: two framed nodes, each ring
 /// going round its node — two lines of text on all its sides, an
 /// ornament in each break where they meet, and on the root a repeated
-/// ornament ring outside it — joined by a portal, each end a marker and
-/// a label pushed off the outline past the rings; and an unframed parent
+/// ornament ring outside it — joined by a far line, whose two trails and
+/// labels begin past the rings; and an unframed parent
 /// and child, the child's connector a line of verse with a label and an
 /// end cap. The screenshot the issue asks for, composed so that nothing
 /// in it overlaps: a connector attaches at the middle of a side, which a
@@ -114,13 +114,9 @@ fn every_layer() -> Value {
                                      "spans": [{"text": "every glyph a run, drawn where the journal says "}]},
                                     {"fit": "repeat", "font": "Galatia SIL", "size": 0.08, "color": "#78a0dc",
                                      "spans": [{"text": "·:·"}]}]},
-                "links": [{"to": 3, "kind": "portal",
-                           "ends": [{"content": "◈", "color": "#cc88ff", "size": 26.0, "offset": 46.0,
-                                     "label": {"offset": 6.0, "size": 14.0, "color": "#cc88ff",
-                                               "spans": [{"text": "to the far one"}]}},
-                                    {"content": "◈", "color": "#cc88ff", "size": 26.0, "offset": 44.0,
-                                     "label": {"offset": 6.0, "size": 14.0, "color": "#cc88ff",
-                                               "spans": [{"text": "back"}]}}]}]
+                "links": [{"to": 3, "far": true, "size": 26.0, "color": "#cc88ff",
+                           "label": {"offset": 6.0, "size": 14.0, "color": "#cc88ff",
+                                     "spans": [{"text": "to the far one"}]}}]
             },
             {
                 "id": 3,
@@ -175,7 +171,7 @@ fn zoom_windows() -> Value {
     })
 }
 
-/// The demo maps and the format's portal fixture, by name.
+/// The demo maps and the format's far-line fixture, by name.
 fn maps() -> Vec<(String, PathBuf)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut out: Vec<(String, PathBuf)> = std::fs::read_dir(root.join("maps/demos"))
@@ -192,10 +188,10 @@ fn maps() -> Vec<(String, PathBuf)> {
         .collect();
     out.sort();
     out.push((
-        "portals".into(),
-        root.join("lib/baumhard/src/document/format/fixtures/portals.mandala.json"),
+        "far lines".into(),
+        root.join("lib/baumhard/src/document/format/fixtures/far.mandala.json"),
     ));
-    assert!(out.len() >= 5, "the demo maps and the portal fixture: {out:?}");
+    assert!(out.len() >= 5, "the demo maps and the far-line fixture: {out:?}");
     out
 }
 
@@ -320,7 +316,7 @@ fn stamps(init: &InitState, layers: &GlyphLayers) -> Vec<u64> {
 }
 
 /// **Every run of the layers is drawn, through the one draw of the
-/// positioned-glyph pass**, for each demo map, the portal fixture and a
+/// positioned-glyph pass**, for each demo map, the far-line fixture and a
 /// map with something in every layer: the frame is handed exactly the
 /// layers' runs (the harness's own map draws none), draws them as one
 /// instanced draw call, and adds no glyphon text buffer — the node text,

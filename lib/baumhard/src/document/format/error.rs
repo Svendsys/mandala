@@ -792,11 +792,6 @@ pub enum SaveErrorKind {
     LinkToNothing,
     /// A link leads to the node that holds it.
     SelfLink,
-    /// A portal link without exactly two ends.
-    PortalEnds {
-        /// How many ends it has.
-        count: usize,
-    },
     /// The tree holds another element than the one this place requires:
     /// the document is not shaped as the model says.
     WrongElement,
@@ -858,9 +853,6 @@ impl fmt::Display for SaveErrorKind {
             }
             SaveErrorKind::LinkToNothing => f.write_str("this link leads to something that is not a node"),
             SaveErrorKind::SelfLink => f.write_str("a link cannot lead to the node that holds it"),
-            SaveErrorKind::PortalEnds { count } => {
-                write!(f, "a portal link has two ends, and this one has {count}")
-            }
             SaveErrorKind::WrongElement => f.write_str(
                 "the tree holds another kind of element here than the document model allows: this is a bug",
             ),

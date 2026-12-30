@@ -78,7 +78,7 @@ fn test_document_bounds_unit_interval() {
     do_document_bounds_unit_interval();
 }
 
-/// Opacity, label `t` and portal `border_t`: `0.0..=1.0`.
+/// Opacity and label `t`: `0.0..=1.0`.
 pub fn do_document_bounds_unit_interval() {
     assert_eq!(check_unit_interval(0.0), Ok(0.0));
     assert_eq!(check_unit_interval(1.0), Ok(1.0));

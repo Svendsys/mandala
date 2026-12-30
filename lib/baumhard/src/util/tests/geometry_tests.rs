@@ -114,7 +114,7 @@ fn test_option_almost_equal() {
 
 pub fn do_option_almost_equal() {
     // Both `None` is equal — the "value not set on either side"
-    // case the per-axis edge / portal-label setters short-circuit on.
+    // case the per-axis edge-label setters short-circuit on.
     assert!(option_almost_equal(None, None));
 
     // Both `Some` and within tolerance.

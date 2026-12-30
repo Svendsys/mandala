@@ -15,8 +15,8 @@ use crate::document::element::{
     DefaultsData, DocElement, PaletteData, RingLayoutStyle, TextStyle, ThemeData, ThemeVariant,
 };
 use crate::document::resolve::{
-    resolve_frame, resolve_label, resolve_node, resolve_path, resolve_portal_beyond, resolve_portal_end,
-    resolve_ring, resolve_text, BorderPoint, Content, Input, ResolvedText,
+    resolve_far_beyond, resolve_frame, resolve_label, resolve_node, resolve_path, resolve_ring, resolve_text,
+    Content, Input, ResolvedText,
 };
 use crate::document::tests::test_support::{example, palette_group, DocumentBuilder, Example};
 use crate::document::values::{
@@ -244,8 +244,7 @@ fn test_document_resolve_built_in_by_flow() {
 
 /// With nothing set and no palette, each flow falls back to its own
 /// `BUILT_IN` text: section, ring, connector, a connector's cap, line
-/// link, a link's cap, portal marker, and a label by its host —
-/// connector, line link, portal end.
+/// link, a link's cap, and a label by its host — connector, link.
 pub fn do_document_resolve_built_in_by_flow() {
     let (mut builder, ids) = example();
     builder.edit_node(ids.a, |n| n.palette = None);
@@ -260,8 +259,6 @@ pub fn do_document_resolve_built_in_by_flow() {
         (line_cap, BUILT_IN.link.text),
         (ids.b_label, BUILT_IN.label.on_connector),
         (ids.line_label, BUILT_IN.label.on_link),
-        (ids.portal_label, BUILT_IN.label.on_portal_end),
-        (ids.portal_source, BUILT_IN.portal_end.text),
     ];
     for (owner, expected) in cases {
         assert_eq!(
@@ -279,33 +276,26 @@ pub fn do_document_resolve_built_in_by_flow() {
         BUILT_IN.link.text,
         BUILT_IN.label.on_connector,
         BUILT_IN.label.on_link,
-        BUILT_IN.portal_end.text,
     ];
     for (i, a) in distinct.iter().enumerate() {
         for b in &distinct[i + 1..] {
             assert_ne!(a, b);
         }
     }
-    // A portal label reads like its marker, 1:1, and like no path
-    // label.
-    assert_eq!(BUILT_IN.label.on_portal_end, BUILT_IN.portal_end.text);
-    assert_ne!(BUILT_IN.label.on_portal_end, BUILT_IN.label.on_link);
-    assert_eq!(BUILT_IN.label.on_portal_end.size, FontSize::Pt(50.0));
     assert_eq!(BUILT_IN.label.on_link.color, Rgba::opaque(0xaa, 0x88, 0xcc));
     assert_eq!(BUILT_IN.label.on_connector.color, Rgba::opaque(0x88, 0x88, 0x88));
 }
 
 #[test]
-fn test_document_resolve_path_and_portal_text_tiers() {
-    do_document_resolve_path_and_portal_text_tiers();
+fn test_document_resolve_path_text_tiers() {
+    do_document_resolve_path_text_tiers();
 }
 
 /// A connector's span takes the connector's size and color, then
-/// `Defaults.connector`'s; a portal marker takes the end's, then
-/// `Defaults.portal_end`'s — never the node's text (R4), which is set
+/// `Defaults.connector`'s — never the node's text (R4), which is set
 /// to green 40 pt throughout. Controls: each tier removed hands the
 /// field to the next.
-pub fn do_document_resolve_path_and_portal_text_tiers() {
+pub fn do_document_resolve_path_text_tiers() {
     let (mut builder, ids) = example();
     builder.edit_node(ids.a, |n| n.palette = None);
     builder.edit(ids.b_connector, |e| {
@@ -323,8 +313,6 @@ pub fn do_document_resolve_path_and_portal_text_tiers() {
     defaults(&mut builder, |d| {
         d.connector.color = rgba(BLUE);
         d.connector.size = Some(30.0);
-        d.portal_end.color = rgba(YELLOW);
-        d.portal_end.size = Some(60.0);
     });
     let resolved = text(&builder, ids.b_connector_span).0;
     assert_eq!((resolved.size, resolved.color), (FontSize::Pt(20.0), RED));
@@ -345,20 +333,6 @@ pub fn do_document_resolve_path_and_portal_text_tiers() {
         (resolved.size, resolved.color),
         (BUILT_IN.connector.text.size, BUILT_IN.connector.text.color)
     );
-
-    builder.edit(ids.portal_source, |e| {
-        if let DocElement::PortalEnd(end) = e {
-            end.style.color = rgba(CYAN);
-        }
-    });
-    assert_eq!(color(&builder, ids.portal_source), CYAN);
-    builder.edit(ids.portal_source, |e| {
-        if let DocElement::PortalEnd(end) = e {
-            end.style.color = None;
-        }
-    });
-    let resolved = text(&builder, ids.portal_source).0;
-    assert_eq!((resolved.size, resolved.color), (FontSize::Pt(60.0), YELLOW));
 }
 
 #[test]
@@ -368,17 +342,12 @@ fn test_document_resolve_node_text_stays_out_of_other_flows() {
 
 /// R4: a node's text size and color, `Defaults.span.size` and
 /// `Defaults.node.text`'s size and color each leave a connector span, a
-/// portal marker, a label and a ring at their own tier — and each still
+/// label and a ring at their own tier — and each still
 /// reaches a section span (the control: the setting is live). The face
 /// keeps the whole chain, and reaches all of them.
 pub fn do_document_resolve_node_text_stays_out_of_other_flows() {
     let (base, ids) = example();
-    let flows = [
-        ids.b_connector_span,
-        ids.portal_source,
-        ids.b_label,
-        ids.ring_span,
-    ];
+    let flows = [ids.b_connector_span, ids.b_label, ids.ring_span];
     let untouched: Vec<ResolvedText> = flows.iter().map(|&id| text(&base, id).0).collect();
     type Setting = fn(&mut DocumentBuilder, &Example);
     let settings: [(&str, Setting); 4] = [
@@ -589,8 +558,8 @@ fn test_document_resolve_palette_field_mapping() {
 }
 
 /// Section text takes the group's `text`, the node's first section its
-/// `title`, ring text its `frame`; connector, label, link and portal
-/// text are not palette-colored. Control: a section color set on the
+/// `title`, ring text its `frame`; connector, label and link text
+/// are not palette-colored. Control: a section color set on the
 /// node outranks the palette tier.
 pub fn do_document_resolve_palette_field_mapping() {
     let (mut builder, ids) = example();
@@ -607,7 +576,6 @@ pub fn do_document_resolve_palette_field_mapping() {
         BUILT_IN.connector.text.color
     );
     assert_eq!(color(&builder, ids.b_label), BUILT_IN.label.on_connector.color);
-    assert_eq!(color(&builder, ids.portal_source), BUILT_IN.portal_end.text.color);
     style(&mut builder, ids.a, |s| s.color = rgba(RED));
     assert_eq!(color(&builder, ids.a_body_span), RED);
 }
@@ -931,59 +899,18 @@ pub fn do_document_resolve_connector_content() {
 }
 
 #[test]
-fn test_document_resolve_portal_end_content_and_position() {
-    do_document_resolve_portal_end_content_and_position();
+fn test_document_resolve_far_beyond_chain() {
+    do_document_resolve_far_beyond_chain();
 }
 
-/// A portal end with no spans draws `BUILT_IN`'s marker, then
-/// `Defaults.portal_end.content`, then its own; one with a span draws
-/// it. With no `border_t` anywhere it faces the other end; a set one
-/// places it.
-pub fn do_document_resolve_portal_end_content_and_position() {
-    let (mut builder, ids) = example();
-    let end = |builder: &DocumentBuilder, id| resolve_portal_end(builder.tree(), id, &mut ());
-    assert_eq!(
-        end(&builder, ids.portal_target).content,
-        Content::Text("\u{25C8}".to_string())
-    );
-    assert_eq!(end(&builder, ids.portal_target).border_t, BorderPoint::Auto);
-    defaults(&mut builder, |d| {
-        d.portal_end.content = Some("*".to_string());
-        d.portal_end.border_t = Some(0.25);
-    });
-    assert_eq!(
-        end(&builder, ids.portal_target).content,
-        Content::Text("*".to_string())
-    );
-    assert_eq!(end(&builder, ids.portal_target).border_t, BorderPoint::At(0.25));
-    builder.edit(ids.portal_target, |e| {
-        if let DocElement::PortalEnd(end) = e {
-            end.style.content = Some("+".to_string());
-            end.style.border_t = Some(0.75);
-        }
-    });
-    assert_eq!(
-        end(&builder, ids.portal_target).content,
-        Content::Text("+".to_string())
-    );
-    assert_eq!(end(&builder, ids.portal_target).border_t, BorderPoint::At(0.75));
-    assert_eq!(end(&builder, ids.portal_source).content, Content::Spans);
-}
-
-#[test]
-fn test_document_resolve_portal_beyond_chain() {
-    do_document_resolve_portal_beyond_chain();
-}
-
-/// How far apart a line's ends may be before it is drawn as portals
-/// (#316): `Defaults`, over `BUILT_IN`; what they say of a portal end is
-/// a portal link's alone (#421).
-pub fn do_document_resolve_portal_beyond_chain() {
+/// How far apart a line's ends may be before it is drawn as a far line
+/// (#316): `Defaults`, over `BUILT_IN`.
+pub fn do_document_resolve_far_beyond_chain() {
     let (mut builder, _) = example();
     defaults(&mut builder, |d| *d = Default::default());
-    assert_eq!(resolve_portal_beyond(builder.tree(), &mut ()), 50_000.0);
-    defaults(&mut builder, |d| d.portal_beyond = Some(300.0));
-    assert_eq!(resolve_portal_beyond(builder.tree(), &mut ()), 300.0);
+    assert_eq!(resolve_far_beyond(builder.tree(), &mut ()), 50_000.0);
+    defaults(&mut builder, |d| d.far_beyond = Some(300.0));
+    assert_eq!(resolve_far_beyond(builder.tree(), &mut ()), 300.0);
 }
 
 #[test]
@@ -1496,11 +1423,8 @@ pub fn do_document_resolve_carried_binding_resolves_what_the_climb_does() {
             continue;
         };
         let binding = Binding::Carried(carried[&node]);
-        let holds_text = element.text_style().is_some()
-            || matches!(
-                element.kind(),
-                DocKind::Connector | DocKind::Link | DocKind::PortalEnd
-            );
+        let holds_text =
+            element.text_style().is_some() || matches!(element.kind(), DocKind::Connector | DocKind::Link);
         if holds_text {
             assert_eq!(
                 resolve_text_in(tree, id, binding, &mut ()),

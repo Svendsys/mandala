@@ -20,7 +20,7 @@ use crate::font::fallback::{fallback_families, DEFAULT_FACE, FALLBACK_WEIGHTS, O
 use crate::font::fonts::{self, acquire_font_system_write, AppFont, FONT_SOURCES};
 
 /// What `Mandala Ornaments` is subset to, and so holds: the ornaments of
-/// the demo maps (`✦ ❦ ∙`), the built-in portal-end glyph (`◈`), the
+/// the demo maps (`✦ ❦ ∙`), the diamond in a diamond (`◈`), the
 /// box-drawing characters of the console's frame (`─ │ ╭ ╮ ╯ ╰`), of
 /// testament's custom sides (`━ ┃`), of the maps' directional rings'
 /// corners (`┌ ┐ └ ┘ ┏ ┓ ┗ ┛`, #324) and of the frame cycle's double box
@@ -222,26 +222,23 @@ fn test_every_built_in_glyph_is_held_by_a_compiled_fallback_face() {
     do_every_built_in_glyph_is_held_by_a_compiled_fallback_face();
 }
 
-/// The glyphs the built-in styles draw a connector, a link and a portal
-/// end with are held by the default face (the connector's and the link's
-/// `·`) or an ornament face (the portal end's `◈`), so a map that sets
-/// none of them draws them in a compiled face on every target. A built-in
-/// changed to a glyph neither holds is red until a face holds it.
+/// The glyphs the built-in styles draw a connector and a link with, `·`,
+/// are held by the default face, so a map that sets neither draws them in
+/// a compiled face on every target. A built-in changed to a glyph it does
+/// not hold is red until it does.
 pub fn do_every_built_in_glyph_is_held_by_a_compiled_fallback_face() {
     let default = mapped(face_data(DEFAULT_FACE.0));
-    let ornaments = mapped(face_data(AppFont::MandalaOrnaments));
     let built_in = [
-        ("connector", BUILT_IN.connector.content, &default),
-        ("link", BUILT_IN.link.content, &default),
-        ("portal end", BUILT_IN.portal_end.content, &ornaments),
+        ("connector", BUILT_IN.connector.content),
+        ("link", BUILT_IN.link.content),
     ];
-    for (what, content, held) in built_in {
+    for (what, content) in built_in {
         assert!(
             !content.is_empty(),
             "precondition: the built-in {what} draws a glyph"
         );
         for c in content.chars() {
-            assert!(held.contains(&c), "the built-in {what}'s {c:?} is not held");
+            assert!(default.contains(&c), "the built-in {what}'s {c:?} is not held");
         }
     }
 }

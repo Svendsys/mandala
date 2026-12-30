@@ -71,7 +71,6 @@ const SECTIONS: &[(&str, &[&str])] = &[
     ("Ring defaults", &["RingDefaultsDto"]),
     ("Path defaults", &["FlowDefaultsDto"]),
     ("Label defaults", &["LabelDefaultsDto"]),
-    ("Portal-end defaults", &["PortalEndDefaultsDto"]),
     ("Node", &["NodeDto"]),
     ("Triggers", &["OnDto"]),
     ("Zoom", &["ZoomDto"]),
@@ -83,7 +82,6 @@ const SECTIONS: &[(&str, &[&str])] = &[
     ("Link", &["LinkDto"]),
     ("Cap", &["CapDto"]),
     ("Label", &["LabelDto"]),
-    ("Portal end", &["PortalEndDto"]),
 ];
 
 /// The `###` headings of `format/edits.md` that hold a table of keys, and

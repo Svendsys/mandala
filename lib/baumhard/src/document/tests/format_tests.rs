@@ -7,7 +7,7 @@
 use crate::document::edit::Target;
 use crate::document::element::{
     CapData, DocElement, DocKind, FrameStyle, LabelData, LabelStyle, LinkData, NodeStyle, PathData,
-    PortalEndStyle, RingLayoutStyle, RingStyle, TextStyle, ThemeData, ThemeVariant,
+    RingLayoutStyle, RingStyle, TextStyle, ThemeData, ThemeVariant,
 };
 use crate::document::format::load;
 use crate::document::ids::Definitions;
@@ -15,9 +15,8 @@ use crate::document::presentation::{Play, PresentationLayer, INSTANT};
 use crate::document::tests::format_support::{fixture, kid, kids, node, same_document, written, FIXTURES};
 use crate::document::tests::test_support::{example, node_data, DocumentBuilder};
 use crate::document::values::{
-    Align, Anchor, ColorRef, Direction, Edge, FitMode, FontSize, LineSpan, LinkKind, LinkTarget,
-    PaletteField, PaletteId, Percent, PlainColor, Rgba, Shape, Sides, StartPoint, VarId, VerbId, Weight,
-    ZoomWindow,
+    Align, Anchor, ColorRef, Direction, Edge, FitMode, FontSize, LineSpan, LinkTarget, PaletteField,
+    PaletteId, Percent, PlainColor, Rgba, Shape, Sides, StartPoint, VarId, VerbId, Weight, ZoomWindow,
 };
 use crate::font::fonts::AppFont;
 use glam::Vec2;
@@ -235,18 +234,8 @@ pub fn do_format_full_fixture_reads_as_written() {
             },
         }
     );
-    assert_eq!(
-        defaults.portal_end,
-        PortalEndStyle {
-            border_t: Some(0.25),
-            offset: Some(3.0),
-            color: Some(ColorRef::Rgba(Rgba::opaque(0xaa, 0x88, 0xcc))),
-            size: Some(40.0),
-            content: Some("\u{25C8}".to_string()),
-        }
-    );
     assert_eq!(defaults.span.size, Some(FontSize::Pt(16.0)));
-    assert_eq!(defaults.portal_beyond, Some(30_000.0));
+    assert_eq!(defaults.far_beyond, Some(30_000.0));
 
     // Node 1: its own fields.
     let (one, data) = node(&doc, 1);
@@ -326,12 +315,12 @@ pub fn do_format_full_fixture_reads_as_written() {
     assert_eq!(ring.style.text.size, Some(FontSize::Rel(0.04)));
     assert_eq!(ring.style.text.weight, Some(Weight::BOLD), "700");
 
-    // Its links: a line with every path key, and a portal to node 5.
+    // Its links: one with every path key, and a far one to node 5.
     let links = kids(&doc, one, DocKind::Link);
     assert_eq!(links.len(), 2);
     let DocElement::Link(line) = links[0].1 else { panic!("a link") };
-    assert_eq!(line.kind, LinkKind::Line);
-    assert_eq!(node_of(&doc, line), 3, "the line leads to node 3");
+    assert!(!line.path.far);
+    assert_eq!(node_of(&doc, line), 3, "the first leads to node 3");
     assert_eq!(line.path.anchors, (Anchor::Right, Anchor::Left));
     assert_eq!(
         line.path.control_points,
@@ -363,19 +352,10 @@ pub fn do_format_full_fixture_reads_as_written() {
     assert_eq!(kids(&doc, links[0].0, DocKind::CapEnd).len(), 1);
     let DocElement::Label(label) = kid(&doc, links[0].0, DocKind::Label, 0).1 else { panic!("a label") };
     assert_eq!((label.style.t, label.style.offset), (Some(0.25), Some(-6.0)));
-    let DocElement::Link(portal) = links[1].1 else { panic!("a link") };
-    assert_eq!(portal.kind, LinkKind::Portal);
-    assert_eq!(node_of(&doc, portal), 5, "forward reference: node 5 comes after");
-    let ends = kids(&doc, links[1].0, DocKind::PortalEnd);
-    assert_eq!(ends.len(), 2);
-    let (DocElement::PortalEnd(source), DocElement::PortalEnd(target)) = (ends[0].1, ends[1].1) else {
-        panic!("portal ends")
-    };
-    assert_eq!((source.end, target.end), (0, 1));
-    assert_eq!(source.style.content.as_deref(), Some("\u{25C6}"));
-    assert_eq!(source.style.size, Some(40.0));
-    assert_eq!((target.style.border_t, target.style.color), (Some(0.75), None));
-    assert_eq!(kids(&doc, ends[0].0, DocKind::Label).len(), 1);
+    let DocElement::Link(far) = links[1].1 else { panic!("a link") };
+    assert!(far.path.far);
+    assert_eq!(node_of(&doc, far), 5, "forward reference: node 5 comes after");
+    assert_eq!(kids(&doc, links[1].0, DocKind::Label).len(), 1);
 
     // The children: node 2 with its connector, node 3 with none written.
     let (two, two_data) = node(&doc, 2);
@@ -399,6 +379,7 @@ pub fn do_format_full_fixture_reads_as_written() {
             anchors: (Anchor::Auto, Anchor::Auto),
             control_points: Vec::new(),
             straight: false,
+            far: false,
             visible: true,
             zoom: None,
         },
@@ -434,13 +415,6 @@ fn test_format_builder_documents_round_trip() {
 /// `load(save(d)) == d` for documents built in memory: the `example`
 /// document with its theme given variants, and one that sets a field
 /// of every kind. Compared by structure, with a link's target by ident.
-///
-/// **One exception, stated rather than hidden:** the path a portal link
-/// retains from being a line link is kept within a session and never
-/// saved (the file's path keys belong to line links), so `same_document`
-/// does not compare the path of a portal link.
-/// `format_savable_tests` holds the exception in place: a portal link
-/// with a path of its own does reload with the default one.
 pub fn do_format_builder_documents_round_trip() {
     for (name, doc) in builder_documents() {
         let text = written(&doc);
@@ -526,11 +500,6 @@ fn builder_documents() -> Vec<(&'static str, crate::document::ids::Document)> {
             path.anchors = (Anchor::Left, Anchor::Top);
             path.control_points = vec![Vec2::new(5.0, 6.0)];
             path.flow.content = Some("-".to_string());
-        }
-    });
-    builder.edit(ids.portal_source, |end| {
-        if let DocElement::PortalEnd(end) = end {
-            end.style.border_t = Some(0.125);
         }
     });
     builder.edit(ids.line_label, |label| {

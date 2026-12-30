@@ -320,7 +320,7 @@ pub const VERBS: &[Verb] = &[
     Verb {
         name: "scene.dump",
         summary:
-            "What is drawn: nodes, paths, labels, portals with canvas/surface rects, visibility and text.",
+            "What is drawn: nodes, paths, labels with canvas/surface rects, visibility and text.",
         params: &[
             param("include", STRING, false),
             param("kinds", ARRAY, false),
@@ -352,7 +352,7 @@ pub const VERBS: &[Verb] = &[
     },
     Verb {
         name: "scene.hit_test",
-        summary: "What a click at a point would hit: the click ladder's node, portal, label and edge rungs.",
+        summary: "What a click at a point would hit: a node, a section, a ring, a path or its label.",
         params: &[X, Y, SPACE],
         positional: &["x", "y"],
         effect: Effect::Reads,
@@ -362,7 +362,7 @@ pub const VERBS: &[Verb] = &[
     Verb {
         name: "scene.find_text",
         summary:
-            "Find drawn text (sections, edge labels, portal captions), on screen or not, with where it is.",
+            "Find drawn text (sections, path labels), on screen or not, with where it is.",
         params: &[
             param("text", STRING, true),
             param("exact", BOOLEAN, false),

@@ -9,8 +9,7 @@
 //! section frames outline a node of several sections; the editor's
 //! selected range is tinted and the selection tint stands down on what is
 //! edited; and the caret and the range are read from the run each owner
-//! draws, whether it is a unit of its own or a slot of its path's or its
-//! portal's.
+//! draws, whether it is a unit of its own or a slot of its path's.
 
 use baumhard::arena::NodeId;
 use baumhard::document::element::DocKind;
@@ -28,7 +27,7 @@ use baumhard::projection::Layer;
 use crate::application::app::dispatch::families::text::text_focus;
 use crate::application::app::text_edit::tests::text_fixture;
 use crate::application::app::text_edit::{TextEditor, TextSession};
-use crate::application::app::InteractionMode;
+use crate::application::app::{ClickHit, InteractionMode};
 use crate::application::document::MindMapDocument;
 use crate::application::platform::input::{Key, SmolStr};
 use crate::application::view::caret::EditorFocus;
@@ -104,7 +103,7 @@ fn test_the_caret_moves_with_typing_and_a_pan_places_nothing() {
 }
 
 /// Whether `element` — what a rewritten run draws — belongs to a path
-/// with an end on `node`: a connector, a line link or a portal end (and
+/// with an end on `node`: a connector or a link (and
 /// their caps and labels), by the nodes the path joins in the document.
 fn on_a_path_of(doc: &MindMapDocument, element: NodeId, node: NodeId) -> bool {
     use baumhard::document::element::DocElement;
@@ -155,7 +154,7 @@ fn edit_ring(
 /// #249 amending "only that ring"):
 ///
 /// 1. every run the pass rewrote is the ring's own, or a path's with an
-///    end on the ring's node — a connector, a line link, a portal end;
+///    end on the ring's node — a connector, a link;
 /// 2. the ring's own run is among them;
 /// 3. an edit of a section of the same node — one that keeps its size,
 ///    since a node that grows (D5) moves the outline its rings follow —
@@ -181,7 +180,7 @@ fn test_editing_a_ring_reprojects_the_ring_and_the_paths_that_stop_at_it() {
         rewritten.iter().any(|&(_, _, element)| element == Some(ring)),
         "the ring's own run is rewritten"
     );
-    // Control for 1: asked of b, which the re-laid line link (a to 3) has
+    // Control for 1: asked of b, which the re-laid link (a to 3) has
     // no end on, the same rule rejects a rewritten run.
     assert!(
         rewritten
@@ -1531,9 +1530,8 @@ fn test_the_editors_range_is_tinted_and_the_selection_stands_down() {
 }
 
 /// **The caret and the range are read from the owner's own run** — for a
-/// ring, a unit of its own, and for what is a slot of its path's or its
-/// portal's unit: a connector's content, its cap and its label, a portal
-/// end's text and its label. At each owner the caret before its first
+/// ring, a unit of its own, and for what is a slot of its path's unit:
+/// a connector's content, its cap and its label, a far line's label. At each owner the caret before its first
 /// grapheme and after its last are drawn apart, a range of two graphemes
 /// of a longer owner covers glyphs, and no two owners put the caret before
 /// their first grapheme in one place (a sibling slot's run is not the
@@ -1541,7 +1539,7 @@ fn test_the_editors_range_is_tinted_and_the_selection_stands_down() {
 ///
 /// Control, seen red: looking the run up by the owner's id alone
 /// (`Projector::glyphs_of(owner)`, the code this replaced) finds no run for
-/// a label, a cap or a portal end, so the caret falls back to where the
+/// a label or a cap, so the caret falls back to where the
 /// owner is drawn whatever the caret is, and the range covers nothing.
 #[test]
 fn test_the_caret_and_range_are_read_from_each_owners_own_run() {
@@ -1550,10 +1548,9 @@ fn test_the_caret_and_range_are_read_from_each_owners_own_run() {
     let view = MapView::for_test(&doc);
     let (a, b) = (node(&doc, 1), node(&doc, 2));
     let connector = child(&doc, b, DocKind::Connector);
-    let portal = children_of_kind(doc.doc(), a, DocKind::Link)
+    let far = children_of_kind(doc.doc(), a, DocKind::Link)
         .nth(1)
-        .expect("node 1's second link is a portal");
-    let end = child(&doc, portal, DocKind::PortalEnd);
+        .expect("node 1's second link is a far line");
     let owners = [
         (
             "the ring",
@@ -1563,8 +1560,7 @@ fn test_the_caret_and_range_are_read_from_each_owners_own_run() {
         ("the connector's content", connector, 1),
         ("the connector's cap", child(&doc, connector, DocKind::CapEnd), 1),
         ("the connector's label", child(&doc, connector, DocKind::Label), 5),
-        ("the portal end's text", end, 1),
-        ("the portal end's label", child(&doc, end, DocKind::Label), 3),
+        ("the far line's label", child(&doc, far, DocKind::Label), 3),
     ];
     let mut firsts: Vec<(&str, glam::Vec2)> = Vec::new();
     for (what, owner, len) in owners {
@@ -1802,15 +1798,15 @@ fn test_a_one_cluster_caret_steps_along_a_steep_path() {
 /// and the camera centers on it at its start's — not at a point between its ends,
 /// where nothing is drawn.
 ///
-/// Controls, each seen red: `portal_marks` left out of `fallback_place`,
+/// Controls, each seen red: `far_marks` left out of `fallback_place`,
 /// no caret in a cap; its end's mark given for its start's; and left out
 /// of `selection_center`, nothing to center on.
 #[test]
 fn test_a_line_too_long_to_follow_is_found_at_its_words() {
     use crate::application::app::dispatch::cross_dispatch::selection_center;
     use crate::application::view::caret::caret_place;
-    let map = serde_json::json!({"format": 1, "name": "Far", "defaults": {"portal_beyond": 500.0}, "nodes": [
-        {"id": 1, "position": [0.0, 0.0], "links": [{"to": 2, "kind": "line",
+    let map = serde_json::json!({"format": 1, "name": "Far", "defaults": {"far_beyond": 500.0}, "nodes": [
+        {"id": 1, "position": [0.0, 0.0], "links": [{"to": 2,
             "cap_start": {"spans": [{"text": "o"}]}, "cap_end": {"spans": [{"text": ">"}]}}],
             "sections": [{"spans": [{"text": "one"}]}]},
         {"id": 2, "position": [2000.0, 0.0], "sections": [{"spans": [{"text": "two"}]}]},
@@ -1824,7 +1820,7 @@ fn test_a_line_too_long_to_follow_is_found_at_its_words() {
         projector.curve(link).is_none(),
         "precondition: too long to follow"
     );
-    let [start, end] = projector.portal_marks(link).expect("both its words");
+    let [start, end] = projector.far_marks(link).expect("both its words");
     assert!(end.x - start.x > 500.0, "precondition: far apart");
     let place = |owner| {
         caret_place(doc.doc(), projector, view.layers(), owner, 0)
@@ -1836,6 +1832,73 @@ fn test_a_line_too_long_to_follow_is_found_at_its_words() {
     assert!(place(link).distance(start) < 30.0, "beside its first marker");
     doc.selection.select_only(link);
     assert_eq!(selection_center(&doc, &view), Some(start));
+}
+
+/// **A double-click on a voice follows its line to the other node, wherever
+/// on the voice it is** (#427): of two nodes near one another, one named
+/// "To" and one at length, side by side and aslant, every point of the
+/// voice at each end leads to the node its words name. The outer end of the
+/// long words lies nearer the short voice's center than its own.
+///
+/// Control, seen red: the end chosen by the nearer of the voices' centers
+/// (the code this replaced) stays at the node the long words stand by.
+#[test]
+fn test_a_far_line_is_followed_from_any_point_of_its_words() {
+    use crate::application::app::dispatch::cross_dispatch::DispatchHit;
+    use crate::application::app::dispatch::families::text::follow_far_line;
+    for (name, dx, dy) in [
+        ("a time to weep", 240, 0),
+        ("a time to weep", 240, 40),
+        ("a time to break down, and a time", 320, 0),
+        ("a time to break down, and a time", 240, 80),
+    ] {
+        let map = serde_json::json!({"format": 1, "name": "Near", "nodes": [
+            {"id": 1, "position": [0, 0], "links": [{"to": 2, "far": true}],
+                "sections": [{"spans": [{"text": "To"}]}]},
+            {"id": 2, "position": [dx, dy], "sections": [{"spans": [{"text": name}]}]},
+        ]});
+        let loaded = baumhard::document::format::load(&map.to_string()).expect("the map loads");
+        let doc = MindMapDocument::new(loaded, None, baumhard::document::writer::DEFAULT_HISTORY_LIMIT);
+        let mut view = MapView::for_test(&doc);
+        let (one, two) = (node(&doc, 1), node(&doc, 2));
+        let link = child(&doc, one, DocKind::Link);
+        let marks = view.projector().far_marks(link).expect("both ends drawn");
+        let grid = (-100..dx + 100)
+            .step_by(4)
+            .flat_map(|x| (-60..dy + 100).step_by(4).map(move |y| (x, y)));
+        let on_line: Vec<glam::Vec2> = grid
+            .map(|(x, y)| glam::Vec2::new(x as f32, y as f32))
+            .filter(|&at| view.hit(at).map(|h| h.element) == Some(link))
+            .collect();
+        let mut by_center = 0;
+        for (end, other) in [(0, two), (1, one)] {
+            // The voice is what holds together from its center out.
+            let mut voice = vec![marks[end]];
+            let (mut rest, mut from) = (on_line.clone(), 0);
+            while let Some(&at) = voice.get(from) {
+                let (near, far) = rest.into_iter().partition(|p| p.distance(at) < 14.0);
+                voice.extend::<Vec<_>>(near);
+                (rest, from) = (far, from + 1);
+            }
+            let of = format!("{name}, {dx} {dy} away, end {end}");
+            assert!(voice.len() > 5, "precondition: a voice to click: {of}");
+            let there = view.projector().node_rect(other).expect("drawn").center();
+            for at in voice {
+                by_center += usize::from(at.distance(marks[1 - end]) < at.distance(marks[end]));
+                let hit = DispatchHit {
+                    element: Some(link),
+                    canvas_pos: at,
+                    click_hit: ClickHit::Element(link),
+                    held_by: None,
+                };
+                assert_eq!(follow_far_line(&view, &hit), Some(there), "{of}, at {at}");
+            }
+        }
+        assert!(
+            by_center > 0,
+            "precondition: a point nearer the other's center: {name}"
+        );
+    }
 }
 
 /// **A one-cluster ring's caret steps along the side it sits beside**

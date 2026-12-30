@@ -844,7 +844,7 @@ What they hold, in short (each module's docs are the full list):
   to C.9.14 — the same refusal whatever the key order — for single-fault
   inputs, where it holds. Its injected faults include every bounded
   field of a node, its sections, spans, frame, rings, connector, caps,
-  label, line links and portal ends, and of each style of the header's
+  label and links, and of each style of the header's
   `defaults` (`BOUNDED_FIELDS`), at its bound, just past it, just inside
   it and at any `f32`, refused at its path exactly when the value read
   is outside the bound, and the map's `background` (B12): none, a
@@ -1041,7 +1041,7 @@ by hand with `choices::encode`, or taken from a sweep with
 
 **Seeds.** `fuzz/seeds/<target>/` is the committed seed corpus: deep
 chains with a link on every node, wide fans, dense rows (empty
-sections, empty rings, portal links), one input per refusal the
+sections, empty rings, far lines), one input per refusal the
 reference model names, two per bounded field — one inside its bound
 (a choice from the value just past it) and one past it, so a dropped
 check fails on the seed itself — the authored mutation spellings of
@@ -1156,7 +1156,7 @@ round, so at most one runs past it: the harnesses predict that one
 whole text they cut the text until one does, or lay a `Once` with no
 filler where its filler's shaping leaves no cap even for no text, and
 count it (`open_in_time`). The projection harness holds the most any
-connector's or line link's body took to the most any body of its map
+connector's or link's body took to the most any body of its map
 may take (`place::open_work_steps`, `MOST_OPEN_LAY`), as it holds rings:
 holding each lay to its own bound is #397's.
 flow_structured draws, one time in four, its outline or its curve far

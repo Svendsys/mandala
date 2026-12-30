@@ -274,14 +274,14 @@ fn test_projection_hidden_removes_a_subtree_and_the_links_into_it() {
         text_node(2, Some(1), 0.0, json!({"text": "hidden"}), json!({})),
         text_node(3, Some(2), 0.0, json!({"text": "below"}), json!({})),
         text_node(4, None, 600.0, json!({"text": "outside"}), json!({"links": [
-            {"to": 3, "kind": "line"},
-            {"to": 2, "kind": "portal"},
-            {"to": 1, "kind": "line"}
+            {"to": 3},
+            {"to": 2, "far": true},
+            {"to": 1}
         ]})),
     ]}));
     let (hidden, below) = (ident(&doc, 2), ident(&doc, 3));
     let links = kids(&doc, ident(&doc, 4), DocKind::Link);
-    let (line, portal, kept) = (links[0], links[1], links[2]);
+    let (line, far, kept) = (links[0], links[1], links[2]);
     let mut p = Projected::new(doc);
     assert!(
         !p.projector.glyphs_of(line).is_empty(),
@@ -313,7 +313,7 @@ fn test_projection_hidden_removes_a_subtree_and_the_links_into_it() {
         p.projector.glyphs_of(line).is_empty(),
         "the link into the subtree is gone"
     );
-    assert!(p.projector.glyphs_of(portal).is_empty(), "the portal to it too");
+    assert!(p.projector.glyphs_of(far).is_empty(), "the far one to it too");
     assert!(
         !p.projector.glyphs_of(kept).is_empty(),
         "a link to a node still drawn stays"
@@ -326,7 +326,7 @@ fn test_projection_hidden_removes_a_subtree_and_the_links_into_it() {
         "un-hiding restores the subtree"
     );
     assert!(!p.projector.glyphs_of(line).is_empty(), "and the link");
-    assert!(!p.projector.glyphs_of(portal).is_empty(), "and the portal");
+    assert!(!p.projector.glyphs_of(far).is_empty(), "and the far one");
     changes.discard(&mut p.layers);
     p.check().unwrap();
 }
@@ -628,7 +628,7 @@ fn test_projection_a_tiny_relative_ring_size_shapes_at_the_least_size() {
 fn test_projection_work_that_computes_the_same_value_writes_nothing() {
     let doc = load_map(json!({"nodes": [
         text_node(1, None, 0.0, json!({"text": "from"}), json!({"links": [
-            {"to": 2, "kind": "line", "spans": [{"text": "~"}],
+            {"to": 2, "spans": [{"text": "~"}],
              "label": {"t": 0.25, "offset": 4.0, "spans": [{"text": "its own place"}]}}
         ]})),
         text_node(2, None, 500.0, json!({"text": "to"}), json!({})),
@@ -958,15 +958,13 @@ fn test_projection_a_move_out_of_a_wide_row_lays_its_old_side() {
     );
     p.check().unwrap();
 }
-/// Node 1, holding a portal link to node 2; node 2 under it, its
+/// Node 1, and node 2 under it, its
 /// connector labeled and bent by one control point. Every element a
 /// geometry-only drag moves, with text beside it that a text change
 /// re-resolves.
 fn dragged_parts() -> Document {
     load_map(json!({"nodes": [
-        text_node(1, None, 0.0, json!({"text": "from"}), json!({
-            "links": [{"to": 2, "kind": "portal", "ends": [{}, {}]}]
-        })),
+        text_node(1, None, 0.0, json!({"text": "from"}), json!({})),
         text_node(2, Some(1), 400.0, json!({"text": "to"}), json!({
             "connector": {
                 "label": {"t": 0.5, "spans": [{"text": "label"}]},
@@ -985,14 +983,12 @@ fn resolved_by(p: &mut Projected, kind: DocKind, mutation: DocMutation, target: 
 
 #[test]
 fn test_projection_a_geometry_only_drag_of_a_unit_part_resolves_nothing() {
-    use crate::document::mutation::ops::{LabelOp, PathOp, PortalEndOp, SectionOp};
+    use crate::document::mutation::ops::{LabelOp, PathOp, SectionOp};
     let doc = dragged_parts();
-    let (one, two) = (ident(&doc, 1), ident(&doc, 2));
+    let two = ident(&doc, 2);
     let connector = kid(&doc, two, DocKind::Connector);
     let label = kid(&doc, connector, DocKind::Label);
     let label_span = kid(&doc, label, DocKind::Span);
-    let portal = kid(&doc, one, DocKind::Link);
-    let end = kid(&doc, portal, DocKind::PortalEnd);
     let (section, section_span) = section_of(&doc, 2);
     let mut p = Projected::new(doc);
 
@@ -1016,25 +1012,6 @@ fn test_projection_a_geometry_only_drag_of_a_unit_part_resolves_nothing() {
         r.contains(&connector),
         "the label's text resolves its connector: {r:?}"
     );
-    p.check().unwrap();
-
-    // A portal marker dragged round its node.
-    let r = resolved_by(
-        &mut p,
-        DocKind::PortalEnd,
-        DocMutation::PortalEnd(PortalEndOp::SetBorderT(Some(0.3))),
-        end,
-    );
-    assert!(r.is_empty(), "a marker drag resolves nothing: {r:?}");
-    p.check().unwrap();
-    // The control: the marker's text.
-    let r = resolved_by(
-        &mut p,
-        DocKind::PortalEnd,
-        DocMutation::PortalEnd(PortalEndOp::SetContent(Some("◆".into()))),
-        end,
-    );
-    assert!(r.contains(&portal), "the marker's text resolves its link: {r:?}");
     p.check().unwrap();
 
     // A section nudged within its node.
@@ -1274,7 +1251,7 @@ fn test_projection_found_faces_reach_exactly_the_units_that_drew_in_the_family()
 /// holds it, so a family no span names may take it. Here one map lays a
 /// character no face draws at each place a unit shapes text — a section, a
 /// frame's text, its side ornament, its `once` filler, a line's body, its
-/// filler and its label, a portal's marker and label — beside the same
+/// filler and its label, a far line's label — beside the same
 /// places in text the listed faces draw. `update_faces` with a family no
 /// unit names resolves exactly the first; with none, nothing. Both end on
 /// the oracle.
@@ -1304,11 +1281,10 @@ fn test_projection_a_rescan_reaches_exactly_the_text_looked_for_in_every_face() 
             (
                 json!({}),
                 json!([
-                    {"to": 100, "kind": "line", "spans": text(c)},
-                    {"to": 100, "kind": "line", "label": {"spans": text(c)}},
-                    {"to": 100, "kind": "line", "fit": {"once": {"filler": c}}, "spans": text("b")},
-                    {"to": 100, "kind": "portal", "ends": [{"spans": text(c)}, {}]},
-                    {"to": 100, "kind": "portal", "ends": [{"label": {"spans": text(c)}}, {}]},
+                    {"to": 100, "spans": text(c)},
+                    {"to": 100, "label": {"spans": text(c)}},
+                    {"to": 100, "fit": {"once": {"filler": c}}, "spans": text("b")},
+                    {"to": 100, "far": true, "label": {"spans": text(c)}},
                 ]),
             ),
         ]
@@ -1329,7 +1305,7 @@ fn test_projection_a_rescan_reaches_exactly_the_text_looked_for_in_every_face() 
         .collect();
     assert_eq!(
         expected.len(),
-        9,
+        8,
         "precondition: a unit for each place text is laid"
     );
     let mut p = Projected::new(doc);

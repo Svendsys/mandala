@@ -20,11 +20,10 @@ use crate::engine::structure::Subtree;
 pub const CHAIN_DEPTH: u32 = 100_000;
 
 /// The leaf's content: the deepest a node's own JSON nests (design
-/// B.7), a portal link whose second end has a label whose span links
-/// out, nine levels below the node.
+/// B.7), a link whose label's span links out, seven levels from the node.
 const LEAF: [&str; 2] = [
     r#""sections": [{"spans": [{"text": "the leaf"}]}]"#,
-    r#""links": [{"to": 1, "kind": "portal", "ends": [{}, {"label": {"spans": [{"text": "nine levels down", "link": {"url": "https://example.org/deep"}}]}}]}]"#,
+    r#""links": [{"to": 1, "label": {"spans": [{"text": "seven levels down", "link": {"url": "https://example.org/deep"}}]}}]"#,
 ];
 
 /// The text of a chain `depth` nodes deep, exactly as the saver writes

@@ -34,8 +34,8 @@ use crate::document::element::{
 };
 use crate::document::mutation::inherited::DocInherited;
 use crate::document::values::{
-    Align, Anchor, ColorRef, Direction, FamilyName, FitMode, FontRef, FontSize, LineSpan, LinkKind,
-    LinkTarget, PaletteId, PlainColor, Rgba, Shape, Sides, StartPoint, VarId, VerbId, Weight, ZoomWindow,
+    Align, Anchor, ColorRef, Direction, FamilyName, FitMode, FontRef, FontSize, LineSpan, LinkTarget,
+    PaletteId, PlainColor, Rgba, Shape, Sides, StartPoint, VarId, VerbId, Weight, ZoomWindow,
 };
 use crate::engine::mutation::Mutation;
 use crate::engine::tree::MutatorTree;
@@ -73,15 +73,11 @@ pub enum DocMutation {
     /// A path: a [`Connector`](DocKind::Connector) or a
     /// [`Link`](DocKind::Link).
     Path(PathOp),
-    /// A [`Link`](DocKind::Link)'s own fields.
-    Link(LinkOp),
     /// A cap's text style: a [`CapStart`](DocKind::CapStart) or a
     /// [`CapEnd`](DocKind::CapEnd).
     Cap(TextOp),
     /// A [`Label`](DocKind::Label).
     Label(LabelOp),
-    /// A [`PortalEnd`](DocKind::PortalEnd).
-    PortalEnd(PortalEndOp),
 }
 
 /// A change to a [`TextStyle`]: the text fields of a node, section,
@@ -280,6 +276,9 @@ pub enum PathOp {
     /// them, and points set on it make it a curve again
     /// ([`PathOp::SetControlPoints`]), so the two never meet.
     SetStraight(bool),
+    /// Draw it as a far line however near its ends are, or let its
+    /// length decide.
+    SetFar(bool),
     /// Move one control point; one the path does not have is left
     /// alone.
     MoveControlPoint {
@@ -294,16 +293,6 @@ pub enum PathOp {
     SetZoom(Option<ZoomWindow>),
 }
 
-/// A change to a link's own fields.
-#[derive(Clone, Debug, PartialEq)]
-pub enum LinkOp {
-    /// Switch between a path and a portal. Only together with the
-    /// structural commands that give the link the children its new kind
-    /// needs ([`set_link_kind`](crate::document::mutation::compose::set_link_kind));
-    /// a bare switch is refused by the validator.
-    SetKind(LinkKind),
-}
-
 /// A change to a label.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LabelOp {
@@ -313,21 +302,6 @@ pub enum LabelOp {
     SetOffset(Option<f32>),
     /// Change its text style, which its spans inherit.
     Text(TextOp),
-}
-
-/// A change to a portal end.
-#[derive(Clone, Debug, PartialEq)]
-pub enum PortalEndOp {
-    /// Set its position around the outline; `None` inherits.
-    SetBorderT(Option<f32>),
-    /// Set its distance from the outline; `None` inherits.
-    SetOffset(Option<f32>),
-    /// Set its marker color; `None` inherits.
-    SetColor(Option<ColorRef>),
-    /// Set its marker size in points; `None` inherits.
-    SetSize(Option<f32>),
-    /// Set the marker drawn when it has no spans; `None` inherits.
-    SetContent(Option<String>),
 }
 
 /// A change to the theme.
@@ -394,7 +368,7 @@ pub enum MapOp {
 impl TextOp {
     /// This op as the payload of an element of `kind`, reached through
     /// its owner's payload: `Node(Text(..))`, `Cap(..)` and so on. `None`
-    /// for a kind with no text style of its own (a path, a portal end,
+    /// for a kind with no text style of its own (a path,
     /// the map row). O(1).
     pub fn on(self, kind: DocKind) -> Option<DocMutation> {
         Some(match kind {
@@ -428,10 +402,8 @@ impl DocMutation {
                 | (DocMutation::Frame(_), K::Frame)
                 | (DocMutation::Ring(_), K::Ring)
                 | (DocMutation::Path(_), K::Connector | K::Link)
-                | (DocMutation::Link(_), K::Link)
                 | (DocMutation::Cap(_), K::CapStart | K::CapEnd)
                 | (DocMutation::Label(_), K::Label)
-                | (DocMutation::PortalEnd(_), K::PortalEnd)
         )
     }
 
@@ -448,10 +420,8 @@ impl DocMutation {
             DocMutation::Frame(_) => "Frame",
             DocMutation::Ring(_) => "Ring",
             DocMutation::Path(_) => "Path",
-            DocMutation::Link(_) => "Link",
             DocMutation::Cap(_) => "Cap",
             DocMutation::Label(_) => "Label",
-            DocMutation::PortalEnd(_) => "PortalEnd",
         }
     }
 }
@@ -569,7 +539,6 @@ impl Mutation<DocElement> for DocMutation {
             },
             (DocMutation::Path(op), DocElement::Connector(connector)) => apply_path(op, &mut connector.path),
             (DocMutation::Path(op), DocElement::Link(link)) => apply_path(op, &mut link.path),
-            (DocMutation::Link(LinkOp::SetKind(link_kind)), DocElement::Link(link)) => link.kind = *link_kind,
             (DocMutation::Cap(op), DocElement::CapStart(cap) | DocElement::CapEnd(cap)) => {
                 apply_text(op, &mut cap.text, kind, inherited)
             }
@@ -577,13 +546,6 @@ impl Mutation<DocElement> for DocMutation {
                 LabelOp::SetT(t) => label.style.t = *t,
                 LabelOp::SetOffset(offset) => label.style.offset = *offset,
                 LabelOp::Text(op) => apply_text(op, &mut label.style.text, kind, inherited),
-            },
-            (DocMutation::PortalEnd(op), DocElement::PortalEnd(end)) => match op {
-                PortalEndOp::SetBorderT(t) => end.style.border_t = *t,
-                PortalEndOp::SetOffset(offset) => end.style.offset = *offset,
-                PortalEndOp::SetColor(color) => end.style.color = *color,
-                PortalEndOp::SetSize(size) => end.style.size = *size,
-                PortalEndOp::SetContent(content) => end.style.content.clone_from(content),
             },
             (mutation, _) => {
                 error!(
@@ -675,6 +637,7 @@ fn apply_path(op: &PathOp, path: &mut crate::document::element::PathData) {
                 path.control_points.clear();
             }
         }
+        PathOp::SetFar(far) => path.far = *far,
         PathOp::MoveControlPoint { index, to } => match path.control_points.get_mut(*index) {
             Some(point) => *point = Vec2::new(clamp_canvas_coord(to.x), clamp_canvas_coord(to.y)),
             None => debug!("document mutation: the path has no control point {index}"),

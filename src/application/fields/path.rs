@@ -2,30 +2,21 @@
 
 //! Field editing II (V1-C6, #247): the paths between nodes — a node's
 //! connector, the line to its parent, and its links — their caps and
-//! labels, a link's kind, and the two ends of a portal link (design
-//! §5.1, §5.6, §6.1, D8, D13, D22, D34).
+//! labels, and whether each is drawn as a far line (design §5.1, §5.6,
+//! §6.1, D8, D13, D22, D34).
 //!
 //! **What each edit reaches.** Nodes, connectors and links are what can
-//! be selected (`document::selection`); a cap, a label and a portal end
-//! are reached through the path that holds them.
+//! be selected (`document::selection`); a cap and a label are reached through the path that holds them.
 //!
 //! | Edit | Reaches |
 //! |---|---|
-//! | [`set`], [`geometry`], [`caps`] | the selected connectors and line links |
-//! | [`label`], [`delete_label`] | the labels of the selected connectors and line links |
-//! | [`link_kind`] | the selected links |
-//! | [`portal`] | one end of each selected portal link |
+//! | [`set`], [`geometry`], [`caps`], [`far`] | the selected connectors and links |
+//! | [`label`], [`delete_label`] | the labels of the selected connectors and links |
 //!
-//! A portal link draws no path, and the path fields it keeps are never
-//! saved (`LinkData::path`), so the path edits pass over one; its
-//! labels are its ends', which the single-line editor edits from a
-//! double-click on one (ruling K4 on #249), so [`label`] declines on one,
-//! naming that route. A connector is always a line (D22), so
-//! [`link_kind`] declines on one. An edit whose selection reaches
-//! nothing it edits is refused, naming what to select.
+//! An edit whose selection reaches nothing it edits is refused, naming
+//! what to select.
 //!
-//! **Content is text** (D8): what a path, a cap or a portal end draws is
-//! its spans, or its `content` when it has none. Width and line style
+//! **Content is text** (D8): what a path or a cap draws is its spans, or its `content` when it has none. Width and line style
 //! are content and size (D13): a dotted line is `content="·"`, a heavy
 //! one `content="━"`. There are no presets.
 //!
@@ -36,79 +27,37 @@
 //! default curve again, its points cleared; [`Geometry::Reset`] gives
 //! back every field a path inherits, and its geometry and anchors, but
 //! keeps what it holds — its spans, caps and label — and whether it is
-//! drawn and the zoom it draws in, which are `path visible=` and
-//! `zoom`'s.
+//! drawn, whether it is drawn as a far line and the zoom it draws in,
+//! which are `path visible=`, `path far` and `zoom`'s.
 
 use baumhard::arena::NodeId;
 use baumhard::document::element::{CapData, DocElement, DocKind, LabelData, LabelStyle, SpanData};
 use baumhard::document::ids::Document;
 use baumhard::document::mutation::compose;
-use baumhard::document::mutation::ops::{DocMutation, LabelOp, PathOp, PortalEndOp};
-use baumhard::document::mutation::step::DocStep;
-use baumhard::document::values::{Anchor, ColorRef, FitMode, LinkKind};
+use baumhard::document::mutation::ops::{DocMutation, LabelOp, PathOp};
+use baumhard::document::values::{Anchor, ColorRef, FitMode};
 use baumhard::engine::structure::Subtree;
 
 use super::section::plain;
-use super::{Groups, Refused, Steps};
+use super::{Groups, Steps};
 use crate::application::document::selection::kind_of;
 use crate::application::document::MindMapDocument;
+use crate::application::view::handles::{is_path, path_data};
 use crate::application::view::inspect::children_of_kind;
 
-/// The steps of a path edit, or why it does not apply: a message, or a
-/// decline the status line says ([`Refused::Declined`]).
-pub(crate) type Built = Result<Vec<DocStep>, Refused>;
-
-/// What a link kind asked of a connector alone answers (D22).
-pub(crate) const LINK_KIND_ON_A_CONNECTOR: &str =
-    "link: a connector is always a line (D22); select a link to make it a portal";
-
-/// What a label asked of a portal link alone answers: its labels are
-/// its ends', which a double-click on one edits (ruling K4 on #249).
-pub(crate) const LABEL_ON_A_PORTAL: &str =
-    "label: a portal link's labels are its ends'; double-click the label beside an end to edit it";
-
-/// The kind of link `id` is, or `None` when it is not a link.
-fn link_kind_of(doc: &Document, id: NodeId) -> Option<LinkKind> {
-    match doc.get(id) {
-        Some(DocElement::Link(link)) => Some(link.kind),
-        _ => None,
-    }
-}
-
-/// Whether `id` is a path an edit of its fields reaches: a connector, or
-/// a line link.
-fn is_path(doc: &Document, id: NodeId) -> bool {
-    match kind_of(doc, id) {
-        Some(DocKind::Connector) => true,
-        Some(DocKind::Link) => link_kind_of(doc, id) == Some(LinkKind::Line),
-        _ => false,
-    }
-}
-
-/// Whether a portal link is selected.
-fn portal_selected(doc: &MindMapDocument) -> bool {
-    let d = doc.doc();
-    doc.selection
-        .iter()
-        .any(|id| link_kind_of(d, id) == Some(LinkKind::Portal))
-}
-
-/// The selected connectors and line links, in selection order, or the
-/// refusal `verb` answers with when there is none.
+/// The selected connectors and links, in selection order, or the refusal
+/// `verb` answers with when there is none.
 fn paths(doc: &MindMapDocument, verb: &str) -> Result<Vec<NodeId>, String> {
     let d = doc.doc();
     let paths: Vec<NodeId> = doc.selection.iter().filter(|&id| is_path(d, id)).collect();
     if paths.is_empty() {
-        return Err(match portal_selected(doc) {
-            true => format!("{verb}: a portal link draws no path; select a connector or a line link"),
-            false => format!("{verb}: select a connector or a line link"),
-        });
+        return Err(format!("{verb}: select a connector or a link"));
     }
     Ok(paths)
 }
 
 /// The steps that set `mutations` on every one of `paths`: one walk per
-/// kind among them (connectors, line links).
+/// kind among them (connectors, links).
 fn on_paths(doc: &Document, paths: &[NodeId], mutations: Vec<DocMutation>) -> Steps {
     let mut groups = Groups::default();
     for &path in paths {
@@ -150,8 +99,7 @@ impl PathFields {
     }
 }
 
-/// The steps that set `fields` on every selected connector and line
-/// link.
+/// The steps that set `fields` on every selected connector and link.
 pub(crate) fn set(doc: &MindMapDocument, fields: &PathFields) -> Steps {
     if matches!(&fields.content, Some(Some(text)) if text.is_empty()) {
         return Err("path: give the text it draws, or `none` to inherit".to_string());
@@ -173,8 +121,8 @@ pub(crate) enum Geometry {
     /// points.
     Curve,
     /// Every field it inherits inherited again, its geometry the default
-    /// curve and both anchors `auto`; its spans, caps, label, `visible`
-    /// and zoom kept.
+    /// curve and both anchors `auto`; its spans, caps, label, `visible`,
+    /// `far` and zoom kept.
     Reset,
 }
 
@@ -201,10 +149,32 @@ impl Geometry {
     }
 }
 
-/// The steps that make `what` of every selected connector and line
+/// The steps that make `what` of every selected connector and
 /// link: straight, the default curve, or its defaults back.
 pub(crate) fn geometry(doc: &MindMapDocument, what: Geometry) -> Steps {
     on_paths(doc.doc(), &paths(doc, "path")?, what.ops())
+}
+
+/// The steps that draw every selected connector and link as a far line
+/// (`Some(true)`), draw each whole again (`Some(false)`), or, for `None`,
+/// turn that over: whole when all of them are far by choice, and far
+/// otherwise.
+pub(crate) fn far(doc: &MindMapDocument, to: Option<bool>) -> Steps {
+    let d = doc.doc();
+    let paths = paths(doc, "path far")?;
+    let is_far = |&id: &NodeId| path_data(d, id).is_some_and(|path| path.far);
+    let to = to.unwrap_or_else(|| !paths.iter().all(is_far));
+    on_paths(d, &paths, vec![DocMutation::Path(PathOp::SetFar(to))])
+}
+
+/// The links from `sources` to `target`, in the document's order: what
+/// connecting them (`compose::connect`) leaves selected.
+pub(crate) fn links_to(doc: &Document, sources: &[NodeId], target: NodeId) -> Vec<NodeId> {
+    sources
+        .iter()
+        .flat_map(|&source| doc.children(source))
+        .filter(|&id| matches!(doc.get(id), Some(DocElement::Link(link)) if link.to == target))
+        .collect()
 }
 
 /// The child of `kind` of `owner`, if it has one: a cap, a label.
@@ -273,7 +243,7 @@ fn cap(doc: &Document, paths: &[NodeId], kind: DocKind, text: Option<&str>) -> S
 }
 
 /// The steps that set the start cap (`start`) and the end cap (`end`)
-/// of every selected connector and line link, each given: a text makes
+/// of every selected connector and link, each given: a text makes
 /// the cap one span of it, inserting the cap where there is none, and
 /// `None` inside removes it.
 pub(crate) fn caps(doc: &MindMapDocument, start: Option<Option<&str>>, end: Option<Option<&str>>) -> Steps {
@@ -289,39 +259,6 @@ pub(crate) fn caps(doc: &MindMapDocument, start: Option<Option<&str>>, end: Opti
         }
     }
     Ok(steps)
-}
-
-/// The selected links, every other element left out, or why there is
-/// none: a decline when connectors alone are selected.
-fn links(doc: &MindMapDocument) -> Result<Vec<NodeId>, Refused> {
-    let d = doc.doc();
-    let links: Vec<NodeId> = doc
-        .selection
-        .iter()
-        .filter(|&id| kind_of(d, id) == Some(DocKind::Link))
-        .collect();
-    if links.is_empty() {
-        let connector = doc
-            .selection
-            .iter()
-            .any(|id| kind_of(d, id) == Some(DocKind::Connector));
-        return Err(match connector {
-            true => Refused::Declined(LINK_KIND_ON_A_CONNECTOR),
-            false => Refused::Because("link: select a link".to_string()),
-        });
-    }
-    Ok(links)
-}
-
-/// The steps that switch every selected link to `kind`, with the
-/// children it holds (`compose::set_link_kind`): a portal gets its two
-/// ends, and a line link that becomes one loses its spans, caps and
-/// label, which an undo gives back. A link already of `kind` is left as
-/// it is; a connector, always a line, is passed over, and alone is
-/// declined.
-pub(crate) fn link_kind(doc: &MindMapDocument, kind: LinkKind) -> Built {
-    let links = links(doc)?;
-    compose::set_link_kind(doc.doc(), &links, kind).map_err(|e| Refused::Because(e.to_string()))
 }
 
 /// What `label <key>=<value> …` sets on each selected path's label:
@@ -357,28 +294,19 @@ impl LabelFields {
     }
 }
 
-/// The selected connectors and line links, for a label edit: declined
-/// when a portal link alone is selected.
-fn labeled(doc: &MindMapDocument) -> Result<Vec<NodeId>, Refused> {
-    paths(doc, "label").map_err(|why| match portal_selected(doc) {
-        true => Refused::Declined(LABEL_ON_A_PORTAL),
-        false => Refused::Because(why),
-    })
-}
-
 /// The steps that set `fields` on the label of every selected connector
-/// and line link. With a text, a path with no label is given one holding
+/// and link. With a text, a path with no label is given one holding
 /// it, with the label's other fields; without one, only the paths that
 /// have a label are reached, and a selection whose paths have none is
 /// refused.
-pub(crate) fn label(doc: &MindMapDocument, fields: &LabelFields) -> Built {
-    let paths = labeled(doc)?;
+pub(crate) fn label(doc: &MindMapDocument, fields: &LabelFields) -> Steps {
+    let paths = paths(doc, "label")?;
     let d = doc.doc();
     let ops = fields.ops();
     match &fields.text {
-        Some(text) if text.is_empty() => Err("label: give the label's text, or `label delete` to remove it"
-            .to_string()
-            .into()),
+        Some(text) if text.is_empty() => {
+            Err("label: give the label's text, or `label delete` to remove it".to_string())
+        }
         Some(text) => {
             let mut steps = give(d, &paths, DocKind::Label, &plain(text), || {
                 holding(DocElement::Label(fields.label()), text)
@@ -390,84 +318,28 @@ pub(crate) fn label(doc: &MindMapDocument, fields: &LabelFields) -> Built {
             steps.extend(compose::set(d, DocKind::Label, ops, &held).map_err(|e| e.to_string())?);
             Ok(steps)
         }
-        None if ops.is_empty() => Err("label: give text=, t=, offset= or delete".to_string().into()),
+        None if ops.is_empty() => Err("label: give text=, t=, offset= or delete".to_string()),
         None => {
             let held: Vec<NodeId> = paths
                 .iter()
                 .filter_map(|&path| child(d, path, DocKind::Label))
                 .collect();
             if held.is_empty() {
-                return Err("label: no selected path has a label; `label text=` gives it one"
-                    .to_string()
-                    .into());
+                return Err("label: no selected path has a label; `label text=` gives it one".to_string());
             }
-            compose::set(d, DocKind::Label, ops, &held).map_err(|e| e.to_string().into())
+            compose::set(d, DocKind::Label, ops, &held).map_err(|e| e.to_string())
         }
     }
 }
 
-/// The steps that remove the label of every selected connector and line
+/// The steps that remove the label of every selected connector and
 /// link that has one.
-pub(crate) fn delete_label(doc: &MindMapDocument) -> Built {
-    let paths = labeled(doc)?;
+pub(crate) fn delete_label(doc: &MindMapDocument) -> Steps {
+    let paths = paths(doc, "label")?;
     let d = doc.doc();
     let held: Vec<NodeId> = paths
         .iter()
         .filter_map(|&path| child(d, path, DocKind::Label))
         .collect();
-    compose::remove(d, DocKind::Label, &held).map_err(|e| e.to_string().into())
-}
-
-/// What `portal end=<0|1> <key>=<value> …` sets on that end of each
-/// selected portal link: each field given, `None` inside it to inherit.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct PortalFields {
-    /// Its place around its node's outline, from 0 to 1.
-    pub border_t: Option<Option<f32>>,
-    /// Its distance from the outline.
-    pub offset: Option<Option<f32>>,
-    /// The marker it draws when it has no spans.
-    pub content: Option<Option<String>>,
-    /// Its marker's size, in points.
-    pub size: Option<Option<f32>>,
-    pub color: Option<Option<ColorRef>>,
-}
-
-impl PortalFields {
-    /// The ops it makes, in the order its fields are listed.
-    fn ops(&self) -> Vec<DocMutation> {
-        let mut ops = Vec::new();
-        ops.extend(self.border_t.map(PortalEndOp::SetBorderT));
-        ops.extend(self.offset.map(PortalEndOp::SetOffset));
-        ops.extend(self.content.clone().map(PortalEndOp::SetContent));
-        ops.extend(self.size.map(PortalEndOp::SetSize));
-        ops.extend(self.color.map(PortalEndOp::SetColor));
-        ops.into_iter().map(DocMutation::PortalEnd).collect()
-    }
-}
-
-/// The steps that set `fields` on end `end` — 0 the source, 1 the target
-/// — of every selected portal link.
-pub(crate) fn portal(doc: &MindMapDocument, end: u8, fields: &PortalFields) -> Steps {
-    if matches!(&fields.content, Some(Some(text)) if text.is_empty()) {
-        return Err("portal: give the marker's text, or `none` to inherit".to_string());
-    }
-    let ops = fields.ops();
-    if ops.is_empty() {
-        return Err("portal: give border_t=, offset=, content=, size= or color=".to_string());
-    }
-    let d = doc.doc();
-    let ends: Vec<NodeId> = doc
-        .selection
-        .iter()
-        .filter(|&id| link_kind_of(d, id) == Some(LinkKind::Portal))
-        .filter_map(|link| {
-            children_of_kind(d, link, DocKind::PortalEnd)
-                .find(|&id| matches!(d.get(id), Some(DocElement::PortalEnd(e)) if e.end == end))
-        })
-        .collect();
-    if ends.is_empty() {
-        return Err("portal: select a portal link; `link kind=portal` makes a link one".to_string());
-    }
-    compose::set(d, DocKind::PortalEnd, ops, &ends).map_err(|e| e.to_string())
+    compose::remove(d, DocKind::Label, &held).map_err(|e| e.to_string())
 }

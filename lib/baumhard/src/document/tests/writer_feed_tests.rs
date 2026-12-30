@@ -482,7 +482,7 @@ pub fn do_writer_feed_addresses_are_of_the_committed_map() {
     doc.stage(&tx, EditRequest::new(steps, "delete")).unwrap();
     for (t, removed) in [(0.5, false), (1.0, true), (0.25, false)] {
         doc.stage_progress(&tx, t, Snap::End).unwrap();
-        assert_eq!(!doc.tree().contains(ids.portal), removed, "precondition: at {t}");
+        assert_eq!(!doc.tree().contains(ids.far), removed, "precondition: at {t}");
         assert_eq!(holds(&doc, &committed, "an animated stage"), 0);
     }
     doc.cancel(tx);
@@ -535,7 +535,7 @@ pub fn do_writer_feed_a_transactions_removals_are_named_before_it() {
         (&[add, remove_one], [2, 1]),
         (&[add, add], [0, 2]),
         (&[add, remove_added, remove_one, remove_two], [4, 0]),
-        (&[remove_one, delete_node], [33, 0]),
+        (&[remove_one, delete_node], [30, 0]),
     ];
     for (at, (parts, leaving)) in cases.into_iter().enumerate() {
         let (mut doc, ids) = built();

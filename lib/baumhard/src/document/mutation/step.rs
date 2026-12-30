@@ -20,8 +20,8 @@
 //! walk can decide
 //! ([`validate_applied`](crate::document::mutation::validate::validate_applied))
 //! run once, after a request's last step, because a request's
-//! intermediate states need not be valid: a line link switched to a
-//! portal holds one portal end for a step before it holds two. So a
+//! intermediate states need not be valid: a span pasted into a
+//! ring keeps its own size for a step before that size is cleared. So a
 //! step's closure may be handed a document that breaks the shape rules
 //! or sets a size its place does not take, and builds its walk from
 //! what is there without assuming otherwise (ruling R14.7 on #237).

@@ -688,7 +688,7 @@ fn test_wasm_compatibility_text_edit_primitives_are_compatible() {
 
 #[test]
 fn test_wasm_compatibility_label_edit_primitives_are_native_only() {
-    // The inline label / portal-text editors only exist on native.
+    // The inline single-line editors only exist on native.
     // (The node text editor is shared and tested above as
     // Compatible.) When WASM gains the inline label editor, flip
     // these to Compatible.
@@ -1875,19 +1875,16 @@ fn test_parametric_color_axes_resolve() {
 }
 
 #[test]
-fn test_parametric_link_kind_and_reset_path_resolve() {
+fn test_toggle_far_and_reset_path_resolve() {
     let cfg = KeybindConfig {
-        set_link_kind: vec![ParametricBinding {
-            combo: "F5".into(),
-            args: vec!["portal".into()],
-        }],
+        toggle_far: vec!["F5".into()],
         reset_path: vec!["F6".into()],
         ..KeybindConfig::default()
     };
     let resolved = cfg.resolve();
     assert_eq!(
         resolved.action_for_context(InputContext::Document, "f5", false, false, false),
-        Some(Action::SetLinkKind("portal".into())),
+        Some(Action::ToggleFar),
     );
     assert_eq!(
         resolved.action_for_context(InputContext::Document, "f6", false, false, false),
@@ -1899,14 +1896,14 @@ fn test_parametric_link_kind_and_reset_path_resolve() {
 /// arguments** (V1-C6, #247; D22): a user's `set_edge_type` binding is
 /// an unrecognized key, warned about and dropped, and a `reset_path`
 /// written with the arguments it used to take is a malformed value that
-/// keeps its built-in default. Control: `set_link_kind` beside them,
+/// keeps its built-in default. Control: `set_path_content` beside them,
 /// spelled as it is now, loads and resolves.
 #[test]
 fn test_set_edge_type_is_gone_and_reset_path_takes_no_args() {
     let json = r#"{
         "set_edge_type": [{ "combo": "F4", "args": ["cross_link"] }],
         "reset_path": [{ "combo": "F6", "args": ["style"] }],
-        "set_link_kind": [{ "combo": "F5", "args": ["line"] }]
+        "set_path_content": [{ "combo": "F5", "args": ["·"] }]
     }"#;
     use baumhard::util::log::capture::capture;
 
@@ -1943,7 +1940,7 @@ fn test_set_edge_type_is_gone_and_reset_path_takes_no_args() {
     );
     assert_eq!(
         resolved.action_for_context(InputContext::Document, "f5", false, false, false),
-        Some(Action::SetLinkKind("line".into())),
+        Some(Action::SetPathContent("·".into())),
         "control: the binding beside them loads"
     );
 }
@@ -2494,7 +2491,6 @@ fn sentinel_parametric_rows() -> Vec<(&'static str, &'static [&'static str], Act
                 value: "top".into(),
             },
         ),
-        ("set_link_kind", &["portal"], Action::SetLinkKind("portal".into())),
         (
             "set_font_family",
             &["Norse"],

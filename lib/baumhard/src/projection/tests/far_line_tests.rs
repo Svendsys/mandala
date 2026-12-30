@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! A connector or a line link too long to draw as one draws at its two
+//! A connector or a link too long to draw as one draws at its two
 //! ends alone (#316, ruling B19.1), a far voice at each (#421,
 //! `voice_tests`): one whose two ends are farther apart than the map's
-//! `defaults.portal_beyond`, or whose body needs more than
-//! [`MAX_LINE_GLYPHS`]. Read from what the projector laid and where it
-//! placed the ends, and held to a full projection by the oracle after
-//! every edit.
+//! `defaults.far_beyond`, or whose body needs more than
+//! [`MAX_LINE_GLYPHS`]. So does one that says `far` (#427). Read from
+//! what the projector laid and where it placed the ends, and held to a
+//! full projection by the oracle after every edit.
 
 use glam::Vec2;
 use serde_json::{json, Value};
@@ -15,22 +15,21 @@ use crate::arena::NodeId;
 use crate::document::element::DocKind;
 use crate::document::format::save;
 use crate::document::mutation::compose;
-use crate::document::mutation::ops::{DefaultsOp, DocMutation, NodeOp};
+use crate::document::mutation::ops::{DefaultsOp, DocMutation, NodeOp, PathOp};
 use crate::document::tests::writer_support::{request, single};
-use crate::document::values::LinkKind;
 use crate::document::writer::EditRequest;
 use crate::flow::MAX_LINE_GLYPHS;
 use crate::projection::stages::LINE_LAYS;
 use crate::projection::state::{LineState, UnitBody};
-use crate::projection::tests::maps::{ident, kid, load_map, merged, node, text_section};
+use crate::projection::tests::maps::{ident, kid, kids, load_map, merged, node, text_section};
 use crate::projection::tests::projection_fuzz::{check_projects, projection_counts};
 use crate::projection::tests::support::Projected;
 use crate::projection::Layer;
 
-/// Nodes 1 and 2, `apart` along x, joined by the line link `link` from
+/// Nodes 1 and 2, `apart` along x, joined by the link `link` from
 /// node 1, under the map's `defaults`.
 fn pair(apart: f32, defaults: Value, link: Value) -> Value {
-    let link = merged(json!({"to": 2, "kind": "line"}), link);
+    let link = merged(json!({"to": 2}), link);
     let small = json!({"min_size": [100.0, 50.0]});
     json!({"defaults": defaults, "nodes": [
         node(1, None, merged(small.clone(), json!({"links": [link]}))),
@@ -60,14 +59,14 @@ fn span(p: &Projected, path: NodeId) -> f32 {
     start.distance(end)
 }
 
-/// Whether `path` is drawn as portals, checked against every reader of
-/// it: a line has a curve and a body and no portal markers, and one drawn
-/// as portals the reverse.
+/// Whether `path` is drawn far, checked against every reader of it: a
+/// whole line has a curve and a body and no voices, a far one the
+/// reverse.
 fn far(p: &Projected, path: NodeId) -> bool {
-    let marks = p.projector.portal_marks(path).is_some();
-    assert_eq!(marks, p.projector.curve(path).is_none(), "a curve or two markers");
-    assert_eq!(marks, body(p, path) == 0, "a body or two markers");
-    assert_eq!(marks, p.projector.laid(path).is_none(), "a run or two markers");
+    let marks = p.projector.far_marks(path).is_some();
+    assert_eq!(marks, p.projector.curve(path).is_none(), "a curve or two voices");
+    assert_eq!(marks, body(p, path) == 0, "a body or two voices");
+    assert_eq!(marks, p.projector.laid(path).is_none(), "a run or two voices");
     marks
 }
 
@@ -99,29 +98,29 @@ fn there_and_back(p: &mut Projected, req: EditRequest) {
 /// The farthest along x, to a unit, that node 2 stands with the line
 /// `path` to it still drawn as one, from where it is one.
 fn longest_line(p: &mut Projected, path: NodeId) -> f32 {
-    let (mut line, mut portals) = (600.0, 60_000.0);
-    while portals - line > 1.0 {
-        let middle = ((line + portals) / 2.0_f32).floor();
+    let (mut whole, mut apart) = (600.0, 60_000.0);
+    while apart - whole > 1.0 {
+        let middle = ((whole + apart) / 2.0_f32).floor();
         put(p, 2, Vec2::new(middle, 0.0));
         if far(p, path) {
-            portals = middle;
+            apart = middle;
         } else {
-            line = middle;
+            whole = middle;
         }
     }
-    line
+    whole
 }
 
-/// A line is drawn as one up to the map's distance and as portals past
+/// A line is drawn whole up to the map's distance and far past
 /// it, the distance the built-in one where the map sets none: straight
-/// between its two ends, not between its nodes' corners. A line that
-/// draws as portals lays no body at all.
+/// between its two ends, not between its nodes' corners. A far
+/// line lays no body at all.
 #[test]
-fn test_far_line_past_the_distance_draws_as_portals() {
+fn test_far_line_past_the_distance_is_drawn_far() {
     for (defaults, beyond) in [
         (json!({}), 50_000.0),
-        (json!({"portal_beyond": 700.0}), 700.0),
-        (json!({"portal_beyond": 0.0}), 0.0),
+        (json!({"far_beyond": 700.0}), 700.0),
+        (json!({"far_beyond": 0.0}), 0.0),
     ] {
         // 100 wide: the ends are 100 nearer than the corners.
         for (span_of, want) in [(beyond, false), (beyond + 1.0, true)] {
@@ -140,10 +139,10 @@ fn test_far_line_past_the_distance_draws_as_portals() {
 }
 
 /// A line within the distance whose body needs more glyphs than a line may
-/// have draws as portals, and one that needs them all but one is drawn
+/// have is drawn far, and one that needs them all but one is drawn
 /// whole. Its lay stops at the bound, once.
 #[test]
-fn test_far_line_past_the_glyph_limit_draws_as_portals() {
+fn test_far_line_past_the_glyph_limit_is_drawn_far() {
     // The smallest type a line has here, so the glyphs run out first.
     let small = json!({"size": 0.5});
     let mut p = Projected::new(load_map(pair(600.0, json!({}), small)));
@@ -160,7 +159,7 @@ fn test_far_line_past_the_glyph_limit_draws_as_portals() {
     p.check().unwrap();
     LINE_LAYS.set((0, 0));
     put(&mut p, 2, Vec2::new(longest + 1.0, 0.0));
-    assert!(far(&p, path), "past the glyph limit it is portals");
+    assert!(far(&p, path), "past the glyph limit it is far");
     let (lays, glyphs) = LINE_LAYS.get();
     assert!(
         lays == 1 && glyphs <= MAX_LINE_GLYPHS,
@@ -170,7 +169,7 @@ fn test_far_line_past_the_glyph_limit_draws_as_portals() {
     // Far out along the canvas, where a pen no longer moves by a
     // glyph's width, a short line is held to the same bound.
     let far_out = json!({"defaults": {}, "nodes": [
-        node(1, None, json!({"position": [1.0e8, 0.0], "links": [{"to": 2, "kind": "line"}]})),
+        node(1, None, json!({"position": [1.0e8, 0.0], "links": [{"to": 2}]})),
         node(2, None, json!({"position": [1.0e8 + 1000.0, 0.0]})),
     ]});
     LINE_LAYS.set((0, 0));
@@ -202,7 +201,7 @@ fn test_far_line_cut_by_its_own_fit_stays_a_line() {
 fn test_far_line_dragged_across_a_limit_changes_once() {
     let small = json!({"size": 0.5});
     for (defaults, link_of, around, step) in [
-        (json!({"portal_beyond": 900.0}), json!({}), 1_000.0, 3.0),
+        (json!({"far_beyond": 900.0}), json!({}), 1_000.0, 3.0),
         (json!({}), small, 0.0, 1.0),
     ] {
         let mut p = Projected::new(load_map(pair(1_100.0, defaults, link_of)));
@@ -232,53 +231,102 @@ fn test_far_line_dragged_across_a_limit_changes_once() {
     }
 }
 
-/// Dragging one line across the distance lays no other line of its hub
-/// again, and moves none: the line stays among those that leave its side.
+/// A line dragged across the distance leaves its place among the lines on
+/// its node's side to them, and takes it again when it comes back (#427):
+/// another there is drawn, far or near, as in a map projected with it so,
+/// which without the first is a straighter one. A line on another side is
+/// not written again.
+///
+/// Controls, each seen red: a far line that keeps its place; its side not
+/// fanned again when it leaves.
 #[test]
-fn test_far_line_crossing_moves_no_other_line() {
+fn test_far_line_crossing_leaves_its_neighbors_its_room() {
     let small = json!({"min_size": [100.0, 50.0]});
-    let links = json!([{"to": 2, "kind": "line"}, {"to": 3, "kind": "line"}]);
-    let mut p = Projected::new(load_map(json!({"defaults": {"portal_beyond": 900.0}, "nodes": [
-        node(1, None, merged(small.clone(), json!({"links": links}))),
-        node(2, None, merged(small.clone(), json!({"position": [980.0, 0.0]}))),
-        node(3, None, merged(small, json!({"position": [500.0, 400.0]}))),
-    ]})));
-    let one = ident(&p.doc, 1);
-    let ids: Vec<NodeId> = one
-        .children(p.doc.tree().arena())
-        .filter(|&id| {
-            p.projector
-                .units
-                .get(&id)
-                .is_some_and(|u| matches!(u.body, UnitBody::Line(_)))
-        })
-        .collect();
-    let [moved, other] = ids[..] else { panic!("two lines") };
-    let before = p.projector.curve(other).unwrap().to_vec();
+    let map = |links: Value, x: f32| {
+        load_map(json!({"defaults": {"far_beyond": 900.0}, "nodes": [
+            node(1, None, merged(small.clone(), json!({"links": links}))),
+            node(2, None, merged(small.clone(), json!({"position": [x, 0.0]}))),
+            node(3, None, merged(small.clone(), json!({"position": [700.0, 200.0]}))),
+            node(4, None, merged(small.clone(), json!({"position": [0.0, 500.0]}))),
+        ]}))
+    };
+    let all = json!([{"to": 3}, {"to": 4}, {"to": 2}]);
+    let mut p = Projected::new(map(all.clone(), 980.0));
+    let ids = kids(&p.doc, ident(&p.doc, 1), DocKind::Link);
+    let [beside, below, moved] = ids[..] else { panic!("three lines") };
+    let curve = |p: &Projected| p.projector.curve(beside).unwrap().to_vec();
+    let alone = curve(&Projected::new(map(json!([{"to": 3}, {"to": 4}]), 980.0)));
+    let fanned = curve(&p);
+    assert_ne!(fanned, alone, "precondition: the two share a side");
     // A nudge that keeps the order at the hub and its side.
     for (x, want) in [(1_020.0, true), (980.0, false)] {
-        let node = ident(&p.doc, 2);
         let mutation = single(
             DocKind::Node,
             DocMutation::Node(NodeOp::SetPosition(Vec2::new(x, 0.0))),
         );
+        let node = vec![ident(&p.doc, 2)];
         p.doc
             .apply(
-                request(mutation, vec![node], "move"),
+                request(mutation, node, "move"),
                 crate::document::writer::ChangeSource::Action,
             )
             .unwrap();
         let changes = p.sync();
         assert_eq!(far(&p, moved), want);
-        assert_eq!(p.projector.curve(other).unwrap(), before, "the other line stands");
+        assert_eq!(curve(&p) == alone, want, "{x}: it has the side alone");
+        assert_eq!(curve(&p) == fanned, !want, "{x}: it shares the side");
         for layer in Layer::HIT_ORDER {
             for (glyph, _) in changes.journal(layer).touched() {
                 let of = p.projector.element_of(layer, glyph);
-                assert_ne!(of, Some(other), "not written again");
+                assert_ne!(of, Some(below), "not written again");
             }
         }
         p.check().unwrap();
     }
+}
+
+/// `far: true` draws a line, a link or a connector, as a far one however
+/// near its ends (#427), and the file keeps it.
+#[test]
+fn test_far_line_by_choice_at_any_distance() {
+    for chosen in [false, true] {
+        let mut map = pair(300.0, json!({}), json!({"far": chosen}));
+        map["nodes"][1]["parent"] = json!(1);
+        map["nodes"][1]["connector"] = json!({"far": chosen});
+        let mut p = Projected::new(load_map(map));
+        for (path, unit) in &p.projector.units {
+            if matches!(unit.body, UnitBody::Line(_)) {
+                assert_eq!(far(&p, *path), chosen);
+            }
+        }
+        p.check().unwrap();
+        let saved: Value = serde_json::from_str(&save(&p.doc).unwrap()).unwrap();
+        let kept = chosen.then_some(&Value::Bool(true));
+        assert_eq!(saved["nodes"][0]["links"][0].get("far"), kept);
+        assert_eq!(saved["nodes"][1]["connector"].get("far"), kept);
+        put(&mut p, 2, Vec2::new(340.0, 20.0));
+        p.check().unwrap();
+    }
+}
+
+/// A far line holds no place among the lines on its node's side (#427):
+/// another is drawn there as if it were alone.
+#[test]
+fn test_far_line_by_choice_leaves_the_others_their_course() {
+    let course = |links: Value| {
+        let small = json!({"min_size": [100.0, 50.0]});
+        let p = Projected::new(load_map(json!({"nodes": [
+            node(1, None, merged(small.clone(), json!({"links": links}))),
+            node(2, None, merged(small.clone(), json!({"position": [500.0, 200.0]}))),
+            node(3, None, merged(small, json!({"position": [900.0, -100.0]}))),
+        ]})));
+        let path = link(&p);
+        p.projector.curve(path).unwrap().to_vec()
+    };
+    let near = json!({"to": 2});
+    let alone = course(json!([near]));
+    assert_eq!(alone, course(json!([near, {"to": 3, "far": true}])));
+    assert_ne!(alone, course(json!([near, {"to": 3}])), "two whole lines fan");
 }
 
 /// What the ends carry (#421): the first words of the node the line leads
@@ -295,14 +343,14 @@ fn test_far_line_ends_carry_its_color_and_label() {
         "control_points": [[0.0, 80.0]],
         "label": {"spans": [{"text": "sister"}], "offset": -12.0},
     });
-    let mut map = pair(2_000.0, json!({"portal_beyond": 900.0}), dressed);
+    let mut map = pair(2_000.0, json!({"far_beyond": 900.0}), dressed);
     map["nodes"][1]["sections"] = json!([text_section("two")]);
     let doc = load_map(map);
     let text = save(&doc).unwrap();
     let mut p = Projected::new(doc);
     let path = link(&p);
     assert!(far(&p, path));
-    let [start, end] = p.projector.portal_marks(path).unwrap();
+    let [start, end] = p.projector.far_marks(path).unwrap();
     assert!(
         start.x > 150.0 && start.x < 350.0,
         "past node 1, toward node 2: {start}"
@@ -339,69 +387,68 @@ fn test_far_line_ends_carry_its_color_and_label() {
         Some(label)
     );
     assert_eq!(save(&p.doc).unwrap(), text, "the map is as it was");
-    assert!(text.contains("\"line\""), "and says a line");
+    assert!(!text.contains("\"far\""), "and does not say far");
     p.check().unwrap();
 }
 
-/// A link made the other kind, undone and redone, is what a full
-/// projection draws at each step, near and far, whatever hangs on it. The
-/// switch takes what the old kind held and the new one has no place for,
-/// so undoing it marks the link's placement while it is still the other
-/// kind; a link with nothing on it does not (the review of #419).
+/// A path made far, or no longer so, undone and redone, is what a full
+/// projection draws at each step, near and far, whatever hangs on it, and
+/// is drawn as it was once undone.
 #[test]
-fn test_link_kind_switched_undone_and_redone_with_what_hangs_on_it() {
+fn test_far_switched_undone_and_redone_with_what_hangs_on_it() {
     let text = |t: &str| json!({"spans": [{"text": t}]});
     let [label, start, end] = [text("far"), text("●"), text("▶")];
-    let line = [
+    let dressed = [
         json!({}),
         json!({"label": label}),
         json!({"cap_start": start}),
         json!({"cap_end": end}),
         json!({"label": label, "cap_start": start, "cap_end": end}),
     ];
-    let portal = [
-        json!([{}, {}]),
-        json!([{"label": label}, {}]),
-        json!([{}, {"label": label}]),
-    ]
-    .map(|ends| json!({"kind": "portal", "ends": ends}));
-    for dressed in line.into_iter().chain(portal) {
+    for (dressed, was) in dressed.iter().flat_map(|d| [(d, false), (d, true)]) {
         for beyond in [1_000.0, 5_000.0] {
-            let map = pair(2_000.0, json!({"portal_beyond": beyond}), dressed.clone());
+            let link_of = merged(dressed.clone(), json!({"far": was}));
+            let map = pair(2_000.0, json!({"far_beyond": beyond}), link_of);
             let mut p = Projected::new(load_map(map));
             let path = link(&p);
-            let kind = match dressed.get("kind") {
-                None => LinkKind::Portal,
-                Some(_) => LinkKind::Line,
-            };
-            let steps = compose::set_link_kind(&p.doc, &[path], kind).unwrap();
-            there_and_back(&mut p, EditRequest::new(steps, "kind"));
-            let marked = p.projector.portal_marks(path).is_some();
-            let want = kind == LinkKind::Portal || beyond < 1_900.0;
-            assert_eq!(marked, want, "{dressed} within {beyond}: drawn as it now is");
+            assert_eq!(
+                far(&p, path),
+                was || beyond < 1_900.0,
+                "{dressed} within {beyond}"
+            );
+            there_and_back(&mut p, far_op(path, !was));
+            assert_eq!(
+                far(&p, path),
+                !was || beyond < 1_900.0,
+                "{dressed} within {beyond}: switched"
+            );
         }
     }
 }
 
-/// A map's distance changed, a line link made a portal link and a line
-/// again, and the node it leads to resized, hidden, shown, folded away
+/// The edit that makes the path `path` far, or lets its length say.
+fn far_op(path: NodeId, on: bool) -> EditRequest {
+    let mutation = single(DocKind::Link, DocMutation::Path(PathOp::SetFar(on)));
+    request(mutation, vec![path], "far")
+}
+
+/// A map's distance changed, a link made far and not again, and the node it leads to resized, hidden, shown, folded away
 /// and unfolded, each undone and redone, then deleted: each is what a
-/// full projection draws, and a node's own portal end keeps clear of one
-/// drawn as portals.
+/// full projection draws, and two voices of one node keep apart.
 #[test]
 fn test_far_line_through_every_other_edit() {
     let small = json!({"min_size": [100.0, 50.0]});
-    let links = json!([{"to": 2, "kind": "line", "label": {"spans": [{"text": "far"}]}}, {"to": 2, "kind": "portal"}]);
+    let links = json!([{"to": 2, "label": {"spans": [{"text": "far"}]}}, {"to": 2, "far": true}]);
     let mut p = Projected::new(load_map(json!({"nodes": [
         node(1, None, merged(small.clone(), json!({"links": links, "sections": [text_section("One")]}))),
         node(3, None, merged(small.clone(), json!({"position": [2_000.0, 300.0]}))),
         node(2, Some(3), merged(small, json!({"position": [2_000.0, 30.0]}))),
     ]})));
-    let path = link(&p);
-    assert!(!far(&p, path));
+    let [path, other] = kids(&p.doc, ident(&p.doc, 1), DocKind::Link)[..] else { panic!("two links") };
+    assert!(!far(&p, path) && far(&p, other));
     let set = |p: &mut Projected, beyond| {
         let mut defaults = p.doc.defaults().clone();
-        defaults.portal_beyond = beyond;
+        defaults.far_beyond = beyond;
         let root = kid(&p.doc, p.doc.root(), DocKind::Defaults);
         let mutation = DocMutation::Defaults(DefaultsOp::Replace(Box::new(defaults)));
         let step = single(DocKind::Defaults, mutation);
@@ -409,22 +456,15 @@ fn test_far_line_through_every_other_edit() {
     };
     set(&mut p, Some(1_000.0));
     assert!(far(&p, path));
-    // The two ends at node 1 want one place, and are held apart.
-    let portal = p
-        .projector
-        .units
-        .iter()
-        .find_map(|(id, u)| matches!(u.body, UnitBody::Portal(_)).then_some(*id))
-        .expect("a portal link");
-    let marks = [path, portal].map(|id| p.projector.portal_marks(id).unwrap()[0]);
+    // The two voices at node 1 want one place, and keep apart.
+    let marks = [path, other].map(|id| p.projector.far_marks(id).unwrap()[0]);
     assert!(marks[0].distance(marks[1]) > 5.0, "apart: {marks:?}");
-    for kind in [LinkKind::Portal, LinkKind::Line] {
-        let steps = compose::set_link_kind(&p.doc, &[path], kind).unwrap();
-        there_and_back(&mut p, EditRequest::new(steps, "kind"));
+    for on in [true, false] {
+        there_and_back(&mut p, far_op(path, on));
     }
     assert!(far(&p, path));
     // The node it leads to, 2, a child of 3.
-    let before = p.projector.portal_marks(path).unwrap();
+    let before = p.projector.far_marks(path).unwrap();
     let grown = NodeOp::SetMinSize(Some(Vec2::new(100.0, 400.0)));
     for (id, op, drawn) in [
         (2, grown, true),
@@ -438,9 +478,9 @@ fn test_far_line_through_every_other_edit() {
             &mut p,
             request(single(DocKind::Node, DocMutation::Node(op)), at, "node"),
         );
-        assert_eq!(p.projector.portal_marks(path).is_some(), drawn);
+        assert_eq!(p.projector.far_marks(path).is_some(), drawn);
     }
-    let after = p.projector.portal_marks(path).unwrap();
+    let after = p.projector.far_marks(path).unwrap();
     assert!(after[1].y > before[1].y, "by the taller node: {after:?}");
     set(&mut p, Some(5_000.0));
     assert!(!far(&p, path));
@@ -449,10 +489,10 @@ fn test_far_line_through_every_other_edit() {
     let steps = compose::delete(&p.doc, &[two]).unwrap();
     p.apply(EditRequest::new(steps, "delete")).unwrap();
     p.check().unwrap();
-    assert!(p.projector.portal_marks(path).is_none(), "gone with its node");
+    assert!(p.projector.far_marks(path).is_none(), "gone with its node");
 }
 
-/// The issue's map (#230): the 2,843 line links a 64 KiB file has room
+/// The issue's map (#230): the 2,843 links a 64 KiB file has room
 /// for, between two nodes as far apart as a line may be drawn, in the
 /// smallest type. What is laid is held to [`MAX_LINE_GLYPHS`] a line,
 /// counted; on six of them, since what a line lays is its own.
@@ -464,7 +504,7 @@ fn test_far_line_bounds_the_work_of_a_small_map() {
         (1.0e9, json!({"size": 0.5}), false),
     ] {
         let lines = 6;
-        let links = vec![json!({"to": 2, "kind": "line"}); lines];
+        let links = vec![json!({"to": 2}); lines];
         let map = json!({"defaults": {"link": style}, "nodes": [
             node(1, None, json!({"min_size": [100.0, 50.0], "links": links})),
             node(2, None, json!({"min_size": [100.0, 50.0], "position": [apart, 0.0]})),

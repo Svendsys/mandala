@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! [`Rows`]: a row of a node's content — its sections, its links, a
-//! frame's rings, the spans of a section, a ring, a path, a cap, a label
-//! or a portal end — held as a way to reach each row, never as a list of
+//! frame's rings, the spans of a section, a ring, a path, a cap or
+//! a label — held as a way to reach each row, never as a list of
 //! every row's DTO (ruling R19.1 on #236).
 //!
 //! **Why.** A node may hold any number of rows, so a node whose DTO held

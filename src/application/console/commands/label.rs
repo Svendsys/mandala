@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! `label` — the labels of the selected connectors and line links, on
+//! `label` — the labels of the selected connectors and links, on
 //! the one writer (V1-C6, #247; design §5.6, §6.1). One line is one
 //! request, so one undo entry, however many paths are selected.
 //!
@@ -9,15 +9,10 @@
 //!   0 to 1, or `start`, `middle`, `end`) and its distance from it;
 //!   without `text=` only the paths that have a label are reached;
 //! - `label delete` removes them.
-//!
-//! A portal link's labels are its ends': the single-line editor edits
-//! one from a double-click on it (ruling K4 on #249), so a portal link
-//! alone is refused, naming that route, and one beside a path is passed
-//! over.
 
 use super::Command;
 use crate::application::console::parser::Args;
-use crate::application::console::predicates::line_path_selected;
+use crate::application::console::predicates::path_selected;
 use crate::application::console::spec::descent::Stop;
 use crate::application::console::spec::kvs::{self, Pair};
 use crate::application::console::spec::route::{self, Routes};
@@ -80,7 +75,7 @@ pub const COMMAND: Command = Command {
     name: "label",
     aliases: &[],
     summary: "Set the text, place and offset of the selected paths' labels, or delete them",
-    applicable: line_path_selected,
+    applicable: path_selected,
     grammar: &GRAMMAR,
     synonyms: &["connector", "edge", "caption", "position"],
     execute: execute_label,
@@ -105,9 +100,7 @@ fn execute_label(args: &Args, eff: &mut ConsoleEffects) -> ExecResult {
         },
         _ if pairs.is_empty() => ExecResult::err(usage::no_arguments_message(&GRAMMAR)),
         _ => {
-            let steps = fields(&pairs)
-                .map_err(Into::into)
-                .and_then(|fields| path::label(eff.document(), &fields));
+            let steps = fields(&pairs).and_then(|fields| path::label(eff.document(), &fields));
             super::edit(eff, steps, "label")
         }
     }

@@ -10,7 +10,7 @@ Mandala is a mindmap application; Baumhard is the glyph-animation
 library it is built on. They are one project
 ([`CODE_CONVENTIONS.md §1`](./CODE_CONVENTIONS.md)). Together they
 have accumulated a vocabulary — `GlyphArea`, `MutatorTree`, `Channel`,
-`Portal`, `ZoomVisibility`, `Projector`, `GlyphLayers`,
+`ZoomVisibility`, `Projector`, `GlyphLayers`,
 and so on — that sits deliberately across the thin line between *user*
 and *developer*. The project aims to expose as much power to end
 users as the architecture will carry, so even a curious non-programmer
@@ -77,7 +77,7 @@ clone-edit-reinsert. See
 
 ### Everything is glyphs
 
-Text, borders, connection lines, portal markers, console chrome,
+Text, borders, connection lines, console chrome,
 selection highlights — every visual element is a positioned font
 glyph. There are no rectangle-shader UIs, no bitmap sprites, no
 icon atlases. Introducing a new visual is a question of "what glyph
@@ -405,7 +405,7 @@ glyphs to the screen.
 
 When something visible has characters in it, a
 `GlyphArea` represents it: mindmap node text, connection glyphs,
-portal icons, console lines, FPS overlay digits. The struct
+console lines, FPS overlay digits. The struct
 carries everything the renderer needs to shape and draw that text
 — position, render bounds, font scale and line-height, per-span
 color/font overrides ([`ColorFontRegions`](#colorfontregions)), an
@@ -461,7 +461,7 @@ layered on top. It never splits into one element per glyph.
 
 A box flow (a section, a label) is a `RunShape::Box` — the shaped
 box, drawn whole with its top-left at the run's `origin`. A path flow
-(a frame ring, a connection, a portal marker) is a `RunShape::Path` —
+(a frame ring, a connection, a far line's trail) is a `RunShape::Path` —
 the shaped run *the placement refers to* (the rescaled or filled run
 when placement returned one) plus its `PlacedRun`, one canvas position
 per placed glyph. Both hold `Arc`s, so cloning a run for a journal's
@@ -505,7 +505,7 @@ them once C3 wires its projector to it.
 There is none (V1-B12, design D12, replacing V1-B6's `Fill`): a map
 has exactly one background, the color every frame is cleared to, and
 every other color it draws comes from a glyph — text, frames, rings,
-connectors, links, labels, portal ends, ornaments. The document holds
+connectors, links, labels, ornaments. The document holds
 the background as the map's own field (`MapData::background`, a
 literal or a theme variable, black when unset), resolved by
 `document::resolve::resolve_background`. A mutation naming a fill is
@@ -1407,8 +1407,8 @@ replaces; nothing in the app uses it until the cut-over (V1-C3).
   theme, a palette, the defaults, a depth — and
   `document::deps::inputs_changed` maps a change of one element onto
   them, so moving or resizing a node dirties no resolution, and
-  dragging a label or a portal marker dirties no text resolution. A connector's, portal marker's, label's or
-  frame's size and color stay in their own flow and never come from
+  dragging a label dirties no text resolution. A connector's, link's,
+  label's or frame's size and color stay in their own flow and never come from
   the node's text.
 - **Shape rules** (`document::shape::validate_shape`) say which kind
   may hold which — `Document::validate_subtree` judges a detached
@@ -1459,7 +1459,7 @@ applies them with history.
   earlier steps left it — one walk cannot split a span twice and style
   the middle, or merge a run of three. The composite builders
   (`document::mutation::compose`: `create_child`, `delete`, `reparent`,
-  `set_link_kind`, `style_range`, `insert_text`, `delete_text`,
+  `style_range`, `insert_text`, `delete_text`,
   `split_section`, …) return the steps of each change whose shape is
   not obvious; the writer runs them on one journal builder, all or
   nothing.
@@ -1700,7 +1700,7 @@ macro tiers, which could run console lines from a map someone sent.
 The one text primitive: a sequence of spans plus a layout. A section
 or a label is a **box** flow — its spans shaped as lines broken at
 `\n` only, in a box that grows to fit them (`shape_box`). A frame
-ring, a connector, a line link and a portal marker are **path**
+ring, a connector and a link are **path**
 flows: shaped once as a single line (`shape_run`), then placed around
 the node's outline (`place_on_closed`), along the connection curve
 (`place_on_open`) or at a point (`place_at_point`) — shape once, place
@@ -1729,7 +1729,7 @@ element.
   a horizontal stretch, a line apart along a vertical one, blended on a
   curve and turning smoothly through a sharp corner — the way ASCII art
   makes one. That is the box step, which `Repeat` rings take. A
-  connector's or a line link's `Repeat` ornament is laid instead as
+  connector's or a link's `Repeat` ornament is laid instead as
   whole glyphs evenly gapped from node to node (`place_pitched`, #296):
   as many inks as bring every gap, box to box, nearest the pattern's
   own, whichever way the path runs (two marks the font sets touching
@@ -1916,7 +1916,7 @@ proportional to what changed** (design §12, V1-B7 #241). Nothing reads
 the layers to learn what the document is, and nothing flows back.
 
 - **`GlyphLayers`** are five glyph trees — sections, frames,
-  connections, labels, portals; there is no fill layer (D12) — each
+  connections, labels, voices; there is no fill layer (D12) — each
   mirroring the visible nodes as nested `Void` groups (child groups on
   `CHILD_GROUP_CHANNEL`), a group's own `GlyphRun`s under it in
   document order. `format/projection.md` says what is drawn where.
@@ -1931,9 +1931,8 @@ the layers to learn what the document is, and nothing flows back.
   Its **`LayerChanges`** are the five journals, which the renderer
   discards once it has read them.
 - **Units and stages.** A unit is an element that draws runs of its own
-  — a section, a ring, a connector or line link (body, caps, label), a
-  portal link (each end's marker and label). A line too long to follow
-  is drawn as a portal link is; see below. A node carries its facts
+  — a section, a ring, a connector or a link (body, caps, label, and
+  the two voices it has while it is a far line; see below). A node carries its facts
   down (`Stage::Carry`: its palette binding, effective opacity and zoom
   window, from its parent's — never climbed for, ruling R16) and
   measures itself (`Stage::Geometry`: its drawn rectangle from its
@@ -1957,58 +1956,71 @@ the layers to learn what the document is, and nothing flows back.
   their whole length they keep clear of each other: two that would come
   too near turn toward their other ends sooner (`geometry::untangle`).
   Each junction is fanned once an update, after every path's ends are
-  found, and only the paths whose fan changed are laid again. Portal
-  ends with no `border_t` that face one way at a node are held apart
-  along its outline (`geometry::held_apart`), and clear of the paths
-  leaving the node and of the ends there whose `border_t` is set (#394):
-  wherever a path's body or caps come within the band the unset ends
-  take, that ink walls off the place along the outline nearest it
-  (`geometry::portal_walls`), as a set end that reaches into the band
-  walls off its own, and the unset ends take the nearest free places
-  (`geometry::held_clear`). A crowded stretch sheds ends, one at a time,
-  to the nearest stretch with room either way round, clockwise on a tie;
-  where neither way has room, to the one an end overflows least, if that
-  lowers the overflow; the stretches are gone round until none sheds.
-  The ends of a stretch left overflowing may then
-  sit on a path or a set end; the ends of any other stay clear of both,
-  and give way only where two unset ends would overlap otherwise, which
-  they never do while their widths fit the perimeter
-  (`geometry::held_round`). No end is left on a path or a set end while
-  a whole free place for it stands open: it takes the nearest one, and
-  the stretches are gone round again. A node's sides are
-  fanned before its portal ends are held, so the walls are the fans';
-  its ends are held again whenever a side there is fanned, or a fan at
-  a path's other end changes the path. Portal ends never move a path,
-  so a drag that sets an end's `border_t` moves no connector.
-- **Far lines** (#316, `Projector::line_place`). A connector or a line
-  link whose ends lie further apart than `defaults.portal_beyond`
-  (`PORTAL_BEYOND`, 50,000 units) or whose body needs more than
-  `MAX_LINE_GLYPHS` (16,384) is drawn at its two ends alone, kept in
-  its `LineState::far`.
-  The first is read from its ends before anything is laid; the second is
-  what its one lay reports when it stops there (`Trace::capped`), so
-  nothing is counted ahead of it or laid twice. Both are read from the
-  line as it is and never from how it was drawn before, so an edit and a
-  full projection agree, and a drag across a limit changes the form
-  once. A far line keeps its place in its sides' junctions, so the lines
-  beside it do not move. The document holds the same line either way:
-  `Projector::portal_marks` is where its ends are, for the view.
-- **Far voices** (#421, `projection/voice.rs`). What a far line draws at
-  a node: a **trail**, the line's own text as one run of a few beats
-  that shrink and fade toward the other node (`place_trail`, one span a
-  beat), then the **words**, the first whole words of the node it leads
-  to, and the line's label beside the trail. `Projector::face` fits the
-  two to what lies between the nodes, by what each really reaches along
-  the way as it lies: the second label goes first, then the words, then
-  both trails shorten evenly. Once every line at a node is laid, its voices are
-  leaned apart round it (`lean`): each takes the least of a fixed set of
-  turns that keeps it clear of the node, its lines, the voices before
-  it and their texts, and never reaches past its half of the way to the
-  line's other voice; a budget shared by the node (`MOST_TRIES`) bounds
-  how many are tried, and the voices past it go their own way and look
-  at nothing. The words read the other node's text (`Text` of its
-  section), so an edit there re-shapes them and nothing else of the map.
-  A far voice hides behind a node in its way as a path does.
+  found, and only the paths whose fan changed are laid again.
+- **Far lines** (#316, #427, `Projector::line_place`). A connector or a
+  link whose own `far` is on, whose ends lie further apart than
+  `defaults.far_beyond` (`FAR_BEYOND`, 50,000 units) or whose body needs
+  more than `MAX_LINE_GLYPHS` (16,384) is drawn at its two ends alone,
+  kept in its `LineState::far`. The first two are read before anything
+  is laid; the third is what its one lay reports when it stops there
+  (`Trace::capped`), so nothing is counted ahead of it or laid twice.
+  All are read from the line as it is and never from how it was drawn
+  before, so an edit and a full projection agree, and a drag across a
+  limit changes the form once. A far line holds no place at its nodes'
+  sides: the lines drawn whole lie as if it were not there, so when one
+  crosses the limit its neighbors take the room it leaves and straighten
+  a little (one far for its glyphs alone, known only once laid, keeps
+  its place). The document holds the same line either way:
+  `Projector::far_marks` is where its ends are, for the view.
+- **Far voices** (#421, #427, `projection/voice.rs`). What a far line
+  draws at a node: a **trail**, the line's own text as one run of a few
+  beats that shrink and fade toward the other node (`place_trail`, one
+  span a beat), then the **words**, the first whole words of the node it
+  leads to, and the line's label beside the trail. Its letters are read
+  as the whole line's are at that end (`EndAir::reads_back`), toward the
+  node or away from it, by where the voice leans; the fade follows the
+  order the beats are laid in, whatever script they are of
+  (`voice::trail_spans`); a word of the other direction inside a
+  right-to-left text is read down a steep trail with the rest
+  (`TrailLay::read`).
+  - *Where it starts.* With `auto` anchors a voice faces the other node:
+    it starts at the place on its own node's outline nearest to the
+    straight way there (`Rim`), whatever side the whole line would leave
+    by. A set anchor keeps its side.
+  - *What fits.* `Projector::face` fits the two to what lies between the
+    nodes, by what each really reaches along the way as it lies: the
+    trails shorten first, evenly, to five beats (`voice::SHORTEST`); then
+    the second label goes, then the words, and the trails take back the
+    room. Two nodes so near that no beat of each fits share one mark,
+    midway between their rings (`FarState::shared`).
+  - *Keeping apart.* Once every line at a node is laid, its voices are
+    leaned apart round it (`lean`): each takes the least of a fixed set
+    of shifts along its outline and turns (`voice::ways`) that keeps it
+    clear of the node, its lines, the voices before it and their texts,
+    and never reaches past its half of the way to the line's other
+    voice; a budget shared by the node (`MOST_TRIES`) bounds how many
+    are tried, and the voices past it go their own way and look at
+    nothing.
+  - *What its texts keep clear of elsewhere.* The regions of other
+    nodes, rings included, and the texts of other nodes' voices — each
+    of those where it would be with nothing in its way
+    (`FarState::still`, on the hit grid as `Projector::stills`), not
+    where it ended up, so one voice giving way moves no other and nothing
+    cascades. And, as the weakest wish, every line drawn whole
+    (`Projector::whole`, `projection/whole.rs`: the ink of its glyphs,
+    its label, and the way between glyphs, on the same grid), for words
+    with a line through them read as struck out: of the ways that meet
+    the least of all else, the one with the fewest texts struck, looked
+    for within a budget of its own (`MOST_ASKS`). No line is laid by
+    where a voice is, so this starts no cascade either. The box round
+    every place a node's voices looked at is kept (`Projector::looks`),
+    and a region, such a text or a line that comes or goes there leans
+    that node's voices again, and no other's. A trail may pass behind a
+    node, and may cross a line elsewhere.
+
+  The words read the other node's text (`Text` of its section), so an
+  edit there re-shapes them and nothing else of the map. A far voice
+  hides behind a node in its way as a path does.
 - **Nodes hide the paths behind them** (#332, `projection/behind.rs`). A
   node's contents take priority over every path that does not end at
   it. Once every path is laid (`Stage::Hide`, its own phase), a glyph of
@@ -2037,11 +2049,11 @@ the layers to learn what the document is, and nothing flows back.
   `Geometry`, `Size`, `Visibility`, `Opacity`, `Parent`, `Inner` and
   `Reach` of an element), keyed by the stage that read it. The change
   records' `inputs` and `rows` (ruling B7.2) seed it, and a touched
-  element seeds only the stage its unclassified fields feed: a label, a
-  portal end or a cap its unit's placement, a section's offset its box,
+  element seeds only the stage its unclassified fields feed: a label or
+  a cap its unit's placement, a section's offset its box,
   a line's anchors, control points and zoom window its ends, which lay
   it — its resolution only when a field that resolution read changed.
-  So a drag — of a node, a section, a label, a portal marker or a
+  So a drag — of a node, a section, a label or a
   control point, geometry only — reaches geometry and placement and
   resolves and shapes nothing. Nothing is listed by hand; the oracle test
   holds the index to it, comparing the incremental layers with a full
@@ -2086,9 +2098,9 @@ explainer for it is V1-E4's (#256).
 `DocElement` is the element type of the document's tree (a `Tree<E>`,
 §1): the map at the root, its theme, palettes and defaults, and the
 nodes — each holding its sections and their spans, its frame and its
-rings, its connector to its parent, and its links with their labels,
-caps and portal ends. Each kind is a `DocKind`. A node's channel is
-its own, a portal end's is its end, every other kind's is 0: the key a
+rings, its connector to its parent, and its links with their labels
+and caps. Each kind is a `DocKind`. A node's channel is
+its own, every other kind's is 0: the key a
 document mutator routes on ([`format/mutations.md`](./format/mutations.md)
 §"The document's kinds and predicate fields"). Values are typed
 (`document::values`): a color, a size or a shape is parsed once, at
@@ -2312,8 +2324,8 @@ Mouse-down does not commit to a drag yet — the user might be clicking,
 or might be about to drag. `Pending` holds the press's position, what
 it hit (`ClickHit`: an element, or empty canvas, through
 `Projector::hit`) and what it grabbed (`live::grab::Grab`: a handle of
-the [handle chrome](#handle-chrome), asked first, or a label or a
-portal end); `PendingRight` is its right-button counterpart. Once
+the [handle chrome](#handle-chrome), asked first, or a
+label); `PendingRight` is its right-button counterpart. Once
 movement crosses the drag threshold the state becomes what the press
 grabbed or landed on — `Dragging`, a [live interaction](#live-interaction)
 on its transaction — or `Panning`, or, with Shift on empty canvas,
@@ -2427,13 +2439,11 @@ gestures (`live::Gesture`): moving nodes (with their subtrees unless
 Alt; the selection with Shift, which the grabbed node joins), moving a
 section (any section of the node NodeEdit is editing), a node's or a
 section's resize handle, a path's anchor, control point or midpoint
-handle, a label, a portal end. A label and a portal
-end are drawn where the pointer takes them, at the place on them the
+handle, a label. A label
+is drawn where the pointer takes it, at the place on it the
 press held: the drag's travel from where they were drawn at the press,
-through the projector's inverses of where it draws them
-(`Projector::label_place_at`, `Projector::portal_place_at`, which takes
-off a portal end's marker and label reach and solves a sharp corner on
-its offset curve). The contextual picker begins at its opening, stages
+through the projector's inverse of where it draws it
+(`Projector::label_place_at`). The contextual picker begins at its opening, stages
 the color it shows once a frame and commits on `☸`; the standalone
 palette (`color picker on`, `OpenColorPicker`) holds none. While a
 contextual picker is open, the selection tint stands down where its axis
@@ -2475,7 +2485,7 @@ from app state and the projector's reads, never from a glyph layer
 (`view/caret.rs`) is a chrome glyph placed where the projector drew the
 caret's grapheme: in a section's shaping (`Projector::section_box`), or
 in the run the owner draws — a label's box, the placed glyphs of a
-ring, a cap, a portal end or a path's content, each glyph mapped back
+ring, a cap or a path's content, each glyph mapped back
 to its grapheme through the span and bytes shaping recorded for it —
 and, for an owner that draws none of its own text, where the owner is
 drawn (`Projector::label_pos`, `Projector::point_along`). The
@@ -2596,9 +2606,10 @@ and placement by `Arc`, so keeping it never shapes.
   sibling no journal names. No other element is looked at.
 - **`encode`** hands every run to the frame's
   [positioned-glyph pass](#glyphrun), in draw order: sections, frames,
-  connections, labels, portals, each in tree order, under the
-  screen-space chrome and under the open overlay's runs. While a color
-  wheel is open it hands them over [hushed](#the-hush). The pass applies the
+  connections, labels, voices, each in tree order, after the canvas
+  trees' runs, under the screen-space chrome and under the open
+  overlay's runs. While a color wheel is open it hands them over
+  [hushed](#the-hush). The pass applies the
   camera and each run's zoom window at draw time; `encode` takes
   `&self`, so a pan or a zoom applies nothing and writes no render
   state. The instances are built per frame from the kept runs, as the
@@ -3117,7 +3128,7 @@ The steal / release shell the map's two text editors sit in (design §9;
 V1-C8 #249): the **section text editor** (`src/application/app/text_edit/`,
 both targets), multi-line, on one section's spans, and the **single-line
 editor** (`app/single_line_edit/`, native), on a label, a ring's poem, a
-cap, a portal end's text or a path's content. Each session is a writer
+cap or a path's content. Each session is a writer
 transaction (`Interaction::TextEdit`, `Interaction::SingleLineEdit`):
 its `Draft` holds an `EditBuffer` — the owner's spans and the style
 they inherit (`baumhard::document::edit_buffer::EditBuffer`), edited
@@ -3130,9 +3141,7 @@ undo while it is open cancels it (R36). A double-click edits the exact
 element its first press hit, and `LabelEditOnSelection` or
 `path label edit` on a path with no label inserts one, which a cancel or
 an empty commit takes away again (ruling K3 on #249); an empty commit on
-a label that was there removes it. A portal link's labels are its ends': asked
-of the link, the single-line editor refuses, naming the double-click on
-an end's label (ruling K4).
+a label that was there removes it.
 
 While an editor is open it owns the keyboard: the console first, then
 the single-line editor, then the section editor (`event_keyboard.rs`,
@@ -3215,10 +3224,10 @@ are the
 [Screenshot capture](#screenshot-capture)), `record` (see
 [Frame-sequence recording](#frame-sequence-recording)), `clock` (see
 [App clock](#app-clock)), `open`, `new`, `node`, `section`, `frame`,
-`range`, `path`, `link`, `label`, `portal`, `theme`, `defaults`,
+`range`, `path`, `link`, `label`, `theme`, `defaults`,
 `zoom`. The field verbs (`color`, `font`, `node`, `section`,
 `frame`, `range`, `theme`, `defaults`, `zoom`; V1-C5) and the path
-verbs (`path`, `link`, `label`, `portal`; V1-C6) are thin readers over
+verbs (`path`, `link`, `label`; V1-C6) are thin readers over
 `crate::application::fields`, which the keybinds' Actions share, one
 request and one undo entry a line.
 Visuals draw a rounded box-drawing frame; content is clipped via
@@ -3575,7 +3584,7 @@ clipboard is the only one.
 
 `src/application/clipboard.rs`: what a copy, a cut and a paste take
 from and give to each kind of selected element — a section, part of
-one, a node, a path, a label, a portal end — each cut and paste one
+one, a node, a path, a label — each cut and paste one
 request on the document's writer. Failures on native are silent by
 construction — an interactive path must not panic, and a clipboard
 that is merely unavailable is not worth a log line per keystroke — and
@@ -3642,8 +3651,7 @@ the node (`#3 links[1].ends[0]: …`, `#3 connector.content: …`,
 as Markdown and `verify` the loader's verdict plus warnings for what
 loads but is probably a mistake (a verb nothing refers to, a
 presentation no verb's step names, a node saved hidden that nothing can
-reveal, a visible frame with no rings, a portal whose ends both draw
-nothing, a verb, theme variable or palette a map's own edit or
+reveal, a visible frame with no rings, a verb, theme variable or palette a map's own edit or
 presentation names that the map does not define, an installed font
 family the map names that the machine running it lacks). What it counts
 includes the map's edits (`EditDef::mentions`, one walk that names every
@@ -3655,9 +3663,7 @@ or its body), at any depth — is referred to, whether or not anything
 runs the edit, since keybinds, the console and macros run edits from
 outside the map. In general, which elements an edit reaches is decided
 when it runs, so `verify` does not narrow by reach: with an edit in the
-map that writes `set_hidden: false` no hidden node is reported, and
-with one that writes a portal end's non-empty `set_content` no empty
-portal is. No edit can add a ring, so none can make an empty frame
+map that writes `set_hidden: false` no hidden node is reported. No edit can add a ring, so none can make an empty frame
 draw something, and that warning stands. The same walk reports each
 verb, theme variable (`var(name)` in any color) and palette an edit or a
 presentation writes (`PresentationDef::mentions`), with the key the file

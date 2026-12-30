@@ -9,7 +9,7 @@
 //! D5) — [`shape_box`](crate::flow::shape_box). Everything else is a
 //! **path** flow: a frame's rings run around the node's
 //! [outline](crate::flow::outline()), a connector's or link's content
-//! along its [curve](crate::flow::Curve), a portal marker at a point. A
+//! along its [curve](crate::flow::Curve), a far line's words at a point. A
 //! path flow is shaped once as a single line
 //! ([`shape_run`](crate::flow::shape_run)) and then placed
 //! ([`place_on_closed`](crate::flow::place_on_closed),
@@ -54,8 +54,8 @@ mod span;
 pub use curve::{chain_point, Curve};
 pub use outline::{offset, offset_keeping_corners, outline, ring_offset, Outline, Rect};
 /// The arc-length walk, for the projection's single-point questions — a
-/// label at a fraction of its curve, a portal end at a fraction of its
-/// outline (V1-B7) — answered by the walk placement itself uses.
+/// label at a fraction of its curve, a voice's start at a fraction of its
+/// node's outline — answered by the walk placement itself uses.
 pub(crate) use path::ArcPath;
 /// A curve in its own frame, in `f64`: what a path's distances are
 /// measured on, its table's and the projection's samples' (#313, #356).
@@ -97,7 +97,7 @@ pub(crate) use place::halves::SHAPE_NOTDEF_STEPS;
 /// The projection harness's ceiling on a frame's work, and its mark (#400).
 #[cfg(any(test, fuzzing))]
 pub(crate) use place::halves::{FRAME_CEILING, FRAME_CUT};
-/// What a connector's or a line link's body may take, its one reshape
+/// What a connector's or a link's body may take, its one reshape
 /// included: what the projection harness holds each body to (#387).
 #[cfg(any(test, fuzzing))]
 pub(crate) use place::open_work_steps;
@@ -112,7 +112,7 @@ pub(crate) use place::pitch::LAST_PITCHED;
 #[cfg(test)]
 pub(crate) use place::LAST_RING;
 /// The most steps a placement along an open path took: what the
-/// projection harness holds each connector's and line link's body to
+/// projection harness holds each connector's and link's body to
 /// (#387).
 #[cfg(any(test, fuzzing))]
 pub(crate) use place::MOST_OPEN_LAY;
@@ -127,6 +127,13 @@ pub(crate) use place::MOST_RING_LAY;
 /// work to (#400).
 #[cfg(any(test, fuzzing))]
 pub(crate) use place::MOST_RING_SEARCH;
+/// A placement along an open path held to a cap, and whether it stopped
+/// there: what a connector and a link are laid with (#316).
+pub(crate) use place::{
+    halves::letters::{EndAir, Reading},
+    pitch::{place_pitched_capped, place_trail, TrailEnd, TrailLay},
+    place_on_open_capped, Trace,
+};
 /// The one reshape a placement along an open path may run past its
 /// budget, and the frame budget's test seam, which the projection's test
 /// of a connector's body reads (#387).
@@ -135,12 +142,6 @@ pub(crate) use place::{halves::BUDGET_OVERRIDE, path_reshape_steps};
 pub use place::{
     pattern_gap, place_at_point, place_on_closed, place_on_open, place_pitched, PathEnd, PlacedGlyph,
     PlacedRun, RingLayout, MAX_LINE_GLYPHS, MAX_PLACED_GLYPHS,
-};
-/// A placement along an open path held to a cap, and whether it stopped
-/// there: what a connector and a line link are laid with (#316).
-pub(crate) use place::{
-    pitch::{place_pitched_capped, place_trail, TrailEnd, TrailLay},
-    place_on_open_capped, Trace,
 };
 /// Whether shaping hands a character to cosmic-text as a space, a run
 /// being one line: what the projection harness's bound reads a ring's

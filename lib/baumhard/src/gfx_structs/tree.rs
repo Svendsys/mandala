@@ -480,7 +480,7 @@ fn bvh_find(
                     // `Tree::descendant_at` backs both the canvas-role
                     // routing and `document::hit_test`'s node and
                     // section picking — so this was a whole-app edge
-                    // defect, not a portal one.
+                    // defect.
                     //
                     // Subtracting the same `min` from both sides makes
                     // the boundary compare exact. For a rectangle the

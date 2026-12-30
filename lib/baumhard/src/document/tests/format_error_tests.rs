@@ -255,8 +255,8 @@ fn test_an_error_inside_a_row_inside_a_row_names_its_full_path_and_its_exact_pla
     // Each row is checked by a reader of its own (`format/rows.rs`): an
     // error three rows down — a span of the label of a link — is still
     // named at its whole path and its exact line and column.
-    let link = r#"{"to":2,"kind":"line","label":{"spans":[{"text":"a"},{"text":"b","italic":"x"}]}}"#;
-    let node = format!(r#"{{"id":1,"position":[0,0],"links":[{{"to":2,"kind":"line"}},{link}]}}"#);
+    let link = r#"{"to":2,"label":{"spans":[{"text":"a"},{"text":"b","italic":"x"}]}}"#;
+    let node = format!(r#"{{"id":1,"position":[0,0],"links":[{{"to":2}},{link}]}}"#);
     let nodes = format!("{},\n{}", node_of(2, ""), node);
     let json = map_with("", &nodes);
     let error = rejection(&json);

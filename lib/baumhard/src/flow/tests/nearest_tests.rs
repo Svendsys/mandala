@@ -13,7 +13,7 @@ use crate::flow::path::ArcPath;
 use crate::flow::{outline, Outline, Rect};
 
 /// `outline` walked clockwise from the start of its top side, its tables
-/// a unit apart: how the projection measures a portal end's place.
+/// a unit apart: how a place round a node is measured.
 fn walked(outline: &Outline) -> ArcPath {
     let start = StartPoint {
         edge: Edge::Top,

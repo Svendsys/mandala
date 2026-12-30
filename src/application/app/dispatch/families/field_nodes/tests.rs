@@ -375,7 +375,7 @@ const CASES: &[Case] = &[
         name: "color of a link",
         select: Select::Link(3),
         input: Input::Line("color border=palette(text)"),
-        edits: &[("{\"to\": 2, \"kind\": \"line\"}", "{\"to\": 2, \"kind\": \"line\", \"color\": \"palette(text)\"}")],
+        edits: &[("{\"to\": 2}", "{\"to\": 2, \"color\": \"palette(text)\"}")],
     },
     Case {
         name: "color of a range across clusters",

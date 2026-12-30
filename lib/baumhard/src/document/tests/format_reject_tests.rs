@@ -386,16 +386,7 @@ fn test_a_missing_required_key_is_refused() {
         "nodes[0].sections[0].spans[0]",
         missing("text"),
     );
-    rejects(
-        &map_of(r#","links":[{"kind":"line"}]"#),
-        "nodes[0].links[0]",
-        missing("to"),
-    );
-    rejects(
-        &map_of(r#","links":[{"to":1}]"#),
-        "nodes[0].links[0]",
-        missing("kind"),
-    );
+    rejects(&map_of(r#","links":[{}]"#), "nodes[0].links[0]", missing("to"));
     rejects(
         &map_of(r#","frame":{"fit":{"once":{}}}"#),
         "nodes[0].frame.fit.once",
@@ -530,10 +521,6 @@ fn test_a_name_written_as_an_object_is_refused() {
         "nodes[0].sections[0].align",
     );
     rejects_as_invalid(
-        &map_of(r#","links":[{"to":1,"kind":{"line":null}}]"#),
-        "nodes[0].links[0].kind",
-    );
-    rejects_as_invalid(
         &map_of(r#","frame":{"direction":{"clockwise":null}}"#),
         "nodes[0].frame.direction",
     );
@@ -569,10 +556,6 @@ fn test_a_spelling_the_schema_does_not_list_is_refused() {
         &map_of(r#","sections":[{"align":"justify"}]"#),
         "nodes[0].sections[0].align",
     );
-    rejects_as_invalid(
-        &map_of(r#","links":[{"to":1,"kind":"curve"}]"#),
-        "nodes[0].links[0].kind",
-    );
     rejects_as_invalid(&map_of(r#","shape":"circle""#), "nodes[0].shape");
     rejects_as_invalid(&map_of(r#","shape":"rectangle""#), "nodes[0].shape");
     rejects_as_invalid(
@@ -596,24 +579,16 @@ fn test_a_spelling_the_schema_does_not_list_is_refused() {
         "nodes[0].sections[0].spans[0].link",
     );
     rejects_as_invalid(
-        &map_of(r#","links":[{"to":1,"kind":"line","anchors":["auto"]}]"#),
+        &map_of(r#","links":[{"to":1,"anchors":["auto"]}]"#),
         "nodes[0].links[0].anchors",
     );
     rejects_as_invalid(
-        &map_of(r#","links":[{"to":1,"kind":"line","anchors":["auto","middle"]}]"#),
+        &map_of(r#","links":[{"to":1,"anchors":["auto","middle"]}]"#),
         "nodes[0].links[0].anchors[1]",
     );
     rejects_at(
-        &map_of(r#","links":[{"to":1,"kind":"line","control_points":[[1,2,3]]}]"#),
+        &map_of(r#","links":[{"to":1,"control_points":[[1,2,3]]}]"#),
         "nodes[0].links[0].control_points[0]",
-    );
-    rejects_as_invalid(
-        &map_of(r#","links":[{"to":1,"kind":"portal","ends":[{}]}]"#),
-        "nodes[0].links[0].ends",
-    );
-    rejects_at(
-        &map_of(r#","links":[{"to":1,"kind":"portal","ends":[{},{},{}]}]"#),
-        "nodes[0].links[0].ends",
     );
 }
 
@@ -737,13 +712,13 @@ fn test_a_duplicate_node_id_is_refused_where_the_second_is() {
 #[test]
 fn test_a_link_to_no_node_is_refused() {
     rejects(
-        &map_of(r#","links":[{"to":99,"kind":"line"}]"#),
+        &map_of(r#","links":[{"to":99}]"#),
         "nodes[0].links[0].to",
         LoadErrorKind::DanglingLink { to: 99 },
     );
     // `0` is no node's id, and is refused as the bound it breaks.
     rejects_bound(
-        &map_of(r#","links":[{"to":0,"kind":"portal"}]"#),
+        &map_of(r#","links":[{"to":0,"far":true}]"#),
         "nodes[0].links[0].to",
         BoundError::NotAnIdent(0),
     );
@@ -752,7 +727,7 @@ fn test_a_link_to_no_node_is_refused() {
         "",
         &format!(
             "{},{}",
-            node_of(1, r#","links":[{"to":2,"kind":"line"},{"to":3,"kind":"line"}]"#),
+            node_of(1, r#","links":[{"to":2},{"to":3}]"#),
             node_of(2, "")
         ),
     );
@@ -766,27 +741,23 @@ fn test_a_link_to_no_node_is_refused() {
 #[test]
 fn test_a_link_to_its_own_node_is_refused() {
     rejects(
-        &map_of(r#","links":[{"to":1,"kind":"line"}]"#),
+        &map_of(r#","links":[{"to":1}]"#),
         "nodes[0].links[0].to",
         LoadErrorKind::SelfLink,
     );
     rejects(
-        &map_of(r#","links":[{"to":1,"kind":"portal"}]"#),
+        &map_of(r#","links":[{"to":1,"far":true}]"#),
         "nodes[0].links[0].to",
         LoadErrorKind::SelfLink,
     );
     // A link inside a child that names the child.
     rejects(
-        &map_of_two(r#""#, r#","links":[{"to":2,"kind":"line"}]"#),
+        &map_of_two(r#""#, r#","links":[{"to":2}]"#),
         "nodes[1].links[0].to",
         LoadErrorKind::SelfLink,
     );
     // But a link to the parent, or the child, is not a self link.
-    assert!(load(&map_of_two(
-        r#","links":[{"to":2,"kind":"line"}]"#,
-        r#","links":[{"to":1,"kind":"line"}]"#,
-    ))
-    .is_ok());
+    assert!(load(&map_of_two(r#","links":[{"to":2}]"#, r#","links":[{"to":1}]"#,)).is_ok());
 }
 
 #[test]
@@ -1148,41 +1119,6 @@ fn test_a_key_an_element_cannot_use_is_refused() {
     );
     // A span outside a ring does.
     assert!(load(&map_of(r#","sections":[{"spans":[{"text":"a","size":12}]}]"#)).is_ok());
-
-    // Only a portal link has ends.
-    rejects(
-        &map_of_two(r#","links":[{"to":2,"kind":"line","ends":[{},{}]}]"#, r#""#),
-        "nodes[0].links[0].ends",
-        not_allowed("ends", "only a portal link has ends"),
-    );
-
-    // A portal link draws no path: every key of a line is refused.
-    let reason = "a portal link draws no path, only its two ends";
-    for (key, value) in [
-        ("fit", r#""repeat""#),
-        ("spacing", "1"),
-        ("size", "12"),
-        ("color", r##""#000000""##),
-        ("content", r#""-""#),
-        ("anchors", r#"["auto","auto"]"#),
-        ("control_points", "[[1,1]]"),
-        ("visible", "true"),
-        ("zoom", "{}"),
-        ("spans", r#"[{"text":"a"}]"#),
-        ("cap_start", "{}"),
-        ("cap_end", "{}"),
-        ("label", "{}"),
-    ] {
-        let key: &'static str = key;
-        rejects(
-            &map_of_two(
-                &format!(r#","links":[{{"to":2,"kind":"portal","{key}":{value}}}]"#),
-                "",
-            ),
-            &format!("nodes[0].links[0].{key}"),
-            not_allowed(key, reason),
-        );
-    }
 }
 
 // ---- bounds -------------------------------------------------------
@@ -1215,7 +1151,7 @@ fn test_a_canvas_coordinate_past_the_ceiling_is_refused() {
     );
     rejects_bound(
         &map_of_two(
-            r#","links":[{"to":2,"kind":"line","control_points":[[0,0],[0,2000000000]]}]"#,
+            r#","links":[{"to":2,"control_points":[[0,0],[0,2000000000]]}]"#,
             r#""#,
         ),
         "nodes[0].links[0].control_points[1][1]",
@@ -1227,16 +1163,13 @@ fn test_a_canvas_coordinate_past_the_ceiling_is_refused() {
         past,
     );
     rejects_bound(
-        &map_of_two(
-            r#","links":[{"to":2,"kind":"line","label":{"offset":2000000000}}]"#,
-            r#""#,
-        ),
+        &map_of_two(r#","links":[{"to":2,"label":{"offset":2000000000}}]"#, r#""#),
         "nodes[0].links[0].label.offset",
         past,
     );
     rejects_bound(
-        &map_with(r#","defaults":{"portal_end":{"offset":-2000000000}}"#, ""),
-        "defaults.portal_end.offset",
+        &map_with(r#","defaults":{"label":{"offset":-2000000000}}"#, ""),
+        "defaults.label.offset",
         below,
     );
     // The ceiling itself is in.
@@ -1282,20 +1215,17 @@ fn test_a_font_size_in_points_outside_the_shapers_range_is_refused() {
         low,
     );
     rejects_bound(
-        &map_with(r#","defaults":{"portal_end":{"size":5000}}"#, ""),
-        "defaults.portal_end.size",
+        &map_with(r#","defaults":{"link":{"size":5000}}"#, ""),
+        "defaults.link.size",
         high,
     );
     rejects_bound(
-        &map_of_two(
-            r#","links":[{"to":2,"kind":"portal","ends":[{"size":0.25},{}]}]"#,
-            r#""#,
-        ),
-        "nodes[0].links[0].ends[0].size",
+        &map_of_two(r#","links":[{"to":2,"far":true,"size":0.25}]"#, r#""#),
+        "nodes[0].links[0].size",
         low,
     );
     rejects_bound(
-        &map_of_two(r#","links":[{"to":2,"kind":"line","size":5000}]"#, r#""#),
+        &map_of_two(r#","links":[{"to":2,"size":5000}]"#, r#""#),
         "nodes[0].links[0].size",
         high,
     );
@@ -1382,27 +1312,14 @@ fn test_a_number_outside_the_unit_interval_is_refused() {
         over,
     );
     rejects_bound(
-        &map_of_two(r#","links":[{"to":2,"kind":"line","label":{"t":-0.25}}]"#, r#""#),
+        &map_of_two(r#","links":[{"to":2,"label":{"t":-0.25}}]"#, r#""#),
         "nodes[0].links[0].label.t",
         under,
-    );
-    rejects_bound(
-        &map_of_two(
-            r#","links":[{"to":2,"kind":"portal","ends":[{},{"border_t":1.5}]}]"#,
-            r#""#,
-        ),
-        "nodes[0].links[0].ends[1].border_t",
-        over,
     );
     rejects_bound(
         &map_with(r#","defaults":{"label":{"t":1.5}}"#, ""),
         "defaults.label.t",
         over,
-    );
-    rejects_bound(
-        &map_with(r#","defaults":{"portal_end":{"border_t":-0.25}}"#, ""),
-        "defaults.portal_end.border_t",
-        under,
     );
     rejects_bound(
         &map_with(
@@ -1445,7 +1362,7 @@ fn test_a_number_that_must_not_be_negative_is_refused() {
         negative(-4.0),
     );
     rejects_bound(
-        &map_of_two(r#","links":[{"to":2,"kind":"line","spacing":-5}]"#, r#""#),
+        &map_of_two(r#","links":[{"to":2,"spacing":-5}]"#, r#""#),
         "nodes[0].links[0].spacing",
         negative(-5.0),
     );
@@ -1477,28 +1394,28 @@ fn test_a_number_that_must_not_be_negative_is_refused() {
     assert!(load(&map_of(r#","min_size":[0,0],"frame":{"gap":0,"inset":0}"#)).is_ok());
 }
 
-/// The distance past which a path draws as portals (#316) is any finite
+/// The distance past which a path draws as a far line (#316) is any finite
 /// number that is not negative: it has no maximum of its own, so the
 /// largest `f32` loads, and a number past every `f32` is refused rather
 /// than read as an infinity.
 ///
 /// Control: with the loader's check taken out, red on the negative one.
 #[test]
-fn test_a_portal_distance_is_any_finite_length() {
-    let map = |distance: &str| map_with(&format!(r#","defaults":{{"portal_beyond":{distance}}}"#), "");
+fn test_the_far_distance_is_any_finite_length() {
+    let map = |distance: &str| map_with(&format!(r#","defaults":{{"far_beyond":{distance}}}"#), "");
     let read = |distance: &str| {
         load(&map(distance))
             .expect("a finite length loads")
             .defaults()
-            .portal_beyond
+            .far_beyond
     };
     assert_eq!(read("0"), Some(0.0));
     assert_eq!(read("2500.5"), Some(2500.5));
     assert_eq!(read("3.4028235e38"), Some(f32::MAX));
-    assert_eq!(load(&map_with("", "")).unwrap().defaults().portal_beyond, None);
+    assert_eq!(load(&map_with("", "")).unwrap().defaults().far_beyond, None);
     rejects_bound(
         &map("-1"),
-        "defaults.portal_beyond",
+        "defaults.far_beyond",
         BoundError::Below {
             value: -1.0,
             min: 0.0,
@@ -1507,7 +1424,7 @@ fn test_a_portal_distance_is_any_finite_length() {
     );
     rejects_bound(
         &map("1e39"),
-        "defaults.portal_beyond",
+        "defaults.far_beyond",
         BoundError::NotFinite(f32::INFINITY),
     );
 }
@@ -1515,7 +1432,7 @@ fn test_a_portal_distance_is_any_finite_length() {
 /// A frame's `inset` and `gap` and every `spacing` are held to the canvas
 /// bound, as either part of a `min_size` is (#364): the bound itself loads,
 /// and the next `f32` past it is refused, naming the field and the bound —
-/// on a frame, a ring, a connector and a line link, and in `defaults`'
+/// on a frame, a ring, a connector and a link, and in `defaults`'
 /// frame, ring, connector and link — as are the lengths #364's projection
 /// panicked at, 4·10¹¹ to 4·10³⁷, and `f32::MAX`.
 ///
@@ -1552,7 +1469,7 @@ fn test_an_inset_a_gap_and_a_spacing_past_the_canvas_are_refused() {
             "nodes[1].connector.spacing",
         ),
         (
-            r#"{"id":1,"position":[0,0],"links":[{"to":2,"kind":"line","spacing":#}]},{"id":2,"position":[500,0]}"#,
+            r#"{"id":1,"position":[0,0],"links":[{"to":2,"spacing":#}]},{"id":2,"position":[500,0]}"#,
             "nodes[0].links[0].spacing",
         ),
         (r#"D{"frame":{"inset":#}}"#, "defaults.frame.inset"),
@@ -1704,12 +1621,7 @@ fn test_a_weight_must_be_one_of_the_nine() {
 
 #[test]
 fn test_a_path_has_at_most_eight_control_points() {
-    let json = |points: &str| {
-        map_of_two(
-            &format!(r#","links":[{{"to":2,"kind":"line","control_points":{points}}}]"#),
-            "",
-        )
-    };
+    let json = |points: &str| map_of_two(&format!(r#","links":[{{"to":2,"control_points":{points}}}]"#), "");
     let points = |n: usize| format!("[{}]", vec!["[1,1]"; n].join(","));
     for n in [0, 1, 2, 8] {
         assert!(load(&json(&points(n))).is_ok(), "{n} control points");
@@ -1740,7 +1652,7 @@ fn test_a_straight_path_has_no_control_points() {
     // One segment from end to end: a straight path loads, saves `straight`
     // and loads again, and a straight path with a point is refused at the
     // point, by the bound a straight path's points are held to.
-    let json = |fields: &str| map_of_two(&format!(r#","links":[{{"to":2,"kind":"line"{fields}}}]"#), "");
+    let json = |fields: &str| map_of_two(&format!(r#","links":[{{"to":2{fields}}}]"#), "");
     let doc = load(&json(r#","straight":true"#)).expect("a straight path loads");
     let saved = crate::document::format::save(&doc).expect("it saves");
     assert!(

@@ -382,7 +382,7 @@ pub(crate) type Targets = [Option<NodeId>; 3];
 
 /// The targets the selection and the resize target want: a node or a
 /// section for the resize sets, from the mode's target; the path set's
-/// for a selection of exactly one connector or line link, as on `main`
+/// for a selection of exactly one connector or link, as on `main`
 /// (one selected edge). A target `doc` no longer holds is none. O(1).
 pub(crate) fn targets_for(
     doc: &Document,
@@ -398,20 +398,16 @@ pub(crate) fn targets_for(
     };
     let mut selected = selection.iter();
     let path = match (selected.next(), selected.next()) {
-        (Some(only), None) if is_line_path(doc, only) => Some(only),
+        (Some(only), None) if is_path(doc, only) => Some(only),
         _ => None,
     };
     [node, section, path]
 }
 
-/// Whether `id` is a connector or a line link: an element that draws a
-/// path. O(1).
-pub(crate) fn is_line_path(doc: &Document, id: NodeId) -> bool {
-    match doc.get(id) {
-        Some(DocElement::Connector(_)) => true,
-        Some(DocElement::Link(link)) => link.kind == baumhard::document::values::LinkKind::Line,
-        _ => false,
-    }
+/// Whether `id` is a connector or a link: an element that draws a path.
+/// O(1).
+pub(crate) fn is_path(doc: &Document, id: NodeId) -> bool {
+    path_data(doc, id).is_some()
 }
 
 /// A path's data: a connector's or a link's. O(1).

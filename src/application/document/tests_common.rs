@@ -20,7 +20,7 @@ pub(crate) fn load_map(name: &str) -> MindMapDocument {
 }
 
 /// The testament map: the largest fixture, with sections, frames,
-/// connectors, links, labels and portals.
+/// connectors, links and labels.
 pub(crate) fn testament() -> MindMapDocument {
     load_map("testament")
 }

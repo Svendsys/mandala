@@ -474,7 +474,7 @@ fn connector_maps() -> Vec<(String, std::path::PathBuf)> {
     maps
 }
 
-/// A drawn connector or line link as the real projector drew it (#296):
+/// A drawn connector or link as the real projector drew it (#296):
 /// its body's inks in order as laid, its curves, its body's first glyph's
 /// face and size, and at each end the node it attaches to; and the inks
 /// its layer holds: those laid, less the ones the nodes it does not end
@@ -527,7 +527,7 @@ fn text_cells(run: &GlyphRunData) -> Option<Ink> {
 /// draws none its drawn rectangle — every node's, a path's end or not.
 type Frames = std::collections::HashMap<NodeId, Vec<Ink>>;
 
-/// Every connector and line link of `doc` — its inks as laid, and as its
+/// Every connector and link of `doc` — its inks as laid, and as its
 /// layer draws them — and the inks of every node's frame, through the
 /// projector the app draws with
 /// (`Projector::project_full`) and each glyph's rasterized ink (`read`);
@@ -775,7 +775,7 @@ struct End {
 }
 
 /// #296's measures, as the #291 checker named them, on every connector
-/// and line link the real projector draws in the demo maps and the
+/// and link the real projector draws in the demo maps and the
 /// converted maps:
 ///
 /// - **(a)** both end gaps, from the end glyph's ink to the nearest ink of
@@ -1025,7 +1025,7 @@ fn test_maps_hold_the_connector_rules() {
     );
 }
 
-/// No connector or line link passes through another node (the owner's
+/// No connector or link passes through another node (the owner's
 /// answer on #326, which fixes the maps rather than routing round a
 /// node): no glyph of a path lies inside the reach — the box round the
 /// frame's inks, or the drawn rectangle — of a node other than its own

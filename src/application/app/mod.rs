@@ -430,8 +430,8 @@ enum PanOwner {
 /// Tracks the current drag interaction state.
 ///
 /// A left drag past the threshold becomes what its press grabbed
-/// (`live::grab`): a handle's resize or path drag, a label's or a portal
-/// end's slide, or a move of the node it landed on — each a transaction,
+/// (`live::grab`): a handle's resize or path drag, a label's slide,
+/// or a move of the node it landed on — each a transaction,
 /// [`DragState::Dragging`] (`app::live`). A Shift drag on empty canvas is
 /// the rubber band; any other is whatever `LeftDrag` is bound to (by
 /// default `Action::PanCanvas`).
@@ -450,7 +450,7 @@ enum DragState {
         /// trigger reads at the release ([`press_hit`]): `hit` is what
         /// the selection takes of it.
         landed: Option<baumhard::projection::Hit>,
-        /// What the press grabbed — a handle, a label, a portal end —
+        /// What the press grabbed — a handle, a label —
         /// which a drag past the threshold drags (`live::grab`).
         grab: Option<live::grab::Grab>,
     },
