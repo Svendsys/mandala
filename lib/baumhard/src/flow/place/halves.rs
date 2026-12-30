@@ -20,7 +20,9 @@
 //! and along the bottom to the bottom-right one. So every vertical run
 //! reads down and every horizontal one reads right, glyphs upright. Each
 //! line carries its half with it: a text that opens with a line break
-//! has one line, on the second half.
+//! has one line, on the second half. For a text written right to left all
+//! of it is mirrored ([`place_halves`]): it is laid as said here, on the
+//! outline's mirror image, and turned about.
 //!
 //! **The band curve** (#308, rulings B15.1, B15.4). Every ink of a
 //! frame — both lines' letters and the side ornament's copies — is
@@ -1187,13 +1189,17 @@ pub(crate) fn overshoot_steps(
     } else {
         0
     };
+    // Words of the other direction are laid twice ([`track_lays`]): in a
+    // text written right to left, at the most all of it.
+    let sided = 1 + usize::from(leftward::is_leftward(text));
+    let lays = text.glyphs.len().saturating_mul(sided);
     FRAME_STEPS
         .saturating_add(table_steps(tables))
         .saturating_add(walk)
         .saturating_add(r27)
         .saturating_add(build_steps(text, ornament))
         .saturating_add(inking_steps(text))
-        .saturating_add(OVERSHOOT_TRACKS.saturating_mul(track_steps(text.glyphs.len())))
+        .saturating_add(OVERSHOOT_TRACKS.saturating_mul(track_steps(lays)))
         .saturating_add(filled)
 }
 
@@ -1942,9 +1948,15 @@ const ALONG_DOUBLINGS: usize = 24;
 /// Every ink is set by its anchor on the frame's band curve, `band`
 /// (#308, ruling B15.1, [`InkLay::set_at`]).
 ///
+/// **Words of the other direction** than their text's (#430), nested in a
+/// run listed as it is read ([`leftward`]), keep their own order where the
+/// path is level, and read downward with the rest where it is steep
+/// ([`InkLay::nested`]).
+///
 /// Cost: O(clusters): a letter one [`InkLay::set_at`] where the warm
 /// start holds, a few where the path bends, [`PAIR_ROUNDS`] at most; a
-/// space one path lookup.
+/// space one path lookup; each of a word of the other direction twice at
+/// most ([`track_lays`]).
 fn track(
     walk: &PathWalk<'_>,
     glyphs: &[GlyphMetrics],
@@ -1958,17 +1970,20 @@ fn track(
         TRACKS.with(|count| count.set(count.get() + 1));
     }
     #[cfg(test)]
-    TRACKED_STEPS.with(|count| count.set(count.get() + clusters.len() + TRACK_CALL_STEPS));
+    TRACKED_STEPS.with(|count| count.set(count.get() + track_lays(clusters) + TRACK_CALL_STEPS));
     let mut lay = InkLay::new(walk, glyphs, sa, 0.5 * g, band);
-    for cluster in clusters {
-        #[cfg(test)]
-        let before = walk.path.reads();
-        lay.cluster(cluster, g);
-        #[cfg(test)]
-        {
-            let took = walk.path.reads() - before;
-            MOST_TRACK_CLUSTER_READS.with(|most| most.set(most.get().max(took)));
+    let mut rest = clusters;
+    while let Some(next) = rest.first() {
+        // Words of the other direction are laid together, each way round
+        // as they stand.
+        let nested = rest.iter().take_while(|cluster| cluster.turn > 0).count();
+        let (laid, after) = rest.split_at(nested.max(1));
+        if nested > 0 {
+            lay.nested(laid, g);
+        } else {
+            lay.line_cluster(next, g);
         }
+        rest = after;
     }
     let (short, ends, centers, normals) = match (lay.first, lay.last) {
         (Some(a), Some(b)) => (
@@ -1989,6 +2004,14 @@ fn track(
         marks: lay.marks,
         reaches: lay.reaches,
     }
+}
+
+/// The most clusters a [`track`] of `clusters` lays, what it is charged a
+/// step each for: each once, and one nested in text of the other direction
+/// once more, where its words are turned about ([`InkLay::nested`]). As
+/// many as there are in a text of one direction.
+pub(crate) fn track_lays(clusters: &[Cluster]) -> usize {
+    clusters.len() + clusters.iter().filter(|cluster| cluster.turn > 0).count()
 }
 
 /// A run of clusters being laid along a path by the pairwise rule, a
@@ -2123,6 +2146,109 @@ impl<'w> InkLay<'w> {
             abandoned: false,
             #[cfg(test)]
             side: false,
+        }
+    }
+
+    /// Lay `cluster` of a line ([`track`]).
+    fn line_cluster(&mut self, cluster: &Cluster, g: f32) {
+        #[cfg(test)]
+        let before = self.walk.path.reads();
+        self.cluster(cluster, g);
+        #[cfg(test)]
+        {
+            let took = self.walk.path.reads() - before;
+            MOST_TRACK_CLUSTER_READS.with(|most| most.set(most.get().max(took)));
+        }
+    }
+
+    /// Lay `clusters`, all nested in text of the other direction and
+    /// listed as they are read, at the gap `g`: each word, whole, downward
+    /// where it stands steep, and where it stands level the way it is
+    /// written, level words side by side in one order together, as in a
+    /// line of text ([`leftward::reordered`]).
+    ///
+    /// **How a word stands is read from its letters as laid.** The
+    /// clusters are laid as they are read; a word whose first and last
+    /// letter lie further apart across than down is level. If any is, the
+    /// clusters are laid once more, in the order that turns them about,
+    /// and stay so: a word turned about fills the length it filled
+    /// before, but for a letter's width where its ends differ. A level
+    /// word with a letter on the steep past a corner is turned about by
+    /// itself, so that no level neighbor's letters change places with
+    /// those that go round.
+    ///
+    /// Cost: O(clusters), each laid twice at most ([`track_lays`]).
+    fn nested(&mut self, clusters: &[Cluster], g: f32) {
+        let level = |way: Vec2| way.x.abs() > way.y.abs();
+        let lengths = [
+            self.out.len(),
+            self.boxes.len(),
+            self.marks.len(),
+            self.reaches.len(),
+        ];
+        let from = (self.first, self.last, self.earlier, self.owed, self.s, self.ratio);
+        // How deep each is nested for the order, not at all where steep;
+        // and whether it is a space.
+        let mut turns: Vec<(u8, bool)> = Vec::with_capacity(clusters.len());
+        // The spaces since the last word, and whether the word before
+        // them, if any, is level from end to end.
+        let mut spaces = 0..0;
+        let mut joins = true;
+        while let Some(cluster) = clusters.get(turns.len()) {
+            if cluster.blank {
+                self.line_cluster(cluster, g);
+                turns.push((cluster.turn, true));
+                spaces.end = turns.len();
+                continue;
+            }
+            // The word's first letter and its last, and whether every one
+            // stands level.
+            let mut ends: Option<(Set, Set)> = None;
+            let mut whole = true;
+            let word = turns.len();
+            for cluster in clusters[word..].iter().take_while(|cluster| !cluster.blank) {
+                let inks = self.boxes.len();
+                self.line_cluster(cluster, g);
+                if let Some(set) = self.last.filter(|_| self.boxes.len() > inks) {
+                    ends = Some((ends.map_or(set, |(first, _)| first), set));
+                    whole &= level(set.moves);
+                }
+                turns.push((cluster.turn, false));
+            }
+            // A word of one letter, or of none, has nothing to turn about
+            // but its place among its neighbors.
+            let stands = ends.is_none_or(|(a, b)| {
+                if a.center == b.center {
+                    whole
+                } else {
+                    level(b.on - a.on)
+                }
+            });
+            if !stands {
+                turns[word..].iter_mut().for_each(|(turn, _)| *turn = 0);
+            }
+            // The spaces between two words go with them only where both
+            // are laid in one order.
+            whole &= stands;
+            if !(joins && whole) {
+                turns[spaces].iter_mut().for_each(|(turn, _)| *turn = 0);
+            }
+            joins = whole;
+            spaces = turns.len()..turns.len();
+        }
+        if !joins {
+            turns[spaces].iter_mut().for_each(|(turn, _)| *turn = 0);
+        }
+        let Some(order) = leftward::reordered(&turns) else {
+            return;
+        };
+        self.out.truncate(lengths[0]);
+        self.boxes.truncate(lengths[1]);
+        self.marks.truncate(lengths[2]);
+        self.reaches.truncate(lengths[3]);
+        (self.first, self.last, self.earlier, self.owed, self.s, self.ratio) = from;
+        for at in order {
+            self.line_cluster(&clusters[at], g);
         }
     }
 
@@ -4021,7 +4147,7 @@ impl Layout<'_> {
     }
 
     /// [`track`] on the frame's band curve, counted against the frame's
-    /// budget ([`Work`]): a step a cluster and [`TRACK_CALL_STEPS`], and
+    /// budget ([`Work`]): a step a cluster laid ([`track_lays`]) and [`TRACK_CALL_STEPS`], and
     /// its path's reads ([`Work::track_read`]).
     fn track(
         &self,
@@ -4049,22 +4175,20 @@ impl Layout<'_> {
             self.work.take(TRACK_CALL_STEPS);
             return tracked.clone();
         }
-        self.work.take(clusters.len() + TRACK_CALL_STEPS);
+        let lays = track_lays(clusters);
+        self.work.take(lays + TRACK_CALL_STEPS);
         let reads = walk.path.reads();
         let tracked = track(walk, glyphs, clusters, part, g, self.band());
         // Its path's reads past the one a cluster its step a cluster
         // weighs (#313, ruling B18.1 §2).
         #[cfg_attr(not(test), allow(unused_variables))]
-        let steps = self.work.track_read(
-            walk.path
-                .reads()
-                .saturating_sub(reads)
-                .saturating_sub(clusters.len()),
-        );
+        let steps = self
+            .work
+            .track_read(walk.path.reads().saturating_sub(reads).saturating_sub(lays));
         #[cfg(test)]
         {
-            let counted = clusters.len() + TRACK_CALL_STEPS + steps;
-            let edge = counted as i64 - track_steps(clusters.len()) as i64;
+            let counted = lays + TRACK_CALL_STEPS + steps;
+            let edge = counted as i64 - track_steps(lays) as i64;
             TRACK_EDGE.with(|most| most.set(Some(most.get().map_or(edge, |was| was.max(edge)))));
         }
         self.tracked.borrow_mut().put(key, &tracked);
@@ -4740,7 +4864,13 @@ impl<'a> SideOrnament<'a> {
     /// halves of `layout` on its band curve as it stands.
     fn new(layout: &'a Layout<'_>, run: &'a ShapedRun, range: Range<usize>) -> SideOrnament<'a> {
         let band = layout.band();
-        let clusters = clusters_of(&run.glyphs, range);
+        let mut clusters = clusters_of(&run.glyphs, range);
+        // One with a word of the other direction than its text's (#430)
+        // is laid as on the level, wherever a copy comes.
+        let nested: Vec<(u8, bool)> = clusters.iter().map(|c| (c.turn, c.blank)).collect();
+        if let Some(order) = leftward::reordered(&nested) {
+            clusters = order.into_iter().map(|at| clusters[at].clone()).collect();
+        }
         SideOrnament {
             walk: line_walk(layout.halves.path(0), run, layout.outward),
             reach: placed_reach(
@@ -8171,6 +8301,16 @@ pub(crate) fn filler_steps(
 /// where two inks still touch, a bisection of overlap checks over its
 /// inks ([`untouched`]) runs within the share of the budget held back
 /// for it.
+///
+/// A text written right to left (#430, ruling B65.1) is laid as its
+/// mirror image is: read as it is written ([`leftward::read`]) and laid
+/// round the outline's mirror image, which is the outline, every outline
+/// being the same left and right, then turned about its middle
+/// ([`leftward::mirror`]). So its first line takes the upper left half,
+/// from the junction at the top right over the top and down the left
+/// side, its second the lower right one, and its `sides` close the breaks
+/// there. The `trace` of such a frame is of the frame as laid, before it
+/// is turned about.
 #[allow(clippy::too_many_arguments)] // `place_on_closed`'s, and the trace.
 pub(super) fn place_halves(
     run: &ShapedRun,
@@ -8182,6 +8322,46 @@ pub(super) fn place_halves(
     fs: &mut FontSystemLease,
     trace: Option<&mut Trace>,
 ) -> (Option<ShapedRun>, PlacedRun) {
+    let listed = leftward::read(run);
+    let read = listed.as_ref().unwrap_or(run);
+    let Halved {
+        run: own,
+        changed,
+        mut placed,
+    } = lay_halves(read, outline, fit, layout, outward, flow, fs, trace);
+    if listed.is_none() {
+        return (own.filter(|_| changed).map(uninked), placed);
+    }
+    let twice = leftward::twice_middle(outline);
+    leftward::mirror(&mut placed.glyphs, own.as_ref().unwrap_or(read), twice);
+    let own = leftward::drawn(read, own.filter(|_| changed), &mut placed.glyphs);
+    (own.map(uninked), placed)
+}
+
+/// What [`lay_halves`] lays.
+struct Halved {
+    /// The run laid, its ink measured; `None` where that is the run given,
+    /// as it was.
+    run: Option<ShapedRun>,
+    /// Whether [`run`](Self::run) is another run than the one given, but
+    /// for its ink.
+    changed: bool,
+    placed: PlacedRun,
+}
+
+/// [`place_halves`] of a run whose glyphs are listed as its text is read,
+/// left to right along the two lines.
+#[allow(clippy::too_many_arguments)] // `place_halves`'s.
+fn lay_halves(
+    run: &ShapedRun,
+    outline: &Outline,
+    fit: &FitMode,
+    layout: &RingLayout,
+    outward: bool,
+    flow: &ResolvedText,
+    fs: &mut FontSystemLease,
+    trace: Option<&mut Trace>,
+) -> Halved {
     let span = layout.span.get();
     let sized = matches!(fit, FitMode::Fit { .. });
     // The frame's work, all of it counted (rulings R44.2, R46.1): its
@@ -8197,7 +8377,11 @@ pub(super) fn place_halves(
     // frame of none lays nothing, its filler and its sides included.
     if lays_nothing(run, &level) {
         let tables = level.iter().map(|(path, _)| path.table_samples()).sum();
-        return (None, too_long_to_lay(trace, tables));
+        return Halved {
+            run: None,
+            changed: false,
+            placed: too_long_to_lay(trace, tables),
+        };
     }
     // Their tables, counted as they are built (ruling B16.3a): before the
     // budget is first read, so within what the frame may take past it
@@ -8264,7 +8448,12 @@ pub(super) fn place_halves(
             trace.looks = work.looks.get();
             trace.filled = work.filled.get();
         }
-        return placed;
+        let (run, placed) = placed;
+        return Halved {
+            changed: run.is_some(),
+            run,
+            placed,
+        };
     }
     let lay = Layout::new(&halves, outward, work, Vec::new());
 
@@ -8868,7 +9057,11 @@ pub(super) fn place_halves(
         truncated,
         pushed: 0.0,
     };
-    (changed.then(|| uninked(drawn)), placed)
+    Halved {
+        run: Some(drawn),
+        changed,
+        placed,
+    }
 }
 
 /// What [`pair_seam`] finds for one letter (#309, ruling B16.1b).

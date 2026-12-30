@@ -1746,6 +1746,16 @@ element.
   across it.
 - **Readable path text** (D33, #291). Path text reads left to right or
   top to bottom.
+  - **Text written right to left is the mirror image** (#430, ruling
+    B65.1; `flow/leftward.rs`): right to left or top to bottom. One rule,
+    the paragraph's own direction as its first strong letter sets it
+    (`leftward::is_leftward`), decides for every path and fit. Such a run
+    is relisted in reading order, laid by the code below on the path's
+    left-right mirror image, and turned about, each cluster about its own
+    middle, so a frame's first line takes the upper-left half and its
+    breaks lie at the top right and the bottom left. A word of the other
+    direction keeps its own order on a level stretch
+    (`GlyphMetrics::turn`) and reads downward on a steep one.
   - **A frame's text is two lines** (ruling R27; `flow/place/lines.rs`).
     A ring in `Once`, `Spread` or `Fit` is parted at its first line
     break, or at the word break where the two lines best balance against
