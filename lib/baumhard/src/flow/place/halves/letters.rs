@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 //! The `repeat` placement of a pattern that holds letters (ruling B63.1):
 //! round an outline, whole copies on its two halves, each read rightward
 //! or down, one letter gap all round; along an open path, whole copies
