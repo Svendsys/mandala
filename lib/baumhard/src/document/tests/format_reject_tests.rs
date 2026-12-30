@@ -8,6 +8,7 @@
 use crate::document::bounds::{self, BoundError};
 use crate::document::format::{load, load_under, save, Limits, LoadErrorKind};
 use crate::document::tests::format_text::{map_of, map_of_two, map_with, node_of, rejection, THEME};
+use crate::document::writer::Budget;
 
 /// The load of `json` fails with this path and this kind.
 fn rejects(json: &str, path: &str, kind: LoadErrorKind) {
@@ -64,7 +65,7 @@ fn test_a_map_over_the_size_ceiling_is_refused_before_it_is_read() {
         &json,
         Limits {
             bytes: Some(size - 1),
-            elements: None,
+            cost: None,
         },
     )
     .unwrap_err();
@@ -81,7 +82,7 @@ fn test_a_map_over_the_size_ceiling_is_refused_before_it_is_read() {
             &json,
             Limits {
                 bytes: Some(size),
-                elements: None
+                cost: None
             }
         )
         .is_ok(),
@@ -92,7 +93,7 @@ fn test_a_map_over_the_size_ceiling_is_refused_before_it_is_read() {
             &json,
             Limits {
                 bytes: None,
-                elements: None
+                cost: None
             }
         )
         .is_ok(),
@@ -106,7 +107,7 @@ fn test_a_map_over_the_size_ceiling_is_refused_before_it_is_read() {
             &garbage,
             Limits {
                 bytes: Some(32),
-                elements: None
+                cost: None
             }
         )
         .unwrap_err()
@@ -116,25 +117,24 @@ fn test_a_map_over_the_size_ceiling_is_refused_before_it_is_read() {
 }
 
 #[test]
-fn test_the_native_ceiling_is_none_and_the_browser_is_bounded() {
+fn test_a_native_map_has_no_limit_and_a_browsers_has_one() {
+    use crate::document::format::{MAX_MAP_BYTES, MAX_MAP_COST, WASM32_MAX_MAP_BYTES, WASM32_MEMORY_BUDGET};
     #[cfg(not(target_arch = "wasm32"))]
-    assert_eq!(crate::document::format::MAX_MAP_BYTES, None);
+    assert_eq!((MAX_MAP_COST, MAX_MAP_BYTES), (None, None));
     #[cfg(target_arch = "wasm32")]
     assert_eq!(
-        crate::document::format::MAX_MAP_BYTES,
-        Some(crate::document::format::WASM32_MAX_MAP_BYTES)
+        (MAX_MAP_COST, MAX_MAP_BYTES),
+        (Some(WASM32_MEMORY_BUDGET), Some(WASM32_MAX_MAP_BYTES))
     );
-    #[cfg(not(target_arch = "wasm32"))]
-    assert_eq!(crate::document::format::MAX_ELEMENTS, None);
-    #[cfg(target_arch = "wasm32")]
-    assert_eq!(
-        crate::document::format::MAX_ELEMENTS,
-        Some(crate::document::format::WASM32_MAX_ELEMENTS)
-    );
-    // The derived values, written out: half of 3 GiB over 6 bytes per
-    // byte of text, and over 512 bytes per element.
-    assert_eq!(crate::document::format::WASM32_MAX_MAP_BYTES, 268_435_456);
-    assert_eq!(crate::document::format::WASM32_MAX_ELEMENTS, 3_145_728);
+    // Written out: 2 GiB, and the text whose load alone needs that.
+    assert_eq!(WASM32_MEMORY_BUDGET, 2_147_483_648);
+    assert_eq!(WASM32_MAX_MAP_BYTES, 357_913_941);
+    // The most elements, and the most text, that the budget holds.
+    let needs = |elements: u64, text: u64| Budget { elements, text }.cost();
+    assert_eq!(needs(262_144, 0), WASM32_MEMORY_BUDGET);
+    assert_eq!(needs(0, 5_368_709), WASM32_MEMORY_BUDGET - 48);
+    assert_eq!(needs(1, 1), 8 * 1024 + 400, "both count toward the one limit");
+    assert_eq!(needs(u64::MAX, u64::MAX), u64::MAX, "never wraps");
 }
 
 #[test]

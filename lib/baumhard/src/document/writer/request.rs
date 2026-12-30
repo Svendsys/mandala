@@ -187,7 +187,7 @@ impl Document {
     }
 
     /// Refuse `journal` if accounting for it would take the document past
-    /// this target's bounds. O(the journal's touches).
+    /// this target's limit. O(the journal's touches).
     pub(in crate::document) fn within_budget(&self, journal: &Journal<DocElement>) -> Result<(), ApplyError> {
         if !self.is_limited() {
             return Ok(());
@@ -198,8 +198,7 @@ impl Document {
     /// Whether this target holds a document to a budget at all: on
     /// wasm32, not on native. O(1).
     pub(in crate::document) fn is_limited(&self) -> bool {
-        let limits = self.writer.limits;
-        limits.elements.is_some() || limits.bytes.is_some()
+        self.writer.limits.cost.is_some()
     }
 
     /// `base` with `journal` written whole: every element it touched
@@ -225,20 +224,10 @@ impl Document {
         budget
     }
 
-    /// Refuse `budget` if it is past this target's bounds. O(1).
+    /// Refuse `budget` if it is past this target's limit. O(1).
     pub(in crate::document) fn judge_budget(&self, budget: &Budget) -> Result<(), ApplyError> {
-        let limits = self.writer.limits;
-        if let Some(max) = limits.elements.filter(|&max| budget.elements > max) {
-            return Err(ApplyError::TooManyElements {
-                elements: budget.elements,
-                max,
-            });
-        }
-        if let Some(max) = limits.bytes.filter(|&max| budget.text > max) {
-            return Err(ApplyError::TooMuchText {
-                bytes: budget.text,
-                max,
-            });
+        if let Some(max) = self.writer.limits.cost.filter(|&max| budget.cost() > max) {
+            return Err(ApplyError::OverBudget { budget: *budget, max });
         }
         Ok(())
     }

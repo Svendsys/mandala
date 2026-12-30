@@ -24,7 +24,7 @@ use crate::document::tests::writer_support::{assert_consistent, fade, place, req
 use crate::document::values::{ColorRef, Rgba};
 use crate::document::writer::error::ApplyError;
 use crate::document::writer::feed::ChangeRecord;
-use crate::document::writer::{ChangeSource, EditRequest, Revision};
+use crate::document::writer::{Budget, ChangeSource, EditRequest, Revision};
 use crate::engine::journal::Touch;
 use glam::Vec2;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -1433,17 +1433,40 @@ fn test_the_history_letting_go_ends_an_absent_instance_at_once() {
     }
 }
 
-/// On a target that holds maps to a budget (wasm32's bounds), a start
+/// What [`map`] holds, with `text` bytes of text: a presentation here
+/// changes how much text it holds, never how many elements.
+fn sized(text: u64) -> Budget {
+    Budget {
+        elements: map().derived().budget.elements,
+        text,
+    }
+}
+
+/// The limit [`map`] meets exactly with `text` bytes of text.
+fn text_limit(text: u64) -> Limits {
+    Limits {
+        bytes: None,
+        cost: Some(sized(text).cost()),
+    }
+}
+
+/// The refusal of what would take [`map`] to `text` bytes of text, past
+/// [`text_limit`] of `max`.
+fn past_text_limit(text: u64, max: u64) -> ApplyError {
+    ApplyError::OverBudget {
+        budget: sized(text),
+        max: sized(max).cost(),
+    }
+}
+
+/// On a target that holds maps to a budget (wasm32), a start
 /// that would pass it is refused in the writer's words, and starts
 /// nothing.
 #[test]
 fn test_a_start_past_the_platform_budget_is_refused_in_the_writers_words() {
     let mut doc = map();
     let text = doc.derived().budget.text;
-    doc.set_limits(Limits {
-        bytes: Some(text + 4),
-        elements: None,
-    });
+    doc.set_limits(text_limit(text + 4));
     let wordy = presentation(
         r#"{"id":"wordy","name":"W","play":"hold","target":"spans","mutations":[{"span":{"set_text":"0123456789"}}]}"#,
     );
@@ -1453,27 +1476,27 @@ fn test_a_start_past_the_platform_budget_is_refused_in_the_writers_words() {
         refused,
         PresentError::Refused {
             presentation: "wordy".to_string(),
-            error: Box::new(ApplyError::TooMuchText {
-                bytes: text + 7,
-                max: text + 4
-            }),
+            error: Box::new(past_text_limit(text + 7, text + 4)),
         }
     );
+    let needs = sized(text + 7);
     assert_eq!(
         refused.to_string(),
         format!(
-            "presentation `wordy`: the map would hold {} bytes of text; this platform holds at most {}",
-            text + 7,
-            text + 4
+            "presentation `wordy`: this change would make the map too large for the browser: \
+             it would hold {} elements (nodes, labels, links and so on) and {} bytes of text, \
+             which needs about {} KB of memory. The browser allows {} KB. \
+             The desktop app has no such limit.",
+            needs.elements,
+            needs.text,
+            needs.cost().div_ceil(1024),
+            sized(text + 4).cost() / 1024,
         )
     );
     assert_eq!(doc.presentations().count(), 0);
     assert!(same_document(&doc, &map()).is_ok());
     // Control: within the budget it starts.
-    doc.set_limits(Limits {
-        bytes: Some(text + 7),
-        elements: None,
-    });
+    doc.set_limits(text_limit(text + 7));
     assert_eq!(
         doc.start_presentation(&wordy, &[n(&doc, 2)], 0.0).unwrap().len(),
         1
@@ -1507,14 +1530,8 @@ fn test_instances_that_fit_alone_and_not_together_are_held_to_the_budget_togethe
     let (two, four) = (n(&doc, 2), n(&doc, 4));
     // "two" → ten bytes is seven more; "four" → ten is six more. Each
     // fits within eight; together they are thirteen.
-    doc.set_limits(Limits {
-        bytes: Some(text + 8),
-        elements: None,
-    });
-    let together = Box::new(ApplyError::TooMuchText {
-        bytes: text + 13,
-        max: text + 8,
-    });
+    doc.set_limits(text_limit(text + 8));
+    let together = Box::new(past_text_limit(text + 13, text + 8));
     assert_eq!(
         doc.start_presentation(&wordy, &[two, four], 0.0),
         Err(PresentError::Refused {
@@ -1541,10 +1558,7 @@ fn test_instances_that_fit_alone_and_not_together_are_held_to_the_budget_togethe
 
     // Room for both, until an edit grows the map by one byte.
     let mut doc = map();
-    doc.set_limits(Limits {
-        bytes: Some(text + 13),
-        elements: None,
-    });
+    doc.set_limits(text_limit(text + 13));
     doc.start_presentation(&wordy, &[two, four], 0.0).unwrap();
     assert_eq!(
         (first_span(&doc, 2).as_str(), first_span(&doc, 4).as_str()),
@@ -1560,16 +1574,7 @@ fn test_instances_that_fit_alone_and_not_together_are_held_to_the_budget_togethe
         .presentations()
         .map(|instance| instance.refusal.cloned())
         .collect();
-    assert_eq!(
-        refusals,
-        vec![
-            None,
-            Some(ApplyError::TooMuchText {
-                bytes: text + 14,
-                max: text + 13
-            })
-        ]
-    );
+    assert_eq!(refusals, vec![None, Some(past_text_limit(text + 14, text + 13))]);
     doc.undo().unwrap();
     assert_eq!(
         (first_span(&doc, 2).as_str(), first_span(&doc, 4).as_str()),
@@ -1623,20 +1628,14 @@ fn test_an_instance_is_costed_as_it_stands_at_its_snap() {
     let mut doc = map();
     let text = doc.derived().budget.text;
     let (two, four) = (n(&doc, 2), n(&doc, 4));
-    doc.set_limits(Limits {
-        bytes: Some(text + 3),
-        elements: None,
-    });
+    doc.set_limits(text_limit(text + 3));
     doc.start_presentation(&shrink, &[four], 0.0).unwrap();
     assert_eq!(first_span(&doc, 4), "four", "precondition: not switched yet");
     assert_eq!(
         doc.start_presentation(&wordy, &[two], 0.0),
         Err(PresentError::Refused {
             presentation: "wordy".to_string(),
-            error: Box::new(ApplyError::TooMuchText {
-                bytes: text + 7,
-                max: text + 3
-            }),
+            error: Box::new(past_text_limit(text + 7, text + 3)),
         }),
         "no room is freed before the switch"
     );
@@ -1661,16 +1660,7 @@ fn test_an_instance_is_costed_as_it_stands_at_its_snap() {
         .presentations()
         .map(|instance| instance.refusal.cloned())
         .collect();
-    assert_eq!(
-        refusals,
-        vec![
-            None,
-            Some(ApplyError::TooMuchText {
-                bytes: text + 7,
-                max: text + 3
-            })
-        ]
-    );
+    assert_eq!(refusals, vec![None, Some(past_text_limit(text + 7, text + 3))]);
     assert_eq!(tree_text(&doc), text);
 }
 
@@ -1682,7 +1672,7 @@ fn test_an_instance_is_costed_as_it_stands_at_its_snap() {
 ///
 /// Control, seen red: the new instance judged on the map, over the cost
 /// of the instances already playing, counts `ten`'s delta and its own
-/// over the map both, and refuses `twelve` (`bytes: text + 16`).
+/// over the map both, and refuses `twelve` (`text: text + 16`).
 #[test]
 fn test_a_start_is_judged_on_the_instances_it_stands_on() {
     let setting = |id: &str, text: &str| {
@@ -1694,10 +1684,7 @@ fn test_a_start_is_judged_on_the_instances_it_stands_on() {
     let mut doc = map();
     let text = doc.derived().budget.text;
     let two = n(&doc, 2);
-    doc.set_limits(Limits {
-        bytes: Some(text + 10),
-        elements: None,
-    });
+    doc.set_limits(text_limit(text + 10));
     doc.start_presentation(&ten, &[two], 0.0).unwrap();
     assert_eq!(tree_text(&doc), text + 7);
     assert_eq!(
@@ -1799,8 +1786,8 @@ fn test_a_refused_start_leaves_the_absent_instance() {
     );
     let (mut doc, four, old) = section_gone_under(&def);
     doc.set_limits(Limits {
-        bytes: Some(doc.derived().budget.text + 1),
-        elements: None,
+        bytes: None,
+        cost: Some(doc.derived().budget.cost()),
     });
     doc.take_instance_log();
     let refused = doc.start_presentation(&def, &[four], 1000.0);
@@ -1848,10 +1835,7 @@ fn test_a_refused_start_leaves_a_restarted_instance_drawn_as_it_was() {
     let mut doc = map();
     let text = doc.derived().budget.text;
     let (two, four) = (n(&doc, 2), n(&doc, 4));
-    doc.set_limits(Limits {
-        bytes: Some(text + 7),
-        elements: None,
-    });
+    doc.set_limits(text_limit(text + 7));
     doc.start_presentation(&p, &[two], 0.0).unwrap();
     doc.tick_presentations(400.0);
     assert_eq!(doc.stop_presentation("p", &[two], 400.0), 1);
@@ -1874,10 +1858,7 @@ fn test_a_refused_start_leaves_a_restarted_instance_drawn_as_it_was() {
         doc.start_presentation(&p, &[two, four], 500.0),
         Err(PresentError::Refused {
             presentation: "p".to_string(),
-            error: Box::new(ApplyError::TooMuchText {
-                bytes: text + 13,
-                max: text + 7
-            }),
+            error: Box::new(past_text_limit(text + 13, text + 7)),
         })
     );
     assert_eq!(doc.presentations().count(), 1, "node 4's is not kept");
@@ -1999,10 +1980,7 @@ fn test_a_refused_start_draws_records_and_notes_nothing() {
             let case = format!("{setup}, then `{}`", def.id);
             let mut doc = map();
             let text = doc.derived().budget.text;
-            doc.set_limits(Limits {
-                bytes: Some(text + 3),
-                elements: None,
-            });
+            doc.set_limits(text_limit(text + 3));
             stand(&mut doc);
             named(&mut doc);
             instance_notes(&mut doc);
@@ -2084,10 +2062,7 @@ fn test_a_refused_start_leaves_the_projector_in_step() {
         r#"{"id":"wide","name":"W","play":"hold","target":"spans","mutations":[{"span":{"set_text":"0123456789"}}]}"#,
     );
     let text = projected.doc.derived().budget.text;
-    projected.doc.set_limits(Limits {
-        bytes: Some(text + 3),
-        elements: None,
-    });
+    projected.doc.set_limits(text_limit(text + 3));
     assert!(projected.doc.start_presentation(&wide, &[two], 100.0).is_err());
     projected.sync_and_discard();
     projected.check().expect("in step after the refusal");
@@ -2137,10 +2112,7 @@ fn test_the_feed_names_every_element_drawn_otherwise() {
         };
         let mut doc = map();
         let text = doc.derived().budget.text;
-        doc.set_limits(Limits {
-            bytes: Some(text + 8),
-            elements: None,
-        });
+        doc.set_limits(text_limit(text + 8));
         let mut now_ms = 0.0;
         let mut was = drawn(&doc);
         for step in 0..60 {
@@ -2289,10 +2261,7 @@ fn test_a_start_notes_the_end_of_an_instance_it_drops() {
     for refused in [false, true] {
         let mut doc = map();
         let text = doc.derived().budget.text;
-        doc.set_limits(Limits {
-            bytes: Some(text),
-            elements: None,
-        });
+        doc.set_limits(text_limit(text));
         let two = n(&doc, 2);
         doc.start_presentation(&once, &[two], 0.0).unwrap();
         assert_eq!(doc.stop_presentation("o", &[two], 100.0), 1);
@@ -2793,7 +2762,10 @@ fn test_a_refused_starts_text_from_the_file_is_escaped() {
         },
         PresentError::Refused {
             presentation: raw.to_string(),
-            error: Box::new(ApplyError::TooMuchText { bytes: 2, max: 1 }),
+            error: Box::new(ApplyError::OverBudget {
+                budget: Budget { elements: 1, text: 0 },
+                max: 1,
+            }),
         },
     ];
     let dangerous = |c: char| {

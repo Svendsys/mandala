@@ -49,6 +49,7 @@ mod history;
 mod request;
 mod upkeep;
 
+pub use budget::Budget;
 pub use history::HistoryInfo;
 pub(crate) use upkeep::Derived;
 
@@ -182,8 +183,8 @@ pub(crate) struct Writer {
     /// tree in the arrangement it was in.
     pub(in crate::document) recorded: u64,
     open: Option<Open>,
-    /// The bounds a change is held to: this target's
-    /// ([`format::MAX_ELEMENTS`], [`format::MAX_MAP_BYTES`]).
+    /// The limit a change is held to: this target's
+    /// ([`format::MAX_MAP_COST`]).
     limits: Limits,
 }
 
@@ -256,7 +257,7 @@ impl Document {
     /// transaction is open (an animated one is fast-forwarded and
     /// committed first, D28); [`ApplyError::Source`];
     /// [`ApplyError::Invalid`]; [`ApplyError::IdentSpaceExhausted`];
-    /// [`ApplyError::TooManyElements`], [`ApplyError::TooMuchText`].
+    /// [`ApplyError::OverBudget`].
     ///
     /// Cost: the steps', plus O(the journal) for the writer's own steps,
     /// the checks and the history — never a scan of the document. The

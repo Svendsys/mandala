@@ -386,130 +386,84 @@ fn memory_bytes() -> u64 {
     (core::arch::wasm32::memory_size::<0>() as u64) * 65_536
 }
 
-/// Load and save one of the maps wasm32's memory limits are derived
-/// from (`baumhard::document::tests::format_memory_shapes`), by the
-/// module's own memory, and hold it to the model the limits are derived
-/// from. The measurement is left in the message buffer for the runner
-/// to print; a map past the model panics with why.
-fn measure_memory(shape: &str) -> u32 {
+/// Load and save one of the files whose cost per byte bounds a file's
+/// length (`baumhard::document::tests::format_memory_shapes`), by the
+/// module's own memory. The measurement is left in the message buffer
+/// for the runner to print; the test that ran it judges them together.
+fn measure_text(shape: &str) -> u32 {
     install_hook();
-    use baumhard::document::tests::format_memory_shapes::{measure, measured_text};
-    let base = memory_bytes();
-    let text = measured_text(shape);
-    let measured = measure(shape, text, base, memory_bytes);
+    let measured = baumhard::document::tests::format_memory_shapes::measure(shape, memory_bytes(), memory_bytes);
     record_panic(&measured.line());
-    match measured.check() {
-        Ok(()) => 1,
-        Err(why) => panic!("{why}"),
-    }
+    1
 }
 
-/// See [`measure_memory`].
-#[no_mangle]
-pub extern "C" fn memory_fan() -> u32 {
-    measure_memory("fan")
+/// Load, project and copy one of the maps the browser's limit is held
+/// to, by the module's own memory. Reported as [`measure_text`] reports.
+fn draw(shape: &str) -> u32 {
+    install_hook();
+    let drawn = baumhard::gfx_structs::tests::drawn_memory::draw(shape, memory_bytes);
+    record_panic(&drawn.line());
+    1
 }
 
-/// See [`measure_memory`].
-#[no_mangle]
-pub extern "C" fn memory_chain() -> u32 {
-    measure_memory("chain")
-}
-
-/// See [`measure_memory`].
-#[no_mangle]
-pub extern "C" fn memory_tops() -> u32 {
-    measure_memory("tops")
-}
-
-/// See [`measure_memory`].
-#[no_mangle]
-pub extern "C" fn memory_labels() -> u32 {
-    measure_memory("labels")
-}
-
-/// See [`measure_memory`].
-#[no_mangle]
-pub extern "C" fn memory_sections() -> u32 {
-    measure_memory("sections")
-}
-
-/// See [`measure_memory`].
-#[no_mangle]
-pub extern "C" fn memory_rings() -> u32 {
-    measure_memory("rings")
-}
-
-/// See [`measure_memory`].
-#[no_mangle]
-pub extern "C" fn memory_portals() -> u32 {
-    measure_memory("portals")
-}
-
-/// See [`measure_memory`].
-#[no_mangle]
-pub extern "C" fn memory_lines() -> u32 {
-    measure_memory("lines")
-}
-
-/// See [`measure_memory`].
-#[no_mangle]
-pub extern "C" fn memory_spans() -> u32 {
-    measure_memory("spans")
-}
-
-/// See [`measure_memory`].
-#[no_mangle]
-pub extern "C" fn memory_one_lines() -> u32 {
-    measure_memory("one_lines")
-}
-
-/// See [`measure_memory`].
-#[no_mangle]
-pub extern "C" fn memory_one_portals() -> u32 {
-    measure_memory("one_portals")
-}
-
-/// See [`measure_memory`].
-#[no_mangle]
-pub extern "C" fn memory_one_sections() -> u32 {
-    measure_memory("one_sections")
-}
-
-/// See [`measure_memory`].
-#[no_mangle]
-pub extern "C" fn memory_one_rings() -> u32 {
-    measure_memory("one_rings")
-}
-
-/// See [`measure_memory`].
-#[no_mangle]
-pub extern "C" fn memory_one_spans() -> u32 {
-    measure_memory("one_spans")
-}
-
-/// See [`measure_memory`].
+/// See [`measure_text`].
 #[no_mangle]
 pub extern "C" fn memory_text() -> u32 {
-    measure_memory("text")
+    measure_text("text")
 }
 
-/// See [`measure_memory`].
+/// See [`measure_text`].
 #[no_mangle]
 pub extern "C" fn memory_theme() -> u32 {
-    measure_memory("theme")
+    measure_text("theme")
 }
 
-/// See [`measure_memory`].
-#[no_mangle]
-pub extern "C" fn memory_verbs() -> u32 {
-    measure_memory("verbs")
-}
-
-/// See [`measure_memory`].
+/// See [`measure_text`].
 #[no_mangle]
 pub extern "C" fn memory_palettes() -> u32 {
-    measure_memory("palettes")
+    measure_text("palettes")
+}
+
+/// See [`draw`].
+#[no_mangle]
+pub extern "C" fn drawn_fan() -> u32 {
+    draw("fan")
+}
+
+/// See [`draw`].
+#[no_mangle]
+pub extern "C" fn drawn_chain() -> u32 {
+    draw("chain")
+}
+
+/// See [`draw`].
+#[no_mangle]
+pub extern "C" fn drawn_tree() -> u32 {
+    draw("tree")
+}
+
+/// See [`draw`].
+#[no_mangle]
+pub extern "C" fn drawn_one_rings() -> u32 {
+    draw("one_rings")
+}
+
+/// See [`draw`].
+#[no_mangle]
+pub extern "C" fn drawn_one_sections() -> u32 {
+    draw("one_sections")
+}
+
+/// See [`draw`].
+#[no_mangle]
+pub extern "C" fn drawn_sizes() -> u32 {
+    draw("sizes")
+}
+
+/// See [`draw`].
+#[no_mangle]
+pub extern "C" fn drawn_words() -> u32 {
+    draw("words")
 }
 
 /// Hit-test a glyph tree 100,000 levels deep that ends in an area and a

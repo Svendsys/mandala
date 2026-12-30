@@ -294,16 +294,16 @@ pub fn do_document_deep_chain_moves_whole() {
     );
 }
 
-/// A node subtree [`DEEP`] levels deep, each node with its connector
-/// and the next node, built from the bottom up so building it recurses
+/// A node subtree `depth` levels deep, each node with its connector and
+/// the next node, built from the bottom up so building it recurses
 /// on nothing.
-pub fn deep_node_subtree() -> Subtree<DocElement> {
+pub fn deep_node_subtree(depth: usize) -> Subtree<DocElement> {
     let connector = || Subtree::leaf(DocElement::Connector(ConnectorData { path: path_data() }));
     let mut subtree = Subtree {
         root: DocElement::Node(node_data(0)),
         children: vec![connector()],
     };
-    for _ in 1..DEEP {
+    for _ in 1..depth {
         subtree = Subtree {
             root: DocElement::Node(node_data(0)),
             children: vec![connector(), subtree],
@@ -322,7 +322,7 @@ fn test_document_deep_subtree_validates_and_inserts() {
 /// compared and dropped on this thread; and inserted below the leaf —
 /// 200,000 levels in all — validated, reverted and replayed.
 pub fn do_document_deep_subtree_validates_and_inserts() {
-    let subtree = deep_node_subtree();
+    let subtree = deep_node_subtree(DEEP);
     assert_eq!(Document::validate_subtree(&subtree), Ok(()));
     let mut broken = subtree.clone();
     assert!(broken == subtree, "a clone is equal");
@@ -408,9 +408,16 @@ fn test_document_deep_chain_through_the_writer() {
     do_document_deep_chain_through_the_writer();
 }
 
-/// The writer over a chain as deep as memory allows, through
+/// How deep the subtree is that the writer inserts below a [`DEEP`]
+/// chain: deep enough to end a walk that recurses, and together with the
+/// chain few enough elements for the browser's limit
+/// ([`MAX_MAP_COST`](crate::document::format::MAX_MAP_COST)), which the
+/// writer holds the document to on wasm32.
+const BELOW: usize = DEEP / 4;
+
+/// The writer over a chain of [`DEEP`] nodes, through
 /// `Document::apply`: a link from the other root node to the leaf, then
-/// a subtree as deep again inserted below the leaf — every one of its
+/// a subtree `BELOW` deep inserted below the leaf — every one of its
 /// nodes given an ident, the top first — then the whole chain deleted,
 /// which takes the link into the leaf with it, found through the
 /// incoming-link index, and names every element it removed; each undone
@@ -444,7 +451,7 @@ pub fn do_document_deep_chain_through_the_writer() {
     doc.apply(insert(Subtree::leaf(link), other), ChangeSource::Action)
         .unwrap();
     let first = doc.next_ident().unwrap();
-    doc.apply(insert(deep_node_subtree(), leaf), ChangeSource::Action)
+    doc.apply(insert(deep_node_subtree(BELOW), leaf), ChangeSource::Action)
         .unwrap();
     let below = doc
         .children(leaf)
@@ -454,7 +461,7 @@ pub fn do_document_deep_chain_through_the_writer() {
     assert_eq!(ident_of(doc, below), Some(first), "the subtree's top first");
     assert_eq!(
         doc.next_ident().map(|ident| ident.0 - first.0),
-        Some(DEEP as u32),
+        Some(BELOW as u32),
         "every node of the subtree has its own"
     );
     doc.take_changes();

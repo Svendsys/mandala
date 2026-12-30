@@ -1448,25 +1448,26 @@ is a moved block of lines. `grep '"parent": 7,'` finds a node's children.
   key from `getrandom` (in the browser, `crypto.getRandomValues`).
   With no system randomness, the key falls back to std's
   `RandomState`, with a warning.
-- **Platform limits.** On wasm32, memory is the only limit, and a map
-  costs it on two axes. Its peak while loading and then saving is at
-  most `text × 6 + elements × 512` bytes
-  (`WASM32_BYTES_PER_TEXT_BYTE`, `WASM32_BYTES_PER_ELEMENT`, measured
-  by the wasm32 probe). Each axis takes half of the 3 GiB
-  `WASM32_MEMORY_BUDGET`:
-  - `MAX_MAP_BYTES` is `WASM32_MAX_MAP_BYTES`, 268,435,456 bytes. A
-    larger text is refused before parsing (`TooLarge`).
-  - `MAX_ELEMENTS` is `WASM32_MAX_ELEMENTS`, 3,145,728. Each verb,
-    edit and presentation counts as one element. The element past the
-    limit is refused at its path before it is built
-    (`TooManyElements`).
+- **Platform limits** (ruling B20.1 on #320). On wasm32, memory is the
+  only limit, and there is one: what a map needs once it is loaded,
+  projected and copied by the renderer, `elements × 8 KB + string bytes
+  × 400` (`WASM32_BYTES_PER_ELEMENT`, `WASM32_BYTES_PER_STRING_BYTE`,
+  held to the wasm32 probe's measurements), is at most the 2 GiB of
+  `WASM32_MEMORY_BUDGET` (`MAX_MAP_COST`). Each verb, edit and
+  presentation counts as one element. A map past it is refused with how
+  large it is and how large a map may be (`OverBudget`); an edit that
+  would take a map past it is refused too, and so is a save.
+
+  What a map needs is known only once its text is read, so
+  `MAX_MAP_BYTES`, 357,913,941 bytes, refuses before parsing a text the
+  same budget could not read (`TooLarge`): a load needs at most
+  `WASM32_LOAD_BYTES_PER_TEXT_BYTE`, 6 bytes, per byte of it.
 
   Both are `None` on native, where a load's elements are bounded only
   by the arena's slot count, `ARENA_MAX_ELEMENTS` (4,294,967,294;
-  V1-A7 #301). On wasm32, `check_savable` refuses what that target's
-  load would. The legacy loader
-  (`mindmap/loader.rs`) keeps its own 3 GiB `MAX_MAP_BYTES`, and
-  `MAX_UNKNOWN_KEYS`, until C3 deletes it. Tree depth has no limit. A
+  V1-A7 #301; `TooManyElements`). Nothing checks memory during a
+  projection: the few shapes that need more than in proportion are
+  #420's, #316's and #414's. Tree depth has no limit. A
   count that an index addresses (palettes, theme variables and
   variants, verbs, edits, presentations) is at most 65,536.
 - **Versioning.** `format` is `1`. Any change that a format-1 reader
@@ -2156,8 +2157,8 @@ frame is its clear and glyphs.
 - **maptool**: rebuilt on `Document` — `show`, `grep`, `export`,
   `verify`, `apply`; `convert` is deleted.
 - **CLAUDE.md "Dual-target status"**: the `MAX_UNKNOWN_KEYS` entry is
-  deleted; the `MAX_MAP_BYTES` entry names its second axis,
-  `MAX_ELEMENTS` (B2, §7.2); the entries that describe drags,
+  deleted; the `MAX_MAP_BYTES` entry becomes `MAX_MAP_COST`'s, one
+  limit on elements and strings together (B20.1, §7.2); the entries that describe drags,
   previews, the animation pause and the per-frame drain are rewritten
   for transactions and the presentation layer. No carve-out is added.
 
