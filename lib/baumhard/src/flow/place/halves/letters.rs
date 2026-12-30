@@ -755,12 +755,17 @@ pub(in crate::flow::place) fn place_letter_ring(
 
 /// How far from an end of its path a line of repeated letters keeps them:
 /// a space and a letter's gap, which grows with how steep the line runs
-/// there ([`Band::air`]).
+/// there ([`Band::air`]); and which way its letters are read there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct EndAir {
     space: f32,
     wanted: f32,
     stacked: f32,
+    /// The width of its widest letter, its letters' size, and whether they
+    /// are written right to left.
+    wide: f32,
+    size: f32,
+    leftward: bool,
 }
 
 impl EndAir {
@@ -769,6 +774,9 @@ impl EndAir {
             space: pattern.space(),
             wanted,
             stacked: pattern.stacked(),
+            wide: pattern.ink().x,
+            size: pattern.size,
+            leftward: pattern.leftward,
         }
     }
 
@@ -783,6 +791,37 @@ impl EndAir {
     /// At an end where the line runs along `way`.
     pub(crate) fn at(&self, way: Vec2) -> f32 {
         self.space + self.wanted + stacked_air(self.stacked, way, self.wanted)
+    }
+
+    /// How its letters are read along `path` as one thread ([`thread`]).
+    /// O(its curves).
+    pub(crate) fn thread(&self, path: &[Curve]) -> Thread {
+        const STEPS: usize = 16;
+        let on = if self.leftward { -Vec2::X } else { Vec2::X } + Vec2::Y;
+        let step = |curve: &Curve, i: usize| {
+            let at = |i: usize| curve.point(i as f32 / STEPS as f32);
+            on * (at(i + 1) - at(i))
+        };
+        let steps: Vec<Vec2> = path
+            .iter()
+            .flat_map(|curve| (0..STEPS).map(move |i| step(curve, i)))
+            .collect();
+        thread(&steps, self.wide + self.wanted, self.size)
+    }
+
+    /// Whether the letters along `trail`, a piece of a line too short to be
+    /// read in more than one stretch, that starts at one of its ends, are
+    /// read back along it: as those of the line are, which is read as
+    /// `whole` from that end on. Where it goes level it is read as a stretch
+    /// of its own; where it climbs or falls, along with its line
+    /// ([`LetterLine::stretches`]). O(its curves).
+    pub(crate) fn reads_back(&self, trail: &[Curve], whole: Thread) -> bool {
+        let own = self.thread(trail);
+        if whole.lies && !own.lies {
+            whole.back
+        } else {
+            own.back
+        }
     }
 }
 
@@ -1009,6 +1048,54 @@ struct LetterLine<'a> {
 /// above the other at most: such a line is read from its upper end.
 const PLUMB: f32 = 0.05;
 
+/// How far `step` goes on where it is level, and nowhere where it climbs or
+/// falls.
+fn level(step: &Vec2) -> f32 {
+    if step.x.abs() > step.y.abs() {
+        step.x
+    } else {
+        0.0
+    }
+}
+
+/// How a line is read as one thread ([`thread`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Thread {
+    /// Whether by its level runs, being somewhere level for two letters, or
+    /// by its height.
+    lies: bool,
+    /// Whether back along its path, which is where it goes from right to
+    /// left, or read by its height from bottom to top.
+    back: bool,
+}
+
+impl Thread {
+    /// It, of the same line walked from its other end.
+    pub(crate) fn turned(self) -> Thread {
+        let back = !self.back;
+        Thread { back, ..self }
+    }
+}
+
+/// How a line that goes `steps`, each letter of which takes `letter` at
+/// most, is read as one thread. `size` is its letters'. O(steps).
+fn thread(steps: &[Vec2], letter: f32, size: f32) -> Thread {
+    let ends: Vec2 = steps.iter().sum();
+    let runs = steps
+        .iter()
+        .map(level)
+        .fold((0.0, Vec2::ZERO), |(at, reach), on| {
+            let at: f32 = at + on;
+            (at, Vec2::new(reach.x.min(at), reach.y.max(at)))
+        });
+    let lies = runs.1.y - runs.1.x >= 2.0 * letter;
+    let (along, across) = if lies { (ends.x, ends.y) } else { (ends.y, ends.x) };
+    // Ends one above the other: from the upper to the lower.
+    let plumb = along.abs() < PLUMB * size;
+    let back = if plumb { across < 0.0 } else { along < 0.0 };
+    Thread { lies, back }
+}
+
 /// How many distances from a turn [`LetterLine::clear`] tries, and how far
 /// apart they lie, as a share of the size.
 const CLEARANCES: usize = 16;
@@ -1094,20 +1181,7 @@ impl LetterLine<'_> {
         }
         let steps = steps_along(path, line_height);
         self.work.walked(steps.len());
-        let ends: Vec2 = steps.iter().sum();
-        let level = |step: &Vec2| if step.x.abs() > step.y.abs() { step.x } else { 0.0 };
-        let runs = steps
-            .iter()
-            .map(level)
-            .fold((0.0, Vec2::ZERO), |(at, reach), on| {
-                let at: f32 = at + on;
-                (at, Vec2::new(reach.x.min(at), reach.y.max(at)))
-            });
-        let lies = runs.1.y - runs.1.x >= 2.0 * (self.ink.x + self.wanted);
-        let (along, across) = if lies { (ends.x, ends.y) } else { (ends.y, ends.x) };
-        // Ends one above the other: from the upper to the lower.
-        let plumb = along.abs() < PLUMB * self.pattern.size;
-        let thread = if plumb { across < 0.0 } else { along < 0.0 };
+        let Thread { lies, back: thread } = thread(&steps, self.ink.x + self.wanted, self.pattern.size);
         // Any step rightward goes with the thread; one leftward goes against
         // it only where it is level, for a climb or a fall goes along.
         let on = |step: &Vec2| {

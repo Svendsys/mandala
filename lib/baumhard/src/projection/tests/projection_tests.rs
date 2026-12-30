@@ -227,7 +227,7 @@ pub fn do_projection_a_hub_of_far_voices_moved() {
         let far = line.far.as_ref().expect("too long to follow");
         for end in &far.end {
             let words = end.words.flow.as_ref().expect("its words");
-            assert!(!words.shaped.glyphs.is_empty() && end.inked.is_some());
+            assert!(!words.shaped.glyphs.is_empty() && end.trails());
         }
     }
     p.check().unwrap();

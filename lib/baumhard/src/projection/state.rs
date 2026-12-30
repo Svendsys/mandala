@@ -11,7 +11,7 @@ use glam::Vec2;
 use crate::arena::NodeId;
 use crate::document::resolve::{CarriedBinding, ResolvedText};
 use crate::document::values::{Align, Shape, ZoomWindow};
-use crate::flow::{Curve, EndAir, Outline, PlacedRun, Rect, ShapedBox, ShapedRun};
+use crate::flow::{Curve, EndAir, Outline, PlacedRun, Rect, ShapedBox, ShapedRun, Thread};
 use crate::gfx_structs::run::GlyphRunData;
 use crate::projection::layers::Layer;
 
@@ -371,10 +371,12 @@ pub(crate) struct Attach {
 /// One end of a far line (#421): a voice.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EndState {
-    /// The few beats of the line drawn here.
-    pub(crate) trail: PathFlow,
-    /// The trail's run with its inks.
-    pub(crate) inked: Option<Arc<ShapedRun>>,
+    /// The few beats of the line drawn here, as they are read away from its
+    /// node, and as they are read toward it: one of them for a line of
+    /// marks; both of one of letters, whose lean says which is drawn.
+    pub(crate) trails: [TrailFlow; 2],
+    /// The placement of the one drawn.
+    pub(crate) trail: Option<Placed>,
     /// The words past its trail.
     pub(crate) words: PathFlow,
     /// Its label.
@@ -385,14 +387,35 @@ pub(crate) struct EndState {
     pub(crate) center: Option<Vec2>,
 }
 
+/// A shaping of a trail.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TrailFlow {
+    pub(crate) flow: Option<RunFlow>,
+    /// Its run with its inks.
+    pub(crate) inked: Option<Arc<ShapedRun>>,
+    /// Whether it is laid from its last glyph back
+    /// ([`TrailLay::last`](crate::flow::TrailLay)).
+    pub(crate) last: bool,
+}
+
+impl EndState {
+    /// Whether it has a trail.
+    pub(crate) fn trails(&self) -> bool {
+        self.trails.iter().any(|trail| trail.inked.is_some())
+    }
+}
+
 /// What a line drawn as two voices keeps (#316, #421).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FarState {
     /// The voice at its start, and the one at its end.
     pub(crate) end: [EndState; 2],
-    /// The body's shaping, and what a line of it keeps clear at each end,
-    /// where it is laid as letters ([`EndAir`]).
+    /// The body's shaping, and for one of letters what a line of it keeps
+    /// clear at each end, and how it is read there ([`EndAir`]).
     pub(crate) air: Option<(Arc<ShapedRun>, f32, Option<EndAir>)>,
+    /// How a line of letters would be read, drawn whole with no path beside
+    /// it: what its trails are read by.
+    pub(crate) thread: Option<Thread>,
     /// The nodes whose voices' junction each end is in.
     pub(crate) at: [Option<NodeId>; 2],
     /// Where each end's voice starts with nothing in its way: where its
@@ -435,7 +458,8 @@ impl UnitBody {
     /// Whether any shaping the unit keeps looked for its text in every
     /// face the font system holds ([`ShapedRun::last_pass`]). O(its flows).
     pub(crate) fn reached_last_pass(&self) -> bool {
-        let run = |flow: &PathFlow| flow.flow.as_ref().is_some_and(|flow| flow.shaped.last_pass);
+        let shaped = |flow: &Option<RunFlow>| flow.as_ref().is_some_and(|flow| flow.shaped.last_pass);
+        let run = |flow: &PathFlow| shaped(&flow.flow);
         let boxed = |flow: &Option<BoxFlow>| flow.as_ref().is_some_and(|flow| flow.shaped.last_pass);
         match self {
             UnitBody::Section(section) => boxed(&section.flow),
@@ -445,8 +469,9 @@ impl UnitBody {
                     || boxed(&line.label.flow)
                     || line
                         .far
-                        .as_ref()
-                        .is_some_and(|far| far.end.iter().any(|end| run(&end.words) || run(&end.trail)))
+                        .iter()
+                        .flat_map(|far| &far.end)
+                        .any(|end| run(&end.words) || end.trails.iter().any(|trail| shaped(&trail.flow)))
             }
         }
     }
@@ -476,7 +501,9 @@ impl UnitBody {
                 }
                 line.label.flow = None;
                 for end in line.far.iter_mut().flat_map(|far| &mut far.end) {
-                    end.trail.flow = None;
+                    for trail in &mut end.trails {
+                        trail.flow = None;
+                    }
                     end.words.flow = None;
                     end.label.flow = None;
                 }

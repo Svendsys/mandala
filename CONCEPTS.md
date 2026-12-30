@@ -1966,7 +1966,11 @@ the layers to learn what the document is, and nothing flows back.
   draws at a node: a **trail**, the line's own text as one run of a few
   beats that shrink and fade toward the other node (`place_trail`, one
   span a beat), then the **words**, the first whole words of the node it
-  leads to, and the line's label beside the trail.
+  leads to, and the line's label beside the trail. Its letters are read
+  as the whole line's are at that end (`EndAir::reads_back`), toward the
+  node or away from it, by where the voice leans; the fade follows the
+  order the beats are laid in, whatever script they are of
+  (`voice::trail_spans`).
   - *Where it starts.* With `auto` anchors a voice faces the other node:
     it starts at the place on its own node's outline nearest to the
     straight way there (`Rim`), whatever side the whole line would leave

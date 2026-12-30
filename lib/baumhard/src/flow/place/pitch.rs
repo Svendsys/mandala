@@ -1011,6 +1011,8 @@ pub(crate) struct TrailLay<'a> {
     /// How far a run with no ink to lay goes on past where its first
     /// would lie.
     pub(crate) blank: f32,
+    /// Whether its glyphs are laid from the last back, not from the first.
+    pub(crate) last: bool,
 }
 
 /// Where a trail ends: its last ink's box, and the way it runs there; and
@@ -1038,7 +1040,17 @@ pub(crate) fn place_trail(
     lay: TrailLay<'_>,
 ) -> Option<(PlacedRun, TrailEnd)> {
     let clusters = clusters_of(&run.glyphs, 0..run.glyphs.len());
-    let marks = marks_of(run, &clusters, 0.0);
+    let mut marks = marks_of(run, &clusters, 0.0);
+    if lay.last {
+        // The gap on from each is now the one that was before it.
+        let mut gaps: Vec<_> = marks.iter().map(|mark| (mark.gap, mark.row)).collect();
+        let one = gaps.len().min(1);
+        gaps.rotate_right(one);
+        for (mark, gap) in marks.iter_mut().zip(gaps) {
+            (mark.gap, mark.row) = gap;
+        }
+        marks.reverse();
+    }
     let arc = ArcPath::open(path, (0.25 * run.line_height).max(MIN_TABLE_SPACING));
     let length = arc.length();
     if arc.too_long() || length.is_nan() || length <= 0.0 {

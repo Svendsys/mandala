@@ -633,10 +633,13 @@ soon as none of the three holds. What it draws at each of its nodes:
   leaving the node where the line would and as clear of it, then leaning
   straight toward the other node. With `auto`
   [anchors](#anchors) it starts wherever on the outline faces that node;
-  an anchor set keeps it on its side. Beat by beat it grows smaller, down
-  to a little over half its size, and dimmer. At the source it has the
-  fonts and the colors that the line's text starts with, at the target
-  those it ends with.
+  an anchor set keeps it on its side. Beat by beat away from its node it
+  grows smaller, down to a little over half its size, and dimmer, in any
+  script. Letters are read as the line's [are there](#readable-path-text),
+  drawn whole: a trail read away from its node holds the start of the
+  text, one read toward its node the end of it, so the word next to the
+  node is a whole one. A text of marks alone starts at the source and ends
+  at the target.
 - **Words** at the trail's end: the first words of the node the line
   leads to, upright and on one line, whole words of 24 characters at
   most, with ` …` where there is more. A first word longer than that is

@@ -172,6 +172,15 @@ its lines centered.
 **A far line** is drawn at each of its two nodes as a voice: a trail,
 the words past it, and the line's label beside it.
 
+*Which way its trail is read.* Its letters as those of the line would be
+there, were it drawn whole along its path
+([readable path text](./schema.md#readable-path-text)): where the trail goes
+level for two letters, from left to right, or from right to left in a
+text read so; where it climbs or falls, along with the line, or, for a
+line nowhere level, from its top to its bottom. The size and the dimness
+of a beat follow how many lie between it and the node, never its place
+in the text.
+
 *Where it starts.* With the anchor there `auto`, at the place on the
 node's outline nearest to the straight way to the other node, so it
 faces that node, on whatever side of its own; with an anchor set, on

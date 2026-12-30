@@ -66,6 +66,11 @@ unicode-segmentation = "1.13.3"
 # lists are empty, but the method's signature names the type. Already in
 # the lockfile, at this version, through cosmic-text.
 unicode-script = "0.5.8"
+# The order a far line's beats are drawn in (`projection::voice`), which
+# their sizes follow while the text they are shaped from is in the order
+# it is read in. cosmic-text orders its runs with it: already in the
+# lockfile, at this version, through it.
+unicode-bidi = "0.3.18"
 rustc-hash.workspace = true
 strum.workspace = true
 strum_macros.workspace = true

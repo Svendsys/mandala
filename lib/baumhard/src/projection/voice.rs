@@ -18,6 +18,7 @@
 
 use glam::Vec2;
 use rustc_hash::FxHashMap;
+use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::arena::NodeId;
@@ -25,7 +26,7 @@ use crate::document::element::{DocElement, DocKind};
 use crate::document::resolve::{resolve_text_in, Binding, Input as DocInput, ResolvedText};
 use crate::document::values::{FontSize, Rgba};
 use crate::engine::tree::Tree;
-use crate::flow::{Curve, Rect, TrailEnd};
+use crate::flow::{is_paragraph_separator, Curve, Rect, TrailEnd};
 use crate::projection::geometry::{left_normal, reach, Stand};
 use crate::projection::input::{ProjectionInput, Reads};
 
@@ -87,22 +88,37 @@ fn dimmed(style: &ResolvedText, size: f32, alpha: f32) -> ResolvedText {
     }
 }
 
-/// The spans a trail is shaped from, one a beat, of a body's `spans`: its
-/// characters in their own styles, over and over, each smaller and
-/// fainter than the one before; from the body's end back with `back`, as
-/// the line comes in there, so that what is read from left to right is the
-/// body either way, each blank between the characters it is between in the
-/// text. Empty for a body of blanks.
-pub(crate) fn trail_spans(
-    spans: &[(String, ResolvedText)],
-    count: usize,
-    back: bool,
-) -> Vec<(String, ResolvedText)> {
+/// What a trail is shaped from ([`trail_spans`]).
+pub(crate) struct TrailSpans {
+    /// Its spans, one a beat.
+    pub(crate) spans: Vec<(String, ResolvedText)>,
+    /// Whether it is laid from the last of its glyphs back, not from its
+    /// first ([`TrailLay::last`](crate::flow::TrailLay)).
+    pub(crate) last: bool,
+}
+
+/// The beats a trail is shaped from, of a body's `spans`: its characters in
+/// their own styles, over and over, from the body's start, to be read away
+/// from its node; or, with `back`, up to the body's end, to be read toward
+/// it. Each blank is between the characters it is between in the text.
+/// None for a body of blanks.
+///
+/// Each is smaller and fainter than the one laid before it, so the trail
+/// fades away from its node whichever way it is read. With nothing in it
+/// read from right to left, one read `back` is shaped with its characters
+/// turned about. With such a script its text is left as it is written, for
+/// its letters may join, and its beats fade in the order they are drawn in.
+///
+/// Cost: O(the body's characters and `count`).
+pub(crate) fn trail_spans(spans: &[(String, ResolvedText)], count: usize, back: bool) -> TrailSpans {
+    let line = one_line(spans.iter().map(|(text, _)| text.as_str()));
+    let bidi = BidiInfo::new(&line, None);
+    let mixed = bidi.has_rtl();
     let mut graphemes: Vec<(&str, &ResolvedText)> = spans
         .iter()
         .flat_map(|(text, style)| text.graphemes(true).map(move |grapheme| (grapheme, style)))
         .collect();
-    if back {
+    if back && !mixed {
         graphemes.reverse();
     }
     // The characters, each with the blanks the trail comes to after it:
@@ -120,14 +136,68 @@ pub(crate) fn trail_spans(
     if let Some((beat, _)) = beats.last_mut() {
         beat.push_str(&before);
     }
-    (0..count)
-        .zip(beats.iter().cycle())
-        .map(|(k, (beat, style))| {
+    let whole = count.next_multiple_of(beats.len().max(1));
+    let from = if back && mixed { whole - count } else { 0 };
+    let mut beats: Vec<_> = beats.iter().cloned().cycle().skip(from).take(count).collect();
+    // How many beats are laid before each.
+    let mut before: Vec<usize> = (0..beats.len()).collect();
+    let mut last = false;
+    if let Some(base) = bidi.paragraphs.first().filter(|_| mixed).map(|p| p.level) {
+        last = base.is_rtl() != back;
+        let mut drawn = drawn_order(&mut beats, base);
+        if last {
+            drawn.reverse();
+        }
+        for (k, beat) in drawn.into_iter().enumerate() {
+            before[beat] = k;
+        }
+    }
+    let spans = beats
+        .into_iter()
+        .zip(before)
+        .map(|((beat, style), k)| {
             let t = k as f32 / (count - 1).max(1) as f32;
             let style = dimmed(style, 1.0 - SHRINK * t, 1.0 - (1.0 - FAINTEST) * t);
-            (beat.clone(), style)
+            (beat, style)
         })
-        .collect()
+        .collect();
+    TrailSpans { spans, last }
+}
+
+/// `parts` as they are shaped on one line: each paragraph separator a space.
+fn one_line<'a>(parts: impl Iterator<Item = &'a str>) -> String {
+    let space = |c| if is_paragraph_separator(c) { ' ' } else { c };
+    parts.flat_map(str::chars).map(space).collect()
+}
+
+/// The order `beats`, on one line, are drawn in from left to right. Where
+/// they would be a line of the other direction than `base`, that of the
+/// text they are cut from, a mark that draws nothing is put before them to
+/// make them one of that. O(their text).
+fn drawn_order(beats: &mut [(String, &ResolvedText)], base: Level) -> Vec<usize> {
+    let read = |beats: &[(String, &ResolvedText)]| one_line(beats.iter().map(|(beat, _)| beat.as_str()));
+    let mut line = read(beats);
+    let mut marked = 0;
+    if BidiInfo::new(&line, None).paragraphs.first().map(|p| p.level) != Some(base) {
+        let mark = if base.is_rtl() { '\u{200F}' } else { '\u{200E}' };
+        if let Some((beat, _)) = beats.first_mut() {
+            beat.insert(0, mark);
+            marked = mark.len_utf8();
+        }
+        line = read(beats);
+    }
+    let levels = BidiInfo::new(&line, None).levels;
+    let mut start = 0;
+    let levels: Vec<Level> = beats
+        .iter()
+        .map(|(beat, _)| {
+            // Of its character, not of the mark before the first.
+            let level = levels.get(start + std::mem::take(&mut marked)).copied();
+            start += one_line(std::iter::once(beat.as_str())).len();
+            level.unwrap_or(base)
+        })
+        .collect();
+    BidiInfo::reorder_visual(&levels)
 }
 
 /// The first words of a text of these `chars`: as many whole ones as
@@ -527,7 +597,7 @@ thread_local! {
 
 #[cfg(test)]
 mod tests {
-    use super::{opening, trail_spans};
+    use super::{opening, trail_spans, FontSize, ResolvedText};
     use crate::flow::tests::support::style;
 
     /// **The words read no more of a node's text than they are decided
@@ -568,7 +638,7 @@ mod tests {
                 .iter()
                 .map(|part| ((*part).to_owned(), style(12.0)))
                 .collect();
-            let beats = trail_spans(&spans, count, back);
+            let beats = trail_spans(&spans, count, back).spans;
             assert_eq!(beats.len(), count, "{parts:?}");
             let walked: String = beats.into_iter().map(|(beat, _)| beat).collect();
             if back {
@@ -583,5 +653,40 @@ mod tests {
         assert_eq!(read(&["a ti", "me ", "to "], 7, true), " a time to");
         assert_eq!(read(&[" sea"], 6, false), "sea sea ");
         assert_eq!(read(&[" sea"], 6, true), " sea sea");
+    }
+
+    /// **A trail with right-to-left letters keeps its text as it is written**
+    /// and fades in the order it is laid in: from the body's start away from
+    /// its node, or up to the body's end, a whole word next to the node; on
+    /// lines of the body's own direction, whatever letters a cut one holds.
+    ///
+    /// Controls, each seen red: the beats faded as they are written; a trail
+    /// read back cut from the body's start; no mark put before one of the
+    /// other direction.
+    #[test]
+    fn test_a_trail_of_right_to_left_letters_fades_as_it_is_laid() {
+        // Its text, where it is laid from, and its beats from there out.
+        let read = |text: &str, count: usize, back: bool| {
+            let trail = trail_spans(&[(text.to_owned(), style(12.0))], count, back);
+            let text: String = trail.spans.iter().map(|s| s.0.as_str()).collect();
+            let mut laid: Vec<_> = trail.spans.iter().collect();
+            let size = |s: &ResolvedText| match s.size {
+                FontSize::Pt(size) | FontSize::Rel(size) => size,
+            };
+            laid.sort_by(|a, b| size(&b.1).total_cmp(&size(&a.1)));
+            let laid: String = laid.iter().map(|s| s.0.trim()).collect();
+            (text, trail.last, laid)
+        };
+        let want = |text: &str, last: bool, laid: &str| (text.to_owned(), last, laid.to_owned());
+        // Leftward from its node, from its rightmost glyph on.
+        assert_eq!(read("אבג ", 5, false), want("אבג אב", true, "אבגאב"));
+        assert_eq!(read("אבג ", 5, true), want("בג אבג ", false, "גבאגב"));
+        assert_eq!(read("אב cd ", 6, false), want("אב cd אב ", true, "אבdcאב"));
+        assert_eq!(read("cd אב ", 6, false), want("cd אב cd ", false, "cdבאcd"));
+        assert_eq!(
+            read("cd אב ", 6, true),
+            want("\u{200E}אב cd אב ", true, "אבdc\u{200E}אב")
+        );
+        assert_eq!(read("אב cd ", 2, true), want("\u{200F}cd ", false, "\u{200F}cd"));
     }
 }
