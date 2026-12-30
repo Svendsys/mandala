@@ -1488,15 +1488,14 @@ fn test_the_bound_reads_no_less_reach_than_the_projection_grows_an_outline_by() 
 
 /// `copies` of the first seed's map (`line_link_beside_connector_1`), a
 /// flower for the keycap no compiled face holds, side by side, 3,000
-/// apart, each with a second link: a node 5,182.7 above its two
-/// children, with a link at the default link size to each, beside
-/// their connectors.
+/// apart: a node 5,182.7 above its two children, with a link at the
+/// default link size to one of them, beside its connector.
 fn seed_copies(copies: u32) -> crate::document::ids::Document {
     let mut nodes = Vec::new();
     for k in 0..copies {
         let (x, id) = (3000.0 * k as f64 - 3000.0, 10 * k + 10);
         nodes.push(json!({"id": id, "position": [x, 5182.7446],
-            "links": [{"to": id + 3}, {"to": id + 7}]}));
+            "links": [{"to": id + 7}]}));
         nodes.push(json!({"id": id + 7, "parent": id, "position": [x, 0.0],
             "sections": [{"channel": 2, "spans": [{"text": "🌸", "size": 12.5}]}, {"channel": 3}, {"channel": 3}]}));
         nodes.push(
@@ -1508,7 +1507,8 @@ fn seed_copies(copies: u32) -> crate::document::ids::Document {
 }
 
 /// What `check_projects` did with `doc`: whether it projected it, and
-/// whether it abandoned it as cut short, and the samples `untangle` took.
+/// whether it abandoned it as cut short, and the samples `untangle` and
+/// `band_room` took.
 fn checked(doc: &crate::document::ids::Document) -> (bool, bool, usize) {
     use crate::projection::geometry::UNTANGLE_SAMPLED;
     let (projected0, _, cut0) = projection_counts();
@@ -1524,13 +1524,13 @@ fn checked(doc: &crate::document::ids::Document) -> (bool, bool, usize) {
 
 #[test]
 fn test_a_map_whose_untangling_reaches_the_ceiling_is_abandoned_and_counted() {
-    // One copy of the first seed's map with a second link takes
-    // fewer samples in a check than `MAX_UNTANGLE_SAMPLES`, and is
-    // projected and checked; three take more, and the check is abandoned
-    // when they reach it, counted as cut short and not as projected, and
-    // no more samples are taken than the ceiling and the one lane that
-    // reached it — here at most three curves at the sampling's cap (#346).
-    // The failing inputs are a ceiling half as high, which abandons the
+    // One copy of the first seed's map takes fewer samples in a check than
+    // `MAX_UNTANGLE_SAMPLES`, and is projected and checked; three take
+    // more, and the check is abandoned when they reach it, counted as cut
+    // short and not as projected, and no more samples are taken than the
+    // ceiling and the one lane that reached it — here at most three curves
+    // at the sampling's cap (#346).
+    // The failing inputs are a ceiling of 900,000, which abandons the
     // one copy; samples never taken from it, which projects the three; and
     // samples not counted, though a cut means more than the ceiling was
     // sampled.
@@ -1694,6 +1694,7 @@ fn test_the_untangle_ceiling_is_overshot_by_one_lane_at_most() {
             via: Vec::new(),
             width: 0.01,
             straight: true,
+            band: None,
         })
         .collect();
     UNTANGLE_SAMPLED.with(|c| c.set(0));
@@ -1710,15 +1711,13 @@ fn test_the_untangle_ceiling_is_overshot_by_one_lane_at_most() {
 }
 
 /// The two loader seeds the untangling's ceiling was made for (#346), each
-/// a link beside a connector: each checked, and as it lays where it
-/// was found, checked in full, not cut short. The first's text is a keycap
-/// emoji, which no compiled face holds (#401): where no face draws it, its
-/// node is narrower and its check reaches the ceiling, so it is laid in
-/// full with a flower in its place, which a compiled face draws as wide.
+/// a link beside a connector: each is checked in full, not cut short, as it
+/// was found and with a narrow `x` for the first's text, a keycap emoji:
+/// no compiled face holds one (#401), and the wider its node is drawn, the
+/// fewer samples the check takes.
 ///
 /// Controls, each run and seen red: the ceiling at 700,000, the first cut
-/// short; the first's map laid with the narrow `x` for its keycap, the
-/// same.
+/// short with its `x`; at 90,000, the first cut short as it was found.
 #[test]
 fn test_both_seeds_of_the_untangling_timeout_are_projected_in_full() {
     use crate::document::tests::format_fuzz::{check_structured, structured_map};
@@ -1733,9 +1732,9 @@ fn test_both_seeds_of_the_untangling_timeout_are_projected_in_full() {
         check_structured(&bytes).unwrap();
         let (projected, _, cut) = projection_counts();
         assert_eq!(
-            (projected - projected0) + (cut - cut0),
-            1,
-            "{seed}: checked, in full or cut short, whatever draws its text"
+            (projected - projected0, cut - cut0),
+            (1, 0),
+            "{seed}: projected as found, not cut"
         );
         let map = structured_map(&bytes);
         assert_eq!(
@@ -1743,7 +1742,7 @@ fn test_both_seeds_of_the_untangling_timeout_are_projected_in_full() {
             keycaps,
             "precondition: {seed}'s keycaps"
         );
-        let doc = crate::document::format::load(&map.replace(KEYCAP, "🌸")).unwrap();
+        let doc = crate::document::format::load(&map.replace(KEYCAP, "x")).unwrap();
         let (projected, cut, taken) = checked(&doc);
         assert!(projected && !cut, "{seed}: projected, not cut ({taken} samples)");
     }

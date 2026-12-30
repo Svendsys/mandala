@@ -803,6 +803,12 @@ impl EndAir {
         2.0 * self.tall * way.x + self.wide * way.y + self.space + self.wanted
     }
 
+    /// How tall its letters stand, from the lowest to the tallest, as far
+    /// from the path to either side as the further of the two. O(1).
+    pub(crate) fn tall(&self) -> f32 {
+        2.0 * self.tall
+    }
+
     /// At an end where the line runs along `way`.
     pub(crate) fn at(&self, way: Vec2) -> f32 {
         self.space + self.wanted + stacked_air(self.stacked, way, self.wanted)

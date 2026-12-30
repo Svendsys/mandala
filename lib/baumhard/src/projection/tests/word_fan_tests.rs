@@ -153,7 +153,7 @@ fn read(p: &Projected, fan: &Fan, k: usize) -> Read {
 }
 
 /// The inks of line `id`'s placed glyphs.
-fn inks(p: &Projected, id: NodeId) -> Vec<Rect> {
+pub(super) fn inks(p: &Projected, id: NodeId) -> Vec<Rect> {
     let (body, _) = line(&p.projector, id);
     // A run of words is shaped with no inks of its own.
     let run = inked(&body.run, fonts().fonts());
@@ -167,19 +167,18 @@ fn inks(p: &Projected, id: NodeId) -> Vec<Rect> {
 
 /// How far two boxes lie over each other: the lesser of their common
 /// width and height, negative where they are apart.
-fn over(a: &Rect, b: &Rect) -> f32 {
+pub(super) fn over(a: &Rect, b: &Rect) -> f32 {
     (a.max().min(b.max()) - a.origin.max(b.origin)).min_element()
 }
 
-/// No two letters of two lines of a fan overlap, for 2 to 9 lines of
-/// words, or of words and marks of each fit by turns, at a level side and a
-/// turned one,
-/// leaving and arriving, near and far, the far nodes about its middle and
-/// all to one side of it; each begins where its hold ends, and they leave in
-/// the order their far nodes stand in, none crossing another. Five and
+/// No two letters of two lines of a fan overlap, for 2 to 9 lines of words,
+/// or of words and marks of each fit by turns, at a level side and a turned
+/// one, leaving and arriving, near and far, the far nodes about its middle
+/// and all to one side of it; each begins where its hold ends, and they leave
+/// in the order their far nodes stand in, none crossing another. Five and
 /// more that all bend to one side within 300 units have no room to, and are
-/// not asked about. Only a line held out by a quarter of its chord, as far
-/// as it may go, may still meet a neighbor, and it still begins there.
+/// not asked about. Only a line held out by a quarter of its chord, as far as
+/// it may go, may still meet a neighbor, and it still begins there.
 #[test]
 fn test_projection_no_letter_of_a_fan_of_words_meets_its_neighbor() {
     let (mut clear, mut capped) = ([0; 5], 0);
