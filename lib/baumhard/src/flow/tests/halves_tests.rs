@@ -258,24 +258,33 @@ pub(crate) fn band_anchor(run: &ShapedRun, placed: &PlacedRun, k: usize, ink: (V
 /// The x-height of the face `style` draws in, a point of its size
 /// (#308): the ink of an `x` shaped alone in it above the baseline, over
 /// its size, measured through the shaper and the outline as
-/// [`x_height_per_point`] measures [`style`]'s.
+/// [`x_height_per_point`] measures [`style`]'s. Not a number where most of
+/// `text` is drawn in another face than that `x`: its own has none, as a
+/// Hebrew one has not.
 #[cfg(test)]
-pub(crate) fn x_height_of(style: &crate::document::resolve::ResolvedText) -> f32 {
+pub(crate) fn x_height_of(style: &crate::document::resolve::ResolvedText, text: &str) -> f32 {
     with_fonts(|fs| {
-        let run = crate::flow::shape_run(
-            &[crate::flow::FlowSpan {
-                text: "x",
-                style,
-                link: None,
-            }],
-            1.0,
-            fs,
-        );
-        let fs = fs.fonts();
-        let mut cache = SwashCache::new();
-        let x = run.layout_glyphs().next().cloned();
-        x.and_then(|x| glyph_outline_ink(fs, &mut cache, &x).map(|(min, _)| -min.y / x.font_size))
-            .unwrap_or(f32::NAN)
+        let mut shaped = |text: &str| {
+            crate::flow::shape_run(
+                &[crate::flow::FlowSpan {
+                    text,
+                    style,
+                    link: None,
+                }],
+                1.0,
+                fs,
+            )
+        };
+        let (run, whole) = (shaped("x"), shaped(text));
+        let Some(x) = run.layout_glyphs().next().cloned() else {
+            return f32::NAN;
+        };
+        let own = whole.layout_glyphs().filter(|g| g.font_id == x.font_id).count();
+        if 2 * own < whole.layout_glyphs().count() {
+            return f32::NAN;
+        }
+        let ink = glyph_outline_ink(fs.fonts(), &mut SwashCache::new(), &x);
+        ink.map_or(f32::NAN, |(min, _)| -min.y / x.font_size)
     })
 }
 
@@ -306,12 +315,13 @@ pub(crate) type BandMeasure = (f32, (f32, f32), usize, usize, f32);
 /// How a frame's glyphs lie on its band curve (#308, ruling B15.1),
 /// measured from the placement alone: each cluster's anchor — its ink's
 /// center along the line and, across it, its baseline less half its
-/// span's x-height at its size (`x_per_pt`, by span), or a side
-/// ornament's ink center — and its signed distance from the outline
-/// `path` ([`signed_distance`]). The most any anchor lies off the curve
-/// at `offset`, the most and least distance (the curve's radial spread
-/// over the frame: no step at a junction or a side arc), the anchors
-/// measured, and of them those [`folded`] — left out of the first two:
+/// span's x-height at its size (`x_per_pt`, by span; where that is not a
+/// number, the middle of its em box), or a side ornament's ink center —
+/// and its signed distance from the outline `path` ([`signed_distance`]).
+/// The most any anchor lies off the curve at `offset`, the most and least
+/// distance (the curve's radial spread over the frame: no step at a
+/// junction or a side arc), the anchors measured, and of them those
+/// [`folded`] — left out of the first two:
 /// inward, where the outline under an anchor is thinner across than
 /// twice the offset, no curve inside it lies at the offset from it all
 /// round, and the band curve folds over the outline's far side. A glyph
@@ -375,7 +385,10 @@ pub(crate) fn band_residual(
             center(ink)
         } else {
             let baseline = placed.glyphs[k].pos.y + run.baseline();
-            Vec2::new(center(ink).x, baseline - 0.5 * x_per_pt(glyph.span) * glyph.size)
+            let x_height = x_per_pt(glyph.span) * glyph.size;
+            let em = glyph.ascent - glyph.descent;
+            let tall = if x_height.is_finite() { x_height } else { em };
+            Vec2::new(center(ink).x, baseline - 0.5 * tall)
         };
         measured += 1;
         if folded(path, anchor, offset) {
@@ -3822,8 +3835,10 @@ pub(crate) fn demo_map_frames() -> Vec<(String, usize, usize, Looks, BandMeasure
                         let band = match (trace.offset, &laid) {
                             (Some(offset), Some((run, placed))) => {
                                 let walked = ArcPath::closed(&path, f.start, f.direction, MIN_TABLE_SPACING);
-                                let heights: Vec<f32> =
-                                    spans.iter().map(|(_, style)| x_height_of(style)).collect();
+                                let heights: Vec<f32> = spans
+                                    .iter()
+                                    .map(|(text, style)| x_height_of(style, text))
+                                    .collect();
                                 band_residual(run, placed, &path, &walked, offset, &|span| {
                                     heights.get(span).copied().unwrap_or(f32::NAN)
                                 })

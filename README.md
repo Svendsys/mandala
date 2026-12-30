@@ -9,6 +9,45 @@ as a WebAssembly build. `.mandala.json` files load and render as
 interactive canvases where every visual element — text, borders,
 connection paths — is laid out as positioned font glyphs.
 
+## What it looks like
+
+![In the beginning: a mind map of the seven days of creation. The center is ringed by Genesis 1:3 in English and Genesis 1:1 in Hebrew, and seven lines made of the words "the first day" to "the seventh day" lead to the light, the firmament, the green herb, the great lights, every winged fowl, every living thing, and "and he rested"](docs/images/demo-genesis.png)
+
+*The seven days of Genesis. The lines are made of words, and the center
+wears two rings of scripture: Genesis 1:3 (King James Version), and
+Genesis 1:1 in Hebrew, which runs from right to left.*
+
+![From Terah to David: a family tree through Abraham, Isaac and Jacob to Judah, Boaz and David, who is ringed by Psalm 23 in English and Hebrew](docs/images/demo-family.png)
+
+*From Terah to David. A marriage joins two far ends of the family, so its
+line fades out into a name: "Rachel" beside Jacob, "Jacob" beside
+Rachel. Around David: the opening of Psalm 23, in English and in Hebrew.*
+
+![The Orchard house: a mind map of a house, those who lived there, its rooms, its garden, the year, and what was hidden, with eight links that fade into the name of the place they lead to](docs/images/demo-orchard.png)
+
+*The Orchard house. Every branch has a border and a color of its own, and
+the fading lines tie them together: the clockmaker to the study, a brass
+key to the cellar, a name in the bark to the pear tree.*
+
+Every mark in these images is a font glyph: the words, the borders, and
+the lines between them. Glyphs are never rotated. Curves are made by
+placing upright glyphs along a path, the way ASCII art makes them, and a
+text that runs around a node still reads forward: the first line goes
+over the top and down one side, the second down the other side and along
+the bottom.
+
+These three are screenshots of the app. Their maps are in
+[`maps/demos/`](maps/demos/): [Genesis](maps/demos/genesis.mandala.json),
+[the family](maps/demos/family.mandala.json) and
+[the Orchard house](maps/demos/orchard.mandala.json).
+
+Four earlier studies for the same look:
+
+| | |
+| --- | --- |
+| ![Ecclesiastes 3 as a mind map: "To every thing there is a season" at the center, framed by "and a time to every purpose under the heaven", with six child nodes joined by glyph connectors](docs/images/demo-ecclesiastes.png)<br>*Ecclesiastes 3:1–8 (King James Version)* | ![William Blake's Auguries of Innocence following an ellipse, with Psalm 19:1 on an inner ring](docs/images/demo-blake.png)<br>*William Blake, "Auguries of Innocence", with Psalm 19:1 on the inner ring* |
+| ![Emily Dickinson's "Hope" is the thing with feathers, the letters of "feathers" drifting up and fading](docs/images/demo-dickinson.png)<br>*Emily Dickinson, "'Hope' is the thing with feathers": one frame of an animation, drawn by hand because maps cannot spell it yet* | ![Text around a rounded rectangle and an ellipse, joined by a curved line, with emoji markers at full and half opacity](docs/images/demo-frames.png)<br>*Text around two shapes, with emoji at full and half opacity* |
+
 ## What..?
 
 A few years ago I decided to start developing a "next-gen ascii art" game engine (Baumhard, under lib/baumhard). 

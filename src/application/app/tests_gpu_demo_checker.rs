@@ -486,6 +486,8 @@ struct DrawnPath {
     drawn: Vec<Ink>,
     curves: Vec<baumhard::flow::Curve>,
     style: String,
+    /// Whether its pattern holds letters, and so runs as a line of words.
+    words: bool,
     ends: [NodeId; 2],
     /// Whether it is one straight segment, which leaves and arrives along
     /// its own line rather than its sides' normals.
@@ -608,6 +610,11 @@ fn drawn_paths(doc: &Document) -> (Vec<DrawnPath>, Frames, f32) {
                             }),
                             curves: projector.curve(element).map(<[_]>::to_vec).unwrap_or_default(),
                             style,
+                            words: shaped
+                                .buffer
+                                .lines
+                                .iter()
+                                .any(|line| line.text().contains(char::is_alphabetic)),
                             ends,
                             straight: match doc.get(element) {
                                 Some(DocElement::Connector(c)) => c.path.straight,
@@ -752,6 +759,27 @@ fn median(mut v: Vec<f32>) -> f32 {
     v.get(v.len() / 2).copied().unwrap_or(0.0)
 }
 
+/// Whether the gap at `i` of `gaps`, those between a line's letters as
+/// laid, parts two words of it: more than half the widest of them.
+fn parts_words(gaps: &[f32], i: usize) -> bool {
+    gaps[i] > 0.5 * gaps.iter().copied().fold(0.0, f32::max)
+}
+
+/// The air a line of words owes a frame, its letters `inks`: the least and
+/// the most of it at an end that leaves along `normal`. It is the space
+/// that parts its words, less a letter's own gap, within ×0.8–1.2 (the
+/// frame has no letter of the line to part from); and where the line
+/// climbs or falls, its letters stacked, the widest gap between two letters
+/// of a word more at the most.
+fn words_air(inks: &[Ink], normal: Vec2) -> (f32, f32) {
+    let gaps: Vec<f32> = inks.windows(2).map(|w| w[0].gap(&w[1])).collect();
+    let (words, letters): (Vec<usize>, Vec<usize>) = (0..gaps.len()).partition(|&i| parts_words(&gaps, i));
+    let at = |of: &[usize]| -> Vec<f32> { of.iter().map(|&i| gaps[i]).collect() };
+    let air = median(at(&words)) - median(at(&letters));
+    let stacked = at(&letters).into_iter().fold(0.0, f32::max) * normal.y.abs();
+    (0.8 * air, 1.2 * (air + stacked))
+}
+
 /// The checker's raster: an ink is measured to an eighth of a canvas point
 /// (`read`), so a direction measured between two inks `d` apart is good
 /// to the angle an eighth subtends at `d`.
@@ -783,19 +811,27 @@ struct End {
 ///   0.8–1.2× the path's own median gap between inks — but where the
 ///   paths that share the side are fanned to the 40° cap, whose first
 ///   glyphs are held out until they clear each other (rule 4: "no glyph
-///   overlaps"), and are measured by (h) instead;
+///   overlaps"), and are measured by (h) instead, as is a side that a
+///   line of words shares, held out whatever its turn (B66.1). A line of
+///   words keeps the air between its words (`words_air`), measured from the
+///   side's line: the frame's nearest ink may be a low letter of its ring;
 /// - **(g)** each end glyph sits off its side's midpoint by at most half a
 ///   step and its last step runs within 10° of the side's normal — or,
 ///   where the paths that share the side are fanned, the path starts on
 ///   the midpoint, within half a pixel, and its end glyph lies in the cone
-///   between the normal and its turn, which is at most 40°;
+///   between the normal and its turn, which is at most 40°. The last two
+///   letters of a line of words sit off the midpoint by at most half a step
+///   each, in place of the step's direction: no two letters are as tall;
 /// - **(h)** where paths share a side, no glyph of one comes nearer a
 ///   glyph of another than ×0.8 their own gap, anywhere along either
 ///   (rule 4: "no glyph overlaps", ruled on #326 to hold over the whole
 ///   path);
 /// - **(j)** the paths of one style (glyph, face, size) are gapped within
 ///   ±10% of their mean ink gap (rule 5, its pitch read as the gap
-///   between inks, box to box, as ruled on #326).
+///   between inks, box to box, as ruled on #326). The lines of words of
+///   one style are stepped within it instead, letter to letter: their gaps
+///   are a fraction of a letter, and each line opens its own to fill its
+///   path.
 ///
 /// Distances are the inks' as `read` rasterizes them, at eight times
 /// their size; every threshold is the #291 checker's, the cone's widened
@@ -807,11 +843,14 @@ struct End {
 /// `repeat` walk (`place_on_open`), red on (a) and (h); with no hold at a
 /// capped fan, red on (h); with a text ring's inks read as its glyphs'
 /// boxes, red on (a) and (g) at ecclesiastes' text frame; with no fan, red
-/// on the precondition that some end is fanned.
+/// on the precondition that some end is fanned. On genesis' lines of words:
+/// with no space in their end air (`EndAir::at`), red on (a); with their
+/// letters laid 6 units off their path, red on (g); with one line's spacing
+/// at 3, red on (j).
 #[test]
 fn test_maps_hold_the_connector_rules() {
     let mut faults: Vec<String> = Vec::new();
-    let (mut measured, mut fanned, mut held) = (0, 0, 0);
+    let (mut measured, mut fanned, mut held, mut worded) = (0, 0, 0, 0);
     // Which `UNROUTED` entries a pair of paths that share a side met.
     let mut visited = vec![false; UNROUTED.len()];
     for (name, path) in connector_maps() {
@@ -883,12 +922,14 @@ fn test_maps_hold_the_connector_rules() {
                 });
             }
         }
-        // A fan at the cap holds its first glyphs out (rule 4).
+        // A fan at the cap holds its first glyphs out (rule 4), and so does
+        // one with a line of words in it.
         let mut capped = vec![false; ends.len()];
         for members in sides.values() {
             let widest = members.iter().map(|&e| ends[e].turn).fold(0.0_f32, f32::max);
             for &e in members {
-                capped[e] = members.len() > 1 && (widest - 40.0).abs() < 0.05;
+                let words = members.iter().any(|&e| paths[ends[e].path].words);
+                capped[e] = members.len() > 1 && ((widest - 40.0).abs() < 0.05 || words);
             }
         }
         for (e, end) in ends.iter().enumerate() {
@@ -904,6 +945,16 @@ fn test_maps_hold_the_connector_rules() {
             let ratio = near / own[end.path];
             if capped[e] {
                 held += 1;
+            } else if p.words {
+                worded += 1;
+                let half = (ink.max - ink.min) * 0.5;
+                let air = (ink.center() - end.mid).dot(end.normal) - half.dot(end.normal.abs());
+                let (least, most) = words_air(&p.inks, end.normal);
+                if !(least..=most).contains(&air) {
+                    faults.push(format!(
+                        "(a) {tag}: {air:.2} from its frame's side, a line of words that owes it {least:.2} to {most:.2} (canvas units)"
+                    ));
+                }
             } else if !(0.8..=1.2).contains(&ratio) {
                 faults.push(format!(
                     "(a) {tag}: {near:.2} from its frame, ×{ratio:.2} its own gap {:.2} (canvas units)",
@@ -937,7 +988,8 @@ fn test_maps_hold_the_connector_rules() {
                 }
             } else {
                 let across = Vec2::new(-end.normal.y, end.normal.x);
-                let off = (ink.center() - end.mid).dot(across).abs();
+                let aside = |ink: &Ink| (ink.center() - end.mid).dot(across).abs();
+                let off = aside(&ink);
                 let step = next.center() - ink.center();
                 let angle = step
                     .normalize_or_zero()
@@ -945,7 +997,12 @@ fn test_maps_hold_the_connector_rules() {
                     .clamp(-1.0, 1.0)
                     .acos()
                     .to_degrees();
-                if off > 0.5 * pitch[end.path] || angle > 10.0 + raster_degrees(step.length()) {
+                let crooked = if p.words {
+                    aside(&next) > 0.5 * pitch[end.path]
+                } else {
+                    angle > 10.0 + raster_degrees(step.length())
+                };
+                if off > 0.5 * pitch[end.path] || crooked {
                     faults.push(format!(
                         "(g) {tag}: {off:.2} off its side's midpoint (half a step {:.2}), its last step {angle:.1}° off the normal",
                         0.5 * pitch[end.path]
@@ -988,18 +1045,22 @@ fn test_maps_hold_the_connector_rules() {
                 }
             }
         }
-        // (j) one style, one ink gap.
-        let mut styles: std::collections::BTreeMap<&str, Vec<f32>> = Default::default();
+        // (j) one style, one ink gap; of words, one step.
+        let mut styles: std::collections::BTreeMap<(&str, bool), Vec<f32>> = Default::default();
         for (i, p) in paths.iter().enumerate().filter(|(_, p)| p.inks.len() >= 3) {
-            styles.entry(p.style.as_str()).or_default().push(own[i]);
+            styles
+                .entry((p.style.as_str(), p.words))
+                .or_default()
+                .push(if p.words { pitch[i] } else { own[i] });
         }
-        for (style, gaps) in &styles {
+        for ((style, words), gaps) in &styles {
             let mean = gaps.iter().sum::<f32>() / gaps.len() as f32;
             let worst = gaps.iter().map(|g| (g / mean - 1.0).abs()).fold(0.0, f32::max);
             if worst > 0.10 {
                 faults.push(format!(
-                    "(j) {name} {style}: {} paths' ink gaps within {:.1}% of their mean {mean:.2}",
+                    "(j) {name} {style}: {} paths' {} within {:.1}% of their mean {mean:.2}",
                     gaps.len(),
+                    if *words { "letters' steps" } else { "ink gaps" },
                     worst * 100.0
                 ));
             }
@@ -1013,8 +1074,8 @@ fn test_maps_hold_the_connector_rules() {
         ));
     }
     assert!(
-        measured > 0 && fanned > 0 && held > 0,
-        "precondition: ends are measured ({measured}), some fanned ({fanned}) and some held at the cap ({held})"
+        measured > 0 && fanned > 0 && held > 0 && worded > 0,
+        "precondition: ends are measured ({measured}), some fanned ({fanned}), some held out ({held}) and some a line of words' ({worded})"
     );
     faults.sort();
     assert!(
@@ -1028,11 +1089,12 @@ fn test_maps_hold_the_connector_rules() {
 /// No connector or link passes through another node (the owner's
 /// answer on #326, which fixes the maps rather than routing round a
 /// node): no glyph of a path lies inside the reach — the box round the
-/// frame's inks, or the drawn rectangle — of a node other than its own
-/// two, on the demo maps, testament and theme_demo — each path as laid,
-/// before any node hides its glyphs (#332), since this holds the maps'
-/// layout. `stress_long_edges` is left out: its long edges cross the
-/// rows they span by design.
+/// frame's inks, or the drawn rectangle; for an ellipse, the ellipse in
+/// that box (`inside_region`) — of a node other than its own two, on the
+/// demo maps, testament and theme_demo — each path as laid, before any
+/// node hides its glyphs (#332), since this holds the maps' layout.
+/// `stress_long_edges` is left out: its long edges cross the rows they
+/// span by design.
 ///
 /// Controls: with Border Toolkit's children back in the two rows they had,
 /// the second row straight under the first, red on testament: the paths
@@ -1041,7 +1103,9 @@ fn test_maps_hold_the_connector_rules() {
 /// parent takes the paths to its far ends in at their sides, through
 /// their neighbors. With frames' node 3, which draws no frame and is no
 /// path's end, moved across the tilde link (to `[-60, -25]`), red on
-/// frames: every node has a reach, not only the paths' ends.
+/// frames: every node has a reach, not only the paths' ends. With
+/// genesis' node 21, the star its second day's line starts from, moved 60
+/// units into the ellipse it stands on the edge of, red on genesis.
 #[test]
 fn test_maps_draw_no_path_through_another_node() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("maps");
@@ -1055,17 +1119,22 @@ fn test_maps_draw_no_path_through_another_node() {
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
         let doc = load(&text).unwrap_or_else(|e| panic!("{name} must load: {e}"));
         let (paths, frames, _) = drawn_paths(&doc);
-        let reaches: Vec<(NodeId, Ink)> = frames
+        let reaches: Vec<(NodeId, Ink, bool)> = frames
             .iter()
             .filter(|(_, inks)| !inks.is_empty())
-            .map(|(node, inks)| (*node, ink_bounds(inks)))
+            .map(|(node, inks)| {
+                let ellipse = resolve_node(doc.tree(), *node, &mut ()).shape == Shape::Ellipse;
+                (*node, ink_bounds(inks), ellipse)
+            })
             .collect();
         for p in &paths {
             let through = p.inks.iter().find_map(|ink| {
                 reaches
                     .iter()
-                    .find(|(node, reach)| !p.ends.contains(node) && ink.overlap(reach) > 0.0)
-                    .map(|(node, _)| (ink.center(), *node))
+                    .find(|(node, reach, ellipse)| {
+                        !p.ends.contains(node) && inside_region(ink, reach, *ellipse)
+                    })
+                    .map(|(node, ..)| (ink.center(), *node))
             });
             checked += p.inks.len();
             if let Some((at, node)) = through {

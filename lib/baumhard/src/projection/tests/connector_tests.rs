@@ -75,7 +75,7 @@ fn median(mut values: Vec<f32>) -> f32 {
 }
 
 /// A drawn line's body placement and curves.
-fn line(projector: &Projector, id: NodeId) -> (&Placed, &[Curve]) {
+pub(super) fn line(projector: &Projector, id: NodeId) -> (&Placed, &[Curve]) {
     let Some(UnitBody::Line(line)) = projector.units.get(&id).map(|u| &u.body) else {
         panic!("{id:?} is a drawn line");
     };
@@ -1200,7 +1200,7 @@ fn test_projection_untangle_answers_as_measuring_every_pair_each_round() {
         let mut lanes = row_lanes(count, wide, |k| k % 5 == 3);
         lanes[1].end.0 = lanes[0].end.0 * 0.5;
         assert_eq!(
-            untangle(&lanes),
+            untangle(&lanes, false),
             untangle_afresh(&lanes),
             "{count} paths {wide} wide"
         );
@@ -1235,7 +1235,7 @@ fn test_projection_untangle_answers_as_measuring_every_pair_each_round() {
             })
             .collect();
         UNTANGLE_GRIDS.with(|c| c.set(0));
-        let got = untangle(&lanes);
+        let got = untangle(&lanes, false);
         rounds += UNTANGLE_GRIDS.with(std::cell::Cell::get);
         // Two straight lanes too near each other: a pair carried.
         let straight: Vec<Vec<Vec2>> = lanes
@@ -1293,7 +1293,7 @@ fn test_projection_untangle_measures_again_only_what_it_moved() {
     let gridded = |lanes: &[Lane]| {
         UNTANGLE_GRIDS.with(|count| count.set(0));
         UNTANGLE_GRIDDED.with(|count| count.set(0));
-        let handles = untangle(lanes);
+        let handles = untangle(lanes, false);
         (
             handles,
             UNTANGLE_GRIDS.with(std::cell::Cell::get),
@@ -1335,7 +1335,7 @@ fn untangle_counted(lanes: &[Lane]) -> (Vec<f32>, [usize; 4]) {
     ] {
         counter.with(|c| c.set(0));
     }
-    let handles = untangle(lanes);
+    let handles = untangle(lanes, false);
     let read =
         |counter: &'static std::thread::LocalKey<std::cell::Cell<usize>>| counter.with(std::cell::Cell::get);
     (
@@ -2311,7 +2311,7 @@ fn test_projection_untangle_answers_as_its_rounds_beside_a_skipped_curve() {
         "precondition: measured every round, one halving parts the two near paths"
     );
     assert_eq!(
-        untangle(&lanes),
+        untangle(&lanes, false),
         every_round,
         "the stop's answer against every round's"
     );
@@ -2428,7 +2428,7 @@ fn test_projection_untangle_keeps_one_stamp_a_lane_on_a_very_wide_side() {
         .collect();
     UNTANGLE_GRIDS.with(|c| c.set(0));
     UNTANGLE_SCRATCH.with(|c| c.set(0));
-    let handles = untangle(&lanes);
+    let handles = untangle(&lanes, false);
     let (rounds, scratch) = (
         UNTANGLE_GRIDS.with(std::cell::Cell::get),
         UNTANGLE_SCRATCH.with(std::cell::Cell::get),

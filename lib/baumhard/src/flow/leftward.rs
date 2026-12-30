@@ -33,6 +33,8 @@
 use std::sync::Arc;
 
 use glam::Vec2;
+use unicode_bidi::level::MAX_IMPLICIT_DEPTH;
+use unicode_bidi::{BidiInfo, Level};
 
 use crate::flow::curve::Curve;
 use crate::flow::outline::Outline;
@@ -273,22 +275,21 @@ pub(crate) fn reordered(clusters: &[(u8, bool)]) -> Option<Vec<usize>> {
         .iter()
         .rposition(|&(_, blank)| !blank)
         .map_or(0, |last| last + 1);
-    let deepest = clusters[..end].iter().map(|&(turn, _)| turn).max().unwrap_or(0);
-    if deepest == 0 {
+    if clusters[..end].iter().all(|&(turn, _)| turn == 0) {
         return None;
     }
-    let mut order: Vec<usize> = (0..clusters.len()).collect();
-    for depth in (1..=deepest).rev() {
-        let mut at = 0;
-        while at < end {
-            let nested = order[at..end]
-                .iter()
-                .take_while(|&&cluster| clusters[cluster].0 >= depth)
-                .count();
-            order[at..at + nested].reverse();
-            at += nested.max(1);
-        }
-    }
+    // The deepest nesting is one past the deepest level there is; the two
+    // are then turned about as one.
+    let deepest = Level::new(MAX_IMPLICIT_DEPTH).ok()?;
+    let levels: Vec<Level> = clusters
+        .iter()
+        .enumerate()
+        .map(|(at, &(turn, _))| match at < end {
+            true => Level::new(turn).unwrap_or(deepest),
+            false => Level::ltr(),
+        })
+        .collect();
+    let order = BidiInfo::reorder_visual(&levels);
     (!order.is_sorted()).then_some(order)
 }
 

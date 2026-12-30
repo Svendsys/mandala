@@ -144,8 +144,10 @@ fn held_out(step: f32, widest: f32, clear: f32) -> f32 {
 /// centers the widest `clear` apart — the gap and the glyph's diagonal, as
 /// the spread is reckoned, since two neighbors turned off the normal
 /// stand side by side across a slope — so the widest clear over twice
-/// the sine of half the step. A path alone leaves along the normal, held
-/// nowhere.
+/// the sine of half the step. A line of words asks for a spread no fan
+/// opens to and clears by its whole height, so a fan that holds one is
+/// held out whether narrowed or not (#431). A path alone leaves along the
+/// normal, held nowhere.
 ///
 /// A straight path keeps the turn its segment leaves in (`fixed`), and
 /// the others fan round it. Those before the first straight path and
@@ -438,6 +440,30 @@ pub(crate) fn path_through(
     curves
 }
 
+/// `curves` less how far a path is held out at its start and at its end
+/// beside a line of words, `held`, nothing where that is not positive: what
+/// its words, or its marks, are laid along. A path held out runs straight
+/// past its hold ([`path_through`]), so its first or its last segment holds
+/// the whole cut, or ends with it. O(its curves); one allocation.
+pub(crate) fn cut_back(curves: &[Curve], held: [f32; 2]) -> Vec<Curve> {
+    let mut out = curves.to_vec();
+    let cut = |from: Vec2, to: Vec2, by: f32| {
+        let along = by / from.distance(to);
+        if along > 0.0 {
+            from.lerp(to, along.min(1.0))
+        } else {
+            from
+        }
+    };
+    if let Some(Curve::Line(a, b)) = out.first_mut() {
+        *a = cut(*a, *b, held[0]);
+    }
+    if let Some(Curve::Line(a, b)) = out.last_mut() {
+        *b = cut(*b, *a, held[1]);
+    }
+    out
+}
+
 /// The point a path from `p0` to `p1` passes through for control point
 /// `k - 1` of `via` (D34), `k` in `1..=via.len()`: the point `k / (n + 1)`
 /// of the way along the straight line from end to end, moved by it; one
@@ -487,11 +513,37 @@ pub(crate) struct Lane {
     /// Its through points.
     pub(crate) via: Vec<Vec2>,
     /// How near another path's curve may come to its own: its own gap and
-    /// a glyph.
+    /// a glyph; for a line of words, the room the whole line takes, which
+    /// [`Attach::clear`](super::state::Attach::clear) tells, less
+    /// [`CLEARANCE`].
     pub(crate) width: f32,
     /// Whether it is one straight segment from end to end, which its
     /// handles do not bend.
     pub(crate) straight: bool,
+}
+
+impl Lane {
+    /// Which way it bends once its lead ends, from the direction it leaves
+    /// in to its far end: positive as [`turn_to`] turns.
+    fn bend(&self) -> f32 {
+        let (from, way, lead) = self.start;
+        turn_to(way, self.end.0 - (from + way * lead))
+    }
+
+    /// Whether it bends after `other`, which leaves `before` it in the
+    /// fan's order or after it: both to the side `other` is on. A straight
+    /// one bends for nothing, and nothing waits for it.
+    fn follows(&self, other: &Lane, before: bool) -> bool {
+        if other.straight {
+            return false;
+        }
+        let (own, theirs) = (self.bend(), other.bend());
+        if before {
+            own < 0.0 && theirs < 0.0
+        } else {
+            own > 0.0 && theirs > 0.0
+        }
+    }
 }
 
 /// The share of its handles each path of a junction keeps, so that no two
@@ -504,6 +556,13 @@ pub(crate) struct Lane {
 /// the fewest paths too near, and of those the fullest handles, is kept:
 /// two paths whose far ends lie on one line from the junction meet
 /// however straight they run, and keep the curves they had.
+///
+/// Where one of them is a line of `words`, whose room is a whole line's
+/// and not a glyph's, two that come too near and bend to the same side do
+/// not turn sooner both: the one on that side does, and the one behind it
+/// keeps its handles while it is that one it comes too near, swings out and
+/// follows behind it. Halving both would have the second cut the corner the
+/// first has just cleared (#431).
 ///
 /// The rounds stop early when it is certain that no later round can keep
 /// fewer paths too near: when the paths too near another in every round
@@ -522,7 +581,7 @@ pub(crate) struct Lane {
 /// samples that no halving moves (`always_near`). So a junction whose
 /// paths all run over one another costs what its paths' samples do, not
 /// its pairs of paths (#420).
-pub(crate) fn untangle(lanes: &[Lane]) -> Vec<f32> {
+pub(crate) fn untangle(lanes: &[Lane], words: bool) -> Vec<f32> {
     let mut handles = vec![1.0_f32; lanes.len()];
     if lanes.len() < 2 {
         return handles;
@@ -606,7 +665,8 @@ pub(crate) fn untangle(lanes: &[Lane]) -> Vec<f32> {
         for (k, h) in handles.iter_mut().enumerate() {
             // A straight lane is fixed: its segment follows no handles,
             // so it keeps them.
-            let halved = if near[k].is_some() && !lanes[k].straight {
+            let follows = words && near[k].is_some_and(|j| lanes[k].follows(&lanes[j], j < k));
+            let halved = if near[k].is_some() && !lanes[k].straight && !follows {
                 (*h * 0.5).max(LEAST_HANDLES)
             } else {
                 *h
