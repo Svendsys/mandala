@@ -94,6 +94,7 @@ use std::cell::Cell;
 use glam::Vec2;
 
 use crate::flow::curve::Curve;
+use crate::flow::leftward;
 use crate::flow::outline::Rect;
 use crate::flow::path::ArcPath;
 use crate::flow::place::halves::{resolved, BOXES_A_STEP};
@@ -1013,6 +1014,10 @@ pub(crate) struct TrailLay<'a> {
     pub(crate) blank: f32,
     /// Whether its glyphs are laid from the last back, not from the first.
     pub(crate) last: bool,
+    /// Whether the glyphs of a text written right to left are laid in the
+    /// order they are read in ([`leftward::read`]), not the one they are
+    /// drawn in: down a steep way.
+    pub(crate) read: bool,
 }
 
 /// Where a trail ends: its last ink's box, and the way it runs there; and
@@ -1033,12 +1038,15 @@ pub(crate) struct TrailEnd {
 /// ends where [`TrailLay::blank`] says. `None` for a path of no length.
 ///
 /// Cost: O(the run's inks), each at most [`BRACKET_ROUNDS`] gap measures;
-/// O(`start`'s boxes) for each measure of the first.
+/// O(`start`'s boxes) for each measure of the first; and [`leftward::read`]
+/// where it is laid as read.
 pub(crate) fn place_trail(
     run: &ShapedRun,
     path: &[Curve],
     lay: TrailLay<'_>,
 ) -> Option<(PlacedRun, TrailEnd)> {
+    let listed = lay.read.then(|| leftward::read(run)).flatten();
+    let run = listed.as_ref().unwrap_or(run);
     let clusters = clusters_of(&run.glyphs, 0..run.glyphs.len());
     let mut marks = marks_of(run, &clusters, 0.0);
     if lay.last {
@@ -1132,9 +1140,16 @@ pub(crate) fn place_trail(
         centers.push((k, track.center(s, marks[k].size())));
     }
     let (last, half) = (marks.len() - 1, 0.5 * (first + s));
+    let mut glyphs = glyphs_at(run, &clusters, &marks, &centers);
+    if let Some(listing) = &run.listing {
+        // Named as the run given lists them, and still from the node out.
+        for glyph in &mut glyphs {
+            glyph.glyph = listing.order()[glyph.glyph as usize];
+        }
+    }
     Some((
         PlacedRun {
-            glyphs: glyphs_at(run, &clusters, &marks, &centers),
+            glyphs,
             truncated: false,
             pushed: 0.0,
         },

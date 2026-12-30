@@ -373,8 +373,10 @@ pub(crate) struct Attach {
 pub(crate) struct EndState {
     /// The few beats of the line drawn here, as they are read away from its
     /// node, and as they are read toward it: one of them for a line of
-    /// marks; both of one of letters, whose lean says which is drawn.
-    pub(crate) trails: [TrailFlow; 2],
+    /// marks; both of one of letters, whose lean says which is drawn. Then
+    /// the same two for a steep way, where the text is laid in another
+    /// order there ([`TrailLay::read`](crate::flow::TrailLay)).
+    pub(crate) trails: [TrailFlow; 4],
     /// The placement of the one drawn.
     pub(crate) trail: Option<Placed>,
     /// The words past its trail.
@@ -396,6 +398,9 @@ pub(crate) struct TrailFlow {
     /// Whether it is laid from its last glyph back
     /// ([`TrailLay::last`](crate::flow::TrailLay)).
     pub(crate) last: bool,
+    /// Whether they are laid in the order they are read in
+    /// ([`TrailLay::read`](crate::flow::TrailLay)).
+    pub(crate) read: bool,
 }
 
 impl EndState {

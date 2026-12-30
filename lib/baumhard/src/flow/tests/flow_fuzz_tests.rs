@@ -3527,6 +3527,30 @@ fn test_flow_structured_finding_a_frame_of_one_line_round_an_outline_of_no_heigh
     }
 }
 
+/// Found by `flow_structured` (#430): a frame of Hebrew round an outline
+/// whose left edge is no number. Its text was laid, at finite places, and
+/// then mirrored about a middle that is no number either, which set every
+/// letter nowhere. A letter with no finite mirror image stays where it was
+/// laid now.
+///
+/// Control: with `leftward::mirror_about` setting such a letter all the
+/// same, red ("a glyph placed at [NaN, ").
+#[test]
+fn test_flow_structured_finding_a_right_to_left_frame_round_an_outline_nowhere() {
+    let found = include_bytes!("fuzz_findings/structured_right_to_left_frame_round_an_outline_nowhere");
+    for (what, checked) in [
+        (
+            "fuzzed",
+            crate::flow::tests::flow_fuzz::check_flow_structured(found),
+        ),
+        ("as found", check_flow_structured_as_found(found)),
+    ] {
+        if let Err(why) = checked {
+            panic!("{what}: {why}");
+        }
+    }
+}
+
 /// R52.2: the oracle owes a `Fit` text whole exactly where it fits as the
 /// engine shrinks it, no glyph below the size floor: "To see a World" at
 /// 16 pt, `Fit` from a millionth, on a path just longer than the text

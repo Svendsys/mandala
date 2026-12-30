@@ -52,7 +52,8 @@ struct Pattern {
     /// The largest size its letters are set at.
     size: f32,
     /// Whether its line is written right to left, as its first letter is:
-    /// its clusters stand here in reading order, last glyph first.
+    /// its clusters stand here as they are read, and it is laid on the
+    /// path's mirror image ([`leftward`]).
     leftward: bool,
     /// The places its words may be parted at: before every cluster of them
     /// but the first that is read after all that stand before it, so that
@@ -64,11 +65,7 @@ struct Pattern {
 impl Pattern {
     /// `None` for a pattern with no letter drawn.
     fn of(run: &ShapedRun) -> Option<Pattern> {
-        let mut clusters = clusters_of(&run.glyphs, 0..run.glyphs.len());
-        let leftward = run.buffer.layout_runs().next().is_some_and(|line| line.rtl);
-        if leftward {
-            clusters.reverse();
-        }
+        let clusters = clusters_of(&run.glyphs, 0..run.glyphs.len());
         let letters = run.glyphs.iter().filter(|g| g.letter);
         let size = letters.map(|g| g.size).fold(0.0, f32::max);
         let letter = |c: &Cluster| c.letter && inks(c);
@@ -131,7 +128,7 @@ impl Pattern {
             tail,
             meeting,
             size,
-            leftward,
+            leftward: run.listing.is_some(),
             parts,
         })
     }
@@ -441,7 +438,7 @@ impl LetterRing<'_> {
     /// Whether the ring's budget is spent but for what laying `lines` to
     /// the end may take ([`PAIRS_HELD`]).
     fn spent(&self, lines: &Lines) -> bool {
-        let [a, b] = [0, 1].map(|k| track_steps(lines.clusters[k].len()));
+        let [a, b] = [0, 1].map(|k| track_steps(track_lays(&lines.clusters[k])));
         let spent = !self
             .lay
             .work
@@ -601,27 +598,6 @@ impl LetterRing<'_> {
     }
 }
 
-/// `placed` mirrored left and right, a cluster's glyphs keeping their
-/// order, about half of `twice`: a pattern read leftward is laid as one
-/// read rightward along the mirrored path, and turned back.
-///
-/// Cost: O(glyphs).
-fn mirror(placed: &mut [PlacedGlyph], run: &ShapedRun, twice: f32) {
-    let mut middles = vec![0.0; run.glyphs.len()];
-    for cluster in clusters_of(&run.glyphs, 0..run.glyphs.len()) {
-        let middle = cluster
-            .ink
-            .map_or(0.5 * cluster.advance, |ink| 0.5 * (ink.min.x + ink.max.x));
-        for glyph in cluster.glyphs.clone() {
-            // How far right of the glyph the cluster's middle lies.
-            middles[glyph] = middle - (run.glyphs[glyph].x - cluster.left);
-        }
-    }
-    for glyph in placed {
-        glyph.pos.x = twice - glyph.pos.x - 2.0 * middles[glyph.glyph as usize];
-    }
-}
-
 /// `run`, which holds letters, repeated round `outline`, at most `cap`
 /// glyphs, its work within a ring's budget: nothing, and truncated, where
 /// the ring holds no two parts of it. `None` where no letter of it is
@@ -641,6 +617,8 @@ pub(in crate::flow::place) fn place_letter_ring(
     cap: usize,
     trace: Option<&mut Trace>,
 ) -> Option<PlacedRun> {
+    let read = leftward::read(run);
+    let run = read.as_ref().unwrap_or(run);
     let (drawn, centers) = inked_with_bands(run, fs.fonts());
     let pattern = Pattern::of(&drawn)?;
     let level = letter_halves(outline, table_spacing(run, &FitMode::Repeat, flow));
@@ -720,8 +698,8 @@ pub(in crate::flow::place) fn place_letter_ring(
         let line = &lines.clusters[1];
         glyphs.extend_from_slice(&second[shared(line.first())..second.len() - shared(line.last())]);
         if ring.pattern.leftward {
-            let rect = outline.rect();
-            mirror(&mut glyphs, &drawn, rect.origin.x + rect.max().x);
+            leftward::mirror(&mut glyphs, &drawn, leftward::twice_middle(outline));
+            leftward::drawn(&drawn, None, &mut glyphs);
         }
         let placed = PlacedRun {
             glyphs,
@@ -762,10 +740,12 @@ pub(crate) struct EndAir {
     wanted: f32,
     stacked: f32,
     /// The width of its widest letter, its letters' size, and whether they
-    /// are written right to left.
+    /// are written right to left; and then, whether a word of the other
+    /// direction is among them.
     wide: f32,
     size: f32,
     leftward: bool,
+    pub(crate) nested: bool,
 }
 
 impl EndAir {
@@ -777,6 +757,7 @@ impl EndAir {
             wide: pattern.ink().x,
             size: pattern.size,
             leftward: pattern.leftward,
+            nested: false,
         }
     }
 
@@ -785,7 +766,12 @@ impl EndAir {
     pub(crate) fn of_line(run: &ShapedRun, spacing: f32) -> Option<EndAir> {
         let pattern = Pattern::of(run)?;
         let wanted = pattern.wanted(open_spacing(spacing));
-        Some(EndAir::of(&pattern, wanted))
+        Some(EndAir {
+            // `run` is listed as it is drawn, whichever way it is read.
+            leftward: leftward::is_leftward(run),
+            nested: leftward::is_nested(run),
+            ..EndAir::of(&pattern, wanted)
+        })
     }
 
     /// At an end where the line runs along `way`.
@@ -847,18 +833,13 @@ pub(in crate::flow::place) fn place_letter_line(
     cap: usize,
     trace: Option<&mut Trace>,
 ) -> Option<PlacedRun> {
+    let read = leftward::read(run);
+    let run = read.as_ref().unwrap_or(run);
     let (drawn, centers) = inked_with_bands(run, fs.fonts());
     let pattern = Pattern::of(&drawn)?;
-    let turned = |p: Vec2| if pattern.leftward { Vec2::new(-p.x, p.y) } else { p };
-    let curves: Vec<Curve> = curves
-        .iter()
-        .map(|curve| match *curve {
-            Curve::Line(a, b) => Curve::Line(turned(a), turned(b)),
-            Curve::Quadratic(a, b, c) => Curve::Quadratic(turned(a), turned(b), turned(c)),
-            Curve::Cubic(a, b, c, d) => Curve::Cubic(turned(a), turned(b), turned(c), turned(d)),
-        })
-        .collect();
-    let ahead = ArcPath::open(&curves, table_spacing(run, &FitMode::Repeat, flow));
+    let turned = pattern.leftward.then(|| leftward::turned(curves));
+    let curves = turned.as_deref().unwrap_or(curves);
+    let ahead = ArcPath::open(curves, table_spacing(run, &FitMode::Repeat, flow));
     if ahead.too_long() {
         return Some(too_long_to_lay(trace, ahead.table_samples()));
     }
@@ -916,9 +897,11 @@ pub(in crate::flow::place) fn place_letter_line(
             placed.extend(laid);
         }
         if line.pattern.leftward {
-            mirror(&mut placed, &drawn, 0.0);
+            leftward::mirror(&mut placed, &drawn, 0.0);
         }
-        line.apart(placed, &words)
+        let mut placed = line.apart(placed, &words);
+        leftward::drawn(&drawn, None, &mut placed);
+        placed
     });
     let placed = PlacedRun {
         truncated: glyphs.is_empty() || line.cut.get() || line.loss.get() == Some(RingLoss::Short),
@@ -1120,7 +1103,8 @@ struct Held {
 
 impl LetterLine<'_> {
     /// Whether the line's budget is spent but for what laying `clusters`
-    /// to the end may take ([`LINES_HELD`]).
+    /// to the end may take ([`LINES_HELD`]), as many as a [`track`] of
+    /// them lays ([`track_lays`]).
     fn spent(&self, clusters: usize) -> bool {
         !self
             .work
@@ -1135,9 +1119,10 @@ impl LetterLine<'_> {
     fn track(&self, walk: &PathWalk<'_>, clusters: &[Cluster], part: (f32, f32), gap: f32) -> Tracked {
         let reads = walk.path.reads();
         let laid = track(walk, &self.run.glyphs, clusters, part, gap, self.band.clone());
-        self.work.take(clusters.len() + TRACK_CALL_STEPS);
+        let lays = track_lays(clusters);
+        self.work.take(lays + TRACK_CALL_STEPS);
         self.work
-            .track_read((walk.path.reads() - reads).saturating_sub(clusters.len()));
+            .track_read((walk.path.reads() - reads).saturating_sub(lays));
         laid
     }
 
@@ -1432,6 +1417,7 @@ impl LetterLine<'_> {
         let copy = &self.copy;
         let mut held = Held::default();
         let mut glyphs = 0;
+        let mut lays = 0;
         let mut lay = InkLay::new(
             walk,
             &self.run.glyphs,
@@ -1442,8 +1428,9 @@ impl LetterLine<'_> {
         for laid in 0..most {
             let at = (next + laid) % copy.len();
             glyphs += copy[at].glyphs.len();
+            lays += track_lays(&copy[at..=at]);
             self.capped.set(self.capped.get() || glyphs > cap);
-            if glyphs > cap || self.spent(laid) {
+            if glyphs > cap || self.spent(lays) {
                 // What is laid stands at the gap wanted, and ends short.
                 self.lost(RingLoss::Short);
                 let whole = [held.copy, held.word, held.any];
@@ -1483,23 +1470,41 @@ impl LetterLine<'_> {
     }
 
     /// The words of a stretch's glyphs `laid`, the first of which is the
-    /// line's glyph `first`, each as the glyphs of its clusters.
+    /// line's glyph `first`, each as the glyphs of its clusters, in the
+    /// order they are read, whatever order [`track`] laid them in.
     ///
     /// Cost: O(glyphs).
     fn words_in(&self, laid: &[PlacedGlyph], first: usize) -> Vec<Vec<Range<usize>>> {
-        let begins = |c: &Cluster| {
-            laid.first()
-                .is_some_and(|glyph| c.glyphs.start == glyph.glyph as usize)
+        // The glyphs of the words of the other direction laid from `at` on.
+        let nested = |at: usize| {
+            let turned = |glyph: &&PlacedGlyph| self.run.glyphs[glyph.glyph as usize].turn > 0;
+            laid[at..]
+                .iter()
+                .take_while(turned)
+                .map(|glyph| glyph.glyph as usize)
         };
-        let from = self.copy.iter().position(begins).unwrap_or(0);
+        let begins = nested(0)
+            .min()
+            .or_else(|| laid.first().map(|glyph| glyph.glyph as usize));
+        let from = self.copy.iter().position(|c| Some(c.glyphs.start) == begins);
+        let from = from.unwrap_or(0);
+        // Where each of them stands, while the words read are among them.
+        let mut turned: FxHashMap<usize, usize> = FxHashMap::default();
         let mut words: Vec<Vec<Range<usize>>> = Vec::new();
         let (mut at, mut goes_on) = (0, false);
         for k in (0..self.copy.len()).cycle().skip(from) {
             if at >= laid.len() {
                 break;
             }
-            let glyphs = first + at..first + at + self.copy[k].glyphs.len();
-            at += glyphs.len();
+            let Range { start, end } = self.copy[k].glyphs;
+            if self.copy[k].turn == 0 {
+                turned.clear();
+            } else if turned.is_empty() {
+                turned.extend(nested(at).zip(at..));
+            }
+            let stands = first + turned.get(&start).copied().unwrap_or(at);
+            let glyphs = stands..stands + (end - start);
+            at += end - start;
             match words.last_mut() {
                 _ if self.copy[k].blank => {}
                 Some(word) if goes_on && k > 0 => word.push(glyphs),
@@ -1622,7 +1627,7 @@ impl LetterLine<'_> {
                 let middle = 0.5 * (stretch.range.start + stretch.range.end);
                 return (self.wanted, self.track(walk, &line, (middle, to), self.wanted));
             }
-            let stop = || self.spent(clusters);
+            let stop = || self.spent(track_lays(&line));
             let left = |laid: &Tracked| {
                 laid.ends
                     .map_or(0.0, |(_, b)| laid.short - along(walk, b.1 - b.0, to))

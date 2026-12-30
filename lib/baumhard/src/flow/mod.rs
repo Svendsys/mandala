@@ -44,6 +44,7 @@
 //! an outer `///` on this module (CODE_CONVENTIONS §8).
 
 mod curve;
+mod leftward;
 mod outline;
 mod path;
 mod place;

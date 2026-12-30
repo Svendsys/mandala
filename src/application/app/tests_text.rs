@@ -1661,13 +1661,82 @@ fn test_the_caret_on_a_reversed_ring_line_lies_between_its_neighbors() {
     }
 }
 
+/// **A caret in a frame's text written right to left stands between its
+/// neighbors** (#430), in the verse and in a text with a word written left
+/// to right in it, whose letters run back along the ring; and before one
+/// Hebrew letter alone it stands to its right, after it to its left.
+///
+/// Controls, each seen red: the walk stopped at the first grapheme before
+/// the last (`g <= prev`), which loses what follows a Latin word; and the
+/// lone letter's half step taken to the right.
+#[test]
+fn test_a_caret_in_right_to_left_ring_text_stands_between_its_neighbors() {
+    use crate::application::view::caret::caret_place;
+    let ringed = |text: &str, size: [f32; 2], fit: &str| {
+        let map = serde_json::json!({"format": 1, "name": "Leftward", "nodes": [{
+            "id": 1,
+            "position": [0.0, 0.0],
+            "min_size": size,
+            "sections": [{"spans": [{"text": "a"}]}],
+            "frame": {"fit": fit, "rings": [{"size": 0.1, "spans": [{"text": text}]}]}
+        }]});
+        let loaded = baumhard::document::format::load(&map.to_string()).expect("the map loads");
+        MindMapDocument::new(loaded, None, baumhard::document::writer::DEFAULT_HISTORY_LIMIT)
+    };
+    let ring_of = |doc: &MindMapDocument| child(doc, child(doc, node(doc, 1), DocKind::Frame), DocKind::Ring);
+    for (text, fit) in [
+        ("בראשית ברא אלהים את השמים", "fit"),
+        ("שלום Mandala לכל העולם", "fit"),
+        ("שלום Mandala ✦ ", "repeat"),
+    ] {
+        let doc = ringed(text, [300.0, 180.0], fit);
+        let view = MapView::for_test(&doc);
+        let ring = ring_of(&doc);
+        let (centers, _) = cluster_centers(&view, ring);
+        // By letter: a Hebrew one takes two bytes.
+        let centers: Vec<(usize, glam::Vec2)> = centers
+            .into_iter()
+            .map(|(byte, center)| (text[..byte].chars().count(), center))
+            .collect();
+        assert!(
+            centers.len() + 4 > text.chars().count(),
+            "precondition: {text:?} is whole"
+        );
+        for pair in centers.windows(2) {
+            let ((_, before), (k, after)) = (pair[0], pair[1]);
+            let at = caret_place(doc.doc(), view.projector(), view.layers(), ring, k)
+                .expect("placed")
+                .0;
+            let off = at.distance(before) + at.distance(after) - before.distance(after);
+            assert!(
+                off < 0.05,
+                "{text:?}: caret {k} between {before} and {after}: {at}"
+            );
+        }
+    }
+    let doc = ringed("ש", [600.0, 60.0], "repeat");
+    let view = MapView::for_test(&doc);
+    let ring = ring_of(&doc);
+    let mark = view.projector().ring_inks(ring)[0].center();
+    let place = |caret| {
+        caret_place(doc.doc(), view.projector(), view.layers(), ring, caret)
+            .expect("placed")
+            .0
+    };
+    let (before, after) = (place(0), place(1));
+    assert!(
+        after.x < mark.x && mark.x < before.x,
+        "right and left of {mark}: {before} then {after}"
+    );
+}
+
 /// **On a `Repeat` path the caret stays with the first copy**: the
 /// connector's content `─` is laid copy after copy, and the caret after
 /// its one grapheme sits half a cell past the first copy, not past the
 /// last.
 ///
-/// Control, seen red: without the walk's stop at a repeated grapheme
-/// (`g <= prev`), every copy is a cluster and the caret lands on the last.
+/// Control, seen red: without the walk's stop at a repeated grapheme,
+/// every copy is a cluster and the caret lands on the last.
 #[test]
 fn test_the_caret_on_a_repeat_path_stays_with_the_first_copy() {
     use crate::application::view::caret::caret_place;

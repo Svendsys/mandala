@@ -58,6 +58,7 @@ use baumhard::gfx_structs::tree::{GfxMutatorTree, GfxTree};
 use baumhard::projection::{GlyphLayers, Layer, LayerChanges, Projector};
 use baumhard::util::grapheme_chad;
 use glam::Vec2;
+use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
 use super::overlay::{owner_of, GlyphRange, SELECTION_HIGHLIGHT};
@@ -396,8 +397,10 @@ fn beside_upright_side(rect: Rect, at: Vec2) -> bool {
 /// before and after it, the first copy's; at an end, half a step out —
 /// the step between the last two centers, or for an owner that places
 /// one cluster, half its cell along the way its text reads there: down
-/// where the path is steep (`steep`), else right. `None` when no placed
-/// glyph maps to the owner's text. O(the placed glyphs).
+/// where the path is steep (`steep`), else right, or left for a text
+/// written right to left. `None` when no placed glyph maps to the owner's
+/// text. O(n log n) in the placed glyphs, sorted already but for words of
+/// the other direction.
 fn path_caret(
     shaped: &baumhard::flow::ShapedRun,
     placed: &baumhard::flow::PlacedRun,
@@ -410,6 +413,7 @@ fn path_caret(
     // Each cluster's center, in text order, with its grapheme: the first
     // copy only, so a repeated run's caret stays on its first.
     let mut clusters: Vec<(usize, Vec2)> = Vec::new();
+    let mut seen = FxHashSet::default();
     for glyph in &placed.glyphs {
         let Some(metrics) = shaped.glyphs.get(glyph.glyph as usize) else {
             continue;
@@ -420,12 +424,15 @@ fn path_caret(
         let Some(g) = graphemes.index(metrics.span, metrics.bytes.start) else {
             continue;
         };
-        if clusters.last().is_some_and(|&(prev, _)| g <= prev) {
+        if !seen.insert(g) {
             break;
         }
         let center = origin + glyph.pos + Vec2::new(metrics.advance * 0.5, height * 0.5);
         clusters.push((g, center));
     }
+    // A word of the other direction than its text's is laid back to front
+    // where the path is level.
+    clusters.sort_unstable_by_key(|&(g, _)| g);
     if clusters.is_empty() || graphemes.is_empty() {
         return None;
     }
@@ -436,7 +443,9 @@ fn path_caret(
         if steep(center(0)) {
             Vec2::new(0.0, height * 0.5)
         } else {
-            Vec2::new(shaped.glyphs.first().map_or(0.0, |g| g.advance) * 0.5, 0.0)
+            let half = shaped.glyphs.first().map_or(0.0, |g| g.advance) * 0.5;
+            let leftward = shaped.buffer.layout_runs().next().is_some_and(|line| line.rtl);
+            Vec2::new(if leftward { -half } else { half }, 0.0)
         }
     };
     let place = match after {

@@ -2032,8 +2032,9 @@ impl Projector {
     ///
     /// Its letters are read as its line's are where it lies, were the line
     /// drawn whole ([`EndAir::reads_back`]): along the way it takes at its
-    /// whole length, so one cut short is read no other way. Its marks run
-    /// as its line does, from its start to its end. O(its beats, and
+    /// whole length, so one cut short is read no other way, and one of
+    /// words of both directions in the order that way gives them. Its marks
+    /// run as its line does, from its start to its end. O(its beats, and
     /// `inks`).
     fn voice(&self, line: &LineState, far: &FarState, k: usize, lean: Lean, inks: &[Rect]) -> Option<Voice> {
         let (end, other) = (&far.end[k], line.attach[1 - k]?);
@@ -2049,11 +2050,19 @@ impl Projector {
         };
         let path = |length: f32| voice::trail_path(&lean.stand, lean.turn, toward, length, line.straight);
         let letters = far.air.as_ref().and_then(|(_, _, air)| *air);
-        let reads_back = letters.zip(far.thread).map_or(k == 1, |(air, thread)| {
+        let (reads_back, steep) = letters.zip(far.thread).map_or((k == 1, false), |(air, thread)| {
             let trail = path(voice::LENGTH * (points + spacing.max(0.0)));
-            air.reads_back(&trail, if k == 0 { thread } else { thread.turned() })
+            let start = trail.first().map_or(Vec2::ZERO, |c| c.point(0.0));
+            let way = trail.last().map_or(start, |c| c.point(1.0)) - start;
+            let thread = if k == 0 { thread } else { thread.turned() };
+            (air.reads_back(&trail, thread), way.x.abs() <= way.y.abs())
         });
-        let trail = &end.trails[usize::from(reads_back)];
+        let [level, down] = [0, 2].map(|way| &end.trails[way + usize::from(reads_back)]);
+        let trail = if steep && down.inked.is_some() {
+            down
+        } else {
+            level
+        };
         let run = trail.inked.as_ref()?;
         let slack = voice::loose(points);
         // A body of blanks lays none, and its words are where they would be.
@@ -2082,6 +2091,7 @@ impl Projector {
             slack,
             blank,
             last: trail.last,
+            read: trail.read,
         };
         let run = run.clone();
         let (mut trail, mut end_at) = crate::flow::place_trail(&run, &path, lay)?;
@@ -2172,21 +2182,24 @@ impl Projector {
         self.end_air(id, far, fonts);
         let inks = attach.map(|a| a.map_or_else(Vec::new, |a| self.reach_inks(a.node)));
         let shape = |me: &mut Self, far: &mut FarState, counts: [usize; 2], fonts: &mut FontSystemLease| {
-            let letters = far.air.as_ref().is_some_and(|(_, _, air)| air.is_some());
+            let air = far.air.as_ref().and_then(|(_, _, air)| *air);
+            let (letters, nested) = air.map_or((false, false), |air| (true, air.nested));
             for (k, count) in counts.into_iter().enumerate() {
                 let end = &mut far.end[k];
                 if count == 0 {
                     end.label.flow = None;
                 }
-                for (trail, back) in end.trails.iter_mut().zip([false, true]) {
-                    if count == 0 || !letters && back != (k == 1) {
+                for (at, trail) in end.trails.iter_mut().enumerate() {
+                    let (back, steep) = (at % 2 == 1, at >= 2);
+                    if count == 0 || !letters && (steep || back != (k == 1)) || steep && !nested {
                         *trail = TrailFlow::default();
                         continue;
                     }
                     let was = trail.flow.as_ref().map(|f| f.shaped.clone());
                     let was = was.zip(trail.inked.take());
-                    let voice::TrailSpans { spans, last } = voice::trail_spans(spans, count, back);
-                    trail.last = last;
+                    let voice::TrailSpans { spans, last, read } =
+                        voice::trail_spans(spans, count, back, steep);
+                    (trail.last, trail.read) = (last, read);
                     let run = shaped_run(&mut trail.flow, RunKey { spans }, &mut me.shapes, fonts);
                     trail.inked = Some(ring_inked(&run, true, was, fonts));
                 }

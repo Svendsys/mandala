@@ -67,6 +67,7 @@ use glam::Vec2;
 
 use crate::document::resolve::ResolvedText;
 use crate::document::values::{Align, FontRef};
+use crate::flow::leftward::{self, Listing};
 use crate::flow::span::{span_attrs, FlowSpan, LINE_HEIGHT_FACTOR};
 use crate::flow::Rect;
 use crate::font::fonts::{
@@ -152,6 +153,11 @@ pub struct GlyphMetrics {
     /// such glyph — an ornament, `✦ ·` or `─` — has no reading direction,
     /// and placement does not reverse any part of it (#291, ruling R29).
     pub letter: bool,
+    /// How deep the glyph is nested in text of the other direction, in a
+    /// run listed as its text is read
+    /// ([`leftward`]): 1 for a Latin word or a
+    /// number in Hebrew. 0 everywhere else.
+    pub(crate) turn: u8,
     /// Where the glyph's ink lies, measured from its outline (#291,
     /// ruling R31): what placement steps an ornament's glyphs by, so a
     /// ring's gaps are the gaps a reader sees. Measured at shaping only in
@@ -219,6 +225,11 @@ pub struct ShapedRun {
     /// faces change (#402). A run laid from another's shaping ([`reshape`])
     /// looked for nothing itself.
     pub(crate) last_pass: bool,
+    /// How [`glyphs`](Self::glyphs) are listed where a placement has them
+    /// in the order the text is read, not as they are drawn: a text
+    /// written right to left ([`leftward`]).
+    /// `None` on every run that a shaping or a placement returns.
+    pub(crate) listing: Option<Arc<Listing>>,
 }
 
 /// A contiguous stretch of one shaped line that came from one span.
@@ -250,9 +261,20 @@ impl ShapedRun {
     /// Collect it once per use: finding glyph *i* by `nth` walks *i*
     /// glyphs.
     pub fn layout_glyphs(&self) -> impl Iterator<Item = &LayoutGlyph> + '_ {
-        self.buffer
-            .layout_runs()
-            .flat_map(|run| visual(run.glyphs, run.rtl))
+        let drawn = || {
+            self.buffer
+                .layout_runs()
+                .flat_map(|run| visual(run.glyphs, run.rtl))
+        };
+        // A run listed as its text is read, while it is being placed
+        // (`leftward`), which gathers them.
+        let listed: Vec<&LayoutGlyph> = self.listing.as_ref().map_or_else(Vec::new, |listing| {
+            let drawn: Vec<&LayoutGlyph> = drawn().collect();
+            let order = listing.order().iter();
+            order.filter_map(|&at| drawn.get(at as usize).copied()).collect()
+        });
+        let drawn = self.listing.is_none().then(drawn);
+        drawn.into_iter().flatten().chain(listed)
     }
 
     /// Where the run's baseline sits below the top of a glyph's placed
@@ -917,6 +939,7 @@ fn glyph_metrics(
                 blank,
                 line_break,
                 letter,
+                turn: 0,
                 ink: None,
             });
         }
@@ -997,7 +1020,7 @@ pub(crate) fn drawn_ink(
 /// is not one, so "Sand," and "well-known" stay whole.
 ///
 /// Cost: one word-boundary walk of `text`; no allocation beyond `out`.
-fn word_breaks(text: &str, out: &mut Vec<usize>) {
+pub(crate) fn word_breaks(text: &str, out: &mut Vec<usize>) {
     use unicode_segmentation::UnicodeSegmentation;
     out.clear();
     let blank = |segment: &str| segment.chars().all(char::is_whitespace);
@@ -1068,6 +1091,7 @@ fn run_from_assembly(assembly: Assembly<'_>, fs: &mut FontSystem) -> ShapedRun {
         line_height,
         pieces: assembly.pieces,
         last_pass: false,
+        listing: None,
     }
 }
 
@@ -1202,13 +1226,15 @@ pub(crate) fn reshape(
         None => new_buffer(fs, rich, font_size, line_height, None),
     };
     let glyphs = glyph_metrics(&buffer, &pieces, line_height, fs);
-    let run = ShapedRun {
+    let laid = ShapedRun {
         buffer: Arc::new(buffer),
         glyphs,
         line_height,
         pieces,
         last_pass: shapings_in_every_face() != before,
+        listing: None,
     };
+    let run = leftward::listed_like(laid, run);
     #[cfg(test)]
     crate::flow::place::halves::SHAPED_STEPS
         .with(|count| count.set(count.get() + crate::flow::place::halves::resizing_steps(&run, shaped)));

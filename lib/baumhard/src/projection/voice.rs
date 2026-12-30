@@ -95,6 +95,9 @@ pub(crate) struct TrailSpans {
     /// Whether it is laid from the last of its glyphs back, not from its
     /// first ([`TrailLay::last`](crate::flow::TrailLay)).
     pub(crate) last: bool,
+    /// Whether its glyphs are laid in the order they are read in, not the
+    /// one they are drawn in ([`TrailLay::read`](crate::flow::TrailLay)).
+    pub(crate) read: bool,
 }
 
 /// The beats a trail is shaped from, of a body's `spans`: its characters in
@@ -107,10 +110,18 @@ pub(crate) struct TrailSpans {
 /// fades away from its node whichever way it is read. With nothing in it
 /// read from right to left, one read `back` is shaped with its characters
 /// turned about. With such a script its text is left as it is written, for
-/// its letters may join, and its beats fade in the order they are drawn in.
+/// its letters may join, and its beats fade in the order they are drawn in;
+/// on a `steep` way those of a text written right to left in the order they
+/// are read in, a word of the other direction with the rest, as its line
+/// goes there ([`TrailLay::read`](crate::flow::TrailLay)).
 ///
 /// Cost: O(the body's characters and `count`).
-pub(crate) fn trail_spans(spans: &[(String, ResolvedText)], count: usize, back: bool) -> TrailSpans {
+pub(crate) fn trail_spans(
+    spans: &[(String, ResolvedText)],
+    count: usize,
+    back: bool,
+    steep: bool,
+) -> TrailSpans {
     let line = one_line(spans.iter().map(|(text, _)| text.as_str()));
     let bidi = BidiInfo::new(&line, None);
     let mixed = bidi.has_rtl();
@@ -141,10 +152,15 @@ pub(crate) fn trail_spans(spans: &[(String, ResolvedText)], count: usize, back: 
     let mut beats: Vec<_> = beats.iter().cloned().cycle().skip(from).take(count).collect();
     // How many beats are laid before each.
     let mut before: Vec<usize> = (0..beats.len()).collect();
-    let mut last = false;
+    let (mut last, mut read) = (false, false);
     if let Some(base) = bidi.paragraphs.first().filter(|_| mixed).map(|p| p.level) {
-        last = base.is_rtl() != back;
+        let letter = |(beat, _): &(String, _)| beat.contains(char::is_alphanumeric);
+        read = steep && base.is_rtl() && beats.iter().any(letter);
+        last = if read { back } else { base.is_rtl() != back };
         let mut drawn = drawn_order(&mut beats, base);
+        if read {
+            drawn.sort_unstable();
+        }
         if last {
             drawn.reverse();
         }
@@ -161,7 +177,7 @@ pub(crate) fn trail_spans(spans: &[(String, ResolvedText)], count: usize, back: 
             (beat, style)
         })
         .collect();
-    TrailSpans { spans, last }
+    TrailSpans { spans, last, read }
 }
 
 /// `parts` as they are shaped on one line: each paragraph separator a space.
@@ -636,7 +652,7 @@ mod tests {
                 .iter()
                 .map(|part| ((*part).to_owned(), style(12.0)))
                 .collect();
-            let beats = trail_spans(&spans, count, back).spans;
+            let beats = trail_spans(&spans, count, back, false).spans;
             assert_eq!(beats.len(), count, "{parts:?}");
             let walked: String = beats.into_iter().map(|(beat, _)| beat).collect();
             if back {
@@ -664,8 +680,9 @@ mod tests {
     #[test]
     fn test_a_trail_of_right_to_left_letters_fades_as_it_is_laid() {
         // Its text, where it is laid from, and its beats from there out.
-        let read = |text: &str, count: usize, back: bool| {
-            let trail = trail_spans(&[(text.to_owned(), style(12.0))], count, back);
+        let of = |text: &str, count: usize, back: bool, steep: bool| {
+            let trail = trail_spans(&[(text.to_owned(), style(12.0))], count, back, steep);
+            assert_eq!(trail.read, steep && !text.starts_with('c'), "{text}");
             let text: String = trail.spans.iter().map(|s| s.0.as_str()).collect();
             let mut laid: Vec<_> = trail.spans.iter().collect();
             let size = |s: &ResolvedText| match s.size {
@@ -675,6 +692,7 @@ mod tests {
             let laid: String = laid.iter().map(|s| s.0.trim()).collect();
             (text, trail.last, laid)
         };
+        let read = |text: &str, count: usize, back: bool| of(text, count, back, false);
         let want = |text: &str, last: bool, laid: &str| (text.to_owned(), last, laid.to_owned());
         // Leftward from its node, from its rightmost glyph on.
         assert_eq!(read("אבג ", 5, false), want("אבג אב", true, "אבגאב"));
@@ -686,5 +704,12 @@ mod tests {
             want("\u{200E}אב cd אב ", true, "אבdc\u{200E}אב")
         );
         assert_eq!(read("אב cd ", 2, true), want("\u{200F}cd ", false, "\u{200F}cd"));
+        // On a steep way as it is read, where it is written right to left.
+        assert_eq!(of("אב cd ", 6, false, true), want("אב cd אב ", false, "אבcdאב"));
+        assert_eq!(
+            of("אב cd ", 6, true, true),
+            want("\u{200F}cd אב cd ", true, "dcבאd\u{200F}c")
+        );
+        assert_eq!(of("cd אב ", 6, false, true), read("cd אב ", 6, false));
     }
 }

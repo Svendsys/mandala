@@ -1746,6 +1746,16 @@ element.
   across it.
 - **Readable path text** (D33, #291). Path text reads left to right or
   top to bottom.
+  - **Text written right to left is the mirror image** (#430, ruling
+    B65.1; `flow/leftward.rs`): right to left or top to bottom. One rule,
+    the paragraph's own direction as its first strong letter sets it
+    (`leftward::is_leftward`), decides for every path and fit. Such a run
+    is relisted in reading order, laid by the code below on the path's
+    left-right mirror image, and turned about, each cluster about its own
+    middle, so a frame's first line takes the upper-left half and its
+    breaks lie at the top right and the bottom left. A word of the other
+    direction keeps its own order on a level stretch
+    (`GlyphMetrics::turn`) and reads downward on a steep one.
   - **A frame's text is two lines** (ruling R27; `flow/place/lines.rs`).
     A ring in `Once`, `Spread` or `Fit` is parted at its first line
     break, or at the word break where the two lines best balance against
@@ -1970,7 +1980,9 @@ the layers to learn what the document is, and nothing flows back.
   as the whole line's are at that end (`EndAir::reads_back`), toward the
   node or away from it, by where the voice leans; the fade follows the
   order the beats are laid in, whatever script they are of
-  (`voice::trail_spans`).
+  (`voice::trail_spans`); a word of the other direction inside a
+  right-to-left text is read down a steep trail with the rest
+  (`TrailLay::read`).
   - *Where it starts.* With `auto` anchors a voice faces the other node:
     it starts at the place on its own node's outline nearest to the
     straight way there (`Rim`), whatever side the whole line would leave

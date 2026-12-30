@@ -701,7 +701,7 @@ fn walked(letters: &[Letter]) -> String {
 /// right-to-left letters fading in the order they are written, or laid
 /// from the far one in; a trail read toward its node holding the start of
 /// its text; a trail of mixed words without the mark of the text's own
-/// direction.
+/// direction; one laid down a steep way in the order it is drawn in.
 #[test]
 fn test_voice_reads_as_its_line_does_and_fades_outward() {
     let (latin, hebrew) = ("Galatia SIL", "Noto Sans Hebrew");
@@ -794,6 +794,9 @@ fn test_voice_reads_as_its_line_does_and_fades_outward() {
                         near.split(' ').take(2).any(|near| Some(near) == word)
                     }
                     [_] => near.contains(&trail),
+                    // Down a steep way a text written right to left is read
+                    // as it is written, whole.
+                    [("שלום ", _), _] if *x == 0.0 || *y < 0.0 => near.contains(&trail),
                     _ => words.all(|word| near.contains(word)),
                 };
                 if !same {

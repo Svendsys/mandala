@@ -31,6 +31,9 @@ pub mod flow_fuzz;
 #[cfg(test)]
 mod flow_fuzz_tests;
 pub mod halves_tests;
+/// Text written right to left along a path (#430).
+#[cfg(test)]
+mod leftward_tests;
 /// Repeated letters, round a ring and along a line (#425).
 #[cfg(test)]
 mod letters_tests;

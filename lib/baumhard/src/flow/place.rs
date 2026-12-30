@@ -43,10 +43,14 @@
 //!
 //! **Cuts keep the start of the text as it is read** (ruling R9.4). When
 //! text is longer than its path, what is kept is the longest prefix in
-//! reading order — the order of the text, which for right-to-left and
-//! mixed text is not the visual order the glyphs are listed and walked
-//! in — and the kept clusters are laid in visual order. An RTL run so
-//! keeps its beginning and loses its end, as an LTR one does.
+//! reading order — the order of the text, which for mixed text is not the
+//! visual order its glyphs are listed in — and the kept clusters are laid
+//! as the text is.
+//!
+//! **A text written right to left is laid as its mirror image**
+//! (#430, ruling B65.1; [`leftward`]): read from its start and laid along
+//! the path's mirror image as one written left to right is, then turned
+//! about. All that follows here is said of a text written left to right.
 //!
 //! **A frame's text is two lines** (#291, ruling R27; [`lines`]). A ring
 //! whose fit mode is `Once`, `Spread` or `Fit` holds text, and is set over
@@ -127,6 +131,7 @@ use crate::document::element::DirectionalGlyphs;
 use crate::document::resolve::{ResolvedRing, ResolvedText};
 use crate::document::values::{Direction, FitMode, LineSpan, Rgba, StartPoint};
 use crate::flow::curve::Curve;
+use crate::flow::leftward;
 use crate::flow::outline::Outline;
 use crate::flow::path::ArcPath;
 use crate::flow::shape::{reshape, GlyphMetrics, Ink, ShapedRun, FILLER_SPAN};
@@ -306,8 +311,9 @@ pub struct PlacedGlyph {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlacedRun {
     /// The placed glyphs: the clusters in the order the walk took them
-    /// from the run — the text's visual order, copy after copy — each
-    /// cluster's glyphs in visual order. On a stretch placed reversed
+    /// from the run — as the run lists them, its visual order, or for a
+    /// text written right to left as it is read (#430), copy after copy —
+    /// each cluster's glyphs in visual order. On a stretch placed reversed
     /// (the readable rule) the positions run against this order along
     /// the path; the order itself, and so every index into it (a run's
     /// overrides, a hit test), is the text's.
@@ -402,14 +408,14 @@ fn end_slack(length: f32) -> f32 {
 /// A grapheme cluster of a run: the unit placement steps, cuts and
 /// spaces (ruling R9.1).
 #[derive(Clone, Debug)]
-struct Cluster {
+pub(in crate::flow) struct Cluster {
     /// Its glyphs, as indices into the run's glyphs, in visual order.
-    glyphs: Range<usize>,
+    pub(in crate::flow) glyphs: Range<usize>,
     /// The sum of its glyphs' advances: its box's width.
-    advance: f32,
+    pub(in crate::flow) advance: f32,
     /// The leftmost pen position of its glyphs in the shaped line: each
     /// glyph sits that far into the box from its own pen position.
-    left: f32,
+    pub(in crate::flow) left: f32,
     /// Where it starts in reading order: the span and span byte of its
     /// first character.
     reading: (usize, usize),
@@ -417,7 +423,10 @@ struct Cluster {
     /// ([`GlyphMetrics::word_break`] of its first glyph).
     word_break: bool,
     /// Whether it is whitespace ([`GlyphMetrics::blank`]).
-    blank: bool,
+    pub(in crate::flow) blank: bool,
+    /// How deep it is nested in text of the other direction
+    /// ([`GlyphMetrics::turn`]).
+    turn: u8,
     /// Whether any of its glyphs is a letter or a digit
     /// ([`GlyphMetrics::letter`]).
     letter: bool,
@@ -427,7 +436,7 @@ struct Cluster {
     /// Its glyphs' ink as one box, in its box's coordinates: `x` from
     /// its left edge, `y` from the baseline ([`cluster_ink`]). `None`
     /// where no glyph has any measured (text; a space).
-    ink: Option<Ink>,
+    pub(in crate::flow) ink: Option<Ink>,
 }
 
 /// The ink of `cluster`'s glyphs as one box, in the cluster's box
@@ -464,7 +473,7 @@ fn cluster_ink(
 /// range's first glyph).
 ///
 /// Cost: O(glyphs); one `Vec` entry per cluster.
-fn clusters_of(glyphs: &[GlyphMetrics], range: Range<usize>) -> Vec<Cluster> {
+pub(in crate::flow) fn clusters_of(glyphs: &[GlyphMetrics], range: Range<usize>) -> Vec<Cluster> {
     let mut clusters: Vec<Cluster> = Vec::new();
     for index in range {
         let glyph = &glyphs[index];
@@ -484,6 +493,7 @@ fn clusters_of(glyphs: &[GlyphMetrics], range: Range<usize>) -> Vec<Cluster> {
                 reading,
                 word_break: glyph.word_break,
                 blank: glyph.blank,
+                turn: glyph.turn,
                 letter: glyph.letter,
                 line_break: glyph.line_break,
                 ink: None,
@@ -595,6 +605,10 @@ struct Stepped {
     reading: (usize, usize),
     /// [`Cluster::word_break`].
     word_break: bool,
+    /// [`Cluster::blank`].
+    blank: bool,
+    /// [`Cluster::turn`].
+    turn: u8,
     /// [`Cluster::letter`].
     letter: bool,
 }
@@ -1982,11 +1996,10 @@ impl PathWalk<'_> {
             }
         }
         let widths: Vec<f32> = clusters.iter().map(width).collect();
-        let breaks: Vec<bool> = clusters.iter().map(|cluster| cluster.word_break).collect();
-        self.measure_readable(&widths, &breaks, h)
+        self.measure_readable(&widths, clusters, h)
     }
 
-    /// Where the last of these cluster widths' steps ends when they are
+    /// Where the last step of `clusters`, `widths` wide, ends when they are
     /// walked from 0 with no gap at line height `h`, and then laid again
     /// in reading order (#291) — the two phases of
     /// [`readable`](Self::readable), arithmetically — whichever ends
@@ -1995,10 +2008,10 @@ impl PathWalk<'_> {
     ///
     /// Cost: two walks; two `Vec`s of one entry per cluster, and a third
     /// for the reading order when a stretch is reversed.
-    fn measure_readable(&self, widths: &[f32], breaks: &[bool], h: f32) -> f32 {
+    fn measure_readable(&self, widths: &[f32], clusters: &[Cluster], h: f32) -> f32 {
         let mut steps = Vec::with_capacity(widths.len());
         let mut s = 0.0_f32;
-        for (&width, &word_break) in widths.iter().zip(breaks) {
+        for (&width, cluster) in widths.iter().zip(clusters) {
             let (step, dir) = self.step(s, width, h);
             steps.push(Stepped {
                 first: 0,
@@ -2009,7 +2022,9 @@ impl PathWalk<'_> {
                 advance: width,
                 corner: Vec2::ZERO,
                 reading: (0, 0),
-                word_break,
+                word_break: cluster.word_break,
+                blank: cluster.blank,
+                turn: cluster.turn,
                 letter: true,
             });
             s += step;
@@ -2050,12 +2065,14 @@ impl PathWalk<'_> {
 
     /// The stretches of a placement (#291): each maximal run of steps
     /// with one [`Travel`] ([`travels`](Self::travels)), every boundary
-    /// then moved to a word break ([`snap_to_words`](Self::snap_to_words)).
+    /// then moved to a word break ([`snap_to_words`](Self::snap_to_words)),
+    /// each with the order its clusters read in ([`PathStretch::order`]).
     /// `end` is where the last stretch's part of the path ends. `force`
     /// moves every torn word whether its taker finds room or not: `Fit`'s
     /// estimates, so it shrinks until the words have room.
     ///
-    /// Cost: O(steps); one entry per stretch.
+    /// Cost: O(steps); one entry per stretch, and one per cluster of a
+    /// level stretch holding words of the other direction than its text's.
     fn stretches(&self, steps: &[Stepped], h: f32, end: f32, force: bool) -> Vec<PathStretch> {
         let mut stretches: Vec<PathStretch> = Vec::new();
         for (index, travel) in self.travels(steps, h).into_iter().enumerate() {
@@ -2065,10 +2082,14 @@ impl PathWalk<'_> {
                     travel,
                     steps: index..index + 1,
                     from: steps[index].s,
+                    order: None,
                 }),
             }
         }
         self.snap_to_words(&mut stretches, steps, h, end, force);
+        for stretch in &mut stretches {
+            stretch.set_order(steps);
+        }
         stretches
     }
 
@@ -2291,18 +2312,15 @@ impl PathWalk<'_> {
         h: f32,
         mut visit: impl FnMut(usize, f32, f32, Vec2),
     ) -> f32 {
-        let order = |stretch: &PathStretch| {
-            let (forward, backward) = if stretch.travel.is_backward() {
-                (0..0, stretch.steps.clone())
-            } else {
-                (stretch.steps.clone(), 0..0)
-            };
-            forward.chain(backward.rev()).filter(|&index| kept(index))
+        let order = |k: usize| {
+            let stretch = &stretches[k];
+            let places = 0..stretch.steps.len();
+            places.map(|place| stretch.at(place)).filter(|&index| kept(index))
         };
         // Where a stretch's last step ends, laid from `s` with `gap`.
-        let length = |stretch: &PathStretch, mut s: f32, gap: f32| {
+        let length = |k: usize, mut s: f32, gap: f32| {
             let mut last = s;
-            for index in order(stretch) {
+            for index in order(k) {
                 last = s + self.step(s, width(index), h).0;
                 s = last + gap;
             }
@@ -2316,7 +2334,7 @@ impl PathWalk<'_> {
         let mut cursor = stretches.first().map_or(0.0, |stretch| stretch.from);
         let mut last = cursor;
         for (k, stretch) in stretches.iter().enumerate() {
-            if order(stretch).next().is_none() {
+            if order(k).next().is_none() {
                 continue;
             }
             let start = if anchored {
@@ -2325,30 +2343,28 @@ impl PathWalk<'_> {
                 cursor
             };
             let target = stretches.get(k + 1).map_or(end, |next| next.from - junction);
-            let fits = |gap: f32| length(stretch, start, gap) <= target;
+            let fits = |gap: f32| length(k, start, gap) <= target;
             let gap = match spacing {
                 Spacing::Zero => 0.0,
                 Spacing::Uniform(gap) => gap,
                 Spacing::Keep(gap) if fits(gap) => gap,
-                Spacing::Keep(gap) if fits(0.0) => {
-                    self.solve(|g| length(stretch, start, g) - target, target, gap)
-                }
+                Spacing::Keep(gap) if fits(0.0) => self.solve(|g| length(k, start, g) - target, target, gap),
                 Spacing::Fill if fits(0.0) => {
-                    let guess = (target - length(stretch, start, 0.0)) / stretch.steps.len().max(2) as f32;
-                    self.solve(|g| length(stretch, start, g) - target, target, guess)
+                    let guess = (target - length(k, start, 0.0)) / stretch.steps.len().max(2) as f32;
+                    self.solve(|g| length(k, start, g) - target, target, guess)
                 }
                 _ => 0.0,
             };
             let mut s = start;
             // `Fill` ends a stretch at its part's end: one cluster, which no
             // gap can move, is laid there whole.
-            let mut clusters = order(stretch);
+            let mut clusters = order(k);
             if let (Spacing::Fill, Some(only), None) = (spacing, clusters.next(), clusters.next()) {
                 for _ in 0..CHORD_ROUNDS {
                     s = (target - self.step(s, width(only), h).0).max(start);
                 }
             }
-            for index in order(stretch) {
+            for index in order(k) {
                 let (step, dir) = self.step(s, width(index), h);
                 visit(index, s, step, dir);
                 last = s + step;
@@ -2432,6 +2448,8 @@ impl PathWalk<'_> {
                 corner,
                 reading: cluster.reading,
                 word_break: cluster.word_break,
+                blank: cluster.blank,
+                turn: cluster.turn,
                 letter: cluster.letter,
             });
             for index in cluster.glyphs.clone() {
@@ -2976,13 +2994,48 @@ struct PathStretch {
     /// room from the stretch before ([`PathWalk::borrow_room`]), later
     /// where the stretch before runs on past it.
     from: f32,
+    /// Its clusters in the order a line of text sets them, first to last
+    /// as it is read, where that is not the order they are read in: a
+    /// level stretch of a text written right to left that holds words
+    /// written left to right ([`leftward`]).
+    order: Option<Vec<usize>>,
 }
 
 impl PathStretch {
     /// Whether it is laid reversed and that changes anything: a backward
-    /// stretch of more than one cluster.
+    /// stretch of more than one cluster. Or whether it holds words that
+    /// read the other way ([`order`](Self::order)).
     fn is_reversed(&self) -> bool {
-        self.travel.is_backward() && self.steps.len() > 1
+        self.order.is_some() || self.travel.is_backward() && self.steps.len() > 1
+    }
+
+    /// The step index laid `place`th along the path: its clusters as
+    /// [`order`](Self::order) sets them, last to first on a backward
+    /// stretch. Cost: O(1).
+    fn at(&self, place: usize) -> usize {
+        let place = if self.travel.is_backward() {
+            self.steps.len() - 1 - place
+        } else {
+            place
+        };
+        match &self.order {
+            Some(order) => order[place],
+            None => self.steps.start + place,
+        }
+    }
+
+    /// Set [`order`](Self::order), the stretch being these of `steps`: a
+    /// level one's by its clusters' nesting ([`leftward::reordered`]). A
+    /// steep one reads downward whatever its words' direction.
+    fn set_order(&mut self, steps: &[Stepped]) {
+        let steps = &steps[self.steps.clone()];
+        let level = matches!(self.travel, Travel::Rightward | Travel::Leftward);
+        self.order = None;
+        if level && steps.iter().any(|step| step.turn > 0) {
+            let nested: Vec<(u8, bool)> = steps.iter().map(|step| (step.turn, step.blank)).collect();
+            self.order = leftward::reordered(&nested)
+                .map(|order| order.into_iter().map(|at| self.steps.start + at).collect());
+        }
     }
 }
 
@@ -2994,11 +3047,12 @@ impl PathStretch {
 /// it, and each line runs along its half of the outline split on the
 /// diagonal (ruling R33) — the first from the top-left junction over
 /// the top and down the right side, the second from it down the left
-/// side and along the bottom — with even ink tracking (ruling R32). At
-/// [`LineSpan::NATURAL`] a line is at its font's own gap, centered on its
-/// half's apex; above it, its ends move from there toward the
-/// junctions by `span`, each junction a visible break of two word gaps
-/// (ruling R33.1). `sides` closes what the lines leave round the
+/// side and along the bottom; for a text written right to left both are
+/// mirrored, from the top right (ruling B65.1) — with even ink tracking
+/// (ruling R32). At [`LineSpan::NATURAL`] a line is at its font's own gap,
+/// centered on its half's apex; above it, its ends move from there toward
+/// the junctions by `span`, each junction a visible break of two word
+/// gaps (ruling R33.1). `sides` closes what the lines leave round the
 /// junctions with an ornament.
 /// A `Repeat` ring of letters is laid as two such lines, whole copies in
 /// each and no break where they meet (ruling B63.1): `start` and
@@ -3216,6 +3270,10 @@ pub(crate) fn place_on_open_traced(
 /// open path's placement with, so that its work fits what an input may
 /// take whatever its text and its path. A placement its cap stops is
 /// short ([`RingLoss::Short`]).
+///
+/// `trace` is of the text as laid: one written right to left along the
+/// path's mirror image, its clusters listed as they are read
+/// ([`leftward::read`]).
 #[allow(clippy::too_many_arguments)] // `place_on_open_traced`'s, and the cap.
 pub(crate) fn place_on_open_capped(
     run: &ShapedRun,
@@ -3240,9 +3298,18 @@ pub(crate) fn place_on_open_capped(
             return laid;
         }
     }
-    let arc = open_path(run, curve, fit, flow);
     let spacing = open_spacing(spacing);
-    let laid = place(run, &arc, false, fit, spacing, false, flow, fs, cap, trace);
+    // A text written right to left is laid as its mirror image is, along
+    // the path's (#430): one written left to right, turned about.
+    let laid = if let Some(listed) = leftward::read(run) {
+        let arc = open_path(&listed, &leftward::turned(curve.as_ref()), fit, flow);
+        let (own, mut placed) = place(&listed, &arc, false, fit, spacing, false, flow, fs, cap, trace);
+        leftward::mirror_boxes(&mut placed.glyphs, own.as_ref().unwrap_or(&listed), 0.0);
+        (leftward::drawn(&listed, own, &mut placed.glyphs), placed)
+    } else {
+        let arc = open_path(run, curve, fit, flow);
+        place(run, &arc, false, fit, spacing, false, flow, fs, cap, trace)
+    };
     #[cfg(test)]
     identity::note(&laid);
     laid
