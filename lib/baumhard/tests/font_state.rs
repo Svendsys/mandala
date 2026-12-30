@@ -90,12 +90,15 @@ fn maps() -> Vec<(String, String)> {
 /// testament among them. A precondition holds the two to each other, so
 /// a map added, removed or renamed is named in the failure rather than
 /// counted past.
-const MAPS: [&str; 9] = [
+const MAPS: [&str; 12] = [
     "default family",
     "maps/demos/blake.mandala.json",
     "maps/demos/dickinson.mandala.json",
     "maps/demos/ecclesiastes.mandala.json",
+    "maps/demos/family.mandala.json",
     "maps/demos/frames.mandala.json",
+    "maps/demos/genesis.mandala.json",
+    "maps/demos/orchard.mandala.json",
     "maps/palette_cascade.mandala.json",
     "maps/stress_long_edges.mandala.json",
     "maps/testament.mandala.json",

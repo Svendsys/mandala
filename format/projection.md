@@ -112,6 +112,18 @@ node to the node it leads to.
   and a glyph: two that would turn toward their other ends sooner, their
   curves' handles shortened until they keep clear. A path alone on its
   side leaves along the normal.
+
+  A line of words clears its neighbors by its whole height, not by its
+  first letter: where a path of the fan holds letters, each path of the
+  fan, a neighbor of marks too, whatever its [fit](./schema.md#fit), is
+  held out until lines side by side have room for the tallest and the
+  lowest letter and the gap between them, still never past a quarter of
+  the way. So the first words stand in an
+  even curve about the side and each line reads from its first word.
+  Beside a line of words, of two paths that come too near and bend to one
+  side only the one on that side turns sooner; the other follows behind
+  it. Five or more lines of words that all bend to one side within a few
+  words' length may still touch where they turn.
 - **Its glyphs.** A `repeat` path whose text has ink to measure — an
   ornament, `·` or `~` — holds a whole number of glyphs: as many as
   bring every gap between two inks, box to box, nearest the gap its font
@@ -128,8 +140,12 @@ node to the node it leads to.
   folds back on itself, a gap between two inks may differ from the rest;
   the glyphs then lie as evenly as was found. A `repeat` path whose text
   holds a letter holds [whole words](./schema.md#rings-of-letters),
-  their letters evenly apart, a space's air left at either end. Any
-  other path is walked by its fit mode from its start.
+  their letters evenly apart, a space's air left at either end; at an
+  end where the path is held out they begin where the hold ends, as many
+  whole words as fit after it. Any other path is walked by its fit mode
+  from its start to its end; beside a line of words, from where its hold
+  ends to where the hold at its other end begins, so a `spread` or a
+  `fit` fills what is left between the two.
 - **Behind a node.** A node's contents take priority over every path
   that does not end at it. A glyph of a path's body or caps is not drawn
   where its box — its ink where its ink was read, and otherwise its
@@ -177,12 +193,13 @@ there, were it drawn whole along its path
 ([readable path text](./schema.md#readable-path-text)): where the trail goes
 level for two letters, from left to right, or from right to left in a
 text read so; where it climbs or falls, along with the line, or, for a
-line nowhere level, from its top to its bottom. In a text read from right
-to left, [words of the other direction](./schema.md#right-to-left-path-text)
-are read downward with the rest where the whole trail goes further up or
-down than across. The size and the dimness
-of a beat follow how many lie between it and the node, never its place
-in the text.
+line nowhere level, from its top to its bottom. A trail that turns
+within itself keeps the one reading of its level part. In a text read
+from right to left, [words of the other
+direction](./schema.md#right-to-left-path-text) are read downward with
+the rest where the whole trail goes further up or down than across. The
+size and the dimness of a beat follow how many lie between it and the
+node, never its place in the text.
 
 *Where it starts.* With the anchor there `auto`, at the place on the
 node's outline nearest to the straight way to the other node, so it

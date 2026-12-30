@@ -1,0 +1,2039 @@
+{
+ "format": 1,
+ "name": "From Terah to David",
+ "nodes": [
+  {
+   "id": 1,
+   "position": [
+    -87.5,
+    -46.4
+   ],
+   "min_size": [
+    175.0,
+    92.8
+   ],
+   "shape": "ellipse",
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      20.0
+     ],
+     "min_size": [
+      175.0,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 44.0,
+     "color": "#fff1d0",
+     "spans": [
+      {
+       "text": "Terah"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#fff1d0d2",
+      "size": 0.167,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "✦ "
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 2,
+   "parent": 1,
+   "position": [
+    218.2,
+    -437.4
+   ],
+   "min_size": [
+    143.7,
+    74.8
+   ],
+   "shape": "ellipse",
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      20.0
+     ],
+     "min_size": [
+      143.7,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 29.0,
+     "color": "#7fb2ee",
+     "spans": [
+      {
+       "text": "Nahor"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#7fb2eed2",
+      "size": 0.2072,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "∼ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#7fb2eed8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   },
+   "links": [
+    {
+     "to": 32,
+     "far": true,
+     "fit": "repeat",
+     "spacing": 8.0,
+     "size": 18.0,
+     "color": "#8fc97e",
+     "content": "∙"
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "parent": 2,
+   "position": [
+    524.8,
+    -456.0
+   ],
+   "min_size": [
+    90.4,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      90.4,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#7fb2ee",
+     "spans": [
+      {
+       "text": "Bethuel"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#7fb2eed8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 4,
+   "parent": 3,
+   "position": [
+    738.3,
+    -528.4
+   ],
+   "min_size": [
+    123.4,
+    56.8
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      11.0
+     ],
+     "min_size": [
+      123.4,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 29.0,
+     "color": "#7fb2ee",
+     "spans": [
+      {
+       "text": "Laban"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#7fb2eed2",
+      "size": 0.2729,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "∼ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#7fb2eed8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 5,
+   "parent": 4,
+   "position": [
+    1159.0,
+    -591.0
+   ],
+   "min_size": [
+    62.0,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      62.0,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#7fb2ee",
+     "spans": [
+      {
+       "text": "Leah"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#7fb2eed8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 6,
+   "parent": 4,
+   "position": [
+    968.9,
+    -456.0
+   ],
+   "min_size": [
+    82.2,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      82.2,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#7fb2ee",
+     "spans": [
+      {
+       "text": "Rachel"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#7fb2eed8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 7,
+   "parent": 3,
+   "position": [
+    749.5,
+    -386.0
+   ],
+   "min_size": [
+    101.0,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      101.0,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#7fb2ee",
+     "spans": [
+      {
+       "text": "Rebekah"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#7fb2eed8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 8,
+   "parent": 1,
+   "position": [
+    222.4,
+    -42.8
+   ],
+   "min_size": [
+    215.3,
+    85.6
+   ],
+   "shape": "ellipse",
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      20.0
+     ],
+     "min_size": [
+      215.3,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 38.0,
+     "color": "#f2d08a",
+     "spans": [
+      {
+       "text": "Abraham"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#f2d08ad2",
+      "size": 0.1811,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "✦ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#f2d08ad8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 9,
+   "parent": 8,
+   "position": [
+    573.8,
+    -206.0
+   ],
+   "min_size": [
+    92.3,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      92.3,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#f2d08a",
+     "spans": [
+      {
+       "text": "Ishmael"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#f2d08ad8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 10,
+   "parent": 8,
+   "position": [
+    580.7,
+    -30.8
+   ],
+   "min_size": [
+    118.5,
+    61.6
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      11.0
+     ],
+     "min_size": [
+      118.5,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 33.0,
+     "color": "#f2d08a",
+     "spans": [
+      {
+       "text": "Isaac"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#f2d08ad2",
+      "size": 0.2516,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "✦ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#f2d08ad8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   },
+   "links": [
+    {
+     "to": 7,
+     "far": true,
+     "fit": "repeat",
+     "spacing": 8.0,
+     "size": 18.0,
+     "color": "#7fb2ee",
+     "content": "∙"
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "parent": 10,
+   "position": [
+    849.7,
+    -191.0
+   ],
+   "min_size": [
+    60.5,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      60.5,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#f2a878",
+     "spans": [
+      {
+       "text": "Esau"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#f2a878d8",
+    "content": "∽",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 12,
+   "parent": 10,
+   "position": [
+    881.0,
+    -12.8
+   ],
+   "min_size": [
+    158.0,
+    85.6
+   ],
+   "shape": "ellipse",
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      20.0
+     ],
+     "min_size": [
+      158.0,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 38.0,
+     "color": "#f2d08a",
+     "spans": [
+      {
+       "text": "Jacob"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#f2d08ad2",
+      "size": 0.1811,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "✦ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#f2d08ad8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   },
+   "links": [
+    {
+     "to": 5,
+     "far": true,
+     "fit": "repeat",
+     "spacing": 8.0,
+     "size": 18.0,
+     "color": "#7fb2ee",
+     "content": "∙"
+    },
+    {
+     "to": 6,
+     "far": true,
+     "fit": "repeat",
+     "spacing": 8.0,
+     "size": 18.0,
+     "color": "#7fb2ee",
+     "content": "∙"
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "parent": 12,
+   "position": [
+    1355.3,
+    -401.0
+   ],
+   "min_size": [
+    89.4,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      89.4,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#78cfc6",
+     "spans": [
+      {
+       "text": "Reuben"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#78cfc6d8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 14,
+   "parent": 12,
+   "position": [
+    1355.3,
+    -336.0
+   ],
+   "min_size": [
+    89.5,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      89.5,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#78cfc6",
+     "spans": [
+      {
+       "text": "Simeon"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#78cfc6d8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 15,
+   "parent": 12,
+   "position": [
+    1371.2,
+    -271.0
+   ],
+   "min_size": [
+    57.6,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      57.6,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#78cfc6",
+     "spans": [
+      {
+       "text": "Levi"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#78cfc6d8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 16,
+   "parent": 12,
+   "position": [
+    1340.8,
+    -188.4
+   ],
+   "min_size": [
+    118.4,
+    56.8
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      11.0
+     ],
+     "min_size": [
+      118.4,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 29.0,
+     "color": "#f2d08a",
+     "spans": [
+      {
+       "text": "Judah"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#f2d08ad2",
+      "size": 0.2729,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "✦ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#f2d08ad8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 17,
+   "parent": 16,
+   "position": [
+    1606.0,
+    -176.0
+   ],
+   "min_size": [
+    68.0,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      68.0,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#f2d08a",
+     "spans": [
+      {
+       "text": "Perez"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#f2d08ad8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 18,
+   "parent": 17,
+   "position": [
+    1818.5,
+    -231.0
+   ],
+   "min_size": [
+    63.0,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      63.0,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#f2d08a",
+     "spans": [
+      {
+       "text": "Boaz"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#f2d08ad8",
+    "content": "∙",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 19,
+   "parent": 18,
+   "position": [
+    1735.0,
+    45.0
+   ],
+   "min_size": [
+    290,
+    170
+   ],
+   "shape": "ellipse",
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      55.0
+     ],
+     "min_size": [
+      290,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 50.0,
+     "color": "#fff1d0",
+     "spans": [
+      {
+       "text": "David"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "fit",
+    "gap": 7.0,
+    "rings": [
+     {
+      "color": "#f2d08a",
+      "sides": {
+       "content": "✦",
+       "color": "#f2d08aa0"
+      },
+      "size": 0.1176,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "The Lord is my shepherd; I shall not want. "
+       }
+      ]
+     },
+     {
+      "color": "#c9a86a",
+      "font": "Noto Sans Hebrew",
+      "size": 0.1118,
+      "spans": [
+       {
+        "text": "מזמור לדוד יהוה רעי לא אחסר בנאות דשא ירביצני"
+       }
+      ]
+     },
+     {
+      "color": "#8f86c8b8",
+      "fit": "repeat",
+      "spacing": 7.0,
+      "size": 0.0706,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "✦ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#fff1d0d8",
+    "content": "·",
+    "anchors": [
+     "bottom",
+     "top"
+    ]
+   }
+  },
+  {
+   "id": 20,
+   "parent": 12,
+   "position": [
+    1352.3,
+    -81.0
+   ],
+   "min_size": [
+    95.4,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      95.4,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#78cfc6",
+     "spans": [
+      {
+       "text": "Issachar"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#78cfc6d8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 21,
+   "parent": 12,
+   "position": [
+    1351.7,
+    -16.0
+   ],
+   "min_size": [
+    96.6,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      96.6,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#78cfc6",
+     "spans": [
+      {
+       "text": "Zebulun"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#78cfc6d8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 22,
+   "parent": 12,
+   "position": [
+    1363.2,
+    49.0
+   ],
+   "min_size": [
+    73.5,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      73.5,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#78cfc6",
+     "spans": [
+      {
+       "text": "Dinah"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#78cfc6d8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 23,
+   "parent": 12,
+   "position": [
+    1373.3,
+    114.0
+   ],
+   "min_size": [
+    53.3,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      53.3,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#bd9ff0",
+     "spans": [
+      {
+       "text": "Gad"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#bd9ff0d8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 24,
+   "parent": 12,
+   "position": [
+    1363.9,
+    179.0
+   ],
+   "min_size": [
+    72.2,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      72.2,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#bd9ff0",
+     "spans": [
+      {
+       "text": "Asher"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#bd9ff0d8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 25,
+   "parent": 12,
+   "position": [
+    1373.3,
+    244.0
+   ],
+   "min_size": [
+    53.3,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      53.3,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#8fc97e",
+     "spans": [
+      {
+       "text": "Dan"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#8fc97ed8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 26,
+   "parent": 12,
+   "position": [
+    1350.2,
+    309.0
+   ],
+   "min_size": [
+    99.6,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      99.6,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#8fc97e",
+     "spans": [
+      {
+       "text": "Naphtali"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#8fc97ed8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 27,
+   "parent": 12,
+   "position": [
+    1334.9,
+    391.6
+   ],
+   "min_size": [
+    130.1,
+    56.8
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      11.0
+     ],
+     "min_size": [
+      130.1,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 29.0,
+     "color": "#ee90ac",
+     "spans": [
+      {
+       "text": "Joseph"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#ee90acd2",
+      "size": 0.2729,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "❦ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#ee90acd8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 28,
+   "parent": 27,
+   "position": [
+    1603.0,
+    364.0
+   ],
+   "min_size": [
+    114.0,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      114.0,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#ee90ac",
+     "spans": [
+      {
+       "text": "Manasseh"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#ee90acd8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 29,
+   "parent": 27,
+   "position": [
+    1610.1,
+    444.0
+   ],
+   "min_size": [
+    99.8,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      99.8,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#ee90ac",
+     "spans": [
+      {
+       "text": "Ephraim"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#ee90acd8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 30,
+   "parent": 12,
+   "position": [
+    1344.7,
+    499.0
+   ],
+   "min_size": [
+    110.7,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      110.7,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#ee90ac",
+     "spans": [
+      {
+       "text": "Benjamin"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#ee90acd8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 31,
+   "parent": 1,
+   "position": [
+    219.0,
+    362.6
+   ],
+   "min_size": [
+    142.0,
+    74.8
+   ],
+   "shape": "ellipse",
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      20.0
+     ],
+     "min_size": [
+      142.0,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 29.0,
+     "color": "#8fc97e",
+     "spans": [
+      {
+       "text": "Haran"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#8fc97ed2",
+      "size": 0.2072,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "❦ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#8fc97ed8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 32,
+   "parent": 31,
+   "position": [
+    528.2,
+    314.0
+   ],
+   "min_size": [
+    83.7,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      83.7,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#8fc97e",
+     "spans": [
+      {
+       "text": "Milcah"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#8fc97ed8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 33,
+   "parent": 31,
+   "position": [
+    537.6,
+    394.0
+   ],
+   "min_size": [
+    64.9,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      64.9,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#8fc97e",
+     "spans": [
+      {
+       "text": "Iscah"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#8fc97ed8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 34,
+   "parent": 31,
+   "position": [
+    535.1,
+    491.6
+   ],
+   "min_size": [
+    89.9,
+    56.8
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      11.0
+     ],
+     "min_size": [
+      89.9,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 29.0,
+     "color": "#8fc97e",
+     "spans": [
+      {
+       "text": "Lot"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#8fc97ed2",
+      "size": 0.2729,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "❦ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#8fc97ed8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 35,
+   "parent": 34,
+   "position": [
+    780.3,
+    574.0
+   ],
+   "min_size": [
+    119.3,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      119.3,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#8fc97e",
+     "spans": [
+      {
+       "text": "Ben-ammi"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#8fc97ed8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 36,
+   "parent": 34,
+   "position": [
+    804.7,
+    484.0
+   ],
+   "min_size": [
+    70.7,
+    32.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      1.0
+     ],
+     "min_size": [
+      70.7,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 25.0,
+     "color": "#8fc97e",
+     "spans": [
+      {
+       "text": "Moab"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#8fc97ed8",
+    "content": "·",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   }
+  },
+  {
+   "id": 37,
+   "parent": 36,
+   "position": [
+    1042.6,
+    520.2
+   ],
+   "min_size": [
+    134.8,
+    79.6
+   ],
+   "shape": "ellipse",
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      20.0
+     ],
+     "min_size": [
+      134.8,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 33.0,
+     "color": "#8fc97e",
+     "spans": [
+      {
+       "text": "Ruth"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#8fc97ed2",
+      "size": 0.1947,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "❦ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 5.0,
+    "size": 20.0,
+    "color": "#8fc97ed8",
+    "content": "∙",
+    "anchors": [
+     "auto",
+     "left"
+    ]
+   },
+   "links": [
+    {
+     "to": 18,
+     "far": true,
+     "fit": "repeat",
+     "spacing": 8.0,
+     "size": 18.0,
+     "color": "#f2d08a",
+     "content": "∙"
+    }
+   ]
+  }
+ ]
+}

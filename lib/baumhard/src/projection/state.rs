@@ -266,6 +266,9 @@ pub(crate) struct LineState {
     pub(crate) drawn: bool,
     /// Its fit, spacing and text style.
     pub(crate) resolved: Option<(crate::document::resolve::ResolvedPath, ResolvedText)>,
+    /// For a body that holds letters, its shaping and its spacing, and what
+    /// a line of it so spaced keeps clear ([`EndAir`]), read of the two.
+    pub(crate) air: Option<(Arc<ShapedRun>, f32, Option<EndAir>)>,
     /// How far apart its ends may be: past that it is drawn as two
     /// voices (#316, #421), as it is at any distance by choice (#427).
     pub(crate) beyond: f32,
@@ -321,6 +324,9 @@ pub(crate) struct Fanned {
     /// The share of its handles it keeps, from `1`; the path takes the
     /// smaller of its two ends'.
     pub(crate) handles: f32,
+    /// Whether a line of words leaves the junction, this path or another:
+    /// what is not laid as whole glyphs is then held out as they are (#431).
+    pub(crate) worded: bool,
 }
 
 impl Default for Fanned {
@@ -329,6 +335,7 @@ impl Default for Fanned {
             turn: 0.0,
             hold: 0.0,
             handles: 1.0,
+            worded: false,
         }
     }
 }
@@ -355,13 +362,15 @@ pub(crate) struct Attach {
     pub(crate) normal: Vec2,
     /// The least turn between this path and a neighbor leaving the same
     /// point at which their first glyphs clear each other by this path's
-    /// own gap.
+    /// own gap. For a line of words a half turn, which no fan opens to: its
+    /// words are always held out.
     pub(crate) spread: f32,
     /// How far apart this path's first glyph's center and a neighbor's
     /// must be to clear each other by this path's own gap, side by side
     /// or across a slope: the gap and the glyph's diagonal, what
     /// [`spread`](Self::spread) is reckoned for, and what a fan at its cap
-    /// holds its first glyphs out to.
+    /// holds its first glyphs out to. For a line of words, the room the
+    /// whole line takes across itself ([`EndAir::across`]).
     pub(crate) clear: f32,
     /// How far the path runs straight from the side before it bends: its
     /// first two glyphs' reach.
@@ -415,9 +424,6 @@ impl EndState {
 pub(crate) struct FarState {
     /// The voice at its start, and the one at its end.
     pub(crate) end: [EndState; 2],
-    /// The body's shaping, and for one of letters what a line of it keeps
-    /// clear at each end, and how it is read there ([`EndAir`]).
-    pub(crate) air: Option<(Arc<ShapedRun>, f32, Option<EndAir>)>,
     /// How a line of letters would be read, drawn whole with no path beside
     /// it: what its trails are read by.
     pub(crate) thread: Option<Reading>,

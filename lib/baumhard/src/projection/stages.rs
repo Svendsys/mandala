@@ -1148,6 +1148,7 @@ impl Projector {
             &mut self.shapes,
             fonts,
         );
+        line.read_air(fonts);
         unit.slots[0].element = Some(id);
         unit.slots[0].spans = body_ids;
         for (k, cap) in cap_flows.into_iter().enumerate() {
@@ -1242,15 +1243,22 @@ impl Projector {
         // glyphs reach, which leave along its side before it bends.
         let (gap, size) = gap_and_size(line);
         // Two first glyphs leave the point side by side or across a slope,
-        // where an upright box reaches as far as its diagonal.
-        let diagonal = size * std::f32::consts::SQRT_2;
-        let spread = geometry::spread(gap, diagonal);
-        let clear = gap + diagonal;
+        // where an upright box reaches as far as its diagonal. Words are
+        // held out to where the whole line clears its neighbors (#431).
+        let air = line.end_air();
+        let apart = |normal: Vec2| match air {
+            Some(air) => (std::f32::consts::PI, air.across(normal)),
+            None => {
+                let diagonal = size * std::f32::consts::SQRT_2;
+                (geometry::spread(gap, diagonal), gap + diagonal)
+            }
+        };
         let lead = 2.0 * (gap + size);
         let ends = [(from, a, anchors.0, b), (to, b, anchors.1, a)];
         let attach = ends.map(|(node, own, anchor, other)| {
             let side = geometry::side_toward(own, anchor, other.center());
             let (point, normal) = geometry::side_point(own, side);
+            let (spread, clear) = apart(normal);
             Attach {
                 node,
                 side,
@@ -1468,15 +1476,34 @@ impl Projector {
                     chord: m.2.point.distance(m.3.point),
                 };
                 let hold = geometry::fan_hold(&fan.iter().map(member).collect::<Vec<_>>());
+                // Whether a path is a line of words, and one of them is (#431).
+                let words = |p: &NodeId| match at(p) {
+                    Some(UnitBody::Line(line)) => line.end_air().is_some(),
+                    _ => false,
+                };
+                let worded = fan.iter().any(|m| words(&m.0));
                 // In the order each turns toward its other end's lead, seen
                 // from where the fan's leads end: the way their curves run;
                 // a straight path by the turn it leaves in.
                 let lead = fan.iter().map(|m| m.2.lead).fold(0.0_f32, f32::max);
+                // Words hold a fan out much farther than marks do, and no path
+                // is held past a quarter of its chord: beside words, the turns
+                // are seen from no farther out than the shortest path goes.
+                let quarter = 0.25
+                    * fan
+                        .iter()
+                        .map(|m| m.2.point.distance(m.3.point))
+                        .fold(f32::INFINITY, f32::min);
+                let reach = if worded {
+                    (lead + hold).min(quarter)
+                } else {
+                    lead + hold
+                };
                 let order = |m: &(NodeId, usize, Attach, Attach, Vec<Vec2>, bool)| {
                     if m.5 {
                         return geometry::turn_to(m.2.normal, m.3.point - m.2.point);
                     }
-                    let from = m.2.point + m.2.normal * (lead + hold);
+                    let from = m.2.point + m.2.normal * reach;
                     geometry::turn_to(m.2.normal, m.3.point + m.3.normal * m.3.lead - from)
                 };
                 fan.sort_by(|a, b| order(a).total_cmp(&order(b)).then(a.0.cmp(&b.0)));
@@ -1497,13 +1524,21 @@ impl Projector {
                         } else {
                             m.4.iter().rev().copied().collect()
                         },
-                        width: 0.5 * m.2.lead,
+                        width: match words(&m.0) {
+                            true => m.2.clear / geometry::CLEARANCE,
+                            false => 0.5 * m.2.lead,
+                        },
                         straight: m.5,
                     })
                     .collect();
-                let untangled = geometry::untangle(&lanes);
+                let untangled = geometry::untangle(&lanes, worded);
                 for ((m, &(turn, hold)), &handles) in fan.iter().zip(&turns).zip(&untangled) {
-                    let value = Fanned { turn, hold, handles };
+                    let value = Fanned {
+                        turn,
+                        hold,
+                        handles,
+                        worded,
+                    };
                     if let Some(UnitBody::Line(line)) = self.units.get_mut(&m.0).map(|u| &mut u.body) {
                         if line.fans[m.1] != value {
                             line.fans[m.1] = value;
@@ -1548,9 +1583,9 @@ impl Projector {
     /// as its geometry stage and the last fan of its two junctions left
     /// them, which phase C has fanned before it leans voices — and
     /// how far its body's and its caps' ink reach either side of them:
-    /// half its own gap and the larger glyph's diagonal, what
-    /// [`Attach::clear`] keeps first glyphs apart by. What the voices there
-    /// keep clear of. A far line draws no such curve. O(the paths there, and their control points).
+    /// half of its own gap and the largest diagonal of a glyph of its body
+    /// or of a cap. What the voices there keep clear of. A far line draws
+    /// no such curve. O(the paths there, and their control points).
     fn leaving(&self, node: NodeId) -> Vec<geometry::Leaving> {
         let mut seen: FxHashSet<NodeId> = FxHashSet::default();
         let mut leaving = Vec::new();
@@ -1662,12 +1697,26 @@ impl Projector {
                     (None, placed, trace.capped)
                 })
             } else {
-                let params = (&curves, &resolved.fit, resolved.spacing, &text);
+                // Where a line of words leaves the side too, what is laid
+                // begins where its hold ends, a line of words with no more
+                // than its own air at an end that is not held.
+                let own = |k: usize, normal: Vec2| match line.end_air() {
+                    Some(air) if resolved.fit == FitMode::Repeat => {
+                        air.at(Vec2::from_angle(fans[k].turn).rotate(normal))
+                    }
+                    _ => 0.0,
+                };
+                let held = [(0, &start), (1, &end)].map(|(k, a)| match fans[k].worded {
+                    true => fans[k].hold - own(k, a.normal),
+                    false => 0.0,
+                });
+                let curves = &geometry::cut_back(&curves, held);
+                let params = (curves, &resolved.fit, resolved.spacing, &text);
                 memo::laid(&input, &params, || {
                     let (fit, spacing, cap) = (&resolved.fit, resolved.spacing, MAX_LINE_GLYPHS);
                     let trace_in = Some(&mut trace);
                     let (replaced, placed) =
-                        place_on_open_capped(&input, &curves, fit, spacing, &text, fonts, cap, trace_in);
+                        place_on_open_capped(&input, curves, fit, spacing, &text, fonts, cap, trace_in);
                     (replaced, placed, trace.capped)
                 })
             };
@@ -2049,7 +2098,7 @@ impl Projector {
             self.nodes.get(&other.node)?.rect.center()
         };
         let path = |length: f32| voice::trail_path(&lean.stand, lean.turn, toward, length, line.straight);
-        let letters = far.air.as_ref().and_then(|(_, _, air)| *air);
+        let letters = line.end_air();
         let (reads_back, steep) = letters.zip(far.thread).map_or((k == 1, false), |(air, thread)| {
             let trail = path(voice::LENGTH * (points + spacing.max(0.0)));
             let start = trail.first().map_or(Vec2::ZERO, |c| c.point(0.0));
@@ -2119,36 +2168,6 @@ impl Projector {
         })
     }
 
-    /// Read into `far` what a line of the body of `id` keeps clear at each
-    /// end, where it holds letters, and how it would be read drawn whole. An
-    /// inking of a body whose shaping is new; O(its control points) for one
-    /// it was read of.
-    fn end_air(&self, id: NodeId, far: &mut FarState, fonts: &mut FontSystemLease) {
-        let Some(UnitBody::Line(line)) = self.units.get(&id).map(|u| &u.body) else {
-            return;
-        };
-        let body = line.flows[0].flow.as_ref().zip(line.resolved.as_ref());
-        let lettered = |run: &ShapedRun| run.glyphs.iter().any(|g| g.letter);
-        let body = body.filter(|(f, _)| lettered(&f.shaped));
-        let Some((run, spacing)) = body.map(|(f, (r, _))| (&f.shaped, r.spacing)) else {
-            (far.air, far.thread) = (None, None);
-            return;
-        };
-        let known = far.air.as_ref();
-        if !known.is_some_and(|(of, at, _)| Arc::ptr_eq(of, run) && *at == spacing) {
-            let air = EndAir::of_line(&inked_run(run, fonts.fonts()), spacing);
-            far.air = Some((run.clone(), spacing, air));
-        }
-        let air = far.air.as_ref().and_then(|(_, _, air)| *air);
-        far.thread = match (air, line.attach) {
-            (Some(air), [Some(start), Some(end)]) => {
-                let whole = line_curves(&start, &end, Default::default(), &line.via, line.straight);
-                Some(air.thread(&whole))
-            }
-            _ => None,
-        };
-    }
-
     /// Decide what the two voices of the line `id`, `far`, draw, whose body
     /// is of `spans` and whose trails are of `count` beats whole (#421,
     /// #427): all of both, where that leaves [`voice::FACING_AIR`] between
@@ -2175,14 +2194,19 @@ impl Projector {
         count: usize,
         fonts: &mut FontSystemLease,
     ) {
-        let attach = match self.units.get(&id).map(|u| &u.body) {
-            Some(UnitBody::Line(line)) => line.attach,
-            _ => return,
+        let Some(UnitBody::Line(line)) = self.units.get(&id).map(|u| &u.body) else {
+            return;
         };
-        self.end_air(id, far, fonts);
+        let (attach, air) = (line.attach, line.end_air());
+        far.thread = match (air, attach) {
+            (Some(air), [Some(start), Some(end)]) => {
+                let whole = line_curves(&start, &end, Default::default(), &line.via, line.straight);
+                Some(air.thread(&whole))
+            }
+            _ => None,
+        };
         let inks = attach.map(|a| a.map_or_else(Vec::new, |a| self.reach_inks(a.node)));
         let shape = |me: &mut Self, far: &mut FarState, counts: [usize; 2], fonts: &mut FontSystemLease| {
-            let air = far.air.as_ref().and_then(|(_, _, air)| *air);
             let (letters, nested) = air.map_or((false, false), |air| (true, air.nested));
             for (k, count) in counts.into_iter().enumerate() {
                 let end = &mut far.end[k];
@@ -2609,6 +2633,32 @@ thread_local! {
     /// the glyphs they placed, a line's that then drew as a far line counted
     /// with the rest.
     pub(crate) static LINE_LAYS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+impl LineState {
+    /// Read what a line of its body keeps clear, where that holds letters,
+    /// once its body is shaped. An inking of a body whose shaping is new.
+    fn read_air(&mut self, fonts: &mut FontSystemLease) {
+        let body = self.flows[0].flow.as_ref().zip(self.resolved.as_ref());
+        let Some((run, spacing)) = body
+            .map(|(f, (r, _))| (&f.shaped, r.spacing))
+            .filter(|(run, _)| run.glyphs.iter().any(|g| g.letter))
+        else {
+            self.air = None;
+            return;
+        };
+        let known = self.air.as_ref();
+        if !known.is_some_and(|(of, at, _)| Arc::ptr_eq(of, run) && *at == spacing) {
+            let air = EndAir::of_line(run, spacing, fonts.fonts());
+            self.air = Some((run.clone(), spacing, air));
+        }
+    }
+
+    /// What a line of its body keeps clear, where that draws a letter.
+    /// O(1).
+    pub(crate) fn end_air(&self) -> Option<EndAir> {
+        self.air.as_ref().and_then(|(_, _, air)| *air)
+    }
 }
 
 /// Whether a connector's or a link's body of `input`, resolved as

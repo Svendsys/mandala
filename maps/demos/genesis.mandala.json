@@ -1,0 +1,754 @@
+{
+ "format": 1,
+ "name": "In the beginning",
+ "nodes": [
+  {
+   "id": 1,
+   "position": [
+    -820.0,
+    -170.0
+   ],
+   "min_size": [
+    600,
+    340
+   ],
+   "shape": "ellipse",
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      130.4
+     ],
+     "min_size": [
+      600,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 66.0,
+     "color": "#fff4d8",
+     "spans": [
+      {
+       "text": "In the beginning"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "fit",
+    "gap": 9.0,
+    "rings": [
+     {
+      "color": "#f2d08a",
+      "sides": {
+       "content": "✦",
+       "color": "#f2d08aa0"
+      },
+      "size": 0.0882,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "And God said, Let there be light: and there was light. "
+       }
+      ]
+     },
+     {
+      "color": "#c9a86a",
+      "font": "Noto Sans Hebrew",
+      "fit": "repeat",
+      "size": 0.1,
+      "spans": [
+       {
+        "text": "בראשית ברא אלהים את השמים ואת הארץ "
+       }
+      ]
+     },
+     {
+      "color": "#8f86c8b8",
+      "fit": "repeat",
+      "spacing": 9.0,
+      "size": 0.0412,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "✦ "
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 2,
+   "parent": 1,
+   "position": [
+    430.8,
+    -557.8
+   ],
+   "min_size": [
+    211.3,
+    95.6
+   ],
+   "shape": "ellipse",
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      28.0
+     ],
+     "min_size": [
+      211.3,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 33.0,
+     "color": "#fbe7b0",
+     "spans": [
+      {
+       "text": "the light"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#fbe7b0d2",
+      "size": 0.1778,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "✦ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 0.0,
+    "size": 17.0,
+    "color": "#fbe7b0d0",
+    "anchors": [
+     "top",
+     "left"
+    ],
+    "spans": [
+     {
+      "text": "✦ the first day ",
+      "font": "Galatia SIL"
+     }
+    ]
+   }
+  },
+  {
+   "id": 21,
+   "parent": 1,
+   "position": [
+    -185.1,
+    -221.1
+   ],
+   "min_size": [
+    13.5,
+    36.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      0.0
+     ],
+     "min_size": [
+      13.5,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 30.0,
+     "color": "#9cc0f6",
+     "spans": [
+      {
+       "text": "✦"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "visible": false
+   }
+  },
+  {
+   "id": 3,
+   "parent": 21,
+   "position": [
+    517.1,
+    -376.8
+   ],
+   "min_size": [
+    263.7,
+    73.6
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      17.0
+     ],
+     "min_size": [
+      263.7,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 33.0,
+     "color": "#9cc0f6",
+     "spans": [
+      {
+       "text": "the firmament"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#9cc0f6d2",
+      "size": 0.231,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "∼ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 0.0,
+    "size": 17.0,
+    "color": "#9cc0f6d0",
+    "anchors": [
+     "right",
+     "left"
+    ],
+    "spans": [
+     {
+      "text": "✦ the second day ",
+      "font": "Galatia SIL"
+     }
+    ]
+   }
+  },
+  {
+   "id": 22,
+   "parent": 1,
+   "position": [
+    -105.1,
+    -120.9
+   ],
+   "min_size": [
+    13.5,
+    36.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      0.0
+     ],
+     "min_size": [
+      13.5,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 30.0,
+     "color": "#96cc80",
+     "spans": [
+      {
+       "text": "✦"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "visible": false
+   }
+  },
+  {
+   "id": 4,
+   "parent": 22,
+   "position": [
+    575.4,
+    -217.8
+   ],
+   "min_size": [
+    296.7,
+    95.6
+   ],
+   "shape": "ellipse",
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      28.0
+     ],
+     "min_size": [
+      296.7,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 33.0,
+     "color": "#96cc80",
+     "spans": [
+      {
+       "text": "the green herb"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#96cc80d2",
+      "size": 0.1778,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "❦ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 0.0,
+    "size": 17.0,
+    "color": "#96cc80d0",
+    "anchors": [
+     "right",
+     "left"
+    ],
+    "spans": [
+     {
+      "text": "✦ the third day ",
+      "font": "Galatia SIL"
+     }
+    ]
+   }
+  },
+  {
+   "id": 23,
+   "parent": 1,
+   "position": [
+    -80.8,
+    -18.0
+   ],
+   "min_size": [
+    13.5,
+    36.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      0.0
+     ],
+     "min_size": [
+      13.5,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 30.0,
+     "color": "#f6bc62",
+     "spans": [
+      {
+       "text": "✦"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "visible": false
+   }
+  },
+  {
+   "id": 5,
+   "parent": 23,
+   "position": [
+    612.0,
+    -36.8
+   ],
+   "min_size": [
+    276.1,
+    73.6
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      17.0
+     ],
+     "min_size": [
+      276.1,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 33.0,
+     "color": "#f6bc62",
+     "spans": [
+      {
+       "text": "the great lights"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#f6bc62d2",
+      "size": 0.231,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "☼ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 0.0,
+    "size": 17.0,
+    "color": "#f6bc62d0",
+    "anchors": [
+     "right",
+     "left"
+    ],
+    "spans": [
+     {
+      "text": "✦ the fourth day ",
+      "font": "Galatia SIL"
+     }
+    ]
+   }
+  },
+  {
+   "id": 24,
+   "parent": 1,
+   "position": [
+    -105.1,
+    84.9
+   ],
+   "min_size": [
+    13.5,
+    36.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      0.0
+     ],
+     "min_size": [
+      13.5,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 30.0,
+     "color": "#68c8c0",
+     "spans": [
+      {
+       "text": "✦"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "visible": false
+   }
+  },
+  {
+   "id": 6,
+   "parent": 24,
+   "position": [
+    545.1,
+    122.2
+   ],
+   "min_size": [
+    357.4,
+    95.6
+   ],
+   "shape": "ellipse",
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      28.0
+     ],
+     "min_size": [
+      357.4,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 33.0,
+     "color": "#68c8c0",
+     "spans": [
+      {
+       "text": "every winged fowl"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#68c8c0d2",
+      "size": 0.1778,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "∽ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 0.0,
+    "size": 17.0,
+    "color": "#68c8c0d0",
+    "anchors": [
+     "right",
+     "left"
+    ],
+    "spans": [
+     {
+      "text": "✦ the fifth day ",
+      "font": "Galatia SIL"
+     }
+    ]
+   }
+  },
+  {
+   "id": 25,
+   "parent": 1,
+   "position": [
+    -185.1,
+    185.1
+   ],
+   "min_size": [
+    13.5,
+    36.0
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      0.0
+     ],
+     "min_size": [
+      13.5,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 30.0,
+     "color": "#f0a078",
+     "spans": [
+      {
+       "text": "✦"
+      }
+     ]
+    }
+   ],
+   "connector": {
+    "visible": false
+   }
+  },
+  {
+   "id": 7,
+   "parent": 25,
+   "position": [
+    490.9,
+    303.2
+   ],
+   "min_size": [
+    316.1,
+    73.6
+   ],
+   "shape": {
+    "rectangle": {
+     "radius": 50
+    }
+   },
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      17.0
+     ],
+     "min_size": [
+      316.1,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 33.0,
+     "color": "#f0a078",
+     "spans": [
+      {
+       "text": "every living thing"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#f0a078d2",
+      "size": 0.231,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "❦ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 0.0,
+    "size": 17.0,
+    "color": "#f0a078d0",
+    "anchors": [
+     "right",
+     "left"
+    ],
+    "spans": [
+     {
+      "text": "✦ the sixth day ",
+      "font": "Galatia SIL"
+     }
+    ]
+   }
+  },
+  {
+   "id": 8,
+   "parent": 1,
+   "position": [
+    395.8,
+    462.2
+   ],
+   "min_size": [
+    281.2,
+    95.6
+   ],
+   "shape": "ellipse",
+   "sections": [
+    {
+     "offset": [
+      0.0,
+      28.0
+     ],
+     "min_size": [
+      281.2,
+      0.0
+     ],
+     "align": "center",
+     "font": "Galatia SIL",
+     "size": 33.0,
+     "color": "#ba9cee",
+     "spans": [
+      {
+       "text": "and he rested"
+      }
+     ]
+    }
+   ],
+   "frame": {
+    "fit": "repeat",
+    "rings": [
+     {
+      "color": "#ba9ceed2",
+      "size": 0.1778,
+      "font": "Galatia SIL",
+      "spans": [
+       {
+        "text": "∙ "
+       }
+      ]
+     }
+    ]
+   },
+   "connector": {
+    "fit": "repeat",
+    "spacing": 0.0,
+    "size": 17.0,
+    "color": "#ba9ceed0",
+    "anchors": [
+     "bottom",
+     "left"
+    ],
+    "spans": [
+     {
+      "text": "✦ the seventh day ",
+      "font": "Galatia SIL"
+     }
+    ]
+   }
+  }
+ ]
+}
