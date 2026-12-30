@@ -440,11 +440,11 @@ pub(crate) fn path_through(
     curves
 }
 
-/// `curves` less how far a line of words is held out at its start and at
-/// its end, `held`, nothing where that is not positive: what its words are
-/// laid along. A path held out runs straight past its hold
-/// ([`path_through`]), so its first or its last segment holds the whole
-/// cut, or ends with it. O(its curves); one allocation.
+/// `curves` less how far a path is held out at its start and at its end
+/// beside a line of words, `held`, nothing where that is not positive: what
+/// its words, or its marks, are laid along. A path held out runs straight
+/// past its hold ([`path_through`]), so its first or its last segment holds
+/// the whole cut, or ends with it. O(its curves); one allocation.
 pub(crate) fn cut_back(curves: &[Curve], held: [f32; 2]) -> Vec<Curve> {
     let mut out = curves.to_vec();
     let cut = |from: Vec2, to: Vec2, by: f32| {

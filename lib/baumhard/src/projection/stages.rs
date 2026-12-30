@@ -1533,7 +1533,12 @@ impl Projector {
                     .collect();
                 let untangled = geometry::untangle(&lanes, worded);
                 for ((m, &(turn, hold)), &handles) in fan.iter().zip(&turns).zip(&untangled) {
-                    let value = Fanned { turn, hold, handles };
+                    let value = Fanned {
+                        turn,
+                        hold,
+                        handles,
+                        worded,
+                    };
                     if let Some(UnitBody::Line(line)) = self.units.get_mut(&m.0).map(|u| &mut u.body) {
                         if line.fans[m.1] != value {
                             line.fans[m.1] = value;
@@ -1578,9 +1583,9 @@ impl Projector {
     /// as its geometry stage and the last fan of its two junctions left
     /// them, which phase C has fanned before it leans voices — and
     /// how far its body's and its caps' ink reach either side of them:
-    /// half its own gap and the larger glyph's diagonal, what
-    /// [`Attach::clear`] keeps first glyphs apart by. What the voices there
-    /// keep clear of. A far line draws no such curve. O(the paths there, and their control points).
+    /// half of its own gap and the largest diagonal of a glyph of its body
+    /// or of a cap. What the voices there keep clear of. A far line draws
+    /// no such curve. O(the paths there, and their control points).
     fn leaving(&self, node: NodeId) -> Vec<geometry::Leaving> {
         let mut seen: FxHashSet<NodeId> = FxHashSet::default();
         let mut leaving = Vec::new();
@@ -1692,7 +1697,8 @@ impl Projector {
                     (None, placed, trace.capped)
                 })
             } else {
-                // A line of words begins where its hold ends, with no more
+                // Where a line of words leaves the side too, what is laid
+                // begins where its hold ends, a line of words with no more
                 // than its own air at an end that is not held.
                 let own = |k: usize, normal: Vec2| match line.end_air() {
                     Some(air) if resolved.fit == FitMode::Repeat => {
@@ -1700,9 +1706,11 @@ impl Projector {
                     }
                     _ => 0.0,
                 };
-                let held = [(0, &start), (1, &end)].map(|(k, a)| fans[k].hold - own(k, a.normal));
-                let words = line.end_air().map(|_| geometry::cut_back(&curves, held));
-                let curves = words.as_ref().unwrap_or(&curves);
+                let held = [(0, &start), (1, &end)].map(|(k, a)| match fans[k].worded {
+                    true => fans[k].hold - own(k, a.normal),
+                    false => 0.0,
+                });
+                let curves = &geometry::cut_back(&curves, held);
                 let params = (curves, &resolved.fit, resolved.spacing, &text);
                 memo::laid(&input, &params, || {
                     let (fit, spacing, cap) = (&resolved.fit, resolved.spacing, MAX_LINE_GLYPHS);

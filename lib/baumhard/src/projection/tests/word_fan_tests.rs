@@ -11,7 +11,7 @@ use crate::arena::NodeId;
 use crate::document::element::DocKind;
 use crate::document::mutation::ops::{DocMutation, SpanOp};
 use crate::document::tests::writer_support::{request, single};
-use crate::flow::{inked, Curve, Rect};
+use crate::flow::{inked, Curve, PlacedGlyph, Rect};
 use crate::projection::state::{LineState, UnitBody};
 use crate::projection::tests::connector_tests::line;
 use crate::projection::tests::maps::{ident, kid, load_map, node};
@@ -26,6 +26,14 @@ const WORDS: [&str; 5] = [
     "yet a little while ✦ ",
 ];
 
+/// What the lines between those of words may hold: marks, by each fit.
+const MARKS: [(&str, &str); 4] = [
+    ("·", "repeat"),
+    ("✦ · ✦ · ✦ · ✦", "once"),
+    ("✦ · ✦ · ✦ · ✦", "spread"),
+    ("✦ · ✦ · ✦ · ✦", "fit"),
+];
+
 /// A fan at node 1: its far nodes, whether they stand to the right or
 /// below, how far off, and whether their lines leave node 1 or arrive.
 #[derive(Clone, Copy, Debug)]
@@ -34,18 +42,18 @@ struct Fan {
     level: bool,
     far: f32,
     arrives: bool,
-    /// Every other line is of dots.
-    dots: bool,
+    /// Every other line is of marks: their text and its fit.
+    marks: Option<(&'static str, &'static str)>,
     /// The far nodes stand to one side of node 1's middle, not about it.
     aside: bool,
 }
 
 impl Fan {
-    fn text(&self, k: usize) -> &'static str {
-        if self.dots && k % 2 == 1 {
-            "·"
-        } else {
-            WORDS[k % WORDS.len()]
+    /// The text of line `k` and its fit.
+    fn text(&self, k: usize) -> (&'static str, &'static str) {
+        match self.marks {
+            Some(marks) if k % 2 == 1 => marks,
+            _ => (WORDS[k % WORDS.len()], "repeat"),
         }
     }
 
@@ -68,9 +76,11 @@ impl Fan {
             } else {
                 [across, self.far]
             };
+            let (text, fit) = self.text(k);
             let mut path = json!({
                 "size": 17.0,
-                "spans": [{"text": self.text(k)}],
+                "fit": fit,
+                "spans": [{"text": text}],
                 "anchors": if self.arrives { [sides[1], sides[0]] } else { sides },
             });
             let mut fields = json!({"min_size": [120.0, 40.0], "position": at});
@@ -108,9 +118,17 @@ struct Read {
     inks: Vec<Rect>,
 }
 
+impl Read {
+    /// How far out along its own way the line's nearest ink stands.
+    fn begins(&self) -> f32 {
+        let out = |r: &Rect| (r.center() - self.from).dot(self.way);
+        self.inks.iter().map(out).fold(f32::INFINITY, f32::min)
+    }
+}
+
 fn read(p: &Projected, fan: &Fan, k: usize) -> Read {
     let id = fan.id(p, k);
-    let (body, curves) = line(&p.projector, id);
+    let (_, curves) = line(&p.projector, id);
     let Some(UnitBody::Line(state)) = p.projector.units.get(&id).map(|u| &u.body) else {
         panic!("a drawn line");
     };
@@ -124,25 +142,27 @@ fn read(p: &Projected, fan: &Fan, k: usize) -> Read {
     };
     let fanned = state.fans[usize::from(fan.arrives)];
     let hold = fanned.hold;
-    // A run of words is shaped with no inks of its own.
-    let run = inked(&body.run, fonts().fonts());
     Read {
         hold,
         turn: fanned.turn,
         capped: hold >= 0.25 * chord - 1e-3,
         from,
         way: way.normalize(),
-        inks: body
-            .placed
-            .glyphs
-            .iter()
-            .filter_map(|g| {
-                let ink = run.glyphs[g.glyph as usize].ink?;
-                let pen = g.pos + Vec2::new(0.0, run.baseline());
-                Some(Rect::new(pen + ink.min, ink.max - ink.min))
-            })
-            .collect(),
+        inks: inks(p, id),
     }
+}
+
+/// The inks of line `id`'s placed glyphs.
+fn inks(p: &Projected, id: NodeId) -> Vec<Rect> {
+    let (body, _) = line(&p.projector, id);
+    // A run of words is shaped with no inks of its own.
+    let run = inked(&body.run, fonts().fonts());
+    let ink = |g: &PlacedGlyph| {
+        let ink = run.glyphs[g.glyph as usize].ink?;
+        let pen = g.pos + Vec2::new(0.0, run.baseline());
+        Some(Rect::new(pen + ink.min, ink.max - ink.min))
+    };
+    body.placed.glyphs.iter().filter_map(ink).collect()
 }
 
 /// How far two boxes lie over each other: the lesser of their common
@@ -152,29 +172,34 @@ fn over(a: &Rect, b: &Rect) -> f32 {
 }
 
 /// No two letters of two lines of a fan overlap, for 2 to 9 lines of
-/// words, or of words and dots by turns, at a level side and a turned one,
+/// words, or of words and marks of each fit by turns, at a level side and a
+/// turned one,
 /// leaving and arriving, near and far, the far nodes about its middle and
 /// all to one side of it; each begins where its hold ends, and they leave in
 /// the order their far nodes stand in, none crossing another. Five and
 /// more that all bend to one side within 300 units have no room to, and are
-/// not asked about. Only a line held out by a quarter of its chord, as far as it may go, may
-/// still meet a neighbor, and it still begins there.
+/// not asked about. Only a line held out by a quarter of its chord, as far
+/// as it may go, may still meet a neighbor, and it still begins there.
 #[test]
 fn test_projection_no_letter_of_a_fan_of_words_meets_its_neighbor() {
-    let (mut clear, mut capped) = ([0, 0], 0);
+    let (mut clear, mut capped) = ([0; 5], 0);
     let mut met = Vec::new();
     for lines in 2..=9 {
-        for bits in 0..32 {
+        for bits in 0..16 * clear.len() {
             let on = |bit: usize| bits >> bit & 1 == 1;
             let fan = Fan {
                 lines,
                 level: on(0),
                 far: if on(1) { 420.0 } else { 1000.0 },
                 arrives: on(2),
-                dots: on(3),
-                aside: on(4),
+                aside: on(3),
+                marks: (bits >> 4).checked_sub(1).map(|k| MARKS[k]),
             };
-            if fan.aside && fan.far < 1000.0 && lines > 4 {
+            // As little room have eight below and as near, four to a side,
+            // with marks as tall as the letters between them.
+            let tall = fan.marks.is_some_and(|m| m != MARKS[0]);
+            let bent = fan.aside && lines > 4 || !fan.level && tall && lines > 7;
+            if fan.far < 1000.0 && bent {
                 continue;
             }
             let p = Projected::new_shared(load_map(fan.map()));
@@ -186,14 +211,12 @@ fn test_projection_no_letter_of_a_fan_of_words_meets_its_neighbor() {
                 read.iter().map(|r| r.turn).collect::<Vec<_>>()
             );
             for (k, line) in read.iter().enumerate() {
-                let begins = line
-                    .inks
-                    .iter()
-                    .map(|r| (r.center() - line.from).dot(line.way))
-                    .fold(f32::INFINITY, f32::min);
+                let begins = line.begins();
                 assert!(line.hold > 0.0, "{fan:?}: line {k} is not held out");
+                // Marks laid once end where they do.
+                let ends = fan.arrives && fan.text(k).1 == "once";
                 assert!(
-                    begins >= line.hold - 0.01 && begins <= line.hold + 40.0,
+                    begins >= line.hold - 0.01 && (ends || begins <= line.hold + 40.0),
                     "{fan:?}: line {k} is held out {} and begins at {begins}",
                     line.hold
                 );
@@ -202,7 +225,7 @@ fn test_projection_no_letter_of_a_fan_of_words_meets_its_neighbor() {
                         capped += 1;
                         continue;
                     }
-                    clear[usize::from(fan.dots)] += 1;
+                    clear[bits >> 4] += 1;
                     let most = line
                         .inks
                         .iter()
@@ -234,9 +257,10 @@ fn starts(p: &Projected, fan: &Fan, of: impl Iterator<Item = usize>) -> Vec<(f32
 }
 
 /// Edits in place equal a full projection: a line that leaves a fan of
-/// words and joins it again, and one that turns from dots to words, to
-/// lower words and back, whose neighbors of dots are held out further for
-/// it, then less far, and then as before.
+/// words and joins it again, and one that turns from marks to words, to
+/// lower words and back. Its neighbors of dots are held out further for it,
+/// then less far, and then as before; marks of any other fit are held out
+/// for the words, and only for them.
 #[test]
 fn test_projection_a_fan_of_words_edited_in_place_is_as_laid_whole() {
     use crate::document::mutation::compose;
@@ -247,7 +271,7 @@ fn test_projection_a_fan_of_words_edited_in_place_is_as_laid_whole() {
             level,
             far: 1000.0,
             arrives,
-            dots: false,
+            marks: None,
             aside: false,
         };
         let mut p = Projected::new(load_map(fan.map()));
@@ -266,33 +290,55 @@ fn test_projection_a_fan_of_words_edited_in_place_is_as_laid_whole() {
         p.check().unwrap();
         assert_eq!(starts(&p, &fan, 0..5), five, "{fan:?}: joined again");
 
-        // Dots all, then one of them words, then dots again.
-        let mut map = fan.map();
-        for k in 1..=5 {
-            let node = &mut map["nodes"][k];
-            let path = if arrives {
-                &mut node["links"][0]
-            } else {
-                &mut node["connector"]
+        // Marks all, then one line of them words, then marks again.
+        for (marks, fit) in MARKS {
+            let mut map = fan.map();
+            for k in 1..=5 {
+                let node = &mut map["nodes"][k];
+                let path = if arrives {
+                    &mut node["links"][0]
+                } else {
+                    &mut node["connector"]
+                };
+                path["spans"] = json!([{"text": marks}]);
+                path["fit"] = json!(fit);
+            }
+            let mut p = Projected::new(load_map(map));
+            let span = kid(&p.doc, fan.id(&p, 2), DocKind::Span);
+            let mut say = |text: &str| {
+                let edit = single(DocKind::Span, DocMutation::Span(SpanOp::SetText(text.into())));
+                p.apply(request(edit, vec![span], "other text")).unwrap();
+                p.check().unwrap();
+                let out: Vec<(f32, f32)> = [0, 1, 3, 4]
+                    .map(|k| read(&p, &fan, k))
+                    .map(|line| (line.hold, line.begins()))
+                    .to_vec();
+                (starts(&p, &fan, 0..5), out)
             };
-            path["spans"] = json!([{"text": "·"}]);
+            let ((before, near), (tall, held)) = (say(marks), say(WORDS[1]));
+            let ((low, _), (back, again)) = (say("sea "), say(marks));
+            assert_eq!(
+                (&back, &again),
+                (&before, &near),
+                "{fan:?}: {fit} marks as before"
+            );
+            let further = |a: &[(f32, Vec<Curve>)], b: &[(f32, Vec<Curve>)]| {
+                a.iter().zip(b).all(|(a, b)| a.0 > b.0 + 1.0)
+            };
+            assert!(
+                fit != "repeat" || further(&tall, &low) && further(&low, &before),
+                "{fan:?}: beside words, dots are held out further, and more beside taller ones"
+            );
+            assert!(
+                held.iter().all(|&(hold, begins)| begins >= hold - 0.01),
+                "{fan:?}: beside words {fit} marks begin where the hold ends: {held:?}"
+            );
+            assert!(
+                fit == "repeat"
+                    || arrives && fit == "once"
+                    || near.iter().all(|&(hold, begins)| begins < hold - 1.0),
+                "{fan:?}: beside marks {fit} marks do not: {near:?}"
+            );
         }
-        let mut p = Projected::new(load_map(map));
-        let dots = starts(&p, &fan, 0..5);
-        let span = kid(&p.doc, fan.id(&p, 2), DocKind::Span);
-        let mut say = |text: &str| {
-            let edit = single(DocKind::Span, DocMutation::Span(SpanOp::SetText(text.into())));
-            p.apply(request(edit, vec![span], "other text")).unwrap();
-            p.check().unwrap();
-            starts(&p, &fan, 0..5)
-        };
-        let (tall, low, back) = (say(WORDS[1]), say("sea "), say("·"));
-        let further =
-            |a: &[(f32, Vec<Curve>)], b: &[(f32, Vec<Curve>)]| a.iter().zip(b).all(|(a, b)| a.0 > b.0 + 1.0);
-        assert!(
-            further(&tall, &low) && further(&low, &dots),
-            "{fan:?}: beside words, dots are held out further, and more beside taller ones"
-        );
-        assert_eq!(back, dots, "{fan:?}: dots as before");
     }
 }

@@ -316,11 +316,12 @@ pub(crate) type BandMeasure = (f32, (f32, f32), usize, usize, f32);
 /// measured from the placement alone: each cluster's anchor — its ink's
 /// center along the line and, across it, its baseline less half its
 /// span's x-height at its size (`x_per_pt`, by span; where that is not a
-/// number, the middle of its em box), or a side ornament's ink center — and its signed distance from the outline
-/// `path` ([`signed_distance`]). The most any anchor lies off the curve
-/// at `offset`, the most and least distance (the curve's radial spread
-/// over the frame: no step at a junction or a side arc), the anchors
-/// measured, and of them those [`folded`] — left out of the first two:
+/// number, the middle of its em box), or a side ornament's ink center —
+/// and its signed distance from the outline `path` ([`signed_distance`]).
+/// The most any anchor lies off the curve at `offset`, the most and least
+/// distance (the curve's radial spread over the frame: no step at a
+/// junction or a side arc), the anchors measured, and of them those
+/// [`folded`] — left out of the first two:
 /// inward, where the outline under an anchor is thinner across than
 /// twice the offset, no curve inside it lies at the offset from it all
 /// round, and the band curve folds over the outline's far side. A glyph

@@ -23,7 +23,7 @@ Genesis 1:1 in Hebrew, which runs from right to left.*
 line fades out into a name: "Rachel" beside Jacob, "Jacob" beside
 Rachel. Around David: the opening of Psalm 23, in English and in Hebrew.*
 
-![The Orchard house: a mind map of a house, those who lived there, its rooms, its garden, the year, and what was hidden, with fifteen links that fade into the name of the place they lead to](docs/images/demo-orchard.png)
+![The Orchard house: a mind map of a house, those who lived there, its rooms, its garden, the year, and what was hidden, with eight links that fade into the name of the place they lead to](docs/images/demo-orchard.png)
 
 *The Orchard house. Every branch has a border and a color of its own, and
 the fading lines tie them together: the clockmaker to the study, a brass

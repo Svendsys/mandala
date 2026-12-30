@@ -1090,10 +1090,11 @@ fn test_maps_hold_the_connector_rules() {
 /// answer on #326, which fixes the maps rather than routing round a
 /// node): no glyph of a path lies inside the reach — the box round the
 /// frame's inks, or the drawn rectangle; for an ellipse, the ellipse in
-/// that box (`inside_region`) — of a node other than its own two, on the demo maps, testament and theme_demo — each path as laid,
-/// before any node hides its glyphs (#332), since this holds the maps'
-/// layout. `stress_long_edges` is left out: its long edges cross the
-/// rows they span by design.
+/// that box (`inside_region`) — of a node other than its own two, on the
+/// demo maps, testament and theme_demo — each path as laid, before any
+/// node hides its glyphs (#332), since this holds the maps' layout.
+/// `stress_long_edges` is left out: its long edges cross the rows they
+/// span by design.
 ///
 /// Controls: with Border Toolkit's children back in the two rows they had,
 /// the second row straight under the first, red on testament: the paths

@@ -324,6 +324,9 @@ pub(crate) struct Fanned {
     /// The share of its handles it keeps, from `1`; the path takes the
     /// smaller of its two ends'.
     pub(crate) handles: f32,
+    /// Whether a line of words leaves the junction, this path or another:
+    /// what is not laid as whole glyphs is then held out as they are (#431).
+    pub(crate) worded: bool,
 }
 
 impl Default for Fanned {
@@ -332,6 +335,7 @@ impl Default for Fanned {
             turn: 0.0,
             hold: 0.0,
             handles: 1.0,
+            worded: false,
         }
     }
 }
