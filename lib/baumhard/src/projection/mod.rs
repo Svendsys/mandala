@@ -505,6 +505,30 @@ impl Projector {
         Some([start.center?, end.center?])
     }
 
+    /// Which end of the far line `path` the voice nearest `point` is at,
+    /// `0` its start and `1` its end, by the ink of its trail and its words
+    /// and by the box round its label, wherever its words center. The mark
+    /// two nodes that nearly touch share is its start's. `None` for any
+    /// other element, and until it is placed. O(its glyphs, a few dozen).
+    pub fn far_end_at(&self, path: NodeId, point: Vec2) -> Option<usize> {
+        let UnitBody::Line(line) = &self.units.get(&path)?.body else {
+            return None;
+        };
+        let far = line.far.as_ref().filter(|_| line.drawn)?;
+        let off = |k: usize| -> f32 {
+            let of = [
+                far.laid[2 * k].iter(),
+                far.laid[2 * k + 1].iter(),
+                far.laid[4 + k].iter(),
+            ];
+            let boxes = whole::line_boxes(of.into_iter().flatten(), 0.0);
+            let away = |b: &Rect| point.distance_squared(point.clamp(b.origin, b.origin + b.size));
+            boxes.iter().map(away).fold(f32::INFINITY, f32::min)
+        };
+        let [start, end] = [off(0), off(1)];
+        start.min(end).is_finite().then_some(usize::from(end < start))
+    }
+
     /// How many (input, work) pairs the dependency index holds: what the
     /// test that holds it linear in a deep chain reads. Test builds only.
     #[cfg(test)]

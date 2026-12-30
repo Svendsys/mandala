@@ -322,8 +322,9 @@ fn create_orphan(core: &mut InputContextCore<'_>, at: Vec2) -> DispatchOutcome {
 }
 
 /// Whether a double-click on `element` is the single-line editor's: a
-/// label, a ring, a cap or a path's content — what the browser, which has no single-line editor, logs and leaves (CLAUDE.md
-/// "Single-line editor"). O(1).
+/// label, a ring, a cap or a path's content — what the browser, which has
+/// no single-line editor, logs and leaves (CLAUDE.md "Single-line editor").
+/// O(1).
 pub(in crate::application::app) fn opens_single_line(doc: &Document, element: Option<NodeId>) -> bool {
     element.is_some_and(|element| {
         matches!(
@@ -341,15 +342,17 @@ pub(in crate::application::app) fn opens_single_line(doc: &Document, element: Op
 }
 
 /// Where a double-click on a far line goes: the center of the node at the
-/// line's other end, the nearer of its two voices being the one hit.
-/// `None` for any other element, a far line's label among them. O(1).
-fn follow_far_line(view: &MapView, hit: &DispatchHit) -> Option<Vec2> {
+/// line's other end from the voice hit, the one the point is nearest
+/// ([`Projector::far_end_at`]). `None` for any other element, a far line's
+/// label among them. O(the glyphs of its voices).
+///
+/// [`Projector::far_end_at`]: baumhard::projection::Projector::far_end_at
+pub(in crate::application::app) fn follow_far_line(view: &MapView, hit: &DispatchHit) -> Option<Vec2> {
     let projector = view.projector();
     let path = hit.element?;
-    let [start, end] = projector.far_marks(path)?;
+    let end = projector.far_end_at(path, hit.canvas_pos)?;
     let (from, to) = projector.path_ends(path)?;
-    let at_start = hit.canvas_pos.distance_squared(start) <= hit.canvas_pos.distance_squared(end);
-    let other = if at_start { to } else { from };
+    let other = [to, from][end];
     Some(projector.node_rect(other)?.center())
 }
 
