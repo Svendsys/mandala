@@ -289,10 +289,12 @@ pub(crate) struct LineState {
     /// How each end leaves its junction, as the junction was last fanned
     /// (#296).
     pub(crate) fans: [Fanned; 2],
-    /// Its control points, and whether it is straight, as its geometry
-    /// stage read them: what its junctions are untangled by.
+    /// Its control points, whether it is straight, and how often it is to
+    /// cross the lines beside it, as its geometry stage read them: what its
+    /// junctions are untangled by.
     pub(crate) via: Vec<Vec2>,
     pub(crate) straight: bool,
+    pub(crate) crossings: u8,
     /// Its curves, once placed: empty until then.
     pub(crate) path: Vec<Curve>,
     /// Its body's, its caps' and its label's runs as laid, every glyph:
@@ -349,6 +351,9 @@ pub(crate) struct Banded {
     /// how far it runs straight.
     pub(crate) turn: f32,
     pub(crate) lead: f32,
+    /// How it winds about the middle, where the band's lines cross (#443):
+    /// it runs side by side with them otherwise.
+    pub(crate) weave: Option<super::geometry::Weave>,
 }
 
 impl Default for Fanned {
@@ -401,6 +406,11 @@ pub(crate) struct Attach {
     /// How tall its glyphs stand, which the air between the lines of a band
     /// is measured by (#438).
     pub(crate) tall: f32,
+    /// The box round the largest of its glyphs, and the gap between two of
+    /// its marks, none for a line of words: what one that crosses it opens
+    /// by (#443).
+    pub(crate) ink: Vec2,
+    pub(crate) gap: f32,
 }
 
 /// One end of a far line (#421): a voice.

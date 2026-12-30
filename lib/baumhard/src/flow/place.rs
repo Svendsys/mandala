@@ -3283,14 +3283,32 @@ pub(crate) fn place_on_open_capped(
     flow: &ResolvedText,
     fs: &mut FontSystemLease,
     cap: usize,
+    trace: Option<&mut Trace>,
+) -> (Option<ShapedRun>, PlacedRun) {
+    place_on_open_parted(run, curve, &[], fit, spacing, flow, fs, cap, trace)
+}
+
+/// [`place_on_open_capped`], a line of letters that repeats laying nothing
+/// along the curves of each of `openings`, in their order (#443): it opens
+/// there for a line that crosses it, between two of its words.
+#[allow(clippy::too_many_arguments)] // `place_on_open_capped`'s, and the openings.
+pub(crate) fn place_on_open_parted(
+    run: &ShapedRun,
+    curve: &(impl AsRef<[Curve]> + ?Sized),
+    openings: &[std::ops::Range<usize>],
+    fit: &FitMode,
+    spacing: f32,
+    flow: &ResolvedText,
+    fs: &mut FontSystemLease,
+    cap: usize,
     mut trace: Option<&mut Trace>,
 ) -> (Option<ShapedRun>, PlacedRun) {
     if matches!(fit, FitMode::Repeat) && run.glyphs.iter().any(|glyph| glyph.letter) {
         let curves = curve.as_ref();
         let spacing = open_spacing(spacing);
         let cap = cap.min(placed_cap());
-        let laid =
-            halves::letters::place_letter_line(run, curves, spacing, flow, fs, cap, trace.as_deref_mut());
+        let trace = trace.as_deref_mut();
+        let laid = halves::letters::place_letter_line(run, curves, openings, spacing, flow, fs, cap, trace);
         if let Some(laid) = laid {
             let laid = (None, laid);
             #[cfg(test)]

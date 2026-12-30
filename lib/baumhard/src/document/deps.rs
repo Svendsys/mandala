@@ -284,6 +284,7 @@ fn path_style_changed(a: &PathData, b: &PathData) -> bool {
         control_points: _,
         straight: _,
         far: _,
+        crossings: _,
         visible: _,
         zoom: _,
     } = a;

@@ -132,7 +132,7 @@ pub(crate) use place::MOST_RING_SEARCH;
 pub(crate) use place::{
     halves::letters::{EndAir, Reading},
     pitch::{place_pitched_capped, place_trail, TrailEnd, TrailLay},
-    place_on_open_capped, Trace,
+    place_on_open_parted, Trace,
 };
 /// The one reshape a placement along an open path may run past its
 /// budget, and the frame budget's test seam, which the projection's test

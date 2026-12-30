@@ -6,6 +6,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::ops::Range;
 use std::sync::Arc;
 
 use glam::Vec2;
@@ -23,7 +24,7 @@ use crate::engine::tree::Tree;
 use crate::flow::inked as inked_run;
 use crate::flow::{
     chain_point, offset as offset_outline, offset_keeping_corners, outline, pattern_gap, place_at_point,
-    place_on_closed, place_on_open_capped, place_pitched_capped, place_ring_clear, placed_inks, shape_box,
+    place_on_closed, place_on_open_parted, place_pitched_capped, place_ring_clear, placed_inks, shape_box,
     shape_run, Curve, EndAir, FlowSpan, PathEnd, PlacedGlyph, PlacedRun, Rect, RingLayout, ShapedRun, Trace,
     MAX_LINE_GLYPHS,
 };
@@ -1221,9 +1222,16 @@ impl Projector {
     /// same point. Marks the junctions an end moved at, so the paths
     /// that share them are laid again, and queues its own lay. O(1).
     fn line_ends(&mut self, tree: &Tree<DocElement>, id: NodeId, work: &mut PhaseWork) {
-        let Some((anchors, via, straight, far)) = element(tree, id)
-            .and_then(DocElement::as_path)
-            .map(|p| (p.anchors, p.control_points.clone(), p.straight, p.far))
+        let Some((anchors, via, straight, far, crossings)) =
+            element(tree, id).and_then(DocElement::as_path).map(|p| {
+                (
+                    p.anchors,
+                    p.control_points.clone(),
+                    p.straight,
+                    p.far,
+                    p.crossings,
+                )
+            })
         else {
             return;
         };
@@ -1262,6 +1270,7 @@ impl Projector {
         };
         let lead = 2.0 * (gap + size);
         let tall = air.map_or(size, |air| air.tall());
+        let (ink, gap) = air.map_or((Vec2::splat(size), gap), |air| (air.ink(), 0.0));
         let ends = [(from, a, anchors.0, b), (to, b, anchors.1, a)];
         let attach = ends.map(|(node, own, anchor, other)| {
             let side = geometry::side_toward(own, anchor, other.center());
@@ -1277,6 +1286,8 @@ impl Projector {
                 clear,
                 lead,
                 tall,
+                ink,
+                gap,
             }
         });
         let Some(UnitBody::Line(line)) = self.units.get_mut(&id).map(|u| &mut u.body) else {
@@ -1289,7 +1300,7 @@ impl Projector {
             line.fans = Default::default();
         }
         let old = std::mem::replace(&mut line.attach, attach.map(Some));
-        (line.via, line.straight) = (via, straight);
+        (line.via, line.straight, line.crossings) = (via, straight, crossings);
         let key = |a: &Attach| (a.node, Some(a.side));
         // Both its junctions are fanned again, whatever changed: how its
         // neighbors there keep clear of it reads its whole curve.
@@ -1471,8 +1482,11 @@ impl Projector {
                     .filter_map(|p| match at(p) {
                         Some(UnitBody::Line(line)) => line.attach.iter().enumerate().find_map(|(k, a)| {
                             let (here, there) = (a.as_ref()?, line.attach[1 - k].as_ref()?);
-                            (here.node == key.0 && here.side == side)
-                                .then(|| (*p, k, *here, *there, line.via.clone(), line.straight))
+                            let own = || (line.via.clone(), line.straight, line.crossings);
+                            (here.node == key.0 && here.side == side).then(|| {
+                                let (via, straight, crossings) = own();
+                                (*p, k, *here, *there, via, straight, crossings)
+                            })
                         }),
                         _ => None,
                     })
@@ -1539,7 +1553,10 @@ impl Projector {
                     let (x, y) = (order(a), order(b));
                     let group = |m: &FanEnd| mates[&far_side(&m.3)].0;
                     let bent = || lean(a).unwrap_or(x).total_cmp(&lean(b).unwrap_or(y));
-                    let ids = || match key.0 > a.3.node {
+                    // Lines that cross an odd number of times end in the
+                    // other order than they begin (#443).
+                    let turns = band_of(a).is_some_and(|b| bands[b].turns());
+                    let ids = || match key.0 > a.3.node && !turns {
                         true => b.0.cmp(&a.0),
                         false => a.0.cmp(&b.0),
                     };
@@ -1583,7 +1600,10 @@ impl Projector {
                         straight: m.5,
                         band: place.map(|(b, aside)| geometry::Beside {
                             id: b,
-                            aside: if key.0 > m.3.node { -aside[0] } else { aside[0] },
+                            aside: match key.0 > m.3.node && !bands[b].turns() {
+                                true => -aside[0],
+                                false => aside[0],
+                            },
                             way: Vec2::from_angle(middle(b)).rotate(m.2.normal),
                             lead: bands[b].lead,
                         }),
@@ -1606,6 +1626,7 @@ impl Projector {
                                 room,
                                 turn: middle(b),
                                 lead: bands[b].lead,
+                                weave: bands[b].weave(m),
                             }),
                         };
                         if line.fans[m.1] != value {
@@ -1793,7 +1814,7 @@ impl Projector {
         };
         let mut reads = vec![ProjectionInput::Opacity(owner)];
         let (fans, mut far) = (line.fans, line.apart);
-        let curves = line_curves(&start, &end, fans, &path.control_points, path.straight);
+        let (curves, openings) = line_way(&start, &end, fans, &path.control_points, path.straight);
         let label_at = line
             .label
             .id
@@ -1818,17 +1839,41 @@ impl Projector {
             let (replaced, p, last_pass, long) = if pitched {
                 let inks = [self.reach_inks(from), self.reach_inks(to)];
                 let backs = [self.back(&start), self.back(&end)];
-                let params = (&curves, resolved.spacing, &inks, backs, fans);
+                let params = (&curves, &openings, resolved.spacing, &inks, backs, fans);
                 memo::laid(&input, &params, || {
                     let ends = [0, 1].map(|k| PathEnd {
                         inks: &inks[k],
                         back: backs[k],
                         hold: fans[k].hold,
                     });
-                    let cap = MAX_LINE_GLYPHS;
-                    let placed =
-                        place_pitched_capped(&input, &curves, resolved.spacing, ends, cap, Some(&mut trace));
-                    (None, placed, trace.capped)
+                    // Where it opens for a line that crosses it, its parts
+                    // are laid each for itself.
+                    let bare = PathEnd {
+                        inks: &[],
+                        back: 0.0,
+                        hold: 0.0,
+                    };
+                    let mut placed = PlacedRun::default();
+                    let mut capped = false;
+                    let mut from = 0;
+                    for (k, to) in (openings.iter().map(|o| o.start))
+                        .chain([curves.len()])
+                        .enumerate()
+                    {
+                        let ends = [
+                            if k == 0 { ends[0] } else { bare },
+                            if k == openings.len() { ends[1] } else { bare },
+                        ];
+                        let cap = MAX_LINE_GLYPHS - placed.glyphs.len();
+                        let part = &curves[from..to];
+                        let laid =
+                            place_pitched_capped(&input, part, resolved.spacing, ends, cap, Some(&mut trace));
+                        placed.glyphs.extend(laid.glyphs);
+                        placed.truncated |= laid.truncated;
+                        capped |= trace.capped;
+                        from = openings.get(k).map_or(to, |o| o.end);
+                    }
+                    (None, placed, capped)
                 })
             } else {
                 // Where a line of words leaves the side too, what is laid
@@ -1845,12 +1890,13 @@ impl Projector {
                     false => 0.0,
                 });
                 let curves = &geometry::cut_back(&curves, held);
-                let params = (curves, &resolved.fit, resolved.spacing, &text);
+                let params = (curves, &openings, &resolved.fit, resolved.spacing, &text);
                 memo::laid(&input, &params, || {
                     let (fit, spacing, cap) = (&resolved.fit, resolved.spacing, MAX_LINE_GLYPHS);
                     let trace_in = Some(&mut trace);
-                    let (replaced, placed) =
-                        place_on_open_capped(&input, curves, fit, spacing, &text, fonts, cap, trace_in);
+                    let (replaced, placed) = place_on_open_parted(
+                        &input, curves, &openings, fit, spacing, &text, fonts, cap, trace_in,
+                    );
                     (replaced, placed, trace.capped)
                 })
             };
@@ -2749,38 +2795,62 @@ pub(crate) fn line_curves(
     via: &[Vec2],
     straight: bool,
 ) -> Vec<Curve> {
+    line_way(start, end, fans, via, straight).0
+}
+
+/// [`line_curves`], and which of them lie where the line opens for one that
+/// runs on over it, in a band whose lines cross (#443).
+fn line_way(
+    start: &Attach,
+    end: &Attach,
+    fans: [Fanned; 2],
+    via: &[Vec2],
+    straight: bool,
+) -> (Vec<Curve>, Vec<Range<usize>>) {
     if straight {
-        return vec![Curve::Line(start.point, end.point)];
+        return (vec![Curve::Line(start.point, end.point)], Vec::new());
     }
     let turned = |a: &Attach, turn: f32| Vec2::from_angle(turn).rotate(a.normal);
     let handles = fans[0].handles.min(fans[1].handles);
     let ways = [turned(start, fans[0].turn), turned(end, fans[1].turn)];
     if let (Some(a), Some(b)) = (fans[0].band, fans[1].band) {
         let room = a.room.least(b.room);
+        let bend = a.weave.map_or(1.0, |_| geometry::WOVEN_BEND);
         let middle = geometry::path_through(
             (start.point, turned(start, a.turn), a.lead),
             (end.point, turned(end, b.turn), b.lead),
             &[],
-            handles.min(room.handles),
+            handles.min(room.handles) * bend,
         );
-        let ends = [(ways[0], fans[0].hold), (ways[1], fans[1].hold)];
+        let mut ends = [(ways[0], fans[0].hold), (ways[1], fans[1].hold)];
+        if let Some(weave) = a.weave {
+            // Every line of the band is woven from the one node to the other.
+            if start.node < end.node {
+                return weave.curves(&middle, ends, room.air);
+            }
+            ends.reverse();
+            let (curves, openings) = weave.curves(&geometry::run_back(&middle, &[]).0, ends, room.air);
+            return geometry::run_back(&curves, &openings);
+        }
         let [least, most] = a.aside;
         let aside = least + (most - least) * room.air;
         let aside = if start.node > end.node { -aside } else { aside };
-        return geometry::path_beside(&middle, aside, ends);
+        return (geometry::path_beside(&middle, aside, ends), Vec::new());
     }
-    geometry::path_through(
+    let curves = geometry::path_through(
         (start.point, ways[0], start.lead + fans[0].hold),
         (end.point, ways[1], end.lead + fans[1].hold),
         via,
         handles,
-    )
+    );
+    (curves, Vec::new())
 }
 
 /// One path's end at a junction, as [`Projector::refan`] reads it: the
 /// path, which of its ends it is, how that and its other end leave their
-/// nodes, its control points, and whether it is straight.
-type FanEnd = (NodeId, usize, Attach, Attach, Vec<Vec2>, bool);
+/// nodes, its control points, whether it is straight, and how often it is to
+/// cross the lines beside it.
+type FanEnd = (NodeId, usize, Attach, Attach, Vec<Vec2>, bool, u8);
 
 /// The lines of one side of a node that go to one side of one other (#438).
 struct BandAt {
@@ -2792,9 +2862,24 @@ struct BandAt {
     /// How far the middle runs straight from either end: the furthest any
     /// of its lines alone would.
     lead: f32,
+    /// The weave of its first line, where its lines cross (#443).
+    woven: Option<geometry::Weave>,
 }
 
 impl BandAt {
+    /// Whether its lines reach the one node in the other order than they
+    /// leave the other in.
+    fn turns(&self) -> bool {
+        self.woven.is_some_and(|w| w.crossings % 2 == 1)
+    }
+
+    /// How the path `m`, one of the band's, is woven. O(log lines).
+    fn weave(&self, m: &FanEnd) -> Option<geometry::Weave> {
+        let line = self.lines.binary_search_by(|l| l.0.cmp(&m.0)).ok()?;
+        let gap = m.2.gap;
+        self.woven.map(|weave| geometry::Weave { line, gap, ..weave })
+    }
+
     /// Where `line` runs, if it is one of the band's: a line between the
     /// same two sides with control points of its own is not. O(log lines).
     fn aside(&self, line: NodeId) -> Option<[f32; 2]> {
@@ -2845,6 +2930,20 @@ fn bands_of(node: NodeId, fan: &[FanEnd]) -> Vec<BandAt> {
                 at.push([before + least, wide + most]);
             }
             let (first, last) = (band[0], band[band.len() - 1]);
+            let unit = band.iter().map(|m| clear(m).max(m.2.tall)).fold(0.0, f32::max);
+            let chord = first.2.point.distance(first.3.point);
+            let asked = band.iter().map(|m| m.6).max().unwrap_or(0);
+            let crossings = geometry::Weave::fitting(asked, band.len(), unit, chord);
+            let mut inks = [Vec2::ZERO; geometry::MAX_WOVEN];
+            inks.iter_mut().zip(band).for_each(|(ink, m)| *ink = m.2.ink);
+            let woven = (crossings > 0).then_some(geometry::Weave {
+                line: 0,
+                of: band.len(),
+                crossings,
+                unit,
+                inks,
+                gap: 0.0,
+            });
             let middle = at[at.len() - 1].map(|at| 0.5 * (at + 0.5 * (last.2.tall - first.2.tall)));
             BandAt {
                 far: far_side(&first.3),
@@ -2854,6 +2953,7 @@ fn bands_of(node: NodeId, fan: &[FanEnd]) -> Vec<BandAt> {
                     .map(|(m, [least, most])| (m.0, [least - middle[0], most - middle[1]]))
                     .collect(),
                 lead: band.iter().map(|m| m.2.lead).fold(0.0, f32::max),
+                woven,
             }
         })
         .collect()

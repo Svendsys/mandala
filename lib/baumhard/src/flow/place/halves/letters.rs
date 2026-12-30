@@ -19,6 +19,12 @@ const STACKED_AIR: f32 = 0.16;
 /// reported cut short.
 const MOST_OPENED: f32 = 0.33;
 
+/// [`MOST_OPENED`] of a part of a line that opens for another, which ends
+/// with a word wherever its text is: less, for its letters are read beside
+/// those of the part before it, and what it has left over is air at the
+/// opening.
+const PART_OPENED: f32 = 0.16;
+
 /// The most copies of a line a ring tries for the gap nearest the one it
 /// asks for.
 const COUNTS_TRIED: usize = 6;
@@ -809,6 +815,11 @@ impl EndAir {
         2.0 * self.tall
     }
 
+    /// The box round its largest letter, middled on the path. O(1).
+    pub(crate) fn ink(&self) -> Vec2 {
+        Vec2::new(self.wide, self.tall())
+    }
+
     /// At an end where the line runs along `way`.
     pub(crate) fn at(&self, way: Vec2) -> f32 {
         self.space + self.wanted + stacked_air(self.stacked, way, self.wanted)
@@ -858,10 +869,14 @@ impl EndAir {
 /// Cost: an inking of the run, the path's tables, a lay or two of the
 /// longest words for each stretch that may turn, and O(glyphs laid) a lay:
 /// one to find how many a stretch holds, and a gap's solve or two.
+///
+/// It lays nothing along the curves of each of `openings`, in their order:
+/// the text goes on after them with the word that comes next.
 #[allow(clippy::too_many_arguments)] // The placement's inputs, the cap and the trace.
 pub(in crate::flow::place) fn place_letter_line(
     run: &ShapedRun,
     curves: &[Curve],
+    openings: &[Range<usize>],
     spacing: f32,
     flow: &ResolvedText,
     fs: &mut FontSystemLease,
@@ -885,6 +900,10 @@ pub(in crate::flow::place) fn place_letter_line(
     let back = ahead.reversed();
     let wanted = pattern.wanted(spacing);
     let length = ahead.length();
+    let openings: Vec<Range<f32>> = openings
+        .iter()
+        .map(|o| ahead.begins(curves, o.start)..ahead.begins(curves, o.end))
+        .collect();
     let line = LetterLine {
         run: &drawn,
         copy: pattern.copy(),
@@ -923,7 +942,8 @@ pub(in crate::flow::place) fn place_letter_line(
         let (mut placed, mut words) = (Vec::new(), Vec::new());
         let mut next = 0;
         let walk = line_walk(&ahead, &drawn, false);
-        for stretch in line.stretches(&walk, run.line_height, spare) {
+        let stretches = line.stretches(&walk, run.line_height, spare);
+        for stretch in stretches.iter().flat_map(|s| s.parted(&openings)) {
             let (path, stretch) = turned(&stretch);
             let walk = line_walk(path, &drawn, false);
             let laid;
@@ -1038,6 +1058,33 @@ struct Stretch {
     /// its end, and goes on there: how far from the turn its letters keep
     /// ([`LetterLine::clear`]).
     turns: [Option<f32>; 2],
+    /// Whether it is a part of a line that opens for another (#443): it
+    /// holds whole words, in their order, or nothing.
+    parted: bool,
+}
+
+impl Stretch {
+    /// What of it lies between `openings`, in the order it is read: itself,
+    /// where none of them is on it. O(`openings`).
+    fn parted(&self, openings: &[Range<f32>]) -> Vec<Stretch> {
+        let mut parts = vec![self.clone()];
+        for open in openings {
+            let Some(last) = parts.last_mut() else { break };
+            if open.end <= last.range.start || open.start >= last.range.end {
+                continue;
+            }
+            let mut after = last.clone();
+            (last.range.end, last.turns[1]) = (open.start, Some(0.0));
+            (after.range.start, after.turns[0]) = (open.end, Some(0.0));
+            (last.parted, after.parted) = (true, true);
+            parts.push(after);
+        }
+        parts.retain(|part| part.range.start < part.range.end);
+        if self.backward {
+            parts.reverse();
+        }
+        parts
+    }
 }
 
 /// A pattern repeated along an open path.
@@ -1193,6 +1240,7 @@ impl LetterLine<'_> {
                     range: 0.0..length,
                     backward,
                     turns: [None; 2],
+                    parted: false,
                 }]
             })
         };
@@ -1265,6 +1313,7 @@ impl LetterLine<'_> {
                     range: at(start)..at(end),
                     backward: course.backward,
                     turns: [(start > 0).then_some(0.0), (end < steps.len()).then_some(0.0)],
+                    parted: false,
                 })
                 .collect();
             if stretches.len() == 1 {
@@ -1636,6 +1685,9 @@ impl LetterLine<'_> {
         let Some(mut laid) = from(next) else {
             return (Vec::new(), next);
         };
+        if stretch.parted && laid.2.copy.is_none() && laid.2.word.is_none() {
+            return (Vec::new(), next);
+        }
         if laid.2.cut.is_none() && laid.2.word.is_none() {
             let fitting = self.fitting(walk, stretch, cap);
             laid = fitting.and_then(from).unwrap_or(laid);
@@ -1653,7 +1705,15 @@ impl LetterLine<'_> {
         };
         // As many clusters opened out to the stretch's end, and the gap
         // that takes: in its middle, at the widest, where that is wider.
-        let widest = self.wanted + MOST_OPENED * self.pattern.size;
+        let opens = if stretch.parted { PART_OPENED } else { MOST_OPENED };
+        let widest = self.wanted + opens * self.pattern.size;
+        // Of what is left over, how much stands before it: none at the end
+        // of the line.
+        let before = match stretch.turns {
+            [None, Some(_)] => 0.0,
+            [Some(_), None] => 1.0,
+            _ => 0.5,
+        };
         let opened = |(clusters, short): (usize, f32)| {
             let line = self.copy.iter().cycle().skip(next).take(clusters);
             let line: Vec<Cluster> = line.cloned().collect();
@@ -1679,12 +1739,12 @@ impl LetterLine<'_> {
                 self.lost(RingLoss::Uneven);
             } else if laid.0 > widest {
                 let left = left(&self.track(walk, &line, (start, to), widest));
-                let start = start + 0.5 * left.max(0.0);
+                let start = start + before * left.max(0.0);
                 return (laid.0, self.track(walk, &line, (start, to), widest));
             }
             laid
         };
-        if let Some(copies) = held.copy {
+        if let Some(copies) = held.copy.filter(|_| !stretch.parted) {
             let (gap, laid) = opened(copies);
             if gap <= widest {
                 return (laid.glyphs, after(copies.0));

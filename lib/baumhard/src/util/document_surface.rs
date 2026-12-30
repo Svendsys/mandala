@@ -2289,6 +2289,7 @@ hidden_items!();
             control_points: Vec::new(),
             straight: false,
             far: false,
+            crossings: 0,
             visible: true,
             zoom: None,
         };

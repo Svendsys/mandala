@@ -580,6 +580,7 @@ ends alone ([far lines](#far-lines)).
 | `control_points` | array of `[x, y]` | no | `[]` | [Points the path passes through](#control-points): at most 8, and none on a straight path. |
 | `straight` | boolean | no | `false` | One straight segment from its start's side midpoint to its end's. At a shared side it leaves in its own direction, the other paths [fan round it](./projection.md#where), and its first glyphs are held out as any path's are. Two straight paths that leave one side in exactly one direction cannot be told apart, and overlap (put to the owner on #326). A straight path takes no `control_points`: a file that gives it some is refused at the first. |
 | `far` | boolean | no | `false` | Always draws as a [far line](#far-lines), however near its two ends are. |
+| `crossings` | whole number, `0` to `12` | no | `0` | How often the lines of its band wind over and under each other: `1` is an infinity sign, `3` a chain. The lines between two sides cross as often as the highest number among them asks. |
 | `visible` | boolean | no | `true` | Whether it is drawn. |
 | `zoom` | [zoom](#zoom) | no | none | |
 | `spans` | array of [spans](#span) | no | `[]` | The line's content (`"─"`, `"·"`, a line of poetry). |
@@ -606,6 +607,7 @@ is a path key, as for a [connector](#connector).
 | `control_points` | array of `[x, y]` | no | `[]` | At most 8, and none when straight. |
 | `straight` | boolean | no | `false` | |
 | `far` | boolean | no | `false` | |
+| `crossings` | whole number, `0` to `12` | no | `0` | |
 | `visible` | boolean | no | `true` | |
 | `zoom` | [zoom](#zoom) | no | none | |
 | `spans` | array of [spans](#span) | no | `[]` | |
@@ -1156,6 +1158,7 @@ its path.
 | Corner radius | `0` to `100` |
 | Weight | 100, 200, ... 900 |
 | `control_points` | at most 8 (`MAX_CONTROL_POINTS`); none on a `straight` path |
+| `crossings` | at most 12 (`MAX_CROSSINGS`) |
 | A node's `id` and `parent`, a link's `to` | `1` to `4294967294` (`MAX_NODE_IDENT`); a larger integer is this bound, not another error |
 | `channel` (node, section, ring) | `0` to `4294967295` (`MAX_CHANNEL`), the most a `usize` holds on wasm32, so every target accepts the same files |
 | `palettes`, theme variables, theme variants, `verbs`, `edits`, `presentations` | at most 65536 each, the most an index addresses |

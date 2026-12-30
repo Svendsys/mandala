@@ -150,6 +150,7 @@ fn rich_path() -> PathData {
         control_points: vec![Vec2::new(1.0, 2.0), Vec2::new(3.0, 4.0)],
         straight: false,
         far: false,
+        crossings: 0,
         visible: true,
         zoom: None,
     }

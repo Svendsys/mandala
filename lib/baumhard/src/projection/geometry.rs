@@ -5,6 +5,8 @@
 //! points, where a label sits and a voice starts. Pure functions over plain
 //! values; `format/projection.md` is the spelling of every rule here.
 
+use std::ops::Range;
+
 use glam::{DVec2, Vec2};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -525,6 +527,255 @@ pub(crate) fn path_beside(middle: &[Curve], aside: f32, ends: [(Vec2, f32); 2]) 
         curves.push(Curve::Line(b.0, points[1]));
     }
     curves
+}
+
+/// The most lines of one band that are woven (#443): more run side by side.
+pub(crate) const MAX_WOVEN: usize = 8;
+
+/// How one line of a band is woven with the others (#443): each winds about
+/// the band's middle as a wave of the one height and length, the lines a
+/// share of a wave behind one another, so that each two of them cross every
+/// half wave and no three at one point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Weave {
+    /// Which of the band's lines it is, from the left of the way from the
+    /// node of the lower id to the other, and how many there are.
+    pub(crate) line: usize,
+    pub(crate) of: usize,
+    /// How often each two of them cross.
+    pub(crate) crossings: usize,
+    /// What the eyes between them are measured by: how far apart two of the
+    /// lines clear each other.
+    pub(crate) unit: f32,
+    /// The box round the largest glyph of each, and the gap between two of
+    /// this line's marks ([`Attach::ink`](super::state::Attach::ink)).
+    pub(crate) inks: [Vec2; MAX_WOVEN],
+    pub(crate) gap: f32,
+}
+
+/// The least length of an eye, and its least and its most height, in
+/// [`Weave::unit`]s.
+const LEAST_EYE: f32 = 4.5;
+const EYE_HEIGHT: [f32; 2] = [2.0, 7.0];
+
+/// How much of its bend the middle of a band keeps where its lines cross:
+/// about a straighter one the eyes to either side of it are alike.
+pub(crate) const WOVEN_BEND: f32 = 0.5;
+
+/// How steeply a line at the most crosses the way of the weave: what holds
+/// the height of an eye to its length, and words set along it readable.
+const WEAVE_STEEP: f32 = 0.58;
+
+/// How many knots [`Weave::curves`] draws an eye from.
+const EYE_KNOTS: f32 = 6.0;
+
+impl Weave {
+    /// How often each two of `of` lines, `unit` apart at the least, cross
+    /// between two sides `chord` apart that ask for `asked`: as often as
+    /// leaves the eyes between them open, none where they are side by side.
+    pub(crate) fn fitting(asked: u8, of: usize, unit: f32, chord: f32) -> usize {
+        if !(2..=MAX_WOVEN).contains(&of) {
+            return 0;
+        }
+        let open = |n: &usize| Weave::eyes(of, *n) * LEAST_EYE * unit <= chord;
+        (1..=usize::from(asked)).rev().find(open).unwrap_or(0)
+    }
+
+    /// How many eyes long a weave of `of` lines that cross `n` times is,
+    /// from node to node: a whole one from each node to the first crossing.
+    fn eyes(of: usize, n: usize) -> f32 {
+        match of {
+            2 => (n + 1) as f32,
+            _ => 0.5 * (n * of + 3) as f32,
+        }
+    }
+
+    /// An eye, in radians of the wave.
+    fn eye(&self) -> f32 {
+        std::f32::consts::TAU / self.of as f32
+    }
+
+    /// The wave's phase where it first crosses.
+    fn first(&self) -> f32 {
+        match self.of {
+            2 => std::f32::consts::PI,
+            _ => 0.25 * self.eye(),
+        }
+    }
+
+    /// Where `line` is in its wave as the weave begins: the lines lie in
+    /// their order there.
+    fn phase(&self, line: usize) -> f32 {
+        use std::f32::consts::PI;
+        if self.of == 2 {
+            return if line == 0 { PI } else { 0.0 };
+        }
+        let off = if self.of.is_multiple_of(2) {
+            0.25 * self.eye()
+        } else {
+            0.0
+        };
+        let mut phases: Vec<f32> = (0..self.of).map(|k| k as f32 * self.eye() + off).collect();
+        phases.sort_by(|a, b| a.sin().total_cmp(&b.sin()));
+        phases[line]
+    }
+
+    /// The phases at which it crosses each other line, with which line that
+    /// is, and whether it runs on over it there: by turns along it, and by
+    /// turns across the weave.
+    fn crossed(&self) -> Vec<(f32, usize, bool)> {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let phases: Vec<f32> = (0..self.of).map(|k| self.phase(k)).collect();
+        let own = phases[self.line];
+        let from = 0.5 * self.first();
+        let mut out = Vec::new();
+        for (other, phase) in phases.iter().enumerate().filter(|o| o.0 != self.line) {
+            let first = (FRAC_PI_2 - 0.5 * (own + phase) - from).rem_euclid(PI) + from;
+            for k in 0..self.crossings {
+                let at = first + k as f32 * PI;
+                let height = (at + own).sin();
+                let below = phases.iter().filter(|p| (at + *p).sin() < height - 1e-3).count();
+                let rises = (at + own).cos() > 0.0;
+                out.push((at, other, rises == (below % 2 == 0)));
+            }
+        }
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out
+    }
+
+    /// The way of the line about the band's `middle`, leaving and reaching
+    /// it as `ends` say (as [`path_beside`]), its eyes as high as `air`, a
+    /// share of the room for them, leaves; and which of its curves lie where
+    /// it opens for a line that runs on over it.
+    pub(crate) fn curves(
+        &self,
+        middle: &[Curve],
+        ends: [(Vec2, f32); 2],
+        air: f32,
+    ) -> (Vec<Curve>, Vec<Range<usize>>) {
+        let (Some(first), Some(last)) = (middle.first(), middle.last()) else {
+            return (Vec::new(), Vec::new());
+        };
+        let points = [first.point(0.0), last.point(1.0)];
+        let chord = points[0].distance(points[1]);
+        let arc = ArcPath::open(middle, (chord / BESIDE_READS).max(1e-2));
+        let length = arc.length();
+        let eye = length / Weave::eyes(self.of, self.crossings);
+        // How high the wave is for an eye of so many units, and for so steep
+        // a line.
+        let of = |units: f32| 0.5 * units * self.unit / (0.5 * self.eye()).sin();
+        let most = (WEAVE_STEEP * eye / self.eye()).min(of(EYE_HEIGHT[1]));
+        let least = of(EYE_HEIGHT[0]).min(most);
+        let high = least + (most - least) * air;
+        // Where along the middle a phase is, and the point of a line there.
+        let along = |phase: f32| eye * (1.0 + (phase - self.first()) / self.eye());
+        let phase_at = |s: f32| self.first() + (s / eye - 1.0) * self.eye();
+        let point = |phase: f32, s: f32| {
+            let (point, way) = arc.at(s);
+            point + way.perp() * (high * (phase_at(s) + phase).sin())
+        };
+        let nudge = 1e-3 * length;
+        let at = |phase: f32, s: f32| {
+            let way = point(phase, s + nudge) - point(phase, s - nudge);
+            (point(phase, s), way.normalize_or(arc.at(s).1))
+        };
+        let own = self.phase(self.line);
+        // Where it opens: to either side of the crossing until its glyphs
+        // are clear of a straight as wide as the other's.
+        let ink = self.inks[self.line];
+        let mut opens: Vec<Range<f32>> = Vec::new();
+        for (phase, other, _) in self.crossed().into_iter().filter(|c| !c.2) {
+            let middle = along(phase);
+            let (cross, way) = at(self.phase(other), middle);
+            let across = way.perp();
+            let air = if self.gap > 0.0 { 0.0 } else { OPENING_AIR * ink.y };
+            let clear = across.abs().dot(0.5 * (ink + self.inks[other]) + air);
+            let edge = |sign: f32| {
+                let step = 0.02 * eye;
+                let far = (1..=30).map(|k| k as f32 * step);
+                let there = |by: &f32| (point(own, middle + sign * by) - cross).dot(across).abs() >= clear;
+                let by = far.clone().find(there).unwrap_or(0.6 * eye);
+                let (_, way) = at(own, middle + sign * by);
+                let reach = 0.5 * ink.dot(way.abs()) + self.gap;
+                middle + sign * (by - reach).max(0.02 * eye)
+            };
+            let open = edge(-1.0)..edge(1.0);
+            match opens.last_mut() {
+                Some(last) if last.end >= open.start => last.end = open.end,
+                _ => opens.push(open),
+            }
+        }
+        // It leaves each node as the fan has it, and comes to its wave half
+        // an eye before it first crosses, or a quarter where three do.
+        let before = if self.of == 2 { 0.5 } else { 0.75 } * eye;
+        let join = [
+            opens.first().map_or(before, |o| before.min(o.start)),
+            length - opens.last().map_or(before, |o| before.min(length - o.end)),
+        ];
+        let from = [0, 1].map(|k| {
+            let (way, hold) = ends[k];
+            let hold = if hold.is_finite() { hold } else { 0.0 };
+            points[k] + way * (BESIDE_HOLD * hold).clamp(0.0, 0.6 * before)
+        });
+        let mut knots: Vec<(f32, bool)> = opens
+            .iter()
+            .flat_map(|o| [(o.start, true), (o.end, true)])
+            .collect();
+        let step = eye / EYE_KNOTS;
+        let count = ((join[1] - join[0]) / step).round().max(1.0);
+        for k in 0..=count as usize {
+            let s = join[0] + (join[1] - join[0]) * k as f32 / count;
+            if opens
+                .iter()
+                .all(|o| (o.start - s).abs().min((o.end - s).abs()) > 0.4 * step)
+            {
+                knots.push((s, false));
+            }
+        }
+        knots.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut curves = Vec::with_capacity(knots.len() + 3);
+        if from[0] != points[0] {
+            curves.push(Curve::Line(points[0], from[0]));
+        }
+        let mut here = (from[0], ends[0].0);
+        let mut edges = Vec::new();
+        for (s, edge) in knots {
+            let there = at(own, s);
+            curves.push(bend(here, there));
+            here = there;
+            if edge {
+                edges.push(curves.len());
+            }
+        }
+        curves.push(bend(here, (from[1], -ends[1].0)));
+        if from[1] != points[1] {
+            curves.push(Curve::Line(from[1], points[1]));
+        }
+        (curves, edges.chunks(2).map(|o| o[0]..o[1]).collect())
+    }
+}
+
+/// How much air a line of words keeps to a line it opens for, in heights of
+/// its letters.
+const OPENING_AIR: f32 = 0.35;
+
+/// `curves` run from the last to the first, and `openings`, which of them.
+/// O(both).
+pub(crate) fn run_back(curves: &[Curve], openings: &[Range<usize>]) -> (Vec<Curve>, Vec<Range<usize>>) {
+    let count = curves.len();
+    let back = |curve: &Curve| match *curve {
+        Curve::Line(a, b) => Curve::Line(b, a),
+        Curve::Quadratic(a, b, c) => Curve::Quadratic(c, b, a),
+        Curve::Cubic(a, b, c, d) => Curve::Cubic(d, c, b, a),
+    };
+    (
+        curves.iter().rev().map(back).collect(),
+        openings
+            .iter()
+            .rev()
+            .map(|o| count - o.end..count - o.start)
+            .collect(),
+    )
 }
 
 /// How much of its hold a line of a band keeps before it eases over, bent
