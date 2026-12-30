@@ -1955,6 +1955,11 @@ the layers to learn what the document is, and nothing flows back.
   them too close (`Projector::junctions`, keyed by node and side). Along
   their whole length they keep clear of each other: two that would come
   too near turn toward their other ends sooner (`geometry::untangle`).
+  Those between the same two sides of the same two nodes run side by side
+  as one band about the way one alone takes (`bands_of`,
+  `geometry::path_beside`, #438), closer together where another path at
+  either node leaves them no more room (`Projector::settle`,
+  `geometry::band_room`).
   Each junction is fanned once an update, after every path's ends are
   found, and only the paths whose fan changed are laid again.
 - **Far lines** (#316, #427, `Projector::line_place`). A connector or a

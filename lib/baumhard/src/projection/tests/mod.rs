@@ -62,6 +62,9 @@ mod shape_cache_tests;
 /// A long span's shaping work, counted (#304).
 #[cfg(test)]
 mod shaping_work_tests;
+/// Lines between the same two sides, side by side (#438).
+#[cfg(test)]
+mod side_by_side_tests;
 /// The binding carried down, counted.
 #[cfg(test)]
 mod steps_tests;

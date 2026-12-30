@@ -18,8 +18,8 @@
 //! rest at the end of it. A pass that draws none leaves them, so the
 //! lines at a node that is dragged find theirs again. A trail is found by
 //! its body's key, by the `Arc` that all the lines of an equal body hold
-//! ([`shapes`]), which its entry holds too, so
-//! no other key comes to lie where it did.
+//! ([`shapes`]), which its entry holds too, so no other key comes to lie
+//! where it did.
 //!
 //! A shaping is of the faces installed. A rescan that moves them clears
 //! `ShapeCache`, so a body shaped again after it has a key of its own,
