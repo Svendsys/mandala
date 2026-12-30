@@ -254,9 +254,8 @@ impl OpenPicker {
     /// `[0, 360)`, `sat` and `val` in `[0, 1]`: the HSV the wheel would
     /// commit. `mode` is `Standalone` or `Contextual`.
     ///
-    /// **Omitted by name:** the cached layout, the glyph-measurement
-    /// caches, the wheel's screen placement and the dynamic-apply key.
-    /// That is all geometry.
+    /// **Omitted by name:** the wheel's place in the window and what is
+    /// drawn of it. That is all geometry.
     fn to_ipc_json(&self) -> Value {
         let mode = match &self.mode {
             PickerMode::Standalone => json!({ "kind": "Standalone" }),
@@ -267,6 +266,7 @@ impl OpenPicker {
             }),
         };
         let gesture = self.gesture.as_ref().map(|g| match g {
+            PickerGesture::Pick(_) => "Pick",
             PickerGesture::Move { .. } => "Move",
             PickerGesture::Resize { .. } => "Resize",
         });
@@ -541,32 +541,7 @@ mod tests {
     }
 
     fn open_picker(mode: PickerMode) -> ColorPickerState {
-        use crate::application::color_picker::CROSSHAIR_CENTER_CELL;
-        ColorPickerState::Open(Box::new(OpenPicker {
-            mode,
-            hue_deg: 120.0,
-            sat: 0.5,
-            val: 0.25,
-            last_cursor_pos: None,
-            max_cell_advance: 16.0,
-            max_ring_advance: 24.0,
-            measurement_font_size: 16.0,
-            arm_top_ink_offsets: [(0.0, 0.0); CROSSHAIR_CENTER_CELL],
-            arm_bottom_ink_offsets: [(0.0, 0.0); CROSSHAIR_CENTER_CELL],
-            arm_left_ink_offsets: [(0.0, 0.0); CROSSHAIR_CENTER_CELL],
-            arm_right_ink_offsets: [(0.0, 0.0); CROSSHAIR_CENTER_CELL],
-            preview_ink_offset: (0.0, 0.0),
-            layout: None,
-            center_override: None,
-            size_scale: 1.0,
-            gesture: None,
-            hovered_hit: None,
-            hover_preview: None,
-            pending_error_flash: false,
-            last_dynamic_apply: None,
-            staged: None,
-            throttle: crate::application::frame_throttle::MutationFrequencyThrottle::with_default_budget(),
-        }))
+        ColorPickerState::Open(Box::new(OpenPicker::new(mode, (120.0, 0.5, 0.25))))
     }
 
     /// An open picker reports its mode, the HSV it would commit and its

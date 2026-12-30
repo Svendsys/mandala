@@ -76,14 +76,10 @@ pub(crate) mod clipboard;
 // native-gated with the per-frame drain it runs.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) mod clock;
-// Picker layout math + state. Driver: `app::color_picker_flow`,
+// The color wheel: its geometry, look, marks and state. Driver: `app::color_picker_flow`,
 // native-gated pending the browser modal shell.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) mod color_picker;
-// Picker glyph-area builders. Same driver, same gate, as
-// [`color_picker`].
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub(crate) mod color_picker_overlay;
 pub(crate) mod common;
 // Console verbs, parser, completion. Driver: the modal shell in
 // `app::console_input`, native-gated; parity is the named next
@@ -127,7 +123,3 @@ pub(crate) mod scene_host;
 pub(crate) mod source_tier;
 pub(crate) mod user_config;
 pub(crate) mod view;
-// Widget spec data (today: the color picker's geometry spec).
-// Driver: [`color_picker`], native-gated.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub(crate) mod widgets;

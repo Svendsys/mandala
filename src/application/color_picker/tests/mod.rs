@@ -1,29 +1,44 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Picker unit tests, sharded by subject so each file stays small
-//! and greppable. Shared fixtures live in [`fixtures`].
-//!
-//! - [`layout`] — position math (hue ring circle, sat/val bars,
-//!   preview centering, center override, ink offsets, overlap).
-//! - [`hit`] — `hit_test_picker` outcomes across the visible regions.
-//! - [`cell_math`] — hue/sat/val cell ↔ value round-trips, hue wrap.
-//! - [`crosshair`] — crosshair arm geometry, per-cell ink correction,
-//!   symmetric advance.
-//! - [`glyphs`] — hue-ring + arm glyph script grouping.
-//! - [`sizing`] — screen-short-side targeting, size_scale monotonicity,
-//!   safety clamp on tiny screens.
-//! - [`hex`] — hex readout visibility + centering.
-//! - [`state`] — channel ordering, dynamic-apply short-circuit key,
-//!   resize-gesture math.
+//! The color wheel's tests that need no renderer.
 
-pub(in crate::application) mod fixtures;
-
-mod cell_math;
 mod clipboard;
-mod crosshair;
-mod glyphs;
-mod hex;
-mod hit;
-mod layout;
-mod sizing;
-mod state;
+mod look;
+mod marks;
+mod wheel;
+
+use glam::Vec2;
+
+use super::look::Shown;
+use super::wheel::Wheel;
+
+/// Windows from a small one to a large, wide and tall, each with the
+/// smallest, the plain and the largest wheel on it.
+fn wheels() -> Vec<Wheel> {
+    let mut wheels = Vec::new();
+    for surface in [
+        (300.0, 220.0),
+        (480.0, 360.0),
+        (1280.0, 800.0),
+        (900.0, 1600.0),
+        (3840.0, 2160.0),
+    ] {
+        for scale in [0.4, 1.0, 2.0] {
+            wheels.push(Wheel::fit(Vec2::from(surface), None, scale));
+        }
+    }
+    wheels
+}
+
+/// A wheel on a common window, showing `hsv` over `ground`.
+fn shown(hsv: (f32, f32, f32), ground: [u8; 3]) -> Shown {
+    Shown {
+        wheel: Wheel::fit(Vec2::new(1280.0, 800.0), None, 1.0),
+        hsv,
+        on_heart: false,
+        ground,
+    }
+}
+
+/// A dark ground, a light one, and one between.
+const GROUNDS: [[u8; 3]; 3] = [[20, 20, 24], [245, 243, 236], [120, 120, 120]];

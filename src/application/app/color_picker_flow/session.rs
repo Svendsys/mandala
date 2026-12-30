@@ -6,7 +6,7 @@
 //! The **contextual** picker is an interactive transaction:
 //!
 //! ```text
-//! open: begin ─▶ hover / pick / nudge: stage the color once a frame ─▶ ࿕, Enter: commit (one entry)
+//! open: begin ─▶ hover / pick / nudge: stage the color once a frame ─▶ ☸, Enter: commit (one entry)
 //!                                                                  └▶ Esc, outside, close: cancel (as before)
 //! ```
 //!
@@ -20,7 +20,7 @@
 //!   (`fields::style::color_of`) — when it differs from the one staged.
 //!   Under load the stage runs every `n`th frame, as a drag's does.
 //! - **Commit** ([`commit`]) stages the *picked* color — what a click
-//!   on a cell or a nudge set, not the one under the pointer — and
+//!   on the wheel or a nudge set, not the one under the pointer — and
 //!   commits it, as on `main`: a picker opened and committed without a
 //!   pick changes nothing and makes no entry. **Cancel** ([`cancel`])
 //!   cancels: the target is byte-for-byte as it was. **Undo** while it is
@@ -28,7 +28,7 @@
 //!   next frame.
 //!
 //! The **standalone** palette (`color picker on`) holds no transaction:
-//! while it floats, the map is edited as ever, and its ࿕ click applies
+//! while it floats, the map is edited as ever, and its ☸ click applies
 //! the picked color to the selection as one `apply` ([`commit`]).
 
 use baumhard::arena::NodeId;
@@ -191,7 +191,7 @@ fn stage(doc: &mut MindMapDocument, picker: &mut OpenPicker, hsv: (f32, f32, f32
     }
 }
 
-/// Commit the picker (`PickerCommit`, the ࿕ click). Contextual: stage
+/// Commit the picker (`PickerCommit`, the ☸ click). Contextual: stage
 /// the picked color and commit it as one entry, or — when nothing was
 /// picked, the picked color still the one it opened on — cancel, making
 /// none; then close. Standalone: apply the picked color to the

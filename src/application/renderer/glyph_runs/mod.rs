@@ -26,12 +26,11 @@
 //! one on every browser — and no storage buffer (none on WebGL2).
 //!
 //! A frame hands it runs from two places, in this order, into one
-//! instance list ([`GlyphRunPass::begin`]): the `GlyphRun` elements of the
-//! canvas trees, and the runs of the projection's glyph layers, which
-//! the layer renderer keeps per glyph element and hands over in their
-//! draw order (`renderer::layers`, V1-C2). Until the app's projector is
-//! wired to the layer renderer (V1-C3) the layers are empty in the app,
-//! and it draws exactly what it drew before.
+//! instance list ([`GlyphRunPass::begin`]): the runs of the projection's
+//! glyph layers, which the layer renderer keeps per glyph element and
+//! hands over in their draw order (`renderer::layers`), seen through the
+//! camera; and the runs of an open overlay — the color wheel's — laid
+//! out in window pixels.
 
 pub(crate) mod atlas;
 pub(crate) mod emit;
@@ -362,8 +361,8 @@ impl GlyphRunPass {
     /// Begin the CPU half of a frame drawn through `camera`: the atlas
     /// starts a frame and the instance list is emptied. Every run the
     /// frame draws is then handed to [`GlyphRunFrame::draw`], in draw
-    /// order — the canvas trees' runs, then the glyph layers'
-    /// (`renderer::layers`) — and [`GlyphRunFrame::finish`] uploads the
+    /// order — the glyph layers' (`renderer::layers`), then the open
+    /// overlay's ([`GlyphRunFrame::draw_on_window`]) — and [`GlyphRunFrame::finish`] uploads the
     /// list.
     ///
     /// `font_system` is the guard the frame already holds for glyphon's
@@ -446,6 +445,41 @@ impl<'r> GlyphRunFrame<'_, 'r> {
     /// rasterization and texture write per glyph the atlas has not seen.
     /// A run outside its zoom window or off screen costs one bounds test.
     pub(crate) fn draw(&mut self, run: &'r GlyphRunData, offset: Vec2) {
+        self.emit(run, offset, self.camera, &|_, _| 1.0);
+    }
+
+    /// [`Self::draw`] with each glyph's alpha multiplied by `fade` of the
+    /// window rectangle its bitmap covers (corner, corner): how a hushed
+    /// map is drawn ([`Hush`](super::hush::Hush)). A glyph of factor zero
+    /// is not drawn. The run is only read.
+    pub(crate) fn draw_faded(&mut self, run: &'r GlyphRunData, fade: impl Fn(Vec2, Vec2) -> f32) {
+        let ratio = self.camera.pixel_ratio;
+        self.emit(run, Vec2::ZERO, self.camera, &|min, max| {
+            fade(min / ratio, max / ratio)
+        });
+    }
+
+    /// [`Self::draw`] for a run laid out in window pixels, as an overlay's
+    /// is: the camera's position and zoom do not reach it, its pixel ratio
+    /// does.
+    pub(crate) fn draw_on_window(&mut self, run: &'r GlyphRunData, offset: Vec2) {
+        let mut window = self.camera.clone();
+        let (width, height) = window.viewport_size;
+        window.position = Vec2::new(width as f32, height as f32) / (2.0 * window.pixel_ratio);
+        window.zoom = 1.0;
+        self.emit(run, offset, &window, &|_, _| 1.0);
+    }
+
+    /// The body of the three: every glyph of `run` that `camera` shows,
+    /// as an instance, its alpha times `fade` of the target's pixels its
+    /// bitmap covers.
+    fn emit(
+        &mut self,
+        run: &'r GlyphRunData,
+        offset: Vec2,
+        camera: &Camera2D,
+        fade: &impl Fn(Vec2, Vec2) -> f32,
+    ) {
         let pass = &mut *self.pass;
         let (atlas, instances, encoding) = (&mut pass.atlas, &mut pass.instances, pass.encoding);
         let (device, queue) = (self.device, self.queue);
@@ -454,10 +488,18 @@ impl<'r> GlyphRunFrame<'_, 'r> {
         let emitted = emit_run(
             run,
             offset,
-            self.camera,
+            camera,
             &mut self.layout,
             &mut |sprite: GlyphSprite| match atlas.slot(device, queue, font_system, swash, sprite.key) {
-                Some(slot) => instances.push(instance(&sprite, slot, encoding)),
+                Some(slot) => {
+                    let mut glyph = instance(&sprite, slot, encoding);
+                    let min = Vec2::from(glyph.pos);
+                    let kept = fade(min, min + Vec2::from(glyph.size));
+                    if kept > 0.0 {
+                        glyph.color[3] *= kept;
+                        instances.push(glyph);
+                    }
+                }
                 None => nothing_to_draw += 1,
             },
         );

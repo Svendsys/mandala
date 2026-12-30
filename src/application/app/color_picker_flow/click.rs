@@ -17,8 +17,8 @@ use crate::application::platform::input::MouseButton;
 /// each picker effect (the `dispatch_action` arm).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::application::app) enum PickerClick {
-    /// Fully handled inside the picker (cell selection, gesture
-    /// start, swallowed RMB). Stop dispatching the press.
+    /// Fully handled inside the picker (a value picked, a gesture
+    /// begun, a right press swallowed). Stop dispatching the press.
     Consumed,
     /// Not the picker's press — let it reach the canvas.
     FallThrough,
@@ -29,14 +29,14 @@ pub(in crate::application::app) enum PickerClick {
 
 /// The route a press takes when the hit alone decides it — no
 /// picker state is mutated on the way. `None` means the hit is one
-/// of the in-place ones (hue / sat / val cell selection, drag-anchor
-/// gesture start): the caller applies it and reports
+/// of the in-place ones (a value to pick, the ground to drag): the
+/// caller applies it and reports
 /// [`PickerClick::Consumed`].
 ///
 /// Split out of [`handle_color_picker_click`] because these are the
 /// branches that decide whether a press reaches the funnel, reaches
 /// the canvas, or is swallowed — and they read only `(hit, button,
-/// is_standalone)`, so they are testable without a layout or a
+/// is_standalone)`, so they are testable without a wheel or a
 /// renderer.
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::application::app) fn terminal_route_for_hit(
@@ -47,9 +47,8 @@ pub(in crate::application::app) fn terminal_route_for_hit(
     use crate::application::color_picker::PickerHit;
 
     // RMB outside the DragAnchor region is a no-op for now — only
-    // the empty region of the wheel disk (inside the circle, off
-    // every interactive glyph) acts as a resize handle. That keeps
-    // the gesture predictable: RMB on a hue/sat/val cell or a chip
+    // the disc's empty ground acts as a resize handle. That keeps
+    // the gesture predictable: RMB on a value or the heart
     // doesn't accidentally resize while the user is also reading
     // the live preview. In Standalone mode we fall through so
     // the RMB can reach any future right-click menu on the canvas.
@@ -73,159 +72,68 @@ pub(in crate::application::app) fn terminal_route_for_hit(
             // as `Action::PickerCancel` and the funnel runs it.
             PickerClick::Dispatch(Action::PickerCancel)
         }),
-        // The ࿕ button is the mouse spelling of
+        // The heart ☸ is the mouse spelling of
         // `Action::PickerCommit`; the funnel arm picks Standalone
         // (fan out across the selection, stay open) vs. Contextual
         // (write the bound target, close), so the branch lives in
         // exactly one place.
         PickerHit::Commit => Some(PickerClick::Dispatch(Action::PickerCommit)),
-        PickerHit::Hue(_) | PickerHit::SatCell(_) | PickerHit::ValCell(_) | PickerHit::DragAnchor => None,
+        PickerHit::Value(_) | PickerHit::DragAnchor => None,
     }
 }
 
-/// Click handler for the picker. Semantics:
+/// A press on the open picker. What it was on decides:
 ///
-/// - **Hue / SatCell / ValCell** — select the hovered value.
-///   Copies the cell's HSV component into the picker's selected
-///   `hue_deg`/`sat`/`val` and clears `hover_preview`. The wheel
-///   stays open — users can click around freely to build up a
-///   color before committing.
-/// - **Commit** (࿕) — `Action::PickerCommit` out to the funnel,
-///   whose arm picks the mode-dependent behavior:
-///   - Contextual: commit current HSV to the bound target, close.
-///   - Standalone: apply current HSV to each item in the document
-///     selection; stay open. If the selection is empty, trigger the
-///     error-flash animation hook.
-/// - **DragAnchor** —
-///   - LMB → start a wheel-move gesture (translates `center_override`).
-///   - RMB → start a wheel-resize gesture (mutates `size_scale`).
+/// - **A value** — the left button picks it into `hue_deg`, `sat` and
+///   `val` and begins a slide ([`PickerGesture::Pick`]), which picks on in
+///   the same zone until the button is let go. The wheel stays open.
+/// - **The heart** ☸ — `Action::PickerCommit` out to the funnel, whose
+///   arm knows what that is in either mode.
+/// - **The disc's empty ground** — the left button moves the wheel, the
+///   right one resizes it, until the button is let go.
+/// - **Outside** — `Action::PickerCancel` for a contextual picker, and
+///   the canvas's press for the standalone palette, which stands beside
+///   ordinary work.
 ///
-///   The mouse-up event ends either gesture via
-///   `end_color_picker_gesture`.
-/// - **Outside** —
-///   - Contextual: `Action::PickerCancel` out to the funnel
-///     (restore original, close).
-///   - Standalone: ignored (the persistent palette only closes via
-///     `color picker off`).
+/// [`end_color_picker_gesture`] ends each of the gestures. O(1).
 ///
-/// `button` is `MouseButton::Left` or `MouseButton::Right`. The
-/// caller (the `WindowEvent::MouseInput` branch) filters out other
-/// buttons before reaching here.
-///
-/// The Standalone-mode outside-backdrop click is the one press that
-/// returns [`PickerClick::FallThrough`] — the persistent palette
-/// needs to coexist with the user interacting with the canvas
-/// underneath it.
+/// [`PickerGesture::Pick`]: crate::application::color_picker::PickerGesture::Pick
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::application::app) fn handle_color_picker_click(
     cursor_pos: (f64, f64),
     button: MouseButton,
     state: &mut crate::application::color_picker::ColorPickerState,
 ) -> PickerClick {
-    use crate::application::color_picker::{
-        hit_test_picker, hue_slot_to_degrees, sat_cell_to_value, val_cell_to_value, OpenPicker,
-        PickerGesture, PickerHit,
-    };
+    use crate::application::color_picker::{PickerGesture, PickerHit};
 
-    let hit = if let Some(OpenPicker {
-        layout: Some(layout), ..
-    }) = state.as_open_mut()
-    {
-        hit_test_picker(layout, cursor_pos.0 as f32, cursor_pos.1 as f32)
-    } else {
+    let is_standalone = state.is_standalone();
+    let Some(picker) = state.as_open_mut() else {
         return PickerClick::FallThrough;
     };
-
-    // Hit-decided routes (RMB swallow, outside-cancel, ࿕ commit)
-    // resolve in `terminal_route_for_hit` — none of them mutate
-    // picker state, so they're one pure table.
-    if let Some(route) = terminal_route_for_hit(hit, button, state.is_standalone()) {
+    let Some(wheel) = picker.wheel else {
+        return PickerClick::FallThrough;
+    };
+    let cursor = glam::Vec2::new(cursor_pos.0 as f32, cursor_pos.1 as f32);
+    let hit = wheel.hit(cursor);
+    if let Some(route) = terminal_route_for_hit(hit, button, is_standalone) {
         return route;
     }
-
-    match hit {
-        PickerHit::Hue(slot) => {
-            if let Some(OpenPicker {
-                hue_deg,
-                hover_preview,
-                ..
-            }) = state.as_open_mut()
-            {
-                *hue_deg = hue_slot_to_degrees(slot);
-                *hover_preview = None;
-            }
-            // V1-C7 (#248) stages the previewed color on the picker's
-            // transaction here.
+    picker.gesture = Some(match (hit, button) {
+        (PickerHit::Value(zone), _) => {
+            (picker.hue_deg, picker.sat, picker.val) =
+                wheel.pick(zone, cursor, (picker.hue_deg, picker.sat, picker.val));
+            picker.hover_preview = None;
+            PickerGesture::Pick(zone)
         }
-        PickerHit::SatCell(i) => {
-            if let Some(OpenPicker {
-                sat, hover_preview, ..
-            }) = state.as_open_mut()
-            {
-                *sat = sat_cell_to_value(i);
-                *hover_preview = None;
-            }
-            // V1-C7 (#248) stages the previewed color on the picker's
-            // transaction here.
-        }
-        PickerHit::ValCell(i) => {
-            if let Some(OpenPicker {
-                val, hover_preview, ..
-            }) = state.as_open_mut()
-            {
-                *val = val_cell_to_value(i);
-                *hover_preview = None;
-            }
-            // V1-C7 (#248) stages the previewed color on the picker's
-            // transaction here.
-        }
-        // `terminal_route_for_hit` already returned for these two.
-        PickerHit::Outside | PickerHit::Commit => {}
-        PickerHit::DragAnchor => {
-            // Start a gesture from anywhere inside the wheel disk
-            // that's not on an interactive glyph (hit_test_picker
-            // now gates on the circle, not the backdrop rect).
-            // LMB → move (translate center_override); RMB → resize
-            // (mutate size_scale). The two gestures are mutually
-            // exclusive by construction — `gesture` only holds one
-            // variant.
-            if let Some(OpenPicker {
-                layout: Some(layout),
-                gesture,
-                size_scale,
-                ..
-            }) = state.as_open_mut()
-            {
-                let cursor = (cursor_pos.0 as f32, cursor_pos.1 as f32);
-                *gesture = Some(match button {
-                    MouseButton::Left => PickerGesture::Move {
-                        grab_offset: (layout.center.0 - cursor.0, layout.center.1 - cursor.1),
-                    },
-                    MouseButton::Right => {
-                        // Floor the anchor radius so a grab very
-                        // near the wheel center doesn't make a 1px
-                        // cursor move into a 100% scale change.
-                        // `font_size * 3.0` is comfortably outside
-                        // the central ࿕ commit button's hit
-                        // radius (`preview_size * 0.45`), so the
-                        // floor is rarely hit in practice anyway.
-                        let dx = cursor.0 - layout.center.0;
-                        let dy = cursor.1 - layout.center.1;
-                        let raw_r = (dx * dx + dy * dy).sqrt();
-                        let anchor_radius = raw_r.max(layout.font_size * 3.0);
-                        PickerGesture::Resize {
-                            anchor_radius,
-                            anchor_scale: *size_scale,
-                            anchor_center: layout.center,
-                        }
-                    }
-                    // Other buttons can't reach here — caller
-                    // filters to Left/Right before dispatching.
-                    _ => return PickerClick::FallThrough,
-                });
-            }
-        }
-    }
+        (_, MouseButton::Left) => PickerGesture::Move {
+            grab_offset: wheel.center - cursor,
+        },
+        (_, MouseButton::Right) => PickerGesture::Resize {
+            anchor_radius: cursor.distance(wheel.center).max(wheel.heart_side()),
+            anchor_scale: picker.size_scale,
+        },
+        _ => return PickerClick::FallThrough,
+    });
     PickerClick::Consumed
 }
 
@@ -253,13 +161,14 @@ pub(in crate::application::app) fn end_color_picker_gesture(
 mod tests {
     //! The press route table. Every branch that decides whether a
     //! press reaches the §3 funnel, reaches the canvas, or is
-    //! swallowed — none of which needs a layout, a document or a
+    //! swallowed — none of which needs a wheel, a document or a
     //! renderer, so the renderer-free tier (§T8) reaches every one.
 
     use super::*;
+    use crate::application::color_picker::wheel::Zone;
     use crate::application::color_picker::PickerHit;
 
-    /// LMB on the ࿕ button is the mouse spelling of
+    /// LMB on the heart ☸ is the mouse spelling of
     /// `Action::PickerCommit` and must reach the funnel in **both**
     /// modes — the arm, not this router, picks Standalone
     /// (fan-out, stay open) vs. Contextual (bound target, close).
@@ -305,9 +214,9 @@ mod tests {
         for hit in [
             PickerHit::Outside,
             PickerHit::Commit,
-            PickerHit::Hue(0),
-            PickerHit::SatCell(1),
-            PickerHit::ValCell(2),
+            PickerHit::Value(Zone::Rosette),
+            PickerHit::Value(Zone::Letters),
+            PickerHit::Value(Zone::Trail),
         ] {
             assert_eq!(
                 terminal_route_for_hit(hit, MouseButton::Right, false),
@@ -345,9 +254,9 @@ mod tests {
     #[test]
     fn test_stateful_hits_are_not_terminal_routes() {
         for hit in [
-            PickerHit::Hue(3),
-            PickerHit::SatCell(4),
-            PickerHit::ValCell(5),
+            PickerHit::Value(Zone::Rosette),
+            PickerHit::Value(Zone::Letters),
+            PickerHit::Value(Zone::Trail),
             PickerHit::DragAnchor,
         ] {
             assert_eq!(

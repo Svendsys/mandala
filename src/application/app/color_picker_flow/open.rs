@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! The picker's open path: Standalone (persistent palette), and the
-//! widget half of the Contextual open, whose transaction its session
-//! begins first (`session::open_contextual`). The shared
-//! `open_picker_inner` performs the
-//! one-time font-system measurement pass that seeds
-//! `max_cell_advance`, `max_ring_advance`, and the per-glyph ink
-//! offsets the pure-function layout later consumes.
+//! The picker's open path: the standalone palette, and the widget half of
+//! the contextual open, whose transaction its session begins first
+//! (`session::open_contextual`).
 
+use crate::application::color_picker::{ColorPickerState, OpenPicker, PickerMode};
 use crate::application::renderer::Renderer;
+use crate::application::scene_host::AppScene;
 
 use super::rebuild::rebuild_color_picker_overlay;
 
@@ -16,253 +14,33 @@ use super::rebuild::rebuild_color_picker_overlay;
 /// that stays open until dismissed via `color picker off`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::application::app) fn open_color_picker_standalone(
-    state: &mut crate::application::color_picker::ColorPickerState,
-    app_scene: &mut crate::application::scene_host::AppScene,
+    state: &mut ColorPickerState,
+    app_scene: &mut AppScene,
     renderer: &mut Renderer,
 ) {
-    use crate::application::color_picker::PickerMode;
-
     open_picker_inner(PickerMode::Standalone, state, app_scene, renderer);
 }
 
 /// The color the standalone palette opens on: red, full saturation,
-/// full value. The user will nudge within seconds, so the exact seed
-/// doesn't matter much — red-at-the-top matches the hue ring's
-/// 12-o'clock slot so the wheel opens with the ring's "start" cell
-/// highlighted.
+/// full value.
 #[cfg(not(target_arch = "wasm32"))]
 const STANDALONE_SEED_HSV: (f32, f32, f32) = (0.0, 1.0, 1.0);
 
-/// Shared picker-open core: measures glyph advances (one font-system
-/// lock per open, amortized across the whole session) and writes the
-/// `Open` state. Split out so Contextual and Standalone modes share a
-/// single measurement pass and state-init shape.
-///
-/// The opening color comes from `mode` rather than a parameter of its
-/// own: a contextual picker opens on the color it is bound to
-/// (`seed_hsv`), the standalone palette on [`STANDALONE_SEED_HSV`]. It
-/// used to be passed beside `mode`, which for the contextual case said
-/// the same thing twice.
+/// Open the wheel in `mode` and draw it: a contextual picker on the color
+/// it is bound to (`seed_hsv`), the standalone palette on
+/// [`STANDALONE_SEED_HSV`]. Its glyphs are shaped here, once for as long
+/// as it is open.
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::application::app) fn open_picker_inner(
-    mode: crate::application::color_picker::PickerMode,
-    state: &mut crate::application::color_picker::ColorPickerState,
-    app_scene: &mut crate::application::scene_host::AppScene,
+    mode: PickerMode,
+    state: &mut ColorPickerState,
+    app_scene: &mut AppScene,
     renderer: &mut Renderer,
 ) {
-    use crate::application::color_picker::{
-        arm_bottom_font, arm_bottom_glyphs, arm_left_glyphs, arm_right_glyphs, arm_top_glyphs,
-        center_preview_glyph, hue_ring_font_scale, hue_ring_glyphs, ColorPickerState, PickerMode,
-    };
-
-    let (hue_deg, sat, val) = match &mode {
+    let hsv = match &mode {
         PickerMode::Contextual { seed_hsv, .. } => *seed_hsv,
         PickerMode::Standalone => STANDALONE_SEED_HSV,
     };
-
-    // Measure the widest shaped advance across every crosshair-arm
-    // glyph and every hue-ring glyph. These become the spacing units
-    // the layout pure-fn uses for cell and ring-slot positions —
-    // measuring once here avoids per-hover font-system traffic and
-    // keeps `compute_color_picker_layout` pure. Both measurements
-    // happen behind the font-system write lock, which is also what
-    // the renderer's buffer builders need, so we grab it once.
-    // Measurement font size: pick the spec's `font_max` so the
-    // ratios captured here are accurate across the full
-    // `[font_min, font_max]` range the layout fn might pick. The
-    // ratios `max_cell_advance / measurement_font_size` and
-    // `max_ring_advance / (measurement_font_size * ring_scale)` are
-    // dimensionless and stable across font sizes (cosmic-text
-    // shapes proportionally), so the layout can scale them to
-    // whatever font_size it derives from the window-size formula.
-    let geom = &crate::application::widgets::color_picker_widget::load_spec().geometry;
-    let measurement_font_size: f32 = geom.font_max;
-    let ring_font_size = measurement_font_size * hue_ring_font_scale();
-    let (
-        max_cell_advance,
-        max_ring_advance,
-        arm_top_ink_offsets,
-        arm_bottom_ink_offsets,
-        arm_left_ink_offsets,
-        arm_right_ink_offsets,
-        preview_ink_offset,
-    ) = {
-        let mut font_system = baumhard::font::fonts::acquire_font_system_write("color_picker_flow::open");
-        let mut unpinned_arms: Vec<&str> = Vec::with_capacity(30);
-        unpinned_arms.extend(arm_top_glyphs().iter().copied());
-        unpinned_arms.extend(arm_left_glyphs().iter().copied());
-        unpinned_arms.extend(arm_right_glyphs().iter().copied());
-        let cell = measure_crosshair_cell(
-            &mut font_system,
-            &unpinned_arms,
-            arm_bottom_glyphs(),
-            arm_bottom_font(),
-            measurement_font_size,
-        );
-        let ring_glyphs: Vec<&str> = hue_ring_glyphs().to_vec();
-        let ring = crate::application::renderer::measure_max_glyph_advance(
-            &mut font_system,
-            None,
-            &ring_glyphs,
-            ring_font_size,
-        );
-        // Per-glyph ink-center-vs-em-box-center offset, both axes.
-        // The picker renders each cell with `Align::Center` in a
-        // bounds box of width `cell_box_w` and height
-        // `cell_font_size * 1.5`. For the ink to land on the
-        // crosshair radius (not the em-box center) we measure each
-        // glyph's actual ink rectangle and store a dimensionless
-        // (dx, dy) — `compute_color_picker_layout` subtracts those
-        // per-cell. A single per-arm correction can't pull this
-        // off: both sidebearings (drives x) and baseline-relative
-        // ink extent (drives y) vary glyph-to-glyph within an arm.
-        let mut swash_cache = baumhard::font::SwashCache::new();
-        use crate::application::color_picker::CROSSHAIR_CENTER_CELL;
-        use baumhard::font::fonts::measure_glyph_ink_bounds;
-        let mut arm_ink_offsets = |glyphs: &[&str],
-                                   font: Option<baumhard::font::fonts::AppFont>|
-         -> [(f32, f32); CROSSHAIR_CENTER_CELL] {
-            // Spec-load tests assert each arm has exactly
-            // `CROSSHAIR_CENTER_CELL` glyphs; index directly so a
-            // runtime spec mismatch panics here instead of silently
-            // shipping zero offsets for the missing entries.
-            let mut out = [(0.0_f32, 0.0_f32); CROSSHAIR_CENTER_CELL];
-            for (i, slot) in out.iter_mut().enumerate() {
-                let b = measure_glyph_ink_bounds(
-                    &mut font_system,
-                    &mut swash_cache,
-                    font,
-                    glyphs[i],
-                    measurement_font_size,
-                );
-                #[cfg(test)]
-                baumhard::util::test_faces::hold_text(glyphs[i], font, &mut font_system);
-                let dx = b.x_offset_from_advance_center() / measurement_font_size;
-                let dy = b.y_offset_from_box_center(measurement_font_size, 1.5) / measurement_font_size;
-                *slot = (dx, dy);
-            }
-            out
-        };
-        let arm_top = arm_ink_offsets(arm_top_glyphs(), None);
-        let arm_bottom = arm_ink_offsets(arm_bottom_glyphs(), arm_bottom_font());
-        let arm_left = arm_ink_offsets(arm_left_glyphs(), None);
-        let arm_right = arm_ink_offsets(arm_right_glyphs(), None);
-        // Preview ࿕ — full (dx, dy) correction at the preview's own
-        // box height (also `1.5 * font_size`).
-        let preview_font = Some(baumhard::font::fonts::AppFont::NotoSerifTibetanRegular);
-        let preview_bounds = measure_glyph_ink_bounds(
-            &mut font_system,
-            &mut swash_cache,
-            preview_font,
-            center_preview_glyph(),
-            measurement_font_size,
-        );
-        #[cfg(test)]
-        baumhard::util::test_faces::hold_text(center_preview_glyph(), preview_font, &mut font_system);
-        let preview = (
-            preview_bounds.x_offset_from_advance_center() / measurement_font_size,
-            preview_bounds.y_offset_from_box_center(measurement_font_size, 1.5) / measurement_font_size,
-        );
-        (cell, ring, arm_top, arm_bottom, arm_left, arm_right, preview)
-    };
-
-    *state = ColorPickerState::Open(Box::new(crate::application::color_picker::OpenPicker {
-        mode,
-        hue_deg,
-        sat,
-        val,
-        last_cursor_pos: None,
-        max_cell_advance,
-        max_ring_advance,
-        measurement_font_size,
-        arm_top_ink_offsets,
-        arm_bottom_ink_offsets,
-        arm_left_ink_offsets,
-        arm_right_ink_offsets,
-        preview_ink_offset,
-        layout: None,
-        center_override: None,
-        size_scale: 1.0,
-        gesture: None,
-        hovered_hit: None,
-        hover_preview: None,
-        pending_error_flash: false,
-        last_dynamic_apply: None,
-        staged: None,
-        throttle: crate::application::frame_throttle::MutationFrequencyThrottle::with_default_budget(),
-    }));
-
+    *state = ColorPickerState::Open(Box::new(OpenPicker::new(mode, hsv)));
     rebuild_color_picker_overlay(state, app_scene, renderer);
-}
-
-/// The picker's crosshair cell: the widest arm glyph, each arm
-/// measured in the face it is drawn in. Three arms draw unpinned; the
-/// bottom arm draws in its own pin (`arm_bottom_font`, Egyptian
-/// hieroglyphs that cosmic-text needs a hint for), so a measurement in
-/// the default face is a measurement of a face that is never drawn.
-/// Today's shipped fonts happen to agree — the default fallback lands
-/// on the same hieroglyph face — which is exactly why the pin has to
-/// be passed rather than assumed.
-#[cfg(not(target_arch = "wasm32"))]
-fn measure_crosshair_cell(
-    font_system: &mut baumhard::font::FontSystem,
-    unpinned: &[&str],
-    pinned: &[&str],
-    pinned_face: Option<baumhard::font::fonts::AppFont>,
-    font_size: f32,
-) -> f32 {
-    use crate::application::renderer::measure_max_glyph_advance;
-    measure_max_glyph_advance(font_system, None, unpinned, font_size).max(measure_max_glyph_advance(
-        font_system,
-        pinned_face,
-        pinned,
-        font_size,
-    ))
-}
-
-// The helper under test is native-gated with the open path it serves.
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
-    use super::measure_crosshair_cell;
-    use crate::application::renderer::measure_max_glyph_advance;
-
-    /// The pinned arm is measured in its pin. The shipped picker cannot
-    /// show this — its pin and the default fallback agree on the
-    /// hieroglyphs — so the test pins a glyph to a face that draws it
-    /// wider than the default does, where the two measurements differ
-    /// and only the pinned one can make the cell that wide.
-    #[test]
-    fn test_crosshair_cell_measures_the_pinned_arm_in_its_pin() {
-        baumhard::font::fonts::init();
-        let size = 24.0;
-        let mut fs = baumhard::font::fonts::acquire_font_system_write("color_picker_flow::open tests");
-        let unpinned = ["\u{00B7}"];
-        let (glyph, face, pinned_w) = ["\u{2500}", "M", "W", "\u{2588}"]
-            .into_iter()
-            .find_map(|glyph| {
-                let default_w = measure_max_glyph_advance(&mut fs, None, &[glyph], size);
-                baumhard::font::fonts::compiled_families()
-                    .iter()
-                    .map(|(name, _)| name.as_str())
-                    .filter_map(baumhard::font::fonts::app_font_by_family)
-                    .find_map(|face| {
-                        let w = measure_max_glyph_advance(&mut fs, Some(face), &[glyph], size);
-                        (w > default_w).then_some((glyph, face, w))
-                    })
-            })
-            .expect("some shipped face draws one of the probe glyphs wider than the default face");
-        let unpinned_w = measure_max_glyph_advance(&mut fs, None, &unpinned, size);
-        assert!(
-            unpinned_w < pinned_w,
-            "the unpinned arm must be the narrower one, or it decides the cell and proves nothing"
-        );
-
-        assert_eq!(
-            measure_crosshair_cell(&mut fs, &unpinned, &[glyph], Some(face), size),
-            pinned_w
-        );
-        // Control: the same arm unpinned measures narrower, so the
-        // width above is the pin's doing.
-        assert!(measure_crosshair_cell(&mut fs, &unpinned, &[glyph], None, size) < pinned_w);
-    }
 }

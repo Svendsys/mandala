@@ -1235,27 +1235,27 @@ fn test_an_os_touch_cancel_cancels_a_handle_resize() {
     assert_eq!(entries(init), 1, "control: the lift commits one entry");
 }
 
-/// The open picker's layout.
-fn layout(init: &InitState) -> crate::application::color_picker::ColorPickerLayout {
+/// The open picker's wheel.
+fn wheel(init: &InitState) -> crate::application::color_picker::Wheel {
     init.color_picker_state
         .as_open()
-        .and_then(|picker| picker.layout.clone())
+        .and_then(|picker| picker.wheel)
         .expect("the picker is open and laid out")
 }
 
 /// Move the pointer to `at`, a point on the surface.
-fn move_on_surface(init: &mut InitState, at: (f32, f32)) {
+fn move_on_surface(init: &mut InitState, at: Vec2) {
     input(
         init,
-        json!({"id": 1, "cmd": "input.mouse_move", "x": at.0, "y": at.1}),
+        json!({"id": 1, "cmd": "input.mouse_move", "x": at.x, "y": at.y}),
     );
 }
 
 /// Click the left button at `at`, a point on the surface.
-fn click_on_surface(init: &mut InitState, at: (f32, f32)) {
+fn click_on_surface(init: &mut InitState, at: Vec2) {
     input(
         init,
-        json!({"id": 1, "cmd": "input.mouse_button", "button": "left", "state": "click", "x": at.0, "y": at.1}),
+        json!({"id": 1, "cmd": "input.mouse_button", "button": "left", "state": "click", "x": at.x, "y": at.y}),
     );
 }
 
@@ -1284,10 +1284,10 @@ fn test_picker_hovers_then_cancel_leave_the_map_as_it_was() {
     let n2 = node(init, 2);
     document_mut(init).selection.select_only(n2);
     open_picker(init);
-    let slots = layout(init).hue_slot_positions;
+    let letters = wheel(init);
     let mut shown = Vec::new();
     for slot in [0, 3, 6, 9, 12] {
-        move_on_surface(init, slots[slot]);
+        move_on_surface(init, letters.letter(slot, 0.0));
         frame(init);
         let color = baumhard::document::resolve::resolve_text(document(init).doc().tree(), n2, &mut ()).color;
         shown.push(color);
@@ -1331,7 +1331,7 @@ fn test_a_refused_picker_leaves_the_open_one_as_it_was() {
         baumhard::document::resolve::resolve_text(document(init).doc().tree(), n2, &mut ()).color
     };
     let refused = |init: &mut InitState, why: &str, open: Option<Interaction>, case: &str| {
-        let (laid, staged) = (layout(init), color(init));
+        let (laid, staged) = (wheel(init), color(init));
         let standalone = init.color_picker_state.is_standalone();
         let reply = line(init, "color text");
         assert_eq!(reply["ok"], false, "{case}: {reply}");
@@ -1342,7 +1342,7 @@ fn test_a_refused_picker_leaves_the_open_one_as_it_was() {
         );
         for when in ["at once", "a frame later", "two frames later"] {
             assert_eq!(shown(init), (true, true), "{case}, {when}: open, its wheel drawn");
-            assert!(layout(init) == laid, "{case}, {when}: laid out as it was");
+            assert!(wheel(init) == laid, "{case}, {when}: laid out as it was");
             assert_eq!(
                 init.color_picker_state.is_standalone(),
                 standalone,
@@ -1395,7 +1395,7 @@ fn test_a_refused_picker_leaves_the_open_one_as_it_was() {
         !init.color_picker_state.is_standalone(),
         "it replaced the palette"
     );
-    let slot = layout(init).hue_slot_positions[6];
+    let slot = wheel(init).letter(6, 0.0);
     move_on_surface(init, slot);
     frame(init);
     assert_ne!(color(init), before, "precondition: the hover staged a color");
@@ -1409,8 +1409,8 @@ fn test_a_refused_picker_leaves_the_open_one_as_it_was() {
     assert_eq!(color(init), before, "and its color with it");
 }
 
-/// **Picking a color and committing it is one entry**: hover, click a hue
-/// cell, click ࿕ — the committed map is one apply of the picked color on
+/// **Picking a color and committing it is one entry**: hover, click a
+/// letter, click the heart — the committed map is one apply of the picked color on
 /// the selection; an undo gives the saved map back.
 ///
 /// Control: a picker committed with nothing picked — hovered only —
@@ -1424,23 +1424,23 @@ fn test_picker_hover_then_click_commits_one_entry() {
     document_mut(init).selection.select_only(n2);
 
     open_picker(init);
-    let lay = layout(init);
-    move_on_surface(init, lay.hue_slot_positions[4]);
+    let lay = wheel(init);
+    move_on_surface(init, lay.letter(4, 0.0));
     frame(init);
-    click_on_surface(init, lay.center);
+    click_on_surface(init, lay.heart());
     frame(init);
-    assert!(!init.color_picker_state.is_open(), "control: ࿕ closed it");
+    assert!(!init.color_picker_state.is_open(), "control: the heart closed it");
     assert_eq!(entries(init), 0, "control: nothing picked, nothing committed");
     assert_eq!(bytes(init), baseline);
 
     let before = document(init).doc().clone();
     open_picker(init);
-    let lay = layout(init);
+    let lay = wheel(init);
     for slot in [2, 5] {
-        move_on_surface(init, lay.hue_slot_positions[slot]);
+        move_on_surface(init, lay.letter(slot, 0.0));
         frame(init);
     }
-    click_on_surface(init, lay.hue_slot_positions[7]);
+    click_on_surface(init, lay.letter(7, 0.0));
     frame(init);
     let picked = {
         let picker = init.color_picker_state.as_open().expect("still open");
@@ -1456,7 +1456,7 @@ fn test_picker_hover_then_click_commits_one_entry() {
     expected
         .apply(EditRequest::new(steps, "expected"), ChangeSource::Input)
         .expect("applies");
-    click_on_surface(init, lay.center);
+    click_on_surface(init, lay.heart());
     frame(init);
     assert!(!init.color_picker_state.is_open());
     assert_committed_once(init, &expected, &baseline, "picker commit");
@@ -1681,7 +1681,7 @@ fn test_a_stage_owed_keeps_the_loop_running() {
     open_picker(init);
     frame(init);
     assert!(!init.needs_continuation(), "the picker staged what it shows");
-    move_on_surface(init, layout(init).hue_slot_positions[9]);
+    move_on_surface(init, wheel(init).letter(9, 0.0));
     assert!(init.needs_continuation(), "a hover owes the picker a stage");
     frame(init);
     assert!(!init.needs_continuation(), "the frame staged it");
@@ -1713,7 +1713,7 @@ fn test_an_open_pickers_target_draws_the_staged_color() {
     assert!(tinted_runs(init) > 0, "control: the selected node wears the tint");
 
     open_picker(init);
-    let slot = layout(init).hue_slot_positions[9];
+    let slot = wheel(init).letter(9, 0.0);
     move_on_surface(init, slot);
     frame(init);
     assert_eq!(tinted_runs(init), 0, "the tint stood down on the picker's target");

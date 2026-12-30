@@ -3,37 +3,11 @@
 //! Clipboard trait tests for `ColorPickerState`.
 
 use crate::application::color_picker::{ClipboardContent, Outcome};
-use crate::application::color_picker::{ColorPickerState, OpenPicker, PickerMode, CROSSHAIR_CENTER_CELL};
+use crate::application::color_picker::{ColorPickerState, OpenPicker, PickerMode};
 
 /// Build an open `ColorPickerState` in Standalone mode with given HSV.
-/// Only the fields the clipboard traits read/write are meaningful;
-/// the rest are zero/None stubs that let the struct construct.
 fn make_standalone_open(hue: f32, sat: f32, val: f32) -> ColorPickerState {
-    ColorPickerState::Open(Box::new(OpenPicker {
-        mode: PickerMode::Standalone,
-        hue_deg: hue,
-        sat,
-        val,
-        last_cursor_pos: None,
-        max_cell_advance: 16.0,
-        max_ring_advance: 24.0,
-        measurement_font_size: 16.0,
-        arm_top_ink_offsets: [(0.0, 0.0); CROSSHAIR_CENTER_CELL],
-        arm_bottom_ink_offsets: [(0.0, 0.0); CROSSHAIR_CENTER_CELL],
-        arm_left_ink_offsets: [(0.0, 0.0); CROSSHAIR_CENTER_CELL],
-        arm_right_ink_offsets: [(0.0, 0.0); CROSSHAIR_CENTER_CELL],
-        preview_ink_offset: (0.0, 0.0),
-        layout: None,
-        center_override: None,
-        size_scale: 1.0,
-        gesture: None,
-        hovered_hit: None,
-        hover_preview: None,
-        pending_error_flash: false,
-        last_dynamic_apply: None,
-        staged: None,
-        throttle: crate::application::frame_throttle::MutationFrequencyThrottle::with_default_budget(),
-    }))
+    ColorPickerState::Open(Box::new(OpenPicker::new(PickerMode::Standalone, (hue, sat, val))))
 }
 
 #[test]

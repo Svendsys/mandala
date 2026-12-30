@@ -210,10 +210,9 @@ impl InitState {
     /// Resize every frame to `width × height` pixels, and lay out
     /// again the two screen-space modals laid out against that size.
     ///
-    /// Each caches its layout. The glyph-wheel color picker caches it in
-    /// `OpenPicker::layout`, with the screen-space backdrop and
-    /// per-glyph positions, so a resize would leave hit-tests aimed at
-    /// the old geometry. The console's backdrop and glyphs are laid out
+    /// Each keeps its layout. The color wheel is fitted to the window
+    /// (`color_picker::Wheel::fit`), so a resize would leave it, its hit
+    /// test and the hush under it where the old size put them. The console's backdrop and glyphs are laid out
     /// bottom-anchored against the surface
     /// (`renderer::compute_console_frame_layout`), so a resize would
     /// leave the panel, and its glyph backdrop, where the old size put

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! The opaque backdrops behind the console and the glyph-wheel color
-//! picker, drawn as glyphs: a grid of full blocks (`█`, U+2588) in the
-//! backdrop color, at the bottom of the console's own glyphon pass, under
-//! the modal's text (V1-B12; the owner's ruling on #298). With them the
+//! The opaque backdrop behind the console, drawn as glyphs: a grid of
+//! full blocks (`█`, U+2588) in the backdrop color, at the bottom of the
+//! console's own glyphon pass, under its text (V1-B12; the owner's ruling
+//! on #298). With them the
 //! app draws nothing but the frame's clear and glyphs, so it has no
 //! other pipeline.
 //!
@@ -56,10 +56,9 @@ pub(super) const FILL: &str = "\u{2588}";
 /// edges ([module docs](self)).
 pub(super) const CELL_PX: i32 = 64;
 
-/// The one cell every backdrop draws: a single `█` of Public Pixel at
-/// [`CELL_PX`], opaque black — the color both backdrops have always
-/// been, against which the console's frame and the picker's hue ring
-/// read over any canvas.
+/// The one cell the backdrop draws: a single `█` of Public Pixel at
+/// [`CELL_PX`], opaque black — the color it has always been, against
+/// which the console's frame reads over any canvas.
 pub(super) struct BackdropCell {
     buffer: Buffer,
 }

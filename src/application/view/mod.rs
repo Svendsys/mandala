@@ -392,7 +392,11 @@ impl MapView {
         let status_changed = self.show_status(doc, pass.as_ref().is_some_and(Pass::projected), renderer);
         let Some(pass) = pass else {
             let drew = self.write_chrome(doc, None, renderer);
-            return status_changed || drew;
+            let lit = renderer.hushed() == Some(false);
+            if lit {
+                self.light(doc, renderer);
+            }
+            return status_changed || drew || lit;
         };
         let projected = pass
             .changes
@@ -407,7 +411,32 @@ impl MapView {
         }
         self.write_chrome(doc, pass.changes.as_ref(), renderer);
         self.finish(pass);
+        if renderer.hushed().is_some() {
+            self.light(doc, renderer);
+        }
         true
+    }
+
+    /// Name to a hushed renderer the runs of what the open color wheel
+    /// colors ([`Renderer::light`]): the contextual picker's targets, or
+    /// the selection the standalone palette would color. The pass that
+    /// changed a run or the selection names them anew, because a rewrite
+    /// can give an element other runs. View state only: nothing in the
+    /// layers is touched. O(those elements' runs).
+    fn light(&self, doc: &MindMapDocument, renderer: &mut Renderer) {
+        let selected: Vec<NodeId>;
+        let colored = match &self.picking {
+            Some((_, targets)) => targets,
+            None => {
+                selected = doc.selection.iter().collect();
+                &selected
+            }
+        };
+        renderer.light(
+            colored
+                .iter()
+                .flat_map(|&element| inspect::runs_of(doc.doc(), &self.projector, &self.layers, element)),
+        );
     }
 
     /// The chrome half of a sync pass ([`Self::chrome_pass`]), handed to

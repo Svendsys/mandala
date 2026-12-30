@@ -1,22 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Glyph-wheel color picker flow: the picker's open path, its key,
-//! click and mouse routing, its geometry, the overlay rebuild
+//! click and mouse routing, the overlay rebuild
 //! (`rebuild_color_picker_overlay`), and its session on the one writer
 //! ([`session`]): the contextual picker is an interactive transaction —
 //! opened with `begin`, its color staged on its target once a frame,
-//! committed by the ࿕ click and canceled by Esc or a click outside it
+//! committed by the ☸ click and canceled by Esc or a click outside it
 //! (V1-C7, #248). The standalone palette holds none.
 //!
 //! The picker's Actions (`OpenColorPicker`, `CloseColorPicker`,
 //! `Picker*`) reach [`session::dispatch`] through the transactions
 //! family (`dispatch::families::transactions`). The widget's own input —
-//! the hover, a click on a cell, the wheel's move and resize, a nudge —
+//! the hover, a press and its slide, the wheel's move and resize, a nudge —
 //! changes what the wheel shows and nothing else: only the session's
 //! drain writes the document.
 
 mod click;
-mod geometry;
 mod key;
 mod mouse;
 mod open;
