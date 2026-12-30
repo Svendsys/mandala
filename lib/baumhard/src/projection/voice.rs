@@ -6,9 +6,9 @@
 //! its color, the first words of the node it leads to.
 //!
 //! What keeps the voices of a map apart: two at one node each turn a
-//! little from their own way where they would meet, by what [`Taken`]
+//! little from their own way where they would meet, by what `Taken`
 //! holds of what is round the node; the two of one line, which face each
-//! other, draw no more than fits between them ([`share`]).
+//! other, draw no more than fits between them (`share`).
 
 use glam::Vec2;
 use rustc_hash::FxHashMap;

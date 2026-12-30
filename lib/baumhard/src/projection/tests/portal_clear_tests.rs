@@ -2726,8 +2726,9 @@ impl Crowd {
 /// is red at the first two edits' `check`, and phase C not holding a
 /// node's portal ends again after fanning its sides at the third's. And,
 /// by row: the fallback holding every end unbounded, as plain
-/// `held_apart`, puts an end no row names on a path in rows 0, 1, 3 and
-/// 5; no fallback leaves two ends touching in rows 0, 2, 4 and 5.
+/// `held_apart`, puts ends the row does not name on a path in rows 0 and
+/// 1; no fallback leaves other ends on a path than the row names in all
+/// six.
 #[test]
 fn test_projection_portal_ends_crowded_round_their_node_stay_clear_where_there_is_room() {
     use crate::document::mutation::ops::{DocMutation, NodeOp, PortalEndOp};
