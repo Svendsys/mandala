@@ -19,7 +19,7 @@ use crate::document::mutation::ops::{DefaultsOp, DocMutation, NodeOp, PathOp};
 use crate::document::tests::writer_support::{request, single};
 use crate::document::writer::EditRequest;
 use crate::flow::MAX_LINE_GLYPHS;
-use crate::projection::stages::LINE_LAYS;
+use crate::projection::stages::{LINE_LAYS, VOICE_LAYS};
 use crate::projection::state::{LineState, UnitBody};
 use crate::projection::tests::maps::{ident, kid, kids, load_map, merged, node, text_section};
 use crate::projection::tests::projection_fuzz::{check_projects, projection_counts};
@@ -550,4 +550,100 @@ fn test_far_line_is_held_by_the_projection_harness() {
         "precondition: the harness projected it"
     );
     assert!(far(&p, link(&p)), "precondition: past the glyph limit");
+}
+
+/// What the far lines of a pass took: the voices it laid, the trails it
+/// made, and how many trails and words are kept after it.
+#[derive(Debug, PartialEq)]
+struct FarWork {
+    voices: usize,
+    trails: usize,
+    kept: (usize, usize),
+}
+
+/// **A far line's voices are laid once, and lines alike share their
+/// trails** (#436). Two maps from the structured loader's fuzz job, of two
+/// nodes and over a thousand far lines, ran it past its time: each line's
+/// voices were laid at every step that read them, and each line that
+/// shortened its trails let go of the ones the next then shaped again. What
+/// a pass takes is counted, over few lines and twice as many, each between
+/// two nodes of its own.
+///
+/// - Nodes that lie over each other, as in those maps: one voice a line,
+///   the mark the two share, and no other tried.
+/// - Nodes far apart: two a line, laid nowhere again; two trails for all.
+/// - Nodes that leave room for shortened trails: twelve a line, two for
+///   each length tried, and as many trails for eight lines as for four.
+///
+/// An edit lays the voices of the lines it moves and no others, and what a
+/// pass that drew a far line did not use is let go after it; one that drew
+/// none lets nothing go.
+///
+/// Controls, each run and seen red: `TrailCache::trail` finding none (the
+/// trails); `FarState::unleaned` answering no (the voices, apart and
+/// between); `face` trying lengths whatever `apart` says (the voices,
+/// over); `TrailCache::settle` dropping nothing (what is kept); and
+/// `settle` not asking whether the pass used any (the trails, after the
+/// lone node's edit).
+#[test]
+fn test_far_line_voices_are_laid_once_and_trails_shared() {
+    let map = |apart: f32, lines: u32| {
+        let nodes = (0..=lines).flat_map(|k| {
+            let at = |id: u32, x: f32, links: Value| {
+                let fields = json!({
+                    "min_size": [100.0, 50.0],
+                    "position": [x, 3_000.0 * k as f32],
+                    "sections": [text_section("word")],
+                    "links": links,
+                });
+                node(id, None, fields)
+            };
+            let (from, to) = (2 * k + 1, 2 * k + 2);
+            // The last two are joined by nothing.
+            let links = if k < lines {
+                json!([{"to": to, "far": true}])
+            } else {
+                json!([])
+            };
+            [at(from, 0.0, links), at(to, apart, json!([]))]
+        });
+        load_map(json!({"nodes": nodes.collect::<Vec<_>>()}))
+    };
+    // Each: how far apart, how far its first line's node moves; the voices
+    // of a line; the trails made in full, moved, and moved back; and kept.
+    for (apart, by, voices, made, trails) in [
+        (0.0, 37.0, 1, [1, 0, 0], 1),
+        (4_000.0, 10.0, 2, [2, 0, 0], 2),
+        (250.0, -20.0, 12, [12, 2, 2], 12),
+    ] {
+        for lines in [4, 8] {
+            VOICE_LAYS.set(0);
+            let mut p = Projected::new(map(apart, lines));
+            let mut before = 0;
+            let mut work = |p: &Projected| FarWork {
+                voices: VOICE_LAYS.replace(0),
+                trails: p.projector.trails.made - std::mem::replace(&mut before, p.projector.trails.made),
+                kept: p.projector.trails.len(),
+            };
+            let kept = (trails, 1);
+            let of = |voices, trails| FarWork { voices, trails, kept };
+            let what = format!("{lines} lines, {apart} apart");
+            assert_eq!(work(&p), of(voices * lines as usize, made[0]), "{what}: in full");
+            for (id, by, did, step) in [
+                (1, by, of(voices, made[1]), "a line's node moved"),
+                (2 * lines + 1, by, of(0, 0), "a node of no line moved"),
+                (1, -by, of(voices, made[2]), "and back"),
+            ] {
+                let nudge = single(
+                    DocKind::Node,
+                    DocMutation::Node(NodeOp::Nudge(Vec2::new(by, 0.0))),
+                );
+                let moved = ident(&p.doc, id);
+                p.apply(request(nudge, vec![moved], step)).unwrap();
+                assert_eq!(work(&p), did, "{what}: {step}");
+                p.check().unwrap();
+                VOICE_LAYS.set(0);
+            }
+        }
+    }
 }

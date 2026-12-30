@@ -2021,6 +2021,9 @@ the layers to learn what the document is, and nothing flows back.
   The words read the other node's text (`Text` of its section), so an
   edit there re-shapes them and nothing else of the map. A far voice
   hides behind a node in its way as a path does.
+  Each voice is laid once a pass where nothing makes it shorten or lean
+  (`FarState::voices`), and lines of equal bodies share their trails
+  (`Projector::trails`, `projection/trails.rs`; #436).
 - **Nodes hide the paths behind them** (#332, `projection/behind.rs`). A
   node's contents take priority over every path that does not end at
   it. Once every path is laid (`Stage::Hide`, its own phase), a glyph of

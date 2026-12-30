@@ -1749,6 +1749,36 @@ fn test_both_seeds_of_the_untangling_timeout_are_projected_in_full() {
     }
 }
 
+/// **Both seeds of the far lines' timeout are projected in full, one voice
+/// a line** (#436): two nodes, one over the other, and 1,793 and 1,355 far
+/// lines between them, each drawn as the one mark its two voices share.
+/// The check projects each map several times, and laid 12 voices a line
+/// each time.
+///
+/// Control, run and seen red: `face` trying its lengths whatever `apart`
+/// says.
+#[test]
+fn test_both_seeds_of_the_far_lines_timeout_lay_one_voice_a_line() {
+    use crate::document::tests::format_fuzz::{check_structured, structured_map};
+    use crate::projection::stages::VOICE_LAYS;
+    let dir = crate::util::doc_fixtures::repo_path("fuzz/seeds/load_structured");
+    for (seed, lines) in [("many_far_lines_1", 1793), ("many_far_lines_2", 1355)] {
+        let bytes = std::fs::read(dir.join(seed)).unwrap();
+        let (projected, skipped, cut) = projection_counts();
+        check_structured(&bytes).unwrap();
+        assert_eq!(
+            projection_counts(),
+            (projected + 1, skipped, cut),
+            "{seed}: projected, not skipped or cut short"
+        );
+        let doc = crate::document::format::load(&structured_map(&bytes)).unwrap();
+        VOICE_LAYS.set(0);
+        let p = Projected::new(doc);
+        assert_eq!(VOICE_LAYS.get(), lines, "{seed}");
+        assert!(p.projector.trails.made <= 1, "{seed}: one trail for all of them");
+    }
+}
+
 /// **A connector's body that reshapes is held to its bound, its reshape
 /// counted** (#387). Before #387 no property of the projection read a
 /// connector's or a link's body at all: `MOST_RING_LAY` is a closed
