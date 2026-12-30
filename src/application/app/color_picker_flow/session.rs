@@ -31,9 +31,6 @@
 //! while it floats, the map is edited as ever, and its ☸ click applies
 //! the picked color to the selection as one `apply` ([`commit`]).
 
-use baumhard::arena::NodeId;
-use baumhard::document::element::DocKind;
-use baumhard::document::resolve::resolve_text;
 use baumhard::document::values::{ColorRef, Rgba};
 use baumhard::document::writer::transaction::TransactionKind;
 use baumhard::document::writer::{ChangeSource, EditRequest};
@@ -46,7 +43,6 @@ use super::key::{apply_picker_nudge, picker_decline_reason, picker_op_for, Picke
 use super::open::{open_color_picker_standalone, open_picker_inner};
 use super::rebuild::rebuild_color_picker_overlay;
 use crate::application::color_picker::{ColorPickerState, OpenPicker, PickerMode, PickerTarget};
-use crate::application::document::selection::kind_of;
 use crate::application::document::{Interaction, MindMapDocument, Selection};
 use crate::application::fields::style;
 use crate::application::keybinds::{Action, ColorAxis};
@@ -87,23 +83,15 @@ fn steps(
     style::color_of(doc.doc(), &target.selection, target.axis, Some(color_of(hsv)))
 }
 
-/// The color the picker opens on for `axis` of `selection`: the first
-/// selected element's own, as the map resolves it — a node's frame for
-/// its border color — with the presentation layer set aside, so the
-/// wheel opens on the map's color, never a frame of a performance.
+/// The color the picker opens on for `axis` of `selection`: the one it
+/// is seen in ([`style::color_seen`]) with the presentation layer set
+/// aside, so the wheel opens on the map's color, never a frame of a
+/// performance.
 fn seed_of(doc: &mut MindMapDocument, selection: &Selection, axis: ColorAxis) -> (f32, f32, f32) {
     let map = doc.suspended();
-    let d = map.doc();
-    let Some(first) = selection.iter().next() else {
+    let Some(Rgba([r, g, b, _])) = style::color_seen(map.doc(), selection, axis) else {
         return (0.0, 1.0, 1.0);
     };
-    let owner: NodeId = match (kind_of(d, first), axis) {
-        (Some(DocKind::Node), ColorAxis::Border | ColorAxis::Ring) => {
-            style::frame_of(d, first).unwrap_or(first)
-        }
-        _ => first,
-    };
-    let [r, g, b, _] = resolve_text(d.tree(), owner, &mut ()).color.0;
     rgb_to_hsv(f32::from(r) / 255.0, f32::from(g) / 255.0, f32::from(b) / 255.0)
 }
 

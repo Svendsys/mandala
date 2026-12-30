@@ -3212,6 +3212,21 @@ What the picker writes goes through its session
 each hover or pick staged once a frame, the heart commits one entry, Esc
 cancels — and the standalone palette's heart is one `apply` on the
 selection. While a wheel is open the map is [hushed](#the-hush).
+
+**A color is what the whole text then has** (`src/application/fields/text.rs`,
+#440), from the wheel, from `color text=`, `path color=` and `frame ring
+<i> color=`, and from a paste: the parts of a node, a section, a ring, a
+label or a path that have a color of their own give it up in the same
+history entry, so one undo brings each back, and a cleared color is
+cleared from the parts as well. What is selected decides: a range of a
+text, or one span, colors no more than itself. The face, the weight and
+the slant follow the same rule. A size keeps the text's proportions
+instead: the size most of its letters have becomes the size asked for,
+and the others follow by the same factor. The wheel opens on the color
+the text is seen in, its first letter's. A verb of a map or a script
+that sets one element's color by its mutation does that and no more, and
+what a presentation, a hover or the theme colors is not touched.
+
 Native-only today.
 
 ### Console
@@ -3599,7 +3614,9 @@ clipboard is the only one.
 `src/application/clipboard.rs`: what a copy, a cut and a paste take
 from and give to each kind of selected element — a section, part of
 one, a node, a path, a label — each cut and paste one
-request on the document's writer. Failures on native are silent by
+request on the document's writer. The color copied from a path or a
+label is the one its text is seen in, and a color pasted is its whole
+text's ([Color wheel](#color-wheel)). Failures on native are silent by
 construction — an interactive path must not panic, and a clipboard
 that is merely unavailable is not worth a log line per keystroke — and
 the WASM stubs say so at `log::debug!`.

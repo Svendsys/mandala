@@ -12,7 +12,8 @@
 //!   holding its text as one span; `frame ring <i> text=… | size=… |
 //!   fit=…` sets ring `i`'s (innermost first) — a `text=` on a ring that
 //!   is exactly one of the cycle's boxes takes its `vertical` and
-//!   `corners` along, to the box of the new text or off (#338) —
+//!   `corners` along, to the box of the new text or off (#338); a
+//!   `color=` is its whole text's, spans with one of their own included (`crate::application::fields`, #440) —
 //!   `frame ring <i> delete` removes it, and `frame ring <i> edit` opens
 //!   the single-line editor on its poem (V1-C8);
 //! - `frame preview <keys>` shows the fields without making an edit;

@@ -3,13 +3,21 @@
 //! `font family=… size=… weight=… italic=…` — the text style of every
 //! selected element, on the one writer (V1-C5, #246): one line is one
 //! request, so one undo entry (`crate::application::fields::style`).
-//! A selected range of a section's text takes them on the spans in it.
+//! A selected range of a section's text takes them on the spans in it,
+//! exactly as given.
+//!
+//! An element's text takes them as a whole (#440,
+//! `crate::application::fields::text`): a face, a weight and a slant are
+//! what every part of it then has. **`size=` keeps the text's
+//! proportions**: the size most of its letters have becomes the one asked
+//! for, and the parts of other sizes, a heading among them, grow or
+//! shrink by the same factor within the format's bounds.
 //! `main`'s screen-space `min=` / `max=` clamps are gone with D23.
 //!
 //! `family=` takes exactly the names a map's `font` key takes
 //! (`format::font`): a family this build compiles in, or an installed
 //! one, whether or not this machine has it (#329). `reset` on any key
-//! clears the element's own, so it inherits.
+//! clears the element's own and those inside it, so the text inherits.
 //!
 //! `font list` prints every loaded family in the font-picker form, as
 //! the completion of `family=` lists them: the name in the console's

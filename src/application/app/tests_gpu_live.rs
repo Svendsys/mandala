@@ -1170,6 +1170,60 @@ fn test_picker_hovers_then_cancel_leave_the_map_as_it_was() {
     assert_eq!(entries(init), 0);
 }
 
+/// **The wheel's preview is the whole text's** (#440): over a node with
+/// a letter colored by itself, each of three hovers shows its color on
+/// that letter too, and a cancel gives the letter its own back.
+///
+/// Controls: the letter's color is not its node's before; and a stage
+/// that cleared only what the document has set while it is computed —
+/// with the stage before still applied — leaves the second hover's
+/// letter in its own color.
+#[test]
+fn test_the_wheels_preview_reaches_a_letter_with_a_color_of_its_own() {
+    let Some(mut app) = app() else { return };
+    let init = &mut app.init;
+    let n2 = node(init, 2);
+    let section = children_of_kind(document(init).doc(), n2, DocKind::Section)
+        .next()
+        .expect("a section");
+    document_mut(init).selection.select_range(section, 0, 1);
+    let reply = ipc(
+        init,
+        json!({"id": 1, "cmd": "act.console", "line": "color text=#123456"}),
+    );
+    assert_eq!(reply["ok"], true, "{reply}");
+    frame(init);
+    let drawn = |init: &InitState| {
+        let doc = document(init).doc();
+        let color = |id| baumhard::document::resolve::resolve_text(doc.tree(), id, &mut ()).color;
+        let spans = children_of_kind(doc, section, DocKind::Span);
+        (color(n2), spans.map(color).collect::<Vec<_>>())
+    };
+    let (own, letters) = drawn(init);
+    assert!(letters[0] != own && letters.len() == 2, "control: {letters:?}");
+    let (baseline, made) = (bytes(init), entries(init));
+    document_mut(init).selection.select_only(n2);
+    open_picker(init);
+    let rosette = wheel(init);
+    let mut shown = vec![own];
+    for slot in [0, 4, 8] {
+        move_on_surface(init, rosette.letter(slot, 0.0));
+        frame(init);
+        let (color, letters) = drawn(init);
+        assert!(
+            letters.iter().all(|letter| *letter == color),
+            "slot {slot}: {letters:?}, not {color:?}"
+        );
+        shown.push(color);
+    }
+    shown.dedup();
+    assert_eq!(shown.len(), 4, "control: each hover staged its color");
+    tap(init, "Escape");
+    frame(init);
+    assert_eq!(drawn(init), (own, letters), "the letter has its own again");
+    assert_eq!((bytes(init), entries(init)), (baseline, made));
+}
+
 /// **A color line that is refused changes nothing**: the picker open until
 /// then stays, with its wheel where it was — the palette and a contextual
 /// picker alike when nothing selected takes the color, the contextual one
