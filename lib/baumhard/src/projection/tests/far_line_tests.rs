@@ -4,9 +4,9 @@
 //! ends alone (#316, ruling B19.1), a far voice at each (#421,
 //! `voice_tests`): one whose two ends are farther apart than the map's
 //! `defaults.far_beyond`, or whose body needs more than
-//! [`MAX_LINE_GLYPHS`]. So does one that says `far` (#427). Read from what the projector laid and where it
-//! placed the ends, and held to a full projection by the oracle after
-//! every edit.
+//! [`MAX_LINE_GLYPHS`]. So does one that says `far` (#427). Read from
+//! what the projector laid and where it placed the ends, and held to a
+//! full projection by the oracle after every edit.
 
 use glam::Vec2;
 use serde_json::{json, Value};

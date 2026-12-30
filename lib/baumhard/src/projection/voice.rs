@@ -10,11 +10,11 @@
 //! would meet what `Taken` holds of what is round the node — the
 //! lines there, the voices placed before it — or its texts would meet
 //! another node, the place of a text of a voice elsewhere with nothing
-//! in its way or, where there is room for no less, a line drawn whole
-//! (`Projector::lean`). The two of one line, which face each
-//! other, draw no more than fits between them as they lie, and neither
-//! goes where it would reach past its share of the air between them
-//! (`Projector::face`, `furthest`).
+//! in its way or, wherever that leaves it room, a line drawn whole
+//! (`Projector::lean`). The two of one line, which face each other, draw
+//! no more than fits between them as they lie, and neither goes where it
+//! would reach past its share of the air between them (`Projector::face`,
+//! `furthest`).
 
 use glam::Vec2;
 use rustc_hash::FxHashMap;

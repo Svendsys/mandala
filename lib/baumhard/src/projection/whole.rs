@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Where the lines drawn whole are (#427): what the texts of the voices
-//! of far lines ([`voice`](crate::projection::voice)) are not laid over,
+//! of far lines (`projection::voice`) are not laid over,
 //! wherever those lines' ends are, for text with a line through it reads
 //! as struck out.
 //!
