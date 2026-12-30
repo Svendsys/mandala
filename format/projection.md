@@ -177,12 +177,13 @@ there, were it drawn whole along its path
 ([readable path text](./schema.md#readable-path-text)): where the trail goes
 level for two letters, from left to right, or from right to left in a
 text read so; where it climbs or falls, along with the line, or, for a
-line nowhere level, from its top to its bottom. In a text read from right
-to left, [words of the other direction](./schema.md#right-to-left-path-text)
-are read downward with the rest where the whole trail goes further up or
-down than across. The size and the dimness
-of a beat follow how many lie between it and the node, never its place
-in the text.
+line nowhere level, from its top to its bottom. A trail that turns
+within itself keeps the one reading of its level part. In a text read
+from right to left, [words of the other
+direction](./schema.md#right-to-left-path-text) are read downward with
+the rest where the whole trail goes further up or down than across. The
+size and the dimness of a beat follow how many lie between it and the
+node, never its place in the text.
 
 *Where it starts.* With the anchor there `auto`, at the place on the
 node's outline nearest to the straight way to the other node, so it
