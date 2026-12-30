@@ -110,8 +110,8 @@ pub(in crate::application::app) struct InputHandlerContext<'a> {
     pub shell: &'a super::shell::Shell,
     /// Touch gesture state machine (`super::touch_gesture`).
     pub touch_recognizer: &'a mut super::touch_gesture::TouchGestureRecognizer,
-    /// The finger holding a resize handle, if one does: the one touch
-    /// the recognizer is not fed (`super::touch_handle`).
+    /// The finger holding a resize handle or the color wheel, if one
+    /// does: the one touch the recognizer is not fed (`super::touch_handle`).
     pub touch_handle: &'a mut super::touch_handle::HandleTouch,
     /// Raw input the IPC `input` family queued for the heartbeat
     /// (`format/ipc.md` §`input`). Always empty without `--ipc`.
@@ -219,6 +219,7 @@ impl InputHandlerContext<'_> {
         location: PhysicalPosition<f64>,
     ) -> bool {
         use super::touch_gesture::Phase;
+        use super::touch_handle::{Held, TouchRoute};
         // Phase translation, recognizer ingest + tick, and the
         // routing of what it recognized are `cross_dispatch::pointer`'s
         // `drive_touch_event`; the browser runs the same body, and so
@@ -228,16 +229,21 @@ impl InputHandlerContext<'_> {
         // reaches its arm.
         let phase = super::dispatch::touch_phase(phase);
         let pos = (location.x, location.y);
-        // A finger that starts a gesture on a resize handle is the left
-        // button instead (#160, `touch_handle`), and never reaches the
-        // recognizer. The handle question is asked only of the one event
-        // that can claim a handle.
+        // A finger that starts a gesture on the open color wheel (#439)
+        // or on a resize handle (#160) is the left button instead
+        // (`touch_handle`), and never reaches the recognizer. What it
+        // lands on is asked only of the one event that can claim.
         let recognizer_idle = self.touch_recognizer.is_idle();
-        let on_handle = phase == Phase::Started && recognizer_idle && self.finger_lands_on_resize_handle(pos);
-        match self.touch_handle.route(phase, id, recognizer_idle, on_handle) {
-            super::touch_handle::TouchRoute::Recognizer => {}
-            super::touch_handle::TouchRoute::Ignore => return false,
-            super::touch_handle::TouchRoute::Handle(step) => return self.drive_handle_finger(step, location),
+        let lands_on = match phase == Phase::Started && recognizer_idle {
+            true => self.finger_lands_on(pos),
+            false => None,
+        };
+        match self.touch_handle.route(phase, id, recognizer_idle, lands_on) {
+            TouchRoute::Recognizer => {}
+            TouchRoute::Ignore => return false,
+            TouchRoute::Held(Held::Handle, step) => return self.drive_handle_finger(step, location),
+            TouchRoute::Held(Held::Wheel, step) => return self.drive_wheel_finger(step, location),
+            TouchRoute::Held(Held::Heart, step) => return self.drive_heart_finger(step, location),
         }
         // No gesture recognized — but the recognizer may have moved
         // its internal state (e.g. Started → OneFinger). The caller
@@ -265,12 +271,39 @@ impl InputHandlerContext<'_> {
                 let _ = super::dispatch::dispatch_action(a, self, None);
                 true
             }
+            // A tap beside the contextual wheel is the click beside it,
+            // which cancels. The standalone palette lets that click
+            // reach the canvas, whose tap is the arm below.
+            super::dispatch::TouchStep::Effect(super::dispatch::TouchEffect::TapSelect { .. })
+                if self.color_picker_state.is_open() && !self.color_picker_state.is_standalone() =>
+            {
+                self.click_at(location);
+                true
+            }
             super::dispatch::TouchStep::Effect(effect) => {
                 let (mut core, _native) = self.split_borrow();
                 super::dispatch::apply_touch_effect(effect, &mut core);
                 true
             }
         }
+    }
+
+    /// What a finger at `pos` (surface pixels) lands on that it then
+    /// holds: the open color wheel, which is over the map, or a resize
+    /// handle. The handles are out of reach while a contextual wheel is
+    /// open, as they are for the mouse: a press beside it cancels it.
+    fn finger_lands_on(&self, pos: (f64, f64)) -> Option<super::touch_handle::Held> {
+        use super::touch_handle::Held;
+        use crate::application::color_picker::PickerHit;
+        if let Some(wheel) = self.color_picker_state.as_open().and_then(|picker| picker.wheel) {
+            match wheel.hit(glam::Vec2::new(pos.0 as f32, pos.1 as f32)) {
+                PickerHit::Commit => return Some(Held::Heart),
+                PickerHit::Value(_) | PickerHit::DragAnchor => return Some(Held::Wheel),
+                PickerHit::Outside if !self.color_picker_state.is_standalone() => return None,
+                PickerHit::Outside => {}
+            }
+        }
+        self.finger_lands_on_resize_handle(pos).then_some(Held::Handle)
     }
 
     /// True when a finger at `pos` (surface pixels) lands on a resize
@@ -305,7 +338,6 @@ impl InputHandlerContext<'_> {
         location: PhysicalPosition<f64>,
     ) -> bool {
         use super::touch_handle::HandleStep;
-        use crate::application::platform::input::{ElementState, MouseButton};
         let button = match step {
             HandleStep::Cancel => {
                 let was_idle = matches!(*self.drag_state, DragState::None);
@@ -318,6 +350,70 @@ impl InputHandlerContext<'_> {
         };
         self.on_cursor_moved(location);
         self.on_mouse_input(button, MouseButton::Left)
+    }
+
+    /// Run a step of a finger on the color wheel (#439) as the left
+    /// button's, through the entry points a mouse reaches: it picks and
+    /// slides, or moves the wheel by its empty ground. Its lift leaves no
+    /// hover, and an OS cancel ends the gesture with the wheel open and
+    /// nothing committed. Returns whether to request a redraw.
+    fn drive_wheel_finger(
+        &mut self,
+        step: super::touch_handle::HandleStep,
+        location: PhysicalPosition<f64>,
+    ) -> bool {
+        use super::color_picker_flow::{end_color_picker_gesture, lift_from_color_picker};
+        use super::touch_handle::HandleStep;
+        match step {
+            HandleStep::Press => {
+                self.on_cursor_moved(location);
+                self.on_mouse_input(ElementState::Pressed, MouseButton::Left)
+            }
+            HandleStep::Move => self.on_cursor_moved(location),
+            HandleStep::Release => {
+                self.on_cursor_moved(location);
+                let redraw = self.on_mouse_input(ElementState::Released, MouseButton::Left);
+                lift_from_color_picker(self.color_picker_state) || redraw
+            }
+            HandleStep::Cancel => {
+                let ended = end_color_picker_gesture(self.color_picker_state);
+                lift_from_color_picker(self.color_picker_state) || ended
+            }
+        }
+    }
+
+    /// Run a step of a finger that landed on the wheel's heart (#439). A
+    /// mouse commits where it presses; a finger covers what it presses,
+    /// so its click is made where it lifts, and only if that is the
+    /// heart. Until then the heart shows whether it would be. Returns
+    /// whether to request a redraw.
+    fn drive_heart_finger(
+        &mut self,
+        step: super::touch_handle::HandleStep,
+        location: PhysicalPosition<f64>,
+    ) -> bool {
+        use super::color_picker_flow::{hold_color_picker_heart, lift_from_color_picker};
+        use super::touch_handle::HandleStep;
+        let over = match step {
+            HandleStep::Cancel => false,
+            _ => hold_color_picker_heart((location.x, location.y), self.color_picker_state),
+        };
+        if matches!(step, HandleStep::Press | HandleStep::Move) {
+            return true;
+        }
+        if over {
+            self.click_at(location);
+        }
+        lift_from_color_picker(self.color_picker_state);
+        true
+    }
+
+    /// A left click at `location`, through the entry points a mouse
+    /// reaches.
+    fn click_at(&mut self, location: PhysicalPosition<f64>) {
+        self.on_cursor_moved(location);
+        self.on_mouse_input(ElementState::Pressed, MouseButton::Left);
+        self.on_mouse_input(ElementState::Released, MouseButton::Left);
     }
 
     /// `WindowEvent::MouseInput`. Returns whether to request a redraw.
@@ -444,9 +540,11 @@ impl InputHandlerContext<'_> {
     /// (`DragState::end_without_release`). Returns whether to request a
     /// redraw.
     pub(super) fn on_focus_lost(&mut self) -> bool {
-        // A finger holding a resize handle loses its claim with the drag
-        // it was driving, which the cancel below ends.
+        // A finger holding a resize handle or the wheel loses its claim
+        // with the drag it was driving, which the lines below end.
         self.touch_handle.forget();
+        super::color_picker_flow::end_color_picker_gesture(self.color_picker_state);
+        super::color_picker_flow::lift_from_color_picker(self.color_picker_state);
         let was_idle = matches!(*self.drag_state, DragState::None);
         self.drag_state.end_without_release(self.document.as_mut());
         let released = event_cursor_moved::release_hover_if_outside(self);

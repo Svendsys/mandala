@@ -3180,6 +3180,17 @@ pick. A drag of the empty ground of the disc moves the wheel, and a
 right-button drag resizes it. By keyboard, `h`/`H`, `s`/`S` and `v`/`V`
 turn the three, Enter commits and Esc cancels.
 
+A finger that lands on the wheel does what the left button does there
+(#439, `app/touch_handle.rs`): it picks, slides on, and on the empty
+ground moves the wheel. As a finger hides what it touches, the heart
+commits where it *lifts*: slid off the heart, it commits nothing. A
+finger beside the wheel is the map's, so a tap is the click there, which
+cancels a contextual picker and beside the palette selects; a slide
+pans and two fingers zoom. A touch that the system takes away leaves the
+wheel open with its last color. Resizing the wheel has no touch gesture:
+the mouse's is a right-button drag, whose touch peer elsewhere, the
+handles of the resize mode, a wheel does not have.
+
 The wheel opens in the middle of the window, unless what it colors would
 lie under it there, or under the [hush](#the-hush)'s fade round it: then
 it opens at the nearest place that shows all of the target. Where no
@@ -3227,7 +3238,9 @@ the text is seen in, its first letter's. A verb of a map or a script
 that sets one element's color by its mutation does that and no more, and
 what a presentation, a hover or the theme colors is not touched.
 
-Native-only today.
+Native-only today: the browser has nothing that opens a wheel, for a
+finger or a mouse, though the wheel, its hit test and its drawing
+compile there.
 
 ### Console
 

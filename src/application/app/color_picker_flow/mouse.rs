@@ -62,3 +62,38 @@ pub(in crate::application::app) fn handle_color_picker_mouse_move(
     };
     !(is_standalone && hit == PickerHit::Outside)
 }
+
+/// A finger that landed on the heart is at `cursor_pos` (#439): the heart
+/// answers while it is there, and what else it passes over is not
+/// previewed. Returns whether it is on the heart; `false` for a closed
+/// picker. O(1).
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::application::app) fn hold_color_picker_heart(
+    cursor_pos: (f64, f64),
+    state: &mut crate::application::color_picker::ColorPickerState,
+) -> bool {
+    use crate::application::color_picker::PickerHit;
+    let Some(picker) = state.as_open_mut() else {
+        return false;
+    };
+    let cursor = glam::Vec2::new(cursor_pos.0 as f32, cursor_pos.1 as f32);
+    picker.hover_preview = None;
+    picker.on_heart = picker
+        .wheel
+        .is_some_and(|wheel| wheel.hit(cursor) == PickerHit::Commit);
+    picker.on_heart
+}
+
+/// A finger lifted from the open picker (#439), and a finger does not
+/// hover: nothing is under it any more. Returns whether something was.
+/// O(1).
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::application::app) fn lift_from_color_picker(
+    state: &mut crate::application::color_picker::ColorPickerState,
+) -> bool {
+    let Some(picker) = state.as_open_mut() else {
+        return false;
+    };
+    let hovered = picker.hover_preview.take().is_some();
+    std::mem::take(&mut picker.on_heart) || hovered
+}
