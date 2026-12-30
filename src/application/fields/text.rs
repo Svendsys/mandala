@@ -230,7 +230,8 @@ fn letters_in(text: &str) -> usize {
 
 /// What the text of `element` is seen in: the resolved style of its
 /// first span with a letter in it, or its own when it has none — a
-/// path's `content` draws with that. O(the text before that letter).
+/// path's `content` draws with that. O(the text's sections and spans, and
+/// the white space before that letter).
 pub(crate) fn seen(doc: &Document, element: NodeId) -> ResolvedText {
     let first = parts(doc, element, |_| false)
         .into_iter()

@@ -1515,6 +1515,127 @@ fn test_the_wheels_preview_reaches_a_letter_with_a_color_of_its_own() {
     assert_eq!((bytes(init), entries(init)), (baseline, made));
 }
 
+/// Node 2 selected, its text in three colors of its own, letter by
+/// letter: the node, and its section.
+fn motley(init: &mut InitState) -> (NodeId, NodeId) {
+    let n2 = node(init, 2);
+    let section = children_of_kind(document(init).doc(), n2, DocKind::Section)
+        .next()
+        .expect("a section");
+    for (at, color) in ["#123456", "#654321", "#00ff88"].iter().enumerate() {
+        document_mut(init).selection.select_range(section, at, at + 1);
+        let line = format!("color text={color}");
+        let reply = ipc(init, json!({"id": 1, "cmd": "act.console", "line": line}));
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+    document_mut(init).selection.select_only(n2);
+    frame(init);
+    (n2, section)
+}
+
+/// Every element of `section`'s text with what it holds, as it is drawn
+/// from: the node's section itself, then its spans.
+fn text_of(init: &InitState, section: NodeId) -> Vec<(NodeId, DocElement)> {
+    let doc = document(init).doc();
+    std::iter::once(section)
+        .chain(children_of_kind(doc, section, DocKind::Span))
+        .map(|id| (id, doc.get(id).expect("it is in the map").clone()))
+        .collect()
+}
+
+/// **Opening the wheel on a text of several colors changes nothing**, and
+/// neither does a hover that has left it: frames pass with every span in
+/// its own color, a hover colors the whole text, and once the pointer is
+/// off the wheel with nothing picked each span has its own back, with
+/// nothing owed. The heart then commits nothing and closes.
+///
+/// Controls: the text has three colors, and the hover changes it. Seen
+/// red with the color the wheel opened on staged as any other: at the
+/// opening, and once the pointer has left.
+#[test]
+fn test_a_wheel_with_nothing_picked_leaves_a_text_of_several_colors() {
+    let Some(mut app) = app() else { return };
+    let init = &mut app.init;
+    let (_, section) = motley(init);
+    let (own, baseline, made) = (text_of(init, section), bytes(init), entries(init));
+    let color = |init: &InitState, id| resolve_text(document(init).doc().tree(), id, &mut ()).color;
+    let mut colors: Vec<_> = own[1..].iter().map(|&(id, _)| color(init, id)).collect();
+    colors.dedup();
+    assert!(colors.len() >= 3, "control: {colors:?}");
+
+    open_picker(init);
+    for _ in 0..3 {
+        frame(init);
+        assert_eq!(text_of(init, section), own, "opened, and nothing picked");
+        assert!(!init.needs_continuation(), "nothing is owed");
+    }
+    let lay = wheel(init);
+    let off = lay.center + Vec2::splat(lay.disc() * 2.0);
+    for slot in [4, 9] {
+        move_on_surface(init, lay.letter(slot, 0.0));
+        frame(init);
+        assert_ne!(text_of(init, section), own, "control: a hover colors it");
+        move_on_surface(init, off);
+        frame(init);
+        let picker = init.color_picker_state.as_open().expect("open");
+        assert_eq!(picker.hover_preview, None, "precondition: off the wheel");
+        assert_eq!(text_of(init, section), own, "the hover left the wheel");
+        assert!(!init.needs_continuation(), "nothing is owed");
+    }
+    click_on_surface(init, lay.heart());
+    frame(init);
+    assert!(!init.color_picker_state.is_open(), "the heart closed it");
+    assert_eq!(text_of(init, section), own);
+    assert_eq!((bytes(init), entries(init)), (baseline, made));
+}
+
+/// **Only the first color takes the letters' own**: every one after it
+/// changes the node the color is on and nothing else, however many
+/// letters gave theirs up; the pick is one entry, whose undo gives each
+/// letter its own back.
+///
+/// Controls: the first hover does change the spans. Seen red with the
+/// first color staged as a later one is.
+#[test]
+fn test_a_later_color_of_the_wheel_changes_only_the_element_it_is_on() {
+    let Some(mut app) = app() else { return };
+    let init = &mut app.init;
+    let (n2, section) = motley(init);
+    let (own, baseline, made) = (text_of(init, section), bytes(init), entries(init));
+    open_picker(init);
+    let lay = wheel(init);
+    let hover = |init: &mut InitState, slot| {
+        move_on_surface(init, lay.letter(slot, 0.0));
+        let seen = document(init).doc().pending_changes().len();
+        let drained =
+            super::color_picker_flow::session::drain(&mut init.color_picker_state, &mut init.document, false);
+        assert!(drained.is_some(), "slot {slot} is staged");
+        let changes = &document(init).doc().pending_changes()[seen..];
+        let touched = changes.iter().flat_map(|change| change.touched.iter());
+        let touched: std::collections::BTreeSet<_> = touched.map(|&(id, _)| id).collect();
+        frame(init);
+        touched
+    };
+    let first = hover(init, 2);
+    assert!(
+        own[1..4].iter().all(|(id, _)| first.contains(id)),
+        "control: {first:?}"
+    );
+    for slot in [5, 8, 11] {
+        assert_eq!(hover(init, slot), [n2].into(), "slot {slot}");
+    }
+    click_on_surface(init, lay.letter(7, 0.0));
+    frame(init);
+    click_on_surface(init, lay.heart());
+    frame(init);
+    assert_eq!(entries(init), made + 1, "one entry");
+    assert_ne!(bytes(init), baseline, "control: it was picked");
+    assert_eq!(act(init, json!("Undo")), "handled");
+    frame(init);
+    assert_eq!(text_of(init, section), own, "each letter has its own again");
+    assert_eq!(bytes(init), baseline);
+}
+
 /// **A color line that is refused changes nothing**: the picker open until
 /// then stays, with its wheel where it was — the palette and a contextual
 /// picker alike when nothing selected takes the color, the contextual one

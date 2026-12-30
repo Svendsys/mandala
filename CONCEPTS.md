@@ -3221,7 +3221,8 @@ What the picker writes goes through its session
 (`app/color_picker_flow/session.rs`): the contextual picker is a
 [live interaction](#live-interaction) on the selection it opened on —
 each hover or pick staged once a frame, the heart commits one entry, Esc
-cancels — and the standalone palette's heart is one `apply` on the
+cancels, and while the wheel shows the color it opened on nothing is
+staged, so opening it changes nothing — and the standalone palette's heart is one `apply` on the
 selection. While a wheel is open the map is [hushed](#the-hush).
 
 **A color is what the whole text then has** (`src/application/fields/text.rs`,
