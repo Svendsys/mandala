@@ -14,7 +14,7 @@ use crate::document::mutation::ops::{DocMutation, NodeOp, SectionOp, SpanOp, Tex
 use crate::document::tests::writer_support::{request, single};
 use crate::document::values::{FontRef, Rgba};
 use crate::flow::{Curve, Rect};
-use crate::font::fonts::AppFont;
+use crate::font::fonts::{AppFont, FontSystemLease};
 use crate::gfx_structs::run::{GlyphRunData, RunShape};
 use crate::projection::geometry::{boxes_along, Leaving};
 use crate::projection::stages::glyph_ink;
@@ -518,31 +518,36 @@ fn test_voice_turned_aside_keeps_its_half_of_the_way() {
     assert!(turned > 100, "precondition: they turn aside: {turned}");
 }
 
-/// The middle of the first mark of a line's own body that `path` draws,
+/// The first mark of a line's own body that `path` draws,
 /// near or far, and how many marks it draws there.
-fn first_mark(p: &Projected, path: NodeId) -> (Vec2, usize) {
+fn first_mark(p: &Projected, path: NodeId) -> (Rect, usize) {
     let line = line(p, path);
     let placed = match &line.far {
         Some(far) => far.end[0].trail.placed.as_ref(),
         None => line.flows[0].placed.as_ref(),
     };
     let placed = placed.expect("a drawn body");
+    // A line of letters is laid by their inks, and kept as it was shaped.
+    let run = crate::flow::inked(&placed.run, FontSystemLease::new("first_mark").fonts());
     let marks: Vec<Rect> = placed
         .placed
         .glyphs
         .iter()
-        .filter_map(|g| glyph_ink(&placed.run, g))
+        .filter_map(|g| glyph_ink(&run, g))
         .collect();
-    (marks.first().map_or(Vec2::NAN, |m| m.center()), marks.len())
+    (*marks.first().expect("a drawn mark"), marks.len())
 }
 
 /// **A far line starts where the line would**: its first mark as far from
 /// its node as the line's own, of a body whose marks touch no less, which
 /// stands off the steeper it runs; with no ring, with one, and with one
-/// whose inks lie back from where the line starts.
+/// whose inks lie back from where the line starts. A line of letters keeps
+/// its first a space and a letter's gap from where it starts, whatever
+/// lies back from there, and so does its trail.
 ///
 /// Controls, each seen red: a trail's first mark not stood off a steep
-/// start; one held to where its path starts, whatever lies back from it.
+/// start; one held to where its path starts, whatever lies back from it;
+/// a trail of letters laid as one of marks is; one with no air kept.
 #[test]
 fn test_voice_starts_where_the_line_does() {
     let ring = |size: f32, text: &str| json!({"fit": "repeat", "rings": [{"size": size, "spans": [{"text": text}]}]});
@@ -552,7 +557,7 @@ fn test_voice_starts_where_the_line_does() {
         ring(0.6, "■·········"),
         ring(0.6, "■·····"),
     ];
-    for body in ["─", "═", "—", "■", "·"] {
+    for body in ["─", "═", "—", "■", "·", "X", "river ", "a ✦ "] {
         for at in [
             Vec2::new(0.0, 900.0),
             Vec2::new(300.0, 900.0),
@@ -576,8 +581,16 @@ fn test_voice_starts_where_the_line_does() {
                     let p = Projected::new(load_map(map));
                     first_mark(&p, link(&p)).0
                 });
-                let off = first[0].distance(first[1]);
-                // The line's own beat gives a little, to fill its way.
+                let off = if body.contains(char::is_alphabetic) {
+                    // Along the side's normal, from its nearest ink: a line
+                    // carries its letters by their band, a trail each by its
+                    // middle, a tenth of their size apart.
+                    let near = |m: &Rect| if at.y > 0.0 { m.origin.y } else { m.origin.x };
+                    0.4 * (near(&first[0]) - near(&first[1])).abs()
+                } else {
+                    // The line's own beat gives a little, to fill its way.
+                    first[0].center().distance(first[1].center())
+                };
                 assert!(off < 1.0, "{body} to {at}, {frame}: {off}, {first:?}");
             }
         }

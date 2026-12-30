@@ -198,6 +198,11 @@ impl Pattern {
         STACKED_AIR * self.size
     }
 
+    /// The gap wanted between its letters: the font's own and `spacing`.
+    fn wanted(&self, spacing: f32) -> f32 {
+        letters_of(&self.words).map_or(0.0, |(_, gap)| gap.max(0.0)) + spacing
+    }
+
     /// `middle` as a line round an outline, from where the two lines meet
     /// to where they meet again.
     fn line(&self, middle: &[Cluster]) -> Vec<Cluster> {
@@ -748,6 +753,39 @@ pub(in crate::flow::place) fn place_letter_ring(
     Some(placed)
 }
 
+/// How far from an end of its path a line of repeated letters keeps them:
+/// a space and a letter's gap, which grows with how steep the line runs
+/// there ([`Band::air`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct EndAir {
+    space: f32,
+    wanted: f32,
+    stacked: f32,
+}
+
+impl EndAir {
+    fn of(pattern: &Pattern, wanted: f32) -> EndAir {
+        EndAir {
+            space: pattern.space(),
+            wanted,
+            stacked: pattern.stacked(),
+        }
+    }
+
+    /// What a line of `run`, laid with its inks and with `spacing`, keeps;
+    /// `None` where no letter of it is drawn. O(its glyphs).
+    pub(crate) fn of_line(run: &ShapedRun, spacing: f32) -> Option<EndAir> {
+        let pattern = Pattern::of(run)?;
+        let wanted = pattern.wanted(open_spacing(spacing));
+        Some(EndAir::of(&pattern, wanted))
+    }
+
+    /// At an end where the line runs along `way`.
+    pub(crate) fn at(&self, way: Vec2) -> f32 {
+        self.space + self.wanted + stacked_air(self.stacked, way, self.wanted)
+    }
+}
+
 /// `run`, which holds letters, repeated along an open path, at most `cap`
 /// glyphs, its work within a placement's budget: one thread, read from its
 /// left end to its right end, parted where the path runs back with room
@@ -790,7 +828,7 @@ pub(in crate::flow::place) fn place_letter_line(
     work.tabled([&ahead]);
     work.inked(run);
     let back = ahead.reversed();
-    let wanted = letters_of(&pattern.words).map_or(0.0, |(_, gap)| gap.max(0.0)) + spacing;
+    let wanted = pattern.wanted(spacing);
     let length = ahead.length();
     let line = LetterLine {
         run: &drawn,
@@ -1260,7 +1298,7 @@ impl LetterLine<'_> {
     /// How far from an end at `s` where the line does not turn the letters
     /// keep: a space and a letter's gap.
     fn air(&self, walk: &PathWalk<'_>, s: f32) -> f32 {
-        self.space + self.gap(walk, s)
+        EndAir::of(&self.pattern, self.wanted).at(walk.path.at(s).1)
     }
 
     /// The gap wanted between two letters at `s`.

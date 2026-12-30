@@ -126,6 +126,13 @@ pub(crate) use place::MOST_RING_LAY;
 /// work to (#400).
 #[cfg(any(test, fuzzing))]
 pub(crate) use place::MOST_RING_SEARCH;
+/// A placement along an open path held to a cap, and whether it stopped
+/// there: what a connector and a link are laid with (#316).
+pub(crate) use place::{
+    halves::letters::EndAir,
+    pitch::{place_pitched_capped, place_trail, TrailEnd, TrailLay},
+    place_on_open_capped, Trace,
+};
 /// The one reshape a placement along an open path may run past its
 /// budget, and the frame budget's test seam, which the projection's test
 /// of a connector's body reads (#387).
@@ -134,12 +141,6 @@ pub(crate) use place::{halves::BUDGET_OVERRIDE, path_reshape_steps};
 pub use place::{
     pattern_gap, place_at_point, place_on_closed, place_on_open, place_pitched, PathEnd, PlacedGlyph,
     PlacedRun, RingLayout, MAX_LINE_GLYPHS, MAX_PLACED_GLYPHS,
-};
-/// A placement along an open path held to a cap, and whether it stopped
-/// there: what a connector and a link are laid with (#316).
-pub(crate) use place::{
-    pitch::{place_pitched_capped, place_trail, TrailEnd, TrailLay},
-    place_on_open_capped, Trace,
 };
 /// Whether shaping hands a character to cosmic-text as a space, a run
 /// being one line: what the projection harness's bound reads a ring's

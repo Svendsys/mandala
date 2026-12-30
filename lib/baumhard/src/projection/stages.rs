@@ -24,7 +24,7 @@ use crate::flow::inked as inked_run;
 use crate::flow::{
     chain_point, offset as offset_outline, offset_keeping_corners, outline, pattern_gap, place_at_point,
     place_on_closed, place_on_open_capped, place_pitched_capped, place_ring_clear, placed_inks, shape_box,
-    shape_run, Curve, FlowSpan, PathEnd, PlacedGlyph, PlacedRun, Rect, RingLayout, ShapedRun, Trace,
+    shape_run, Curve, EndAir, FlowSpan, PathEnd, PlacedGlyph, PlacedRun, Rect, RingLayout, ShapedRun, Trace,
     MAX_LINE_GLYPHS,
 };
 use crate::font::fonts::FontSystemLease;
@@ -2051,13 +2051,21 @@ impl Projector {
             self.nodes.get(&other.node)?.rect.center()
         };
         let path = voice::trail_path(&lean.stand, lean.turn, toward, length, line.straight);
+        // A line laid as whole marks goes back to where its first is a gap
+        // from the rings' inks; one of letters keeps clear of where its
+        // path starts.
+        let letters = far.air.as_ref().and_then(|(_, _, air)| *air);
+        let (inks, back, first) = match (letters, path.first()) {
+            (Some(air), Some(way)) => (&[][..], 0.0, air.at(way.derivative(0.0))),
+            _ => (inks, lean.stand.back, gap),
+        };
         let lay = crate::flow::TrailLay {
             start: PathEnd {
                 inks,
-                back: lean.stand.back,
+                back,
                 hold: 0.0,
             },
-            first: gap,
+            first,
             spacing,
             slack,
             blank,
@@ -2084,6 +2092,27 @@ impl Projector {
             words,
             label,
         })
+    }
+
+    /// Read into `far` what a line of the body of `id` keeps clear at each
+    /// end, where it is laid as letters. An inking of a body whose shaping
+    /// is new; O(1) for one it was read of.
+    fn end_air(&self, id: NodeId, far: &mut FarState, fonts: &mut FontSystemLease) {
+        let Some(UnitBody::Line(line)) = self.units.get(&id).map(|u| &u.body) else {
+            return;
+        };
+        let body = line.flows[0].flow.as_ref().zip(line.resolved.as_ref());
+        let lettered = |run: &ShapedRun| run.glyphs.iter().any(|g| g.letter);
+        let body = body.filter(|(f, (r, _))| r.fit == FitMode::Repeat && lettered(&f.shaped));
+        let Some((run, spacing)) = body.map(|(f, (r, _))| (&f.shaped, r.spacing)) else {
+            far.air = None;
+            return;
+        };
+        let known = far.air.as_ref();
+        if !known.is_some_and(|(of, at, _)| Arc::ptr_eq(of, run) && *at == spacing) {
+            let air = EndAir::of_line(&inked_run(run, fonts.fonts()), spacing);
+            far.air = Some((run.clone(), spacing, air));
+        }
     }
 
     /// Decide what the two voices of the line `id`, `far`, draw, whose body
@@ -2116,6 +2145,7 @@ impl Projector {
             Some(UnitBody::Line(line)) => line.attach,
             _ => return,
         };
+        self.end_air(id, far, fonts);
         let inks = attach.map(|a| a.map_or_else(Vec::new, |a| self.reach_inks(a.node)));
         let shape = |me: &mut Self, far: &mut FarState, counts: [usize; 2], fonts: &mut FontSystemLease| {
             for (k, count) in counts.into_iter().enumerate() {

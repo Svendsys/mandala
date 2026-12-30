@@ -150,7 +150,7 @@
 //! The ornament is shaped into the run as a line of its own, the way a
 //! `Once` filler is.
 
-pub(super) mod letters;
+pub(crate) mod letters;
 
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -2069,17 +2069,9 @@ struct Band {
 
 impl Band {
     /// How much further than the gap `g` the next ink is set where the
-    /// line moves along `moves`: letters one above another read as closer
-    /// than letters side by side at the same gap, so the gap has a floor,
-    /// nothing on the level and [`stacked`](Self::stacked) upright,
-    /// growing with the square of how steep the line runs.
+    /// line moves along `moves` ([`stacked_air`]).
     fn air(&self, moves: Vec2, g: f32) -> f32 {
-        let long = moves.length_squared();
-        if self.stacked > 0.0 && long > 0.0 {
-            (self.stacked * moves.y * moves.y / long - g).max(0.0)
-        } else {
-            0.0
-        }
+        stacked_air(self.stacked, moves, g)
     }
 
     /// How far below its baseline (negative above it) the anchor of a
@@ -7133,6 +7125,20 @@ fn solve_tracking<T>(
         g = next;
     }
     (low.0, low.2)
+}
+
+/// How much further than the gap `g` the next ink is set where a line
+/// moves along `moves`: letters one above another read as closer than
+/// letters side by side at the same gap, so the gap has a floor, nothing
+/// on the level and `stacked` upright, growing with the square of how
+/// steep the line runs.
+fn stacked_air(stacked: f32, moves: Vec2, g: f32) -> f32 {
+    let long = moves.length_squared();
+    if stacked > 0.0 && long > 0.0 {
+        (stacked * moves.y * moves.y / long - g).max(0.0)
+    } else {
+        0.0
+    }
 }
 
 /// A line's letters' mean ink half size and their font's own gap — their

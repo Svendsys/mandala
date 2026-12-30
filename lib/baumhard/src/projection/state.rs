@@ -11,7 +11,7 @@ use glam::Vec2;
 use crate::arena::NodeId;
 use crate::document::resolve::{CarriedBinding, ResolvedText};
 use crate::document::values::{Align, Shape, ZoomWindow};
-use crate::flow::{Curve, Outline, PlacedRun, Rect, ShapedBox, ShapedRun};
+use crate::flow::{Curve, EndAir, Outline, PlacedRun, Rect, ShapedBox, ShapedRun};
 use crate::gfx_structs::run::GlyphRunData;
 use crate::projection::layers::Layer;
 
@@ -390,6 +390,9 @@ pub(crate) struct EndState {
 pub(crate) struct FarState {
     /// The voice at its start, and the one at its end.
     pub(crate) end: [EndState; 2],
+    /// The body's shaping, and what a line of it keeps clear at each end,
+    /// where it is laid as letters ([`EndAir`]).
+    pub(crate) air: Option<(Arc<ShapedRun>, f32, Option<EndAir>)>,
     /// The nodes whose voices' junction each end is in.
     pub(crate) at: [Option<NodeId>; 2],
     /// Where each end's voice starts with nothing in its way: where its
