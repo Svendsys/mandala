@@ -267,14 +267,14 @@ pub(crate) struct LineState {
     /// Its fit, spacing and text style.
     pub(crate) resolved: Option<(crate::document::resolve::ResolvedPath, ResolvedText)>,
     /// How far apart its ends may be: past that it is drawn as two
-    /// voices (#316, #421).
+    /// voices (#316, #421), as it is at any distance by choice (#427).
     pub(crate) beyond: f32,
     /// Whether it is a far line by choice (#427), or by its ends farther
     /// apart than that, as its geometry stage found them.
     pub(crate) apart: bool,
-    /// What it draws at each end, while it is too long to follow (#316,
-    /// #421): its ends too far apart, or its body too many glyphs. Its curves are then empty, and
-    /// its first four slots want nothing.
+    /// What it draws at each end, while it is a far line (#316, #421): by
+    /// choice (#427), its ends too far apart, or its body too many glyphs.
+    /// Its curves are then empty, and its first four slots want nothing.
     pub(crate) far: Option<Box<FarState>>,
     /// Its body, its start cap and its end cap.
     pub(crate) flows: [PathFlow; 3],

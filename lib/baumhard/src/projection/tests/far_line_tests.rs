@@ -2,9 +2,9 @@
 
 //! A connector or a link too long to draw as one draws at its two
 //! ends alone (#316, ruling B19.1), a far voice at each (#421,
-//! `voice_tests`), and so does one that says `far` (#427): one whose two ends are farther apart than the map's
+//! `voice_tests`): one whose two ends are farther apart than the map's
 //! `defaults.far_beyond`, or whose body needs more than
-//! [`MAX_LINE_GLYPHS`]. Read from what the projector laid and where it
+//! [`MAX_LINE_GLYPHS`]. So does one that says `far` (#427). Read from what the projector laid and where it
 //! placed the ends, and held to a full projection by the oracle after
 //! every edit.
 

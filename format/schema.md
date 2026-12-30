@@ -1077,7 +1077,7 @@ its path.
 | Canvas coordinates: `position`, `offset`, control points, a label's `offset`, either part of a `min_size` | magnitude at most 1e9 (a `min_size` also `>= 0`) |
 | Font size in points | `0.5` to `4096` |
 | Font size as a fraction (inside a frame) | above `0`, at most `1` |
-| `opacity`, a label's `t`, `border_t`, a start point's `at`, a numeric `span` | `0` to `1` |
+| `opacity`, a label's `t`, a start point's `at`, a numeric `span` | `0` to `1` |
 | `gap`, `inset`, `spacing` (on a frame, a ring, a connector or a link, and in `defaults`) | `0` to 1e9, the canvas bound, as a `min_size` |
 | `defaults.far_beyond` | `0` or above, finite; no maximum |
 | A [sides](#sides) `content`, and a `once` `filler` | something to draw, at most 256 bytes |

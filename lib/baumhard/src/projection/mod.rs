@@ -93,7 +93,8 @@ mod stages;
 mod state;
 /// The structural step: what is visible, and what is a unit.
 mod structure;
-/// What a line too long to follow draws at each end (#421).
+/// What a far line, too long to follow or far by choice, draws at each end
+/// (#421, #427).
 mod voice;
 /// Where the lines drawn whole are, for the voices (#427).
 mod whole;

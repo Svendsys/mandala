@@ -16,10 +16,11 @@
 //! one gap short of its own frames. A glyph is drawn whole or not at all,
 //! never clipped. Its label is hidden whole where the box round its text
 //! meets such a region (the owner's answer on #334), its own two nodes
-//! sparing it as they spare its glyphs. What a line too long to follow
-//! draws (#421) goes behind a node as the line would: its trails' glyphs
-//! one by one, and the words past each as a text, whole. A label drawn is text, which wins over its own line: the path's glyphs
-//! within its gap of the box round the label's text, its body's and its
+//! sparing it as they spare its glyphs. What a far line draws at its ends
+//! (#421), too long to follow or far by choice (#427), goes behind a node
+//! as the line would: its trails' glyphs one by one, and the words past
+//! each as a text, whole. A label drawn is text, which wins over its own
+//! line: the path's glyphs within its gap of the box round the label's text, its body's and its
 //! caps' alike, are left out too, and the path carries on past it (#340).
 //! So a label at the path's end hides the cap under it (the owner's answer
 //! on #345). A label hidden hides nothing of its path. The label and the
@@ -444,7 +445,7 @@ impl Projector {
     /// records no reads. A path not drawn has nothing hidden, and leaves
     /// the paths' index. Every path laid again is hidden again, so `id` is
     /// noted as one whose curve the update may have moved
-    /// ([`Projector::geometry_moved`]). A line too long to follow (#421) has
+    /// ([`Projector::geometry_moved`]). A far line (#421) has
     /// its trails' glyphs left out the same way, and its words and its
     /// label at each end whole.
     ///
@@ -459,7 +460,7 @@ impl Projector {
             self.unhide(id);
             return;
         };
-        // Too long to follow, its runs are its voices', in the slots after
+        // Of a far line, its runs are its voices', in the slots after
         // its own (#421).
         let (laid, first) = match &line.far {
             Some(far) => (far.laid.to_vec(), LINE_SLOTS.len()),

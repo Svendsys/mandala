@@ -174,7 +174,7 @@ mod tests {
             "span" => "whole",
             "sides" => "✦",
             "content" => "·",
-            "t" | "border_t" => "0.25",
+            "t" => "0.25",
             "size" => "0.1",
             _ => "3",
         };
