@@ -481,7 +481,7 @@ pub fn connect(
 
 /// The spans of `section` with the cluster range each covers in the
 /// section, in order. O(text of the section).
-fn span_ranges(doc: &Document, section: NodeId) -> Vec<(NodeId, usize, usize)> {
+pub fn span_ranges(doc: &Document, section: NodeId) -> Vec<(NodeId, usize, usize)> {
     let mut start = 0;
     doc.children(section)
         .filter_map(|id| match doc.get(id) {

@@ -47,3 +47,6 @@ pub(in crate::application::app) use native::{
 pub(in crate::application::app) use cross_dispatch::{
     apply_touch_effect, drive_touch_event, touch_phase, DispatchHit, DispatchOutcome, TouchStep,
 };
+// The browser's touch path hands an effect on without reading it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::application::app) use cross_dispatch::TouchEffect;

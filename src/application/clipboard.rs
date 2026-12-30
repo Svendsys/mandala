@@ -11,7 +11,7 @@
 //! | a section | its text, and its spans and style ([`SectionFragment`]) | empties its spans | the fragment's spans and style; other text as one unstyled span |
 //! | part of a section ([`Selection::range`]) | that text | deletes it | replaces it with the text |
 //! | a node | its sections' text, joined by `\n` | empties every section | the text as section 0's one span |
-//! | a connector, link or label | its resolved color, as hex | clears its own color | a color as its own — hex of 3, 4, 6 or 8 digits in either case, `var(name)`, `palette(text)`; empty text clears it |
+//! | a connector, link or label | the color its text is seen in, as hex | clears its text's color | a color, its whole text's — hex of 3, 4, 6 or 8 digits in either case, `var(name)`, `palette(text)`; empty text clears it |
 //!
 //! Several elements copy as their texts joined by
 //! `MULTI_TARGET_SEPARATOR`; a paste onto as many elements as the text
@@ -30,6 +30,9 @@
 //! name in the document as it then is (a name that is gone pastes as
 //! inherited). The OS clipboard only ever gets plain text.
 //!
+//! A color is given and cleared as `color text=` does it, on the whole
+//! text (`fields::text`).
+//!
 //! Every change Cut and Paste make is one request: the selection's
 //! elements are grouped by what they receive, and each group is one walk
 //! anchored at all of its elements.
@@ -40,9 +43,8 @@ use baumhard::document::format;
 use baumhard::document::ids::Document;
 use baumhard::document::mutation::compose::{delete_text, insert_text, replace_spans};
 use baumhard::document::mutation::error::MutationError;
-use baumhard::document::mutation::ops::{DocMutation, DocMutatorTree, LabelOp, PathOp, SectionOp, TextOp};
+use baumhard::document::mutation::ops::{DocMutation, DocMutatorTree, SectionOp, TextOp};
 use baumhard::document::mutation::step::{DocStep, DocWalk};
-use baumhard::document::resolve::resolve_text;
 use baumhard::document::values::{Align, ColorRef, LinkTarget, Rgba, VarId, VerbId};
 use baumhard::engine::anchor::Anchors;
 use baumhard::engine::key::BranchKey;
@@ -51,6 +53,8 @@ use baumhard::util::grapheme_chad::find_byte_index_of_grapheme;
 
 use crate::application::document::selection::kind_of;
 use crate::application::document::Selection;
+use crate::application::fields::style::Font;
+use crate::application::fields::text::{restyle, seen};
 use crate::application::view::inspect::{children_of_kind, element_text};
 
 /// Between the texts of several copied elements. Doubled, so a section
@@ -173,7 +177,7 @@ pub fn take(
     let mut pieces: Vec<String> = Vec::new();
     let mut fragment = None;
     let mut emptied: Vec<NodeId> = Vec::new();
-    let mut cleared: Groups<DocKind> = Vec::new();
+    let mut cleared: Vec<NodeId> = Vec::new();
     let mut steps = Vec::new();
     for id in selection.iter() {
         match kind_of(doc, id) {
@@ -199,9 +203,9 @@ pub fn take(
                     emptied.extend(sections);
                 }
             }
-            Some(kind @ (DocKind::Connector | DocKind::Link | DocKind::Label)) => {
-                pieces.push(format::hex(resolve_text(doc.tree(), id, &mut ()).color));
-                group(&mut cleared, kind, id);
+            Some(DocKind::Connector | DocKind::Link | DocKind::Label) => {
+                pieces.push(format::hex(seen(doc, id).color));
+                cleared.push(id);
             }
             _ => {}
         }
@@ -211,9 +215,7 @@ pub fn take(
     }
     if cut {
         steps.extend(replace_spans(doc, &emptied, &[])?);
-        for (kind, ids) in cleared {
-            steps.push(set_color(kind, None, ids));
-        }
+        steps.extend(restyle(doc, &cleared, Some(None), &Font::default())?);
     }
     let section = if pieces.len() == 1 { fragment } else { None };
     let text = pieces.join(MULTI_TARGET_SEPARATOR);
@@ -239,7 +241,7 @@ pub fn paste(
     let mut steps = Vec::new();
     let mut styled: Vec<NodeId> = Vec::new();
     let mut plain: Groups<&str> = Vec::new();
-    let mut colored: Groups<(DocKind, Option<ColorRef>)> = Vec::new();
+    let mut colored: Groups<Option<ColorRef>> = Vec::new();
     for (&id, piece) in targets.iter().zip(pieces) {
         match kind_of(doc, id) {
             Some(DocKind::Section) => match selection.range() {
@@ -255,8 +257,8 @@ pub fn paste(
                     group(&mut plain, piece.trim_end(), first);
                 }
             }
-            Some(kind @ (DocKind::Connector | DocKind::Link | DocKind::Label)) => match color(doc, piece) {
-                Some(color) => group(&mut colored, (kind, color), id),
+            Some(DocKind::Connector | DocKind::Link | DocKind::Label) => match color(doc, piece) {
+                Some(color) => group(&mut colored, color, id),
                 None => log::debug!(
                     "clipboard: {:?} is not a color; not pasted",
                     baumhard::util::log::excerpt(piece)
@@ -281,8 +283,8 @@ pub fn paste(
             if text.is_empty() { &[] } else { &spans },
         )?);
     }
-    for ((kind, color), ids) in colored {
-        steps.push(set_color(kind, color, ids));
+    for (color, ids) in colored {
+        steps.extend(restyle(doc, &ids, Some(color), &Font::default())?);
     }
     Ok(steps)
 }
@@ -357,17 +359,6 @@ fn section_style(align: Option<Align>, style: &TextStyle, sections: Vec<NodeId>)
     let mutator =
         DocMutatorTree::new_with(Mutator::new_macro(mutations, BranchKey::new(DocKind::Section, 0)));
     DocStep::fixed(DocWalk::new(mutator, Anchors::Nodes(sections)))
-}
-
-/// The walk that sets the own color of `ids`, elements of `kind`: a
-/// path's text or a label's text.
-fn set_color(kind: DocKind, color: Option<ColorRef>, ids: Vec<NodeId>) -> DocStep {
-    let mutation = match kind {
-        DocKind::Label => DocMutation::Label(LabelOp::Text(TextOp::SetColor(color))),
-        _ => DocMutation::Path(PathOp::SetColor(color)),
-    };
-    let mutator = DocMutatorTree::new_with(Mutator::new(mutation, BranchKey::new(kind, 0)));
-    DocStep::fixed(DocWalk::new(mutator, Anchors::Nodes(ids)))
 }
 
 /// The color pasted text names: `Some(None)` for empty text, which
