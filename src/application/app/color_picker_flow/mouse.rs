@@ -43,10 +43,11 @@ pub(in crate::application::app) fn handle_color_picker_mouse_move(
             }
             PickerGesture::Move { grab_offset } => picker.center_override = Some(cursor + grab_offset),
             PickerGesture::Resize {
+                anchor,
                 anchor_radius,
                 anchor_scale,
             } => {
-                let further = cursor.distance(wheel.center) / anchor_radius;
+                let further = cursor.distance(anchor) / anchor_radius;
                 picker.size_scale = (anchor_scale * further).clamp(*SIZE_SCALES.start(), *SIZE_SCALES.end());
             }
         }

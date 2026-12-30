@@ -35,7 +35,10 @@ pub(in crate::application::app) fn rebuild_color_picker_overlay(
         return registered;
     };
     let surface = Vec2::new(renderer.surface_width() as f32, renderer.surface_height() as f32);
-    let wheel = Wheel::fit(surface, picker.center_override, picker.size_scale);
+    let wheel = match picker.center_override {
+        Some(moved) => Wheel::fit(surface, Some(moved), picker.size_scale),
+        None => Wheel::beside(surface, picker.target_box, picker.size_scale),
+    };
     picker.wheel = Some(wheel);
     let shown = Shown {
         wheel,

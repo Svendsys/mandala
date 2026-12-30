@@ -23,8 +23,9 @@ use super::Renderer;
 pub(crate) const DIM: f32 = 0.38;
 
 /// How far past the wheel the map comes back from nothing, as a part of
-/// the wheel's radius.
-const EDGE: f32 = 0.3;
+/// the wheel's radius. The wheel opens clear of what it colors by this
+/// (`color_picker::wheel::place`).
+pub(crate) const EDGE: f32 = 0.3;
 
 /// A hushed map: the disc nothing of it shows in, and what stays lit
 /// outside that.

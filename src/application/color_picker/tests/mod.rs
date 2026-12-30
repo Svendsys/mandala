@@ -12,17 +12,20 @@ use glam::Vec2;
 use super::look::Shown;
 use super::wheel::Wheel;
 
-/// Windows from a small one to a large, wide and tall, each with the
-/// smallest, the plain and the largest wheel on it.
+/// Windows from a small one to a large, wide and tall.
+const WINDOWS: [(f32, f32); 5] = [
+    (300.0, 220.0),
+    (480.0, 360.0),
+    (1280.0, 800.0),
+    (900.0, 1600.0),
+    (3840.0, 2160.0),
+];
+
+/// Each of [`WINDOWS`] with the smallest, the plain and the largest wheel
+/// on it.
 fn wheels() -> Vec<Wheel> {
     let mut wheels = Vec::new();
-    for surface in [
-        (300.0, 220.0),
-        (480.0, 360.0),
-        (1280.0, 800.0),
-        (900.0, 1600.0),
-        (3840.0, 2160.0),
-    ] {
+    for surface in WINDOWS {
         for scale in [0.4, 1.0, 2.0] {
             wheels.push(Wheel::fit(Vec2::from(surface), None, scale));
         }

@@ -15,7 +15,10 @@
 //! Lengths are set in units of the wheel's own (its disc is
 //! [`DISC`] of them across the radius) and kept in window pixels.
 
+use baumhard::flow::Rect;
 use glam::Vec2;
+
+use crate::application::renderer::hush;
 
 /// Marks to a ring of the rosette, and letters to theirs: one each 15°
 /// of hue.
@@ -27,7 +30,8 @@ pub const RINGS: usize = 8;
 /// The trail's dots, the sun beside them not counted.
 pub const DOTS: usize = 25;
 
-/// The disc's radius, in units: what is outside it is not the wheel's.
+/// The disc's radius, in units: every mark is inside it, however far it is
+/// swollen, and what is outside it is not the wheel's.
 const DISC: f32 = 490.0;
 /// The trail's radius.
 const TRAIL: f32 = 458.0;
@@ -74,7 +78,8 @@ const LARGEST_PX: f32 = 780.0;
 const SMALLEST_PX: f32 = 300.0;
 
 /// How small and how large a resize drag makes the wheel, against its size
-/// when it opened.
+/// when it opened. The window's shorter side ends its growth sooner where
+/// the disc would be larger than that ([`Wheel::fit`]).
 pub const SIZE_SCALES: std::ops::RangeInclusive<f32> = 0.4..=2.0;
 
 /// A part of the wheel that is pressed or slid over to pick a value.
@@ -109,6 +114,9 @@ pub struct Wheel {
     pub center: Vec2,
     /// Pixels to a unit.
     pub unit: f32,
+    /// Its size against the one it opens at: the `size_scale` it was laid
+    /// out for, as far as the window has the room.
+    pub size_scale: f32,
     /// The innermost ring's radius, in pixels.
     gray: f32,
     /// The hex value's font size, in pixels.
@@ -132,21 +140,102 @@ fn degrees(from_center: Vec2) -> f32 {
     }
 }
 
+/// Where the center of a wheel of radius `disc` may be, least and most:
+/// where all of the disc is on a window of `surface` pixels.
+fn room(surface: Vec2, disc: f32) -> (Vec2, Vec2) {
+    let least = (surface * 0.5).min(Vec2::splat(disc));
+    (least, surface - least)
+}
+
+/// Where a wheel of radius `disc` opens on a window of `surface` pixels,
+/// so that `target`, the box on the window of what it colors, is seen
+/// (ruling B67.3, #434). The whole disc is on the window wherever that is:
+///
+/// - in the middle, when there is no target or neither the disc nor the
+///   hush's fade round it ([`hush::EDGE`]) reaches it there;
+/// - otherwise at the place nearest to the middle where neither does;
+/// - where there is none, at the place that shows the most of the target:
+///   the corner of the room furthest from its middle. What a disc covers
+///   of a box shrinks along each axis as it leaves the box's middle, so no
+///   other place shows more.
+///
+/// A pure function of the three. O(1).
+pub fn place(surface: Vec2, disc: f32, target: Option<Rect>) -> Vec2 {
+    let middle = surface * 0.5;
+    let Some(target) = target else {
+        return middle;
+    };
+    let reach = disc * (1.0 + hush::EDGE);
+    let (low, high) = (target.origin, target.max());
+    // A place at `reach` exactly is clear, whichever way it is rounded.
+    let clear = |at: Vec2| at.clamp(low, high).distance(at) >= reach - 0.01;
+    if clear(middle) {
+        return middle;
+    }
+    let (least, most) = room(surface, disc);
+    let furthest = Vec2::select(middle.cmple(target.center()), least, most);
+    if !clear(furthest) {
+        return furthest;
+    }
+    // The clear places nearest to the middle lie on the outline `reach`
+    // round the target, a rectangle with rounded corners: straight out from
+    // the middle to a side, on the line from a corner through the middle,
+    // or where a rounded corner leaves the room.
+    let mut places = vec![
+        furthest,
+        Vec2::new(low.x - reach, middle.y),
+        Vec2::new(high.x + reach, middle.y),
+        Vec2::new(middle.x, low.y - reach),
+        Vec2::new(middle.x, high.y + reach),
+    ];
+    for corner in [low, high, Vec2::new(low.x, high.y), Vec2::new(high.x, low.y)] {
+        places.push(corner + (middle - corner).normalize_or_zero() * reach);
+        for edge in [least, most] {
+            let across = |along: f32| (reach * reach - along * along).max(0.0).sqrt();
+            let (up, side) = (across(edge.x - corner.x), across(edge.y - corner.y));
+            places.extend([
+                Vec2::new(edge.x, corner.y - up),
+                Vec2::new(edge.x, corner.y + up),
+                Vec2::new(corner.x - side, edge.y),
+                Vec2::new(corner.x + side, edge.y),
+            ]);
+        }
+    }
+    places
+        .into_iter()
+        .filter(|&at| at.cmpge(least).all() && at.cmple(most).all() && clear(at))
+        .min_by(|a, b| a.distance_squared(middle).total_cmp(&b.distance_squared(middle)))
+        .unwrap_or(furthest)
+}
+
 impl Wheel {
+    /// The wheel nobody has moved, on a window of `surface` pixels: where
+    /// it opened beside `target` ([`place`]), at `size_scale` of its size
+    /// there, and moved in from the window's edge as far as it has grown
+    /// past it. O(1).
+    pub fn beside(surface: Vec2, target: Option<Rect>, size_scale: f32) -> Self {
+        let opened = place(surface, Self::fit(surface, None, 1.0).disc(), target);
+        let disc = Self::fit(surface, None, size_scale).disc();
+        let (least, most) = room(surface, disc);
+        Self::fit(surface, Some(opened.clamp(least, most)), size_scale)
+    }
+
     /// The wheel on a window of `surface` pixels, about `center` or the
-    /// window's own, at `size_scale` of its size there. O(1).
+    /// window's own, at `size_scale` of its size there, and never larger
+    /// than the window has room for. O(1).
     ///
     /// The hex value is never smaller than it can be read at: on a small
     /// wheel it takes more of the middle, and the rings stand closer.
     pub fn fit(surface: Vec2, center: Option<Vec2>, size_scale: f32) -> Self {
         let short = surface.min_element().max(1.0);
-        let diameter =
-            ((short * WINDOW_SHARE).min(LARGEST_PX) * size_scale).max(SMALLEST_PX.min(short * WINDOW_SHARE));
+        let plain = (short * WINDOW_SHARE).min(LARGEST_PX);
+        let diameter = (plain * size_scale).max(SMALLEST_PX.min(plain)).min(short);
         let unit = diameter / (2.0 * DISC);
         let hex_px = (HEX * unit).max(HEX_MIN_PX.min(HEX_MOST * unit));
         let mut wheel = Wheel {
             center: center.unwrap_or(surface * 0.5),
             unit,
+            size_scale: diameter / plain,
             gray: 0.0,
             hex_px,
         };

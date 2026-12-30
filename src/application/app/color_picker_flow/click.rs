@@ -129,8 +129,9 @@ pub(in crate::application::app) fn handle_color_picker_click(
             grab_offset: wheel.center - cursor,
         },
         (_, MouseButton::Right) => PickerGesture::Resize {
+            anchor: wheel.center,
             anchor_radius: cursor.distance(wheel.center).max(wheel.heart_side()),
-            anchor_scale: picker.size_scale,
+            anchor_scale: wheel.size_scale,
         },
         _ => return PickerClick::FallThrough,
     });
@@ -391,5 +392,34 @@ mod tests {
             assert!((now - scale).abs() < 1e-3, "{times} times out: {now}");
         }
         assert_eq!(picked(&state), was);
+    }
+
+    /// A resize goes by the wheel as it was at the press, though the wheel
+    /// moves in from the window's edge as it grows; and the next one starts
+    /// from the size it is drawn at, not the larger one that was asked for
+    /// and had no room.
+    ///
+    /// Controls: the distances from the center it has now; the scale it was
+    /// asked for as the anchor.
+    #[test]
+    fn test_a_resize_goes_by_the_wheel_that_was_pressed() {
+        let (mut state, wheel) = palette();
+        let window = Vec2::new(1280.0, 800.0);
+        press(&mut state, ground(&wheel), MouseButton::Right);
+        let out = |wheel: &Wheel, times: f32| wheel.center + (ground(wheel) - wheel.center) * times;
+        move_to(&mut state, out(&wheel, 1.1));
+        let moved_in = Wheel::fit(window, Some(wheel.center - 60.0), 1.1);
+        state.as_open_mut().expect("open").wheel = Some(moved_in);
+        move_to(&mut state, out(&wheel, 1.9));
+        assert!((picker(&state).size_scale - 1.9).abs() < 1e-3);
+        assert!(end_color_picker_gesture(&mut state));
+
+        let drawn = Wheel::fit(window, None, 1.9);
+        assert!(drawn.size_scale < 1.3, "precondition: there is no room for more");
+        state.as_open_mut().expect("open").wheel = Some(drawn);
+        press(&mut state, ground(&drawn), MouseButton::Right);
+        move_to(&mut state, out(&drawn, 0.5));
+        let now = picker(&state).size_scale;
+        assert!((now - drawn.size_scale * 0.5).abs() < 1e-3, "{now}");
     }
 }

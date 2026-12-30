@@ -960,6 +960,32 @@ impl MapView {
         }
     }
 
+    /// The box on the window of those of `elements` that `camera` has in
+    /// view, each as it is drawn, a node's ring with it, and the part of
+    /// it on the window: what an open color wheel stands beside. `None`
+    /// when none is. Native, with the picker. O(their runs).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn box_in_view(
+        &self,
+        doc: &Document,
+        elements: impl Iterator<Item = NodeId>,
+        camera: &baumhard::gfx_structs::camera::Camera2D,
+    ) -> Option<Rect> {
+        let window = Vec2::new(camera.viewport_size.0 as f32, camera.viewport_size.1 as f32);
+        elements
+            .filter(|&element| {
+                inspect::element_visibility(doc, &self.projector, &self.layers, element, camera)
+                    == Some("visible")
+            })
+            .filter_map(|element| inspect::element_bounds(doc, &self.projector, &self.layers, element))
+            .map(|drawn| {
+                let drawn = inspect::surface_rect(drawn, camera);
+                let low = drawn.origin.clamp(Vec2::ZERO, window);
+                Rect::new(low, drawn.max().clamp(Vec2::ZERO, window) - low)
+            })
+            .reduce(|all, one| all.union(&one))
+    }
+
     /// The selection tint's targets as the overlay holds them. Test
     /// builds only.
     #[cfg(test)]

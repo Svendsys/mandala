@@ -85,7 +85,7 @@ mod glyph_runs;
 // The hushed map under the color wheel. Shell: the native-gated
 // `app::color_picker_flow`.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-mod hush;
+pub(crate) mod hush;
 mod layers;
 // From the overlay trees to what is drawn of them. Same shells as
 // `console_pass` and `hush`.

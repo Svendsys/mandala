@@ -3179,6 +3179,16 @@ pick. A drag of the empty ground of the disc moves the wheel, and a
 right-button drag resizes it. By keyboard, `h`/`H`, `s`/`S` and `v`/`V`
 turn the three, Enter commits and Esc cancels.
 
+The wheel opens in the middle of the window, unless what it colors would
+lie under it there, or under the [hush](#the-hush)'s fade round it: then
+it opens at the nearest place that shows all of the target, or, where no
+place does, in the corner that shows the most of it (`wheel.rs::place`).
+The box it keeps clear of is the target's as drawn, a node's ring with
+it; of several targets, the box of those in view. The camera does not
+move, and a wheel a person has moved stays where they put it. Its largest
+size is the one at which the whole figure, swell included, fits the
+window; both rules are applied again when the window changes size.
+
 `src/application/color_picker/`: `wheel.rs` is the geometry, a pure
 function of the window, the center and the scale that **the drawing and
 the hit test both read**, so a press on a mark picks the color that mark

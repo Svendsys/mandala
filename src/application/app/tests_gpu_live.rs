@@ -1555,6 +1555,145 @@ fn test_a_stage_owed_keeps_the_loop_running() {
     frame(init);
 }
 
+/// **The wheel opens beside what it colors, and picks where it is drawn**
+/// (ruling B67.3, #434): with node 2 a little right of the middle, the
+/// wheel opens to the left of it and all of the node shows, past the disc
+/// and the hush's fade; a press there picks the color drawn under the
+/// pointer, on the letters, the rosette and the trail. A selected node out
+/// of view changes nothing. Where there is no such place, the wheel is in
+/// the corner furthest from the node; and a window that changes size has it
+/// wholly on it, beside the node where that is drawn now.
+///
+/// Controls: with no node it opens in the middle, and node 2 is under it
+/// there. Seen red: the target's box left out, the elements out of view
+/// counted, and the resize keeping the box of the old size.
+#[test]
+fn test_the_wheel_opens_beside_the_node_it_colors_and_picks_where_it_is() {
+    use crate::application::renderer::hush;
+
+    let Some(mut app) = app() else { return };
+    let init = &mut app.init;
+    let (n2, far) = (node(init, 2), node(init, 3));
+    init.resize_surface(1600, 900);
+    let show_at = |init: &mut InitState, at: Vec2| {
+        let window = Vec2::new(
+            init.renderer.surface_width() as f32,
+            init.renderer.surface_height() as f32,
+        );
+        let off = (at - window * 0.5) / init.renderer.camera().pixels_per_unit();
+        let middle = rect(init, n2).center();
+        init.renderer.set_camera_center(middle - off);
+        frame(init);
+    };
+    let drawn = |init: &InitState, node: NodeId| {
+        let view = init.view.as_ref().expect("a view");
+        view.box_in_view(
+            document(init).doc(),
+            std::iter::once(node),
+            init.renderer.camera(),
+        )
+    };
+    let away = |init: &InitState, at: Vec2| {
+        let target = drawn(init, n2).expect("node 2 is in view");
+        at.clamp(target.origin, target.max()).distance(at)
+    };
+    let reach = |init: &InitState| wheel(init).disc() * (1.0 + hush::EDGE) - 0.02;
+
+    show_at(init, Vec2::new(1150.0, 450.0));
+    document_mut(init).selection.select_only(n2);
+    open_picker(init);
+    let alone = wheel(init);
+    assert!(
+        away(init, Vec2::new(800.0, 450.0)) < alone.disc(),
+        "control: node 2 is under a wheel in the middle"
+    );
+    assert!(
+        alone.center.x < 800.0 && alone.center.x >= alone.disc(),
+        "{alone:?}"
+    );
+    assert!(away(init, alone.center) >= reach(init), "all of node 2 shows");
+
+    let picked = |init: &InitState| {
+        let picker = init.color_picker_state.as_open().expect("open");
+        (picker.hue_deg, picker.sat, picker.val)
+    };
+    let near = |a: f32, b: f32, by: f32| (a - b).abs() < by;
+    for slot in [3, 11, 20] {
+        click_on_surface(init, alone.letter(slot, 0.0));
+        let (hue, _, _) = picked(init);
+        assert!(near(hue, slot as f32 * 15.0, 0.1), "letter {slot}: {hue}");
+    }
+    for (hue, sat) in [(100.0, 0.5), (217.0, 0.8), (331.0, 1.0)] {
+        click_on_surface(init, alone.rosette_point(hue, sat));
+        let got = picked(init);
+        assert!(
+            near(got.0, hue, 0.1) && near(got.1, sat, 0.01),
+            "{hue}, {sat}: {got:?}"
+        );
+    }
+    click_on_surface(init, alone.dot(12));
+    assert!(near(picked(init).2, 0.5, 0.01), "the trail: {:?}", picked(init));
+    tap(init, "Escape");
+    frame(init);
+
+    let far_from = rect(init, n2).center() - rect(init, far).center();
+    show_at(init, Vec2::new(1150.0, 450.0));
+    let away_from_it = position(init, far) - far_from.signum() * 4000.0;
+    let steps = baumhard::document::mutation::compose::set(
+        document(init).doc(),
+        DocKind::Node,
+        vec![baumhard::document::mutation::ops::DocMutation::Node(
+            baumhard::document::mutation::ops::NodeOp::SetPosition(away_from_it),
+        )],
+        &[far],
+    )
+    .expect("composes");
+    document_mut(init)
+        .apply(EditRequest::new(steps, "test: move 3"), ChangeSource::Action)
+        .expect("applies");
+    frame(init);
+    assert_eq!(drawn(init, far), None, "precondition: node 3 is out of view");
+    document_mut(init).selection.set([n2, far]);
+    open_picker(init);
+    assert_eq!(wheel(init), alone, "a node out of view does not count");
+    tap(init, "Escape");
+    frame(init);
+
+    show_at(init, Vec2::new(790.0, 440.0));
+    document_mut(init).selection.select_only(n2);
+    open_picker(init);
+    let open = wheel(init);
+    let corner = Vec2::new(1600.0, 900.0) - open.disc();
+    assert!(open.center.distance(corner) < 0.01, "{open:?}, not {corner}");
+    init.resize_surface(1500, 640);
+    let laid = wheel(init);
+    assert!(
+        laid.center.cmpge(Vec2::splat(laid.disc() - 0.01)).all()
+            && laid
+                .center
+                .cmple(Vec2::new(1500.0, 640.0) - laid.disc() + 0.01)
+                .all(),
+        "{laid:?}"
+    );
+    assert!(
+        away(init, laid.center) >= reach(init),
+        "node 2 shows at the new size"
+    );
+    tap(init, "Escape");
+    frame(init);
+
+    ipc(
+        init,
+        json!({"id": 1, "cmd": "act.console", "line": "color picker on"}),
+    );
+    frame(init);
+    assert_eq!(
+        wheel(init).center,
+        Vec2::new(750.0, 320.0),
+        "the palette is in the middle"
+    );
+}
+
 /// **An open picker's target draws the color it stages** (#248's ruling on
 /// the picker's preview): with node 2 still selected, the selection tint
 /// stands down on its text while the picker is open, so a hovered color is

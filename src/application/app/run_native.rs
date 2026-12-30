@@ -18,7 +18,7 @@ use winit::event::{Event, KeyEvent, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
-use super::color_picker_flow::rebuild_color_picker_overlay;
+use super::color_picker_flow::{self, rebuild_color_picker_overlay};
 use super::freeze_watchdog::FreezeWatchdog;
 use super::pump::{self, Next, Running};
 use super::run_native_init::{self, InitState};
@@ -211,8 +211,9 @@ impl InitState {
     /// again the two screen-space modals laid out against that size.
     ///
     /// Each keeps its layout. The color wheel is fitted to the window
-    /// (`color_picker::Wheel::fit`), so a resize would leave it, its hit
-    /// test and the hush under it where the old size put them. The
+    /// and stands beside what it colors (`color_picker::Wheel::beside`), so
+    /// a resize would leave it, its hit test and the hush under it where
+    /// the old size put them. The
     /// console's backdrop and glyphs are laid out bottom-anchored against
     /// the surface (`renderer::compute_console_frame_layout`), so a resize
     /// would leave the panel, and its glyph backdrop, where the old size
@@ -222,6 +223,12 @@ impl InitState {
         self.renderer
             .process_decree(RenderDecree::SetSurfaceSize(width, height));
         if self.color_picker_state.is_open() {
+            color_picker_flow::session::follow_window(
+                &mut self.color_picker_state,
+                self.document.as_ref(),
+                self.view.as_ref(),
+                &self.renderer,
+            );
             rebuild_color_picker_overlay(
                 &mut self.color_picker_state,
                 &mut self.app_scene,

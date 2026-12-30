@@ -4,6 +4,7 @@
 //! the gesture a held button makes of it, and [`ColorPickerState`], which
 //! the event loop holds, open or closed.
 
+use baumhard::flow::Rect;
 use glam::Vec2;
 
 use super::look::Shown;
@@ -71,11 +72,15 @@ pub enum PickerGesture {
     /// The right button, pressed there: the wheel grows and shrinks with
     /// the pointer's distance from its center.
     Resize {
+        /// The wheel's center at the press, which the distances are
+        /// from: a wheel growing at the window's edge moves in from it.
+        anchor: Vec2,
         /// The pointer's distance from the center at the press, not
         /// below a floor: a press near the center would make the least
         /// motion a great change.
         anchor_radius: f32,
-        /// `size_scale` at the press. The new one is this times how many
+        /// The size it was drawn at, at the press
+        /// ([`Wheel::size_scale`]). The new one is this times how many
         /// times further out the pointer is, within
         /// [`SIZE_SCALES`](super::wheel::SIZE_SCALES).
         anchor_scale: f32,
@@ -112,8 +117,13 @@ pub struct OpenPicker {
     /// press is read against. `None` only until the first rebuild, which
     /// opening does at once.
     pub wheel: Option<Wheel>,
+    /// The box on the window of what it colors, as it was drawn when the
+    /// wheel opened or the window last changed size: what the wheel stands
+    /// clear of ([`Wheel::beside`]). `None` for the standalone palette, and
+    /// where none of it was in view.
+    pub target_box: Option<Rect>,
     /// Where a move has put the center, in window pixels; `None` leaves
-    /// it at the window's.
+    /// it where it opened.
     pub center_override: Option<Vec2>,
     /// What a resize has made of the wheel's size on this window, 1 when
     /// it opens.
@@ -163,6 +173,7 @@ impl OpenPicker {
             sat,
             val,
             wheel: None,
+            target_box: None,
             center_override: None,
             size_scale: 1.0,
             gesture: None,

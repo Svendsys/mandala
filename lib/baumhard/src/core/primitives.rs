@@ -259,10 +259,8 @@ impl ColorFontRegions {
     /// Build a `ColorFontRegions` containing a single region that
     /// covers `[0, cluster_count)` with the given `color` and `font`
     /// pin. Returns `new_empty()` when `cluster_count == 0` — the
-    /// guard every caller used to write by hand. Used by app-crate
-    /// `make_area` / `mk_area` factories that build a `GlyphArea`
-    /// from one string and one color, so they don't have to
-    /// open-code `new_empty + submit_region` three places.
+    /// guard every caller would otherwise write by hand. For a
+    /// `GlyphArea` of one string in one color and font.
     ///
     /// `cluster_count` is in grapheme clusters (the unit `Range`
     /// carries — see this struct's doc); callers typically derive
