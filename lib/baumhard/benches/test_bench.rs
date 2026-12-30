@@ -2575,8 +2575,8 @@ fn criterion_benchmark(c: &mut Criterion) {
         b.iter(do_flow_readable_keeps_the_walks_glyphs_in_their_stretches)
     });
     c.bench_function(
-        "flow_readable_hysteresis_keeps_a_flat_loop_to_two_stretches",
-        |b| b.iter(do_flow_readable_hysteresis_keeps_a_flat_loop_to_two_stretches),
+        "flow_readable_hysteresis_gives_a_flat_loops_tips_no_stretch",
+        |b| b.iter(do_flow_readable_hysteresis_gives_a_flat_loops_tips_no_stretch),
     );
     c.bench_function("flow_readable_keeps_a_torn_word_whole", |b| {
         b.iter(do_flow_readable_keeps_a_torn_word_whole)

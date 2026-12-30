@@ -150,6 +150,8 @@
 //! The ornament is shaped into the run as a line of its own, the way a
 //! `Once` filler is.
 
+pub(super) mod letters;
+
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -158,7 +160,7 @@ use std::rc::Rc;
 
 use glam::Vec2;
 
-use super::lines::{frame_halves, frame_lines, line_partition, place_lines_in};
+use super::lines::{frame_halves, frame_lines, letter_halves, line_partition, place_lines_in};
 #[cfg(doc)]
 use super::ring::READS_A_STEP;
 use super::*;
@@ -1576,7 +1578,8 @@ fn uninked(mut run: ShapedRun) -> ShapedRun {
 
 thread_local! {
     /// Test counter (#294): the lines [`track`] has laid on this thread,
-    /// what a frame's work is counted in.
+    /// what a frame's work is counted in; not those of a pattern of
+    /// letters that repeats, whose work is its ring's or line's.
     #[cfg(test)]
     pub(crate) static TRACKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Test counter (#308, ruling B15.3): the lines a slide has tracked
@@ -1951,7 +1954,9 @@ fn track(
     band: Band,
 ) -> Tracked {
     #[cfg(test)]
-    TRACKS.with(|count| count.set(count.get() + 1));
+    if band.stacked == 0.0 {
+        TRACKS.with(|count| count.set(count.get() + 1));
+    }
     #[cfg(test)]
     TRACKED_STEPS.with(|count| count.set(count.get() + clusters.len() + TRACK_CALL_STEPS));
     let mut lay = InkLay::new(walk, glyphs, sa, 0.5 * g, band);
@@ -2056,9 +2061,27 @@ struct Band {
     /// Each span's band center below its baseline (negative above it),
     /// a point of its size, by span ([`GlyphMetrics::span`]).
     centers: Rc<[f32]>,
+    /// The least two inks one straight above the other are set apart, in
+    /// points: nothing for a frame of text, set for a pattern of letters
+    /// that repeats ([`Band::air`]).
+    stacked: f32,
 }
 
 impl Band {
+    /// How much further than the gap `g` the next ink is set where the
+    /// line moves along `moves`: letters one above another read as closer
+    /// than letters side by side at the same gap, so the gap has a floor,
+    /// nothing on the level and [`stacked`](Self::stacked) upright,
+    /// growing with the square of how steep the line runs.
+    fn air(&self, moves: Vec2, g: f32) -> f32 {
+        let long = moves.length_squared();
+        if self.stacked > 0.0 && long > 0.0 {
+            (self.stacked * moves.y * moves.y / long - g).max(0.0)
+        } else {
+            0.0
+        }
+    }
+
     /// How far below its baseline (negative above it) the anchor of a
     /// cluster whose first glyph is `glyph` and whose ink is `ink` lies:
     /// its span's band center at its size; a side ornament's ink center;
@@ -2190,6 +2213,10 @@ impl<'w> InkLay<'w> {
         let half = size * 0.5;
         // Its ink's center below its anchor (#308).
         let rise = 0.5 * (ink.min.y + ink.max.y) - self.band.anchor(&self.glyphs[cluster.glyphs.start], ink);
+        let owed = match self.last {
+            Some(before) => (self.owed + self.band.air(before.moves, g)).max(0.0),
+            None => 0.0,
+        };
         // A model lay's letter, where its form sets it.
         let modeled = match (self.modeled, self.last) {
             (true, Some(before)) => {
@@ -2197,11 +2224,11 @@ impl<'w> InkLay<'w> {
                 // coarse for any, or more of them read from the path than
                 // a few ends of forms round corners take: the lay stops
                 // rather than read them from the path.
-                if resolution_at(&before, before.half + half, self.owed).is_none() {
+                if resolution_at(&before, before.half + half, owed).is_none() {
                     self.abandoned = true;
                     return;
                 }
-                let set = self.model_letter(&before, (half, rise), g);
+                let set = self.model_letter(&before, (half, rise), owed, g);
                 if set.is_some() {
                     self.formed.0 += 1;
                 } else {
@@ -2222,7 +2249,6 @@ impl<'w> InkLay<'w> {
                 set
             }
             (Some(before), None) => {
-                let owed = self.owed.max(0.0);
                 let straight = along(Vec2::ZERO, before.moves, before.half + half, owed);
                 // The first center tried: its root on the band curve's
                 // form at the last ink, aimed at what is owed ([`osculating`];
@@ -2340,14 +2366,13 @@ impl<'w> InkLay<'w> {
     }
 
     /// The letter of half size `half`, its center `rise` below its anchor,
-    /// a model lay sets after `before` ([`modeled`](Self::modeled)): where
+    /// a model lay sets `owed` after `before` ([`modeled`](Self::modeled)): where
     /// the band curve's form puts it ([`model_set`]), if that is clear of
     /// the inks before its neighbor by `g` — and past touching — as the
     /// rule holds it; else `None`, and the rule sets it from the path.
     ///
     /// Cost: [`model_set`]'s, no path lookup.
-    fn model_letter(&self, before: &Set, letter: (Vec2, f32), g: f32) -> Option<Set> {
-        let owed = self.owed.max(0.0);
+    fn model_letter(&self, before: &Set, letter: (Vec2, f32), owed: f32, g: f32) -> Option<Set> {
         let set = model_set(
             self.walk.path,
             before,
@@ -3523,6 +3548,9 @@ struct Line {
 struct Layout<'a> {
     halves: &'a Halves,
     outward: bool,
+    /// The least two inks one above another are set apart
+    /// ([`Band::stacked`]).
+    stacked: f32,
     /// The work the frame has taken, and the most it may take.
     work: Work,
     /// The offset off the outline of the frame's one band curve, which
@@ -3972,6 +4000,7 @@ impl<'a> Layout<'a> {
             work,
             offset: Cell::new(0.0),
             offset_bound: Cell::new(f32::INFINITY),
+            stacked: 0.0,
             centers: std::cell::RefCell::new(centers.into()),
             sides: std::cell::RefCell::new(None),
             sides_crowded: Cell::new(false),
@@ -3987,6 +4016,7 @@ impl Layout<'_> {
         Band {
             offset: self.offset.get(),
             centers: self.centers.borrow().clone(),
+            stacked: self.stacked,
         }
     }
 
@@ -4489,6 +4519,7 @@ impl Layout<'_> {
         } else {
             let (gap, tracked) = solve_tracking(
                 |g| self.track(&walk, &run.glyphs, &p.clusters, (sa, sb), g),
+                |tracked| tracked.short,
                 steps,
                 sb,
                 // The last gap moved by the part's change in length,
@@ -6990,13 +7021,14 @@ const GAP_PRECISION: f32 = 0.1 * GAP_TOLERANCE;
 /// Cost: one [`track`] at no gap, one per bracket widening (none on a
 /// straight path), and [`falsi`]'s, at most [`TRACK_ROUNDS`]; two more
 /// with `warm`, where they do not bracket the root.
-fn solve_tracking(
-    track: impl Fn(f32) -> Tracked,
+fn solve_tracking<T>(
+    track: impl Fn(f32) -> T,
+    short_of: impl Fn(&T) -> f32,
     steps: usize,
     end: f32,
     warm: Option<f32>,
     stop: &dyn Fn() -> bool,
-) -> (f32, Tracked) {
+) -> (f32, T) {
     let per_gap = steps.max(1) as f32;
     // The bracket closes no finer than the line's precision spread over
     // its gaps: past it, a narrower bracket moves the line's end by less
@@ -7004,11 +7036,12 @@ fn solve_tracking(
     let tolerance = line_tolerance(steps, end);
     let width = GAP_PRECISION.max(tolerance / per_gap);
     // A room that is not a number reads as past the end.
-    let short = |t: &Tracked| {
-        if t.short.is_nan() {
+    let short = |t: &T| {
+        let short = short_of(t);
+        if short.is_nan() {
             f32::NEG_INFINITY
         } else {
-            t.short
+            short
         }
     };
     if let Some(g0) = warm.filter(|g| g.is_finite() && *g > 0.0) {
@@ -7053,11 +7086,11 @@ fn solve_tracking(
     }
     let at_zero = track(0.0);
     // No room even at no gap, or a room that is not a number: no gap.
-    if at_zero.short.partial_cmp(&0.0) != Some(Ordering::Greater) {
+    if short(&at_zero).partial_cmp(&0.0) != Some(Ordering::Greater) {
         return (0.0, at_zero);
     }
     let aim = |g: f32| g * (1.0 + 1e-3) + f32::MIN_POSITIVE;
-    let mut low = (0.0_f32, at_zero.short, at_zero);
+    let mut low = (0.0_f32, short(&at_zero), at_zero);
     let mut g = aim(low.1 / per_gap);
     for round in 0..TRACK_DOUBLINGS {
         if !g.is_finite() || stop() {
@@ -8914,6 +8947,7 @@ pub(crate) fn pair_seam(
     let band = Band {
         offset,
         centers: Rc::from(Vec::new()),
+        stacked: 0.0,
     };
     let lay = InkLay::new(&walk, &[], earlier, owed, band);
     let (e, l) = (lay.set_at(earlier, before, 0.0), lay.set_at(last, before, 0.0));
@@ -9085,7 +9119,7 @@ pub(crate) fn solve_line_seam(
     let (_, steps) = gaps_of(&clusters);
     let layout = seam_layout(&halves, &run, &clusters, fs);
     let lay = |g: f32| track(&walk, &run.glyphs, &clusters, (sa, sb), g, layout.band());
-    let (gap, tracked) = solve_tracking(lay, steps, sb, None, &|| false);
+    let (gap, tracked) = solve_tracking(lay, |t| t.short, steps, sb, None, &|| false);
     let at_zero = lay(0.0).short;
     (
         gap,

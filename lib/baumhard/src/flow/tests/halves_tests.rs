@@ -182,7 +182,7 @@ pub(crate) fn mixed_sizes(copies: usize, dots: usize) -> Vec<(String, f32)> {
 
 /// Each placed glyph's ink box on the canvas, measured here from its
 /// outline; `None` for a space.
-fn inks(run: &ShapedRun, placed: &PlacedRun) -> Vec<Option<(Vec2, Vec2)>> {
+pub(crate) fn inks(run: &ShapedRun, placed: &PlacedRun) -> Vec<Option<(Vec2, Vec2)>> {
     with_fonts(|fs| {
         let fs = fs.fonts();
         let mut cache = SwashCache::new();
@@ -213,11 +213,11 @@ fn rasterized(run: &ShapedRun) -> Vec<bool> {
 }
 
 /// The distance between two boxes, 0 where they meet.
-fn gap(a: (Vec2, Vec2), b: (Vec2, Vec2)) -> f32 {
+pub(crate) fn gap(a: (Vec2, Vec2), b: (Vec2, Vec2)) -> f32 {
     (b.0 - a.1).max(a.0 - b.1).max(Vec2::ZERO).length()
 }
 
-fn center(b: (Vec2, Vec2)) -> Vec2 {
+pub(crate) fn center(b: (Vec2, Vec2)) -> Vec2 {
     0.5 * (b.0 + b.1)
 }
 

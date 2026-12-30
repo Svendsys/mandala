@@ -7,17 +7,18 @@
 //! **What it counts.** A ring's work is walking its path: the walk that
 //! lays its copies, the measures of its seam that count the copies and
 //! solve their spacing ([`close_ring`](super::close_ring)), the lay of
-//! them, and phase 2's walks that lay them again in reading order
-//! ([`PathWalk::readable`](super::PathWalk::readable)). Every one of them
-//! reads the path — a point looked up, or a step its memo answered
-//! ([`ArcPath::reads`]) — a few times a cluster where it runs straight,
-//! and up to [`CLUSTER_READS`] for an ornament's glyph whose ink is set
-//! by bisection where the path's floats barely move it, or by strides
-//! that move it and never far enough. So a ring counts its path's reads,
-//! [`READS_A_STEP`] to a glyph step, and not its clusters: a frame's
-//! weights count a glyph a step (ruling R46.1), and an ornament's glyph
-//! some 10²² from the origin read its path 1,262 times (seed 2771 of the
-//! structured flow generator, as found).
+//! them, and along an open path phase 2's walks that lay a text again in
+//! reading order ([`PathWalk::readable`](super::PathWalk::readable)); a
+//! ring of marks is placed as walked. Every one of them reads the path — a
+//! point looked up, or a step its memo answered ([`ArcPath::reads`]) — a
+//! few times a cluster where it runs straight, and up to [`CLUSTER_READS`]
+//! for an ornament's glyph whose ink is set by bisection where the path's
+//! floats barely move it, or by strides that move it and never far
+//! enough. So a ring counts its path's reads, [`READS_A_STEP`] to a
+//! glyph step, and not its clusters: a frame's weights count a glyph a
+//! step (ruling R46.1), and an ornament's glyph some 10²² from the
+//! origin read its path 1,262 times (seed 2771 of the structured flow
+//! generator, as found).
 //!
 //! **What it may take.** The frame's budget, scaled by the glyphs the
 //! ring will lay, as a frame's is by its text (rulings R44.2, B17.1a):
@@ -61,7 +62,7 @@
 //!
 //! **Where it is read.** Before every cluster the ring's walks lay or
 //! measure (`PathWalk::lay`, `PathWalk::walk_bodies`), and before every
-//! probe of phase 2's spacing solves and every round of its regrouping.
+//! probe of phase 2's spacing solves.
 //! A walk that finds it spent stops:
 //!
 //! - the first walk, before its copies fill the path: the ring keeps the
@@ -375,8 +376,11 @@ pub(crate) enum RingLoss {
     /// `fit`'s scale was not solved to the end, and it is laid at the
     /// scale it reached. A closed ring's seam is uneven, too, where no gap
     /// and no place of an ink makes it as wide as its other gaps
-    /// (`close_ring`, #367). A pitched lay — a connector's whole-glyph pattern,
-    /// or a run of a directional ring — is measured as it is laid, and is
+    /// (`close_ring`, #367). Repeated letters, round a ring or along a path
+    /// (`halves/letters.rs`, #425), stand at the gap their solve reached,
+    /// as far as they got to their line's end. A pitched lay — a
+    /// connector's whole-glyph pattern, or a run of a directional ring —
+    /// is measured as it is laid, and is
     /// uneven where an end gap is more than 0.0011 of a point from what its
     /// slack makes it, or a gap between two inks more than a hundredth, or
     /// than the float steps of the canvas where those are wider — whatever
@@ -391,7 +395,8 @@ pub(crate) enum RingLoss {
     /// budget spent, or its cap reached (ruling B17.2a): the copies laid
     /// so far, unclosed. Along an open path, a walk stopped before its
     /// text, or its copies, were laid: the longest prefix of them in
-    /// reading order its walk kept, or its text without its copies.
+    /// reading order its walk kept, or its text without its copies. Of
+    /// repeated letters (#425), the whole words laid by then.
     Short,
     /// Its path is longer than placement lays
     /// ([`MAX_PATH_LENGTH`](crate::flow::MAX_PATH_LENGTH), #363): nothing
@@ -455,8 +460,8 @@ pub(crate) struct RingWork {
     /// ([`crossed`](Self::crossed)).
     #[cfg(test)]
     crossed: Cell<Option<usize>>,
-    /// The probes of phase 2's spacing solves, and the rounds of its
-    /// regrouping, begun with the budget spent ([`late`](Self::late)).
+    /// The probes of phase 2's spacing solves begun with the budget spent
+    /// ([`late`](Self::late)).
     #[cfg(test)]
     late: Cell<usize>,
     /// What was held back for phase 2 when it began, and whether the ring
@@ -671,8 +676,8 @@ impl RingWork {
         self.fit.set(true);
     }
 
-    /// Note that phase 2 begins: the ring is laid again in reading order
-    /// with what its walk laid, its work held back for.
+    /// Note that phase 2 begins, its work held back for: what the walk
+    /// laid is set, along an open path in reading order.
     pub(crate) fn lay_again(&self) {
         self.again.set(true);
         #[cfg(test)]
@@ -722,9 +727,9 @@ impl RingWork {
         self.was_closed.set(true);
     }
 
-    /// Note that a probe of phase 2's spacing solves, or a round of its
-    /// regrouping, begins (ruling B17.1d): counted when the budget is
-    /// spent (`RingWork::late`, a test's). Nothing outside a test.
+    /// Note that a probe of phase 2's spacing solves begins (ruling B17.1d):
+    /// counted when the budget is spent (`RingWork::late`, a test's).
+    /// Nothing outside a test.
     #[cfg_attr(not(test), allow(unused_variables))]
     pub(crate) fn begin(&self, path: &ArcPath) {
         #[cfg(test)]
@@ -733,11 +738,10 @@ impl RingWork {
         }
     }
 
-    /// The probes of phase 2's spacing solves, and the rounds of its
-    /// regrouping, begun with the budget spent: none, since each reads
-    /// the budget before it begins (ruling B17.1d). The one probe begun
-    /// before the budget ran out and finished past it is held back for
-    /// ([`SPACED_WALKS`]); one begun after is not.
+    /// The probes of phase 2's spacing solves begun with the budget spent:
+    /// none, since each reads the budget before it begins (ruling B17.1d).
+    /// The one probe begun before the budget ran out and finished past it
+    /// is held back for ([`SPACED_WALKS`]); one begun after is not.
     #[cfg(test)]
     pub(crate) fn late(&self) -> usize {
         self.late.get()

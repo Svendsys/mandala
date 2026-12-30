@@ -142,7 +142,8 @@ struct Laid {
     crossed: Option<usize>,
     late: usize,
     /// What was held back for phase 2 when it began, and whether its run
-    /// has a letter in it, which phase 2 lays in reading order.
+    /// has a letter in it that phase 2 lays in reading order: none that
+    /// repeats, whose line is laid with no phase 2 (`halves/letters.rs`).
     held: usize,
     letters: bool,
     /// What phase 2 took, from when it began to the end of the placement
@@ -179,7 +180,7 @@ fn open(text: &str, curve: &Curve, fit: &FitMode, budget: Option<usize>, cap: us
                 crossed,
                 late,
                 held: last.held.0,
-                letters: run.glyphs.iter().any(|glyph| glyph.letter),
+                letters: *fit != FitMode::Repeat && run.glyphs.iter().any(|glyph| glyph.letter),
                 again: last.again,
                 loss: trace.ring,
                 placed,
@@ -303,10 +304,11 @@ const LONG_FIT_BUDGETS: std::ops::RangeInclusive<usize> = 500..=4_000;
 /// the run on not held back, red (142 faults, 115 of them over the phase
 /// 2 hold); with `once_text` reporting no `Short`, red (silent, 313);
 /// with a `Fit`'s measure as read unguarded, red (4: 2 crossed, 2 past
-/// the bound); with open placements unbudgeted, red at the first
-/// precondition (none stopped). Phase 2's solves not reading the budget
-/// stays green, as #313's pull request found: its spread is the plain
-/// solve.
+/// the bound); with the stretches of a line of letters sought whatever is
+/// spent (#425), red (4 past the bound); with open placements unbudgeted,
+/// red at the first precondition (none stopped). Phase 2's solves not
+/// reading the budget stays green, as #313's pull request found: its spread
+/// is the plain solve.
 #[test]
 fn test_flow_open_budget_a_placement_past_its_budget_takes_its_overshoot_at_most() {
     let cases = grid();

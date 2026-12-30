@@ -143,7 +143,7 @@ fn around_laid(
 }
 
 /// `text` at 12 pt along `curve` with `spacing`.
-fn along(text: &str, curve: &Curve, fit: &FitMode, spacing: f32) -> Placed {
+fn along(text: &str, curve: &(impl AsRef<[Curve]> + ?Sized), fit: &FitMode, spacing: f32) -> Placed {
     let mut trace = Trace::default();
     let flow = style(12.0);
     let (run, rescaled, placed, table) = with_fonts(|fs| {
@@ -352,28 +352,55 @@ fn hook_at(scale: f32) -> Curve {
     )
 }
 
-/// The fixtures every reading test walks: a `Repeat` ring — the one
-/// kind of frame ring walked whole around its outline (ruling R27) — on
-/// a rounded rectangle and an ellipse, each way round from the middle of
-/// the top, and an S-curved connector placed with `fit`.
-fn fixtures(fit: &FitMode, outward: bool) -> Vec<(String, Placed)> {
-    let rect = rounded(300.0, 160.0, 25);
-    let oval = ellipse(300.0, 160.0);
-    let top = start(Edge::Top, 0.5);
-    let ring = FitMode::Repeat;
-    let mut out = Vec::new();
-    for direction in [Direction::Clockwise, Direction::CounterClockwise] {
-        out.push((
-            format!("rounded rect ring {direction:?}"),
-            around(VERSE, &rect, top, direction, &ring, outward),
-        ));
-        out.push((
-            format!("ellipse ring {direction:?}"),
-            around(VERSE, &oval, top, direction, &ring, outward),
-        ));
-    }
-    out.push((format!("S-curve {fit:?}"), along(VERSE, &s_curve(), fit, 0.0)));
-    out
+/// A straight-sided path round a `w` × `h` box, from the middle of its top
+/// side back to it: clockwise, or `mirrored`. Open where it starts, as a
+/// link's path is.
+fn round_a_box(w: f32, h: f32, mirrored: bool) -> [Curve; 5] {
+    let at = |x: f32, y: f32| Vec2::new(if mirrored { w - x } else { x }, y);
+    let stops = [
+        at(w * 0.5, 0.0),
+        at(w, 0.0),
+        at(w, h),
+        at(0.0, h),
+        at(0.0, 0.0),
+        at(w * 0.5, 0.0),
+    ];
+    std::array::from_fn(|k| Curve::Line(stops[k], stops[k + 1]))
+}
+
+/// A path round a `w` × `h` ellipse, from its top back to it: clockwise,
+/// or `mirrored`; a cubic a quarter, each of the usual 0.5523 handles.
+fn round_an_oval(w: f32, h: f32, mirrored: bool) -> [Curve; 4] {
+    let half = Vec2::new(if mirrored { -w } else { w }, h) * 0.5;
+    let handle = 0.5523;
+    let turn = [Vec2::NEG_Y, Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y];
+    std::array::from_fn(|k| {
+        let (from, to) = (turn[k], turn[k + 1]);
+        Curve::Cubic(
+            from * half,
+            (from + to * handle) * half,
+            (to + from * handle) * half,
+            to * half,
+        )
+    })
+}
+
+/// The fixtures the reading tests walk, each [`VERSE`] placed with `fit`:
+/// an S-curve, a U-turn and a hook the text turns back on, and a path
+/// round a box. No ring: a frame of letters that repeats is two lines, not
+/// a walk (ruling B63.1; `letters_tests`), and a ring of marks is not
+/// read.
+fn fixtures(fit: &FitMode) -> Vec<(String, Placed)> {
+    let paths: [(&str, Vec<Curve>); 4] = [
+        ("S-curve", vec![s_curve()]),
+        ("U-turn", vec![u_turn(0.5)]),
+        ("hook", vec![hook_at(0.9)]),
+        ("box", round_a_box(180.0, 80.0, false).to_vec()),
+    ];
+    paths
+        .into_iter()
+        .map(|(name, path)| (format!("{name} {fit:?}"), along(VERSE, &path, fit, 0.0)))
+        .collect()
 }
 
 #[test]
@@ -381,19 +408,17 @@ fn test_flow_readable_every_stretch_reads_forward() {
     do_flow_readable_every_stretch_reads_forward();
 }
 
-/// Around a rounded rectangle and an ellipse, each way round, a `Repeat`
-/// ring, and along an S-curved connector, every stretch reads left to
-/// right or top to bottom (#291 §1 step 3). Rings are pushed outward, as
-/// drawn.
+/// Along an S-curve, a U-turn, a hook and a path round a box, every
+/// stretch reads left to right or top to bottom (#291 §1 step 3).
 pub fn do_flow_readable_every_stretch_reads_forward() {
     let fit = FitMode::Fit { min: 0.5, max: 2.0 };
-    for (what, placed) in fixtures(&fit, true) {
+    for (what, placed) in fixtures(&fit) {
         let (leftward, vertical) = assert_reads_forward(&what, &placed);
         assert!(
             leftward >= 3,
             "{what}: the fixture needs a leftward stretch of several clusters"
         );
-        if what.starts_with("rounded") {
+        if what.starts_with("box") {
             assert!(
                 vertical >= 3,
                 "{what}: the fixture needs a vertical stretch of several clusters"
@@ -407,41 +432,28 @@ fn test_flow_readable_a_loop_reads_like_a_seal() {
     do_flow_readable_a_loop_reads_like_a_seal();
 }
 
-/// A `Repeat` ring read from the middle of its top side is a seal:
+/// A path read all round from the middle of its top is a seal:
 /// clockwise, the top runs rightward, the right side down, the bottom
 /// leftward and the left side up — the last two placed reversed — and
-/// back along the top; counter-clockwise, the same sides mirrored. So
-/// reads a rounded rectangle, and so, with ε = cos 45° classing each
-/// step by its dominant direction, do a circle and an ellipse (ruling
-/// R26). With `do_flow_readable_every_stretch_reads_forward`, every side
-/// reads left to right or top to bottom.
+/// back along the top; mirrored, the same sides mirrored. So reads a path
+/// round a box, and so, with ε = cos 45° classing each step by its
+/// dominant direction, do one round a circle and one round an ellipse
+/// (ruling R26). With `do_flow_readable_every_stretch_reads_forward`,
+/// every side reads left to right or top to bottom.
 pub fn do_flow_readable_a_loop_reads_like_a_seal() {
     use Travel::{Downward, Leftward, Rightward, Upward};
-    for (what, outline) in [
-        ("rounded rect", rounded(300.0, 160.0, 25)),
-        ("circle", ellipse(300.0, 300.0)),
-        ("ellipse", ellipse(300.0, 160.0)),
+    for (mirrored, expected) in [
+        (false, [Rightward, Downward, Leftward, Upward, Rightward]),
+        (true, [Leftward, Downward, Rightward, Upward, Leftward]),
     ] {
-        for (direction, expected) in [
-            (
-                Direction::Clockwise,
-                [Rightward, Downward, Leftward, Upward, Rightward],
-            ),
-            (
-                Direction::CounterClockwise,
-                [Leftward, Downward, Rightward, Upward, Leftward],
-            ),
+        for (what, path) in [
+            ("box", round_a_box(300.0, 160.0, mirrored).to_vec()),
+            ("circle", round_an_oval(300.0, 300.0, mirrored).to_vec()),
+            ("ellipse", round_an_oval(300.0, 160.0, mirrored).to_vec()),
         ] {
-            let placed = around(
-                VERSE,
-                &outline,
-                start(Edge::Top, 0.5),
-                direction,
-                &FitMode::Repeat,
-                true,
-            );
+            let placed = along(VERSE, &path, &FitMode::Spread, 0.0);
             let travels: Vec<Travel> = placed.trace.stretches.iter().map(|s| s.travel).collect();
-            assert_eq!(travels, expected, "{what} {direction:?}");
+            assert_eq!(travels, expected, "{what}, mirrored: {mirrored}");
         }
     }
 }
@@ -451,27 +463,25 @@ fn test_flow_readable_keeps_the_walks_glyphs_in_their_stretches() {
     do_flow_readable_keeps_the_walks_glyphs_in_their_stretches();
 }
 
-/// In every fit mode along a connector, and in a `Repeat` ring, the
-/// readable placement holds step 1's glyphs in step 1's order, and each
-/// stretch's glyphs lie in one contiguous part of the path, stretches in
-/// step 1's order (#291 §1 step 1, ruling R25): the same glyphs per
-/// stretch as the unreversed walk. Glyph centers sit on the path (no
-/// outward push), so each projects onto it exactly. Only a placement
-/// that fills its path with copies — a `Repeat` ring — may lose a suffix
-/// to the zero-gap cut; the connector's modes all have room to spare, or
-/// are `Fit`, which never cuts above `min`.
+/// In every fit mode that is read as it is walked, the readable placement
+/// holds step 1's glyphs in step 1's order, and each stretch's glyphs lie
+/// in one contiguous part of the path, stretches in step 1's order (#291
+/// §1 step 1, ruling R25): the same glyphs per stretch as the unreversed
+/// walk. Only a filler, which fills its path with copies, may lose a
+/// suffix to the zero-gap cut; the other modes have room to spare here, or
+/// are `Fit`, which never cuts above `min`. (`Repeat` is not walked so:
+/// letters are laid by the pair and marks are left as walked.)
 pub fn do_flow_readable_keeps_the_walks_glyphs_in_their_stretches() {
     let modes = [
         FitMode::Once { filler: None },
         FitMode::Once {
             filler: Some("·".to_owned()),
         },
-        FitMode::Repeat,
         FitMode::Spread,
         FitMode::Fit { min: 0.5, max: 2.0 },
     ];
     for fit in &modes {
-        for (what, placed) in fixtures(fit, false) {
+        for (what, placed) in fixtures(fit) {
             let reversed = placed
                 .trace
                 .stretches
@@ -480,8 +490,7 @@ pub fn do_flow_readable_keeps_the_walks_glyphs_in_their_stretches() {
                 .count();
             assert!(reversed > 0, "{what}: the fixture needs a reversed stretch");
             let cut = assert_keeps_the_walk(&what, &placed);
-            let fills = what.contains("ring") || *fit == FitMode::Repeat;
-            if !fills {
+            if !matches!(fit, FitMode::Once { filler: Some(_) }) {
                 assert_eq!(cut, 0, "{what}: cut");
             }
             assert!(!placed.placed.truncated, "{what}: truncated");
@@ -490,27 +499,21 @@ pub fn do_flow_readable_keeps_the_walks_glyphs_in_their_stretches() {
 }
 
 #[test]
-fn test_flow_readable_hysteresis_keeps_a_flat_loop_to_two_stretches() {
-    do_flow_readable_hysteresis_keeps_a_flat_loop_to_two_stretches();
+fn test_flow_readable_hysteresis_gives_a_flat_loops_tips_no_stretch() {
+    do_flow_readable_hysteresis_gives_a_flat_loops_tips_no_stretch();
 }
 
-/// An ellipse a hundred times wider than tall reads as two stretches,
-/// its top and its bottom: each tip turns through vertical within about
-/// a step, too briefly to be a stretch of its own (#291 §1 step 2, the
-/// hysteresis). Started on its right tip, just above its rightmost
-/// point, so the seam splits no stretch, and where the ring's even
-/// spacing (ruling R29) puts a step at a tip within ε of plumb — checked
+/// A path over an ellipse a hundred times wider than tall, round its
+/// right tip and back under it, reads as two stretches, its top and its
+/// bottom: the tip turns through vertical within about a step, too briefly
+/// to be a stretch of its own (#291 §1 step 2, the hysteresis). The middle
+/// one of an odd number of one letter lies on the tip, plumb — checked
 /// here — which without the hysteresis would be a vertical stretch of a
-/// cluster or two.
-pub fn do_flow_readable_hysteresis_keeps_a_flat_loop_to_two_stretches() {
-    let flat = around(
-        VERSE,
-        &ellipse(4000.0, 40.0),
-        start(Edge::Right, 0.45),
-        Direction::Clockwise,
-        &FitMode::Repeat,
-        true,
-    );
+/// cluster. Control: with the least vertical stretch no length at all
+/// (`VERTICAL_MIN_LINES`), red (three stretches, the middle one downward).
+pub fn do_flow_readable_hysteresis_gives_a_flat_loops_tips_no_stretch() {
+    let round = round_an_oval(4000.0, 40.0, false);
+    let flat = along(&"o".repeat(23), &round[..2], &FitMode::Spread, 0.0);
     let plumb = flat
         .trace
         .chords
@@ -519,7 +522,7 @@ pub fn do_flow_readable_hysteresis_keeps_a_flat_loop_to_two_stretches() {
         .count();
     assert!(plumb > 0, "the fixture needs a step within ε of plumb at a tip");
     let travels: Vec<Travel> = flat.trace.stretches.iter().map(|s| s.travel).collect();
-    assert_eq!(travels, [Travel::Leftward, Travel::Rightward]);
+    assert_eq!(travels, [Travel::Rightward, Travel::Leftward]);
 }
 
 /// The connectors the R25.1 sweep walks: an S-curve, two U-turns and a
@@ -579,30 +582,27 @@ fn test_flow_readable_cuts_copies_rather_than_overlap() {
     do_flow_readable_cuts_copies_rather_than_overlap();
 }
 
-/// With no slack — a connector's `Repeat` or `Once` filler fills its
-/// curve with no gap, and the text read in order is longer than the text
-/// walked — the spacing stays at zero and the placement is cut rather
-/// than overlapped (ruling R25): a suffix of step 1's glyphs, whole
-/// repeat clusters or whole filler copies (`·•·` is three), and the run
-/// is not truncated, since no text was cut. No two cluster boxes
-/// overlap. (A closed ring is never cut: it holds whole copies, evenly
-/// spaced, ruling R29.)
+/// With no slack — a connector's filler fills its curve with no gap, and
+/// the text read in order is longer than the text walked — the spacing
+/// stays at zero and the placement is cut rather than overlapped (ruling
+/// R25): a suffix of step 1's glyphs, whole filler copies (`·•·` is
+/// three), and the run is not truncated, since no text was cut. No two
+/// cluster boxes overlap. (A `Repeat` of letters holds the words that fit,
+/// ruling B63.1, and is not cut here.)
 pub fn do_flow_readable_cuts_copies_rather_than_overlap() {
-    let pattern = along(VERSE, &u_turn(1.1), &FitMode::Repeat, 0.0);
     let filler = FitMode::Once {
         filler: Some("·•·".to_owned()),
     };
-    let curve = along(POEM, &u_turn(0.5), &filler, 0.0);
-    for (what, placed, copy) in [("Repeat", pattern, 1), ("Once with a filler", curve, 3)] {
-        assert_no_overlap(what, &placed);
-        let cut = assert_keeps_the_walk(what, &placed);
-        assert!(cut > 0, "{what}: the fixture needs a placement with no slack");
-        assert_eq!(cut % copy, 0, "{what}: cut {cut}, not whole copies of {copy}");
-        assert!(
-            !placed.placed.truncated,
-            "{what}: dropping copies is no truncation"
-        );
-    }
+    let placed = along(POEM, &u_turn(0.5), &filler, 0.0);
+    let what = "Once with a filler";
+    assert_no_overlap(what, &placed);
+    let cut = assert_keeps_the_walk(what, &placed);
+    assert!(cut > 0, "{what}: the fixture needs a placement with no slack");
+    assert_eq!(cut % 3, 0, "{what}: cut {cut}, not whole copies of 3");
+    assert!(
+        !placed.placed.truncated,
+        "{what}: dropping copies is no truncation"
+    );
 }
 
 #[test]
@@ -610,62 +610,48 @@ fn test_flow_readable_a_short_side_reads_top_to_bottom() {
     do_flow_readable_a_short_side_reads_top_to_bottom();
 }
 
-/// A straight side too short to be a stretch of its own — 28.8 points,
+/// A straight side too short to be a stretch of its own — 40 points,
 /// under three line heights of 14.4 — joins the stretch that reads it
 /// top to bottom (#291 §1 step 2): its steps have no horizontal motion at
 /// all, so going down it joins the rightward stretch (placed as walked)
-/// and going up the leftward one (placed reversed). On a 300 × 32
-/// rectangle walked clockwise — down its right side, up its left — each
-/// side's clusters, read top to bottom, are consecutive in the text. The text has no word break, so no word is moved across a
-/// boundary (ruling R26) to part the clusters on a side. Glyph centers
-/// sit on the outline.
+/// and going up the leftward one (placed reversed). On a path clockwise
+/// round a 300 × 40 box — down its right side, up its left — each side's
+/// clusters, read top to bottom, are consecutive in the text. The text has
+/// no word break, so no word is moved across a boundary (ruling R26) to
+/// part the clusters on a side.
 pub fn do_flow_readable_a_short_side_reads_top_to_bottom() {
-    let rect = rounded(300.0, 32.0, 10);
-    {
-        let direction = Direction::Clockwise;
-        let placed = around(
-            LETTERS,
-            &rect,
-            start(Edge::Top, 0.5),
-            direction,
-            &FitMode::Repeat,
-            false,
-        );
+    let path = round_a_box(300.0, 40.0, false);
+    let placed = along(LETTERS, &path, &FitMode::Spread, 0.0);
+    assert!(
+        placed
+            .trace
+            .stretches
+            .iter()
+            .all(|s| matches!(s.travel, Travel::Rightward | Travel::Leftward)),
+        "the fixture needs sides too short to be stretches"
+    );
+    let clusters = boxes(&placed.run, &placed.placed);
+    for (side, x) in [("left", 0.0_f32), ("right", 300.0)] {
+        // The side's clusters, in text order, and top to bottom.
+        let on: Vec<(usize, f32)> = clusters
+            .iter()
+            .map(ClusterBox::center)
+            .enumerate()
+            .filter(|(_, p)| (p.x - x).abs() < 1e-3 && p.y > 0.0 && p.y < 40.0)
+            .map(|(k, p)| (k, p.y))
+            .collect();
         assert!(
-            placed
-                .trace
-                .stretches
-                .iter()
-                .all(|s| matches!(s.travel, Travel::Rightward | Travel::Leftward)),
-            "{direction:?}: the fixture needs sides too short to be stretches"
+            on.len() >= 2,
+            "the fixture needs clusters stacked on the {side} side, not {}",
+            on.len()
         );
-        let on_side = |c: &ClusterBox| {
-            let p = c.center();
-            (p.x.abs() < 1e-3 || (p.x - 300.0).abs() < 1e-3) && p.y > 1.6 && p.y < 30.4
-        };
-        let clusters = boxes(&placed.run, &placed.placed);
-        for (side, x) in [("left", 0.0_f32), ("right", 300.0)] {
-            // The side's clusters, in text order, and top to bottom.
-            let on: Vec<(usize, f32)> = clusters
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| on_side(c) && (c.center().x - x).abs() < 1e-3)
-                .map(|(k, c)| (k, c.center().y))
-                .collect();
-            assert!(
-                on.len() >= 2,
-                "{direction:?}: the fixture needs clusters stacked on the {side} side, not {}",
-                on.len()
-            );
-            let mut down = on.clone();
-            down.sort_by(|a, b| a.1.total_cmp(&b.1));
-            let read: Vec<usize> = down.iter().map(|&(k, _)| k).collect();
-            let consecutive = read.windows(2).all(|pair| pair[1] == pair[0] + 1);
-            assert!(
-                consecutive,
-                "{direction:?}: the {side} side does not read top to bottom: clusters {read:?}, top to bottom"
-            );
-        }
+        let mut down = on.clone();
+        down.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let read: Vec<usize> = down.iter().map(|&(k, _)| k).collect();
+        assert!(
+            read.windows(2).all(|pair| pair[1] == pair[0] + 1),
+            "the {side} side does not read top to bottom: clusters {read:?}, top to bottom"
+        );
     }
 }
 
@@ -846,18 +832,16 @@ fn test_flow_readable_a_repeat_ring_closes_evenly() {
     do_flow_readable_a_repeat_ring_closes_evenly();
 }
 
-/// A `Repeat` ring around a closed outline holds a whole number of
-/// copies and closes without a seam (ruling R29): the clusters placed are
-/// whole copies of the pattern, and, for a text pattern, the gap between
-/// every two consecutive clusters along the path — the seam from the last
-/// back round to the first included — is the same, within half a point,
-/// its gap solved as it is read. An ornament (no letter or digit) is
-/// spaced by its ink instead (ruling R31; its gaps are
+/// A `Repeat` ring of marks around a closed outline holds a whole number
+/// of copies and closes without a seam (ruling R29): the clusters placed
+/// are whole copies of the pattern. An ornament (no letter or digit) is
+/// spaced by its ink (ruling R31; its gaps are
 /// `do_flow_readable_an_ornament_ring_is_evenly_inked`'s) and placed as
 /// walked, so a glyph-and-space ornament alternates all the way round,
 /// never two spaces or two glyphs side by side, and its spaces step their
-/// advance, however steep the ring turns. Five outlines, the README
-/// scenes' six ornaments and two text patterns, each way round.
+/// advance, however steep the ring turns. Five outlines and the README
+/// scenes' six ornaments, each way round. (A ring of letters is two lines:
+/// `letters_tests`.)
 pub fn do_flow_readable_a_repeat_ring_closes_evenly() {
     let outlines = [
         ("rounded rect", rounded(300.0, 160.0, 25)),
@@ -868,66 +852,40 @@ pub fn do_flow_readable_a_repeat_ring_closes_evenly() {
     ];
     let top = start(Edge::Top, 0.0);
     for (name, shape) in &outlines {
-        for pattern in ["¤ ", "§ ", "· ", "+ ", "~ ", "·:·", "To see ", "Heaven "] {
+        for pattern in ["¤ ", "§ ", "· ", "+ ", "~ ", "·:·"] {
             for direction in [Direction::Clockwise, Direction::CounterClockwise] {
                 let what = format!("{name} {pattern:?} {direction:?}");
                 let placed = around(pattern, shape, top, direction, &FitMode::Repeat, false);
                 assert!(!placed.placed.truncated, "{what}: truncated");
                 let per_copy = placed.run.glyphs.iter().filter(|g| g.grapheme_start).count();
-                let mut laid = placed.trace.laid.clone();
+                let laid = &placed.trace.laid;
                 assert_eq!(laid.len() % per_copy, 0, "{what}: a part-copy");
-                laid.sort_by(|a, b| a.0.total_cmp(&b.0));
-                let mut gaps: Vec<f32> = laid
-                    .windows(2)
-                    .map(|pair| pair[1].0 - (pair[0].0 + pair[0].1))
-                    .collect();
-                let (first, last) = (laid[0], laid[laid.len() - 1]);
-                gaps.push(placed.path.length() + first.0 - (last.0 + last.1));
-                let (least, most) = spread_of(gaps.iter().copied());
-                let ornament = !placed.run.glyphs.iter().any(|g| g.letter);
-                assert!(
-                    ornament || most - least <= 0.5,
-                    "{what}: gaps from {least} to {most}, the seam {}",
-                    gaps[gaps.len() - 1]
-                );
+                // An ornament's space has no ink, and steps its advance on
+                // the steep turns of a ring too, not a whole line.
+                for (cluster, (_, step)) in boxes(&placed.run, &placed.placed).iter().zip(laid) {
+                    let glyph = &placed.run.glyphs[placed.placed.glyphs[cluster.glyphs.start].glyph as usize];
+                    assert!(
+                        !glyph.blank || (*step - cluster.size.x).abs() <= 1e-3,
+                        "{what}: a space steps {step}, its advance {}",
+                        cluster.size.x
+                    );
+                }
                 // A glyph-and-space ornament alternates all the way round,
                 // the seam and every turn of the outline included: no two
                 // spaces meet (a gap) and no two glyphs (a stray).
-                // An ornament's space has no ink, and steps its advance on
-                // the steep turns of a ring too, not a whole line.
-                if ornament {
-                    let blanks: Vec<(bool, f32)> = boxes(&placed.run, &placed.placed)
-                        .iter()
-                        .map(|cluster| {
-                            let glyph =
-                                &placed.run.glyphs[placed.placed.glyphs[cluster.glyphs.start].glyph as usize];
-                            (glyph.blank, cluster.size.x)
-                        })
-                        .collect();
-                    for ((blank, advance), (_, step)) in blanks.iter().zip(&placed.trace.laid) {
-                        assert!(
-                            !blank || (*step - advance).abs() <= 1e-3,
-                            "{what}: a space steps {step}, its advance {advance}"
-                        );
-                    }
-                }
                 if per_copy == 2 {
-                    // Where each cluster sits: an ornament's glyph by its
-                    // ink and a space by the middle of its advance on the
-                    // baseline, which is what is set on the path (ruling
-                    // R31); text by its box.
+                    // Where each cluster sits: a glyph by its ink and a
+                    // space by the middle of its advance on the baseline,
+                    // which is what is set on the path (ruling R31).
                     let baseline = Vec2::new(0.0, placed.run.baseline());
                     let mut along: Vec<(f32, bool)> = boxes(&placed.run, &placed.placed)
                         .iter()
                         .map(|cluster| {
                             let glyph =
                                 &placed.run.glyphs[placed.placed.glyphs[cluster.glyphs.start].glyph as usize];
-                            let at = match (ornament, glyph.ink) {
-                                (true, Some(ink)) => cluster.corner + baseline + (ink.min + ink.max) * 0.5,
-                                (true, None) => {
-                                    cluster.corner + baseline + Vec2::new(cluster.size.x * 0.5, 0.0)
-                                }
-                                (false, _) => cluster.center(),
+                            let at = match glyph.ink {
+                                Some(ink) => cluster.corner + baseline + (ink.min + ink.max) * 0.5,
+                                None => cluster.corner + baseline + Vec2::new(cluster.size.x * 0.5, 0.0),
                             };
                             (arc_position(&placed.path, at), glyph.blank)
                         })

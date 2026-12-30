@@ -54,8 +54,15 @@
 //! right on the level part of its half, the steep sides clear; `start`
 //! and `direction` do not apply to it. A line's clusters are spaced by
 //! their advances measured horizontally (ruling R28), not by the box
-//! extent above. What follows places everything else: a `Repeat` ring,
-//! and every connector.
+//! extent above.
+//!
+//! **Letters that repeat are laid by the pair** (#425, ruling B63.1;
+//! `halves/letters.rs`): round a frame as the two lines of a text frame
+//! are, along a connector or a link as one, every two neighbors' inks one
+//! gap apart, words and copies whole. `start` and `direction` do not apply
+//! to such a ring either. A `Repeat` of marks — no letter or digit in it —
+//! is placed as it is walked, on every path. What follows places the
+//! rest: `Once`, `Spread` and `Fit` along a connector or a link.
 //!
 //! **Every stretch reads left to right or top to bottom** (the readable
 //! rule, #291, rulings R25, R25.1 and R26). Glyphs are never rotated, so
@@ -85,19 +92,19 @@
 //!    advance, and a moved word takes room too — borrows it from a
 //!    neighbor read the same way, where it still reads forward. Its
 //!    spacing is solved within its part: `Spread` and `Fit` end where the
-//!    walk ended, `Once` and `Repeat` keep their spacing where it fits.
+//!    walk ended, `Once` keeps its spacing where it fits.
 //!    Text that ends short of the path keeps its last stretch to where
 //!    the path runs on that stretch's way ([`PathWalk::runs_on`]): past a
 //!    turn, its clusters would read backward.
 //!    Where the stretches cannot each keep to their parts, they are laid
 //!    on one from the next with one spacing (ruling R25). The gap never
 //!    goes below zero; where even no gap passes the end, the placement is
-//!    cut — whole filler copies or repeat clusters first, the text last —
+//!    cut — whole filler copies first, the text last —
 //!    and `Fit` measures text as read, every word whole and no stretch
 //!    running on into one read the other way, when it chooses its scale,
 //!    so it cuts only at `min`.
 //!
-//! On a loop this reads like a seal: the top left to right, the right
+//! A path that goes round reads like a seal: the top left to right, the right
 //! side top to bottom, the bottom left to right, the left side top to
 //! bottom. [`PlacedRun::glyphs`] keeps the walk's order, so every index
 //! into a placement still names the glyph it named.
@@ -143,10 +150,6 @@ use ring::{RingLoss, RingWork};
 /// in line heights is followed no further, and the last stretch's part
 /// ends there.
 pub(crate) const MAX_RUN_ON_STEPS: usize = 1 << 16;
-
-/// The most rounds [`PathWalk::even_out`] regroups a closed ring's
-/// stretches in.
-const EVEN_ROUNDS: usize = 4;
 
 /// The step the walk's box rule (#239 §5 step 2, ruling R9.2) takes for
 /// a `w × h` cluster from `s` along `path`, and its direction: the test
@@ -311,12 +314,14 @@ pub struct PlacedRun {
     pub glyphs: Vec<PlacedGlyph>,
     /// Whether the flow's text could not be placed whole even once: it
     /// was cut to the longest reading-order prefix that fits, or
-    /// placement stopped at [`MAX_PLACED_GLYPHS`]. A `Repeat` whose last
-    /// copy is cut, or a filler that stops short of the end, is the mode
+    /// placement stopped at [`MAX_PLACED_GLYPHS`]. A `Repeat` of ornaments
+    /// whose last copy is cut, a line of repeated letters that ends with a
+    /// part of one, or a filler that stops short of the end, is the mode
     /// working, not a truncation.
     pub truncated: bool,
     /// How far outside the outline it was given a `repeat` ring was laid,
-    /// so that every ink clears it, in points (ruling B52.2,
+    /// so that every ink clears it, in points — nothing for one of letters,
+    /// whose lines lie on the outline as a text ring's (ruling B52.2,
     /// `flow/place/clear.rs`): what the ring takes besides its line height.
     /// 0 for every other placement.
     pub pushed: f32,
@@ -328,7 +333,8 @@ pub struct PlacedRun {
 pub struct RingLayout {
     /// How much of its half each line of a two-line ring covers: from
     /// its natural width ([`LineSpan::NATURAL`]) to its whole half
-    /// ([`LineSpan::WHOLE`], the built-in). A `repeat` ring ignores it.
+    /// ([`LineSpan::WHOLE`], the built-in). A `repeat` ring ignores it, one
+    /// of letters too: its two lines are whole.
     pub span: LineSpan,
     /// The ornament closing what a two-line ring's lines leave uncovered
     /// round its junctions: its text and its color. `None` leaves those
@@ -336,7 +342,8 @@ pub struct RingLayout {
     pub sides: Option<(String, Rgba)>,
     /// A `repeat` ring's extra space between steps, canvas units (ruling
     /// R31): `0.0` sets the ornament's copies as far apart as the font
-    /// and the ring's slack do. A two-line ring ignores it.
+    /// and the ring's slack do, and a letter ring's letters as near the
+    /// font's own gap as whole copies come. A ring in another mode ignores it.
     pub spacing: f32,
     /// What a `repeat` ring lays where its outline runs steep and where
     /// it turns (#324, `format/schema.md` "Directional ring"): neither set, it is a ring of its
@@ -1006,11 +1013,6 @@ thread_local! {
     /// arithmetic, not a lay.
     #[cfg(test)]
     pub(crate) static LAST_RING_ESTIMATE: std::cell::Cell<Option<(usize, f64, f32)>> = const { std::cell::Cell::new(None) };
-    /// Test counter (ruling B17.1d): the probes of phase 2's spacing
-    /// solves, and the rounds of its regrouping, the last ring laid on
-    /// this thread began with its budget spent (`RingWork::late`).
-    #[cfg(test)]
-    pub(crate) static RING_LATE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Test counter (#310): how far past what its budget left after its
     /// hold the last ring laid on this thread was when a walk of it first
     /// found it spent (`RingWork::crossed`).
@@ -1185,9 +1187,9 @@ impl PathWalk<'_> {
         self.work.is_some_and(|work| !work.affords(self.path))
     }
 
-    /// Note that a probe of phase 2's spacing solves, or a round of its
-    /// regrouping, begins ([`RingWork::begin`], ruling B17.1d): nothing,
-    /// for a walk no budget bounds.
+    /// Note that a probe of phase 2's spacing solves begins
+    /// ([`RingWork::begin`], ruling B17.1d): nothing, for a walk no budget
+    /// bounds.
     fn begin(&self) {
         if let Some(work) = self.work {
             work.begin(self.path);
@@ -2462,7 +2464,7 @@ impl PathWalk<'_> {
     ///
     /// - [`Ends::Exactly`] (`Spread`, `Fit`): each stretch ends where its
     ///   part does, so the last ends where step 1 ended;
-    /// - [`Ends::Within`] (`Once`, `Repeat`): each keeps step 1's spacing
+    /// - [`Ends::Within`] (`Once`): each keeps step 1's spacing
     ///   where that fits its part, and takes less where not.
     ///
     /// Where the stretches cannot each keep to their parts even with no
@@ -2471,7 +2473,7 @@ impl PathWalk<'_> {
     /// R25). Spacing never goes below a zero gap: glyphs never overlap.
     /// Where even a zero gap passes the path's end, the placement is cut,
     /// the way `Fit` cuts text too long at `min` (§6.4 step 4): whole
-    /// filler copies, or repeat clusters, from the end first, and only
+    /// filler copies from the end first, and only
     /// then the text, its last-read cluster first (ruling R9.4). That is
     /// the one case in which the readable glyphs are not step 1's: they
     /// are step 1's less the clusters cut at the end.
@@ -2485,7 +2487,12 @@ impl PathWalk<'_> {
     /// `2 · SOLVE_ROUNDS` lays of what they solve, a cut a logarithmic
     /// number more. A few `Vec`s of one entry per cluster or stretch;
     /// nothing beyond the classification when no stretch is reversed.
-    fn readable(&self, walked: Walked, trace: Option<&mut Trace>) -> (Option<ShapedRun>, PlacedRun) {
+    fn readable(
+        &self,
+        walked: Walked,
+        closed: bool,
+        trace: Option<&mut Trace>,
+    ) -> (Option<ShapedRun>, PlacedRun) {
         let Walked {
             run,
             laying,
@@ -2496,7 +2503,6 @@ impl PathWalk<'_> {
             copy,
             slack,
             whole_words,
-            even,
         } = walked;
         let steps = &laying.steps;
         let walked_end = steps.last().map_or(0.0, |step| step.s + step.step);
@@ -2524,9 +2530,10 @@ impl PathWalk<'_> {
             trace.stretches = traced_stretches(&stretches, steps);
         }
         // A flow with no letter or digit — an ornament — has no reading
-        // direction: it is placed as walked (ruling R29), its rhythm whole
-        // where a reversed stretch would turn it about.
-        let reads = steps.iter().any(|step| step.letter);
+        // direction, and a `closed` ring laid here is one (`place`): it is
+        // placed as walked (ruling R29), its rhythm whole where a reversed
+        // stretch would turn it about.
+        let reads = !closed && steps.iter().any(|step| step.letter);
         if !reads || !stretches.iter().any(PathStretch::is_reversed) {
             if let Some(trace) = trace {
                 trace.laid = steps.iter().map(|step| (step.s, step.step)).collect();
@@ -2546,15 +2553,6 @@ impl PathWalk<'_> {
             end,
             self.line_height,
         );
-        let even_gap = if even {
-            let gap = self.even_out(&mut stretches, steps);
-            if let Some(trace) = trace.as_deref_mut() {
-                trace.stretches = traced_stretches(&stretches, steps);
-            }
-            gap
-        } else {
-            None
-        };
         let mut kept = vec![true; steps.len()];
         let width = |index: usize| steps[index].advance;
         let h = self.line_height;
@@ -2563,9 +2561,7 @@ impl PathWalk<'_> {
             let keep = |index: usize| kept[index];
             self.lay_reading(&stretches, width, keep, spacing, gap, end, h, |_, _, _, _| {})
         };
-        let spacing = if let Some(g) = even_gap {
-            Spacing::Uniform(g)
-        } else if measure(spacing, &kept) <= limit {
+        let spacing = if measure(spacing, &kept) <= limit {
             spacing
         } else {
             // Some stretch cannot keep its own part of the path: lay them
@@ -2603,147 +2599,6 @@ impl PathWalk<'_> {
             trace.laid = laid;
         }
         self.lay_readable(laying, &lay, run, truncated)
-    }
-
-    /// A closed ring's one gap, read as it is laid (ruling R29): the gap
-    /// that, between every two clusters in reading order and at the seam
-    /// back to the first, lays the ring exactly once round — and the
-    /// stretches regrouped so that every cluster lies where the path runs
-    /// its own stretch's way. Reversing a stretch changes which cluster
-    /// straddles a corner, and so the stretch's length; laid on one gap,
-    /// the stretches drift against the parts step 1 gave them, and a
-    /// cluster that drifts past a corner would be read the other way. So
-    /// the ring is laid, each laid cluster classified where it lies
-    /// ([`travels`](Self::travels)), and each boundary moved past the
-    /// clusters that lie on its neighbor's side — a ring's clusters are
-    /// copies of one pattern, so which ones a stretch holds matters only
-    /// in number — and laid again, until none has drifted, a bounded
-    /// number of rounds.
-    ///
-    /// A ring's budget (#310) is read before each lay, and its solves
-    /// read it before each probe ([`solve`](Self::solve)): spent before
-    /// the ring's first gap is solved, the ring is not laid on one gap
-    /// (`None`), but as a ring whose walk was solved to end at the path's
-    /// end; spent later, it keeps the gap and the stretches of the round
-    /// before. Either way it is uneven ([`RingLoss::Uneven`]).
-    ///
-    /// Cost: per round, a solve of at most `2 · SOLVE_ROUNDS` lays, one
-    /// lay more, a sort and a classification; [`EVEN_ROUNDS`] rounds.
-    fn even_out(&self, stretches: &mut [PathStretch], steps: &[Stepped]) -> Option<f32> {
-        let length = self.path.length();
-        let h = self.line_height;
-        let width = |index: usize| steps[index].advance;
-        // The gap that closes the ring as `stretches` group it, if the
-        // ring's budget affords looking for it.
-        let close = |stretches: &[PathStretch]| {
-            if self.spent() {
-                return None;
-            }
-            let seam = |g: f32| {
-                self.begin();
-                self.lay_reading(
-                    stretches,
-                    width,
-                    |_| true,
-                    Spacing::Uniform(g),
-                    0.0,
-                    length,
-                    h,
-                    |_, _, _, _| {},
-                ) + g
-                    - length
-            };
-            let at_zero = seam(0.0);
-            if self.spent() {
-                return None;
-            }
-            let guess = (-at_zero / steps.len().max(1) as f32).max(0.0);
-            Some(self.solve(seam, length, guess))
-        };
-        let Some(mut gap) = close(stretches) else {
-            self.lose(RingLoss::Uneven);
-            return None;
-        };
-        for _ in 0..EVEN_ROUNDS {
-            if self.spent() {
-                self.lose(RingLoss::Uneven);
-                break;
-            }
-            self.begin();
-            // Each cluster as laid, in path order, and its travel there.
-            let mut laid: Vec<(usize, Stepped)> = Vec::with_capacity(steps.len());
-            self.lay_reading(
-                stretches,
-                width,
-                |_| true,
-                Spacing::Uniform(gap),
-                0.0,
-                length,
-                h,
-                |index, s, step, dir| {
-                    laid.push((
-                        index,
-                        Stepped {
-                            s,
-                            step,
-                            dir,
-                            ..steps[index]
-                        },
-                    ));
-                },
-            );
-            laid.sort_by(|a, b| a.1.s.total_cmp(&b.1.s));
-            let probe: Vec<Stepped> = laid.iter().map(|(_, step)| *step).collect();
-            let mut travel = vec![Travel::Rightward; steps.len()];
-            for ((index, _), lies) in laid.iter().zip(self.travels(&probe, h)) {
-                travel[*index] = lies;
-            }
-            let round_before = stretches.to_vec();
-            let mut moved = false;
-            for k in 1..stretches.len() {
-                let (way_before, way) = (stretches[k - 1].travel, stretches[k].travel);
-                // Stretch k's clusters in path order, and k − 1's.
-                let path_order = |stretch: &PathStretch| -> Vec<usize> {
-                    if stretch.travel.is_backward() {
-                        stretch.steps.clone().rev().collect()
-                    } else {
-                        stretch.steps.clone().collect()
-                    }
-                };
-                let ahead = path_order(&stretches[k]);
-                let behind = path_order(&stretches[k - 1]);
-                let lead = ahead
-                    .iter()
-                    .take_while(|&&index| travel[index] == way_before)
-                    .count();
-                let trail = behind
-                    .iter()
-                    .rev()
-                    .take_while(|&&index| travel[index] == way)
-                    .count();
-                if lead > 0 && lead < ahead.len() {
-                    stretches[k - 1].steps.end += lead;
-                    stretches[k].steps.start += lead;
-                    moved = true;
-                } else if trail > 0 && trail < behind.len() {
-                    stretches[k - 1].steps.end -= trail;
-                    stretches[k].steps.start -= trail;
-                    moved = true;
-                }
-            }
-            if !moved {
-                break;
-            }
-            let Some(next) = close(stretches) else {
-                // The budget spent before the regrouped ring's gap was
-                // looked for: the round before stands.
-                stretches.clone_from_slice(&round_before);
-                self.lose(RingLoss::Uneven);
-                break;
-            };
-            gap = next;
-        }
-        Some(gap)
     }
 
     /// Each step's [`Travel`] (#291 step 2).
@@ -3145,8 +3000,10 @@ impl PathStretch {
 /// junctions by `span`, each junction a visible break of two word gaps
 /// (ruling R33.1). `sides` closes what the lines leave round the
 /// junctions with an ornament.
-/// A `Repeat` ring is walked whole from `start`, every stretch read
-/// forward, `layout.spacing` more between its steps.
+/// A `Repeat` ring of letters is laid as two such lines, whole copies in
+/// each and no break where they meet (ruling B63.1): `start` and
+/// `direction` do not apply to it. One of marks is walked whole from
+/// `start`, `layout.spacing` more between its steps.
 ///
 /// With `outward`, each cluster is pushed off the outline by half its
 /// extent along the outward normal, so the ring sits outside the
@@ -3280,6 +3137,21 @@ fn lay_on_closed(
             return laid;
         }
     }
+    if run.glyphs.iter().any(|glyph| glyph.letter) {
+        let laid = halves::letters::place_letter_ring(
+            run,
+            path,
+            open_spacing(layout.spacing),
+            outward,
+            flow,
+            fs,
+            ring_cap,
+            trace.as_deref_mut(),
+        );
+        if let Some(laid) = laid {
+            return (None, laid);
+        }
+    }
     let spacing = table_spacing(run, fit, flow);
     let arc = ArcPath::closed(path, start, direction, spacing);
     // A directional ring round an outline too long to lay has no runs and
@@ -3353,8 +3225,21 @@ pub(crate) fn place_on_open_capped(
     flow: &ResolvedText,
     fs: &mut FontSystemLease,
     cap: usize,
-    trace: Option<&mut Trace>,
+    mut trace: Option<&mut Trace>,
 ) -> (Option<ShapedRun>, PlacedRun) {
+    if matches!(fit, FitMode::Repeat) && run.glyphs.iter().any(|glyph| glyph.letter) {
+        let curves = curve.as_ref();
+        let spacing = open_spacing(spacing);
+        let cap = cap.min(placed_cap());
+        let laid =
+            halves::letters::place_letter_line(run, curves, spacing, flow, fs, cap, trace.as_deref_mut());
+        if let Some(laid) = laid {
+            let laid = (None, laid);
+            #[cfg(test)]
+            identity::note(&laid);
+            return laid;
+        }
+    }
     let arc = open_path(run, curve, fit, flow);
     let spacing = open_spacing(spacing);
     let laid = place(run, &arc, false, fit, spacing, false, flow, fs, cap, trace);
@@ -3686,8 +3571,7 @@ enum Ends {
     /// Where step 1 ended: `Spread` and `Fit`, whose spacing was solved
     /// to end at the path's end.
     Exactly,
-    /// Anywhere within the path, at step 1's spacing if it can: `Once`
-    /// and `Repeat`.
+    /// Anywhere within the path, at step 1's spacing if it can: `Once`.
     Within,
 }
 
@@ -3700,7 +3584,7 @@ enum Spacing {
     /// No gap anywhere: the shortest the placement can be laid.
     Zero,
     /// This gap (step 1's), less where the stretch would not fit its part
-    /// of the path with it: `Once` and `Repeat`.
+    /// of the path with it: `Once`.
     Keep(f32),
     /// The gap that ends each stretch exactly where its part of the path
     /// ends: `Spread` and `Fit`, whose step 1 was solved to fill the path.
@@ -3746,10 +3630,6 @@ struct Walked {
     /// scale was chosen so they all have room. Otherwise a word moves
     /// only where its taker finds room.
     whole_words: bool,
-    /// Whether the placement is a closed ring of whole copies, its
-    /// spacing to be even all the way round, the seam's included (ruling
-    /// R29): phase 2 solves one gap for the reading-order lay itself.
-    even: bool,
 }
 
 /// The body both placements share, over a walked path: step 1 of the
@@ -3784,14 +3664,12 @@ fn place(
     // test, the frame's cap seam's (`placed_cap`).
     let cap = cap.min(if closed { MAX_PLACED_GLYPHS } else { placed_cap() });
     let (glyphs, copy) = scaled_by(run, path, closed, fit, spacing, cap);
-    let work = RingWork::new(
-        path,
-        copy,
-        run.glyphs.iter().any(|glyph| glyph.letter),
-        run.line_height,
-        glyphs,
-        cap,
-    );
+    // A closed ring that comes here is an ornament's, or one whose letters
+    // draw nothing or whose outline is no number (`place_letter_ring`):
+    // each is placed as walked.
+    let ornament = !run.glyphs.iter().any(|glyph| glyph.letter);
+    let letters = !closed && !ornament;
+    let work = RingWork::new(path, copy, letters, run.line_height, glyphs, cap);
     let walk = |run: &ShapedRun| PathWalk {
         path,
         memo: Some(&memo),
@@ -3800,7 +3678,7 @@ fn place(
         outward,
         limit: path.length() + end_slack(path.length()),
         level: false,
-        ornament: !run.glyphs.iter().any(|glyph| glyph.letter),
+        ornament,
         baseline: run.baseline(),
         pins: &[],
     };
@@ -3818,7 +3696,8 @@ fn place(
     work.lay_again();
     let mut trace = trace;
     let glyphs_read = trace.as_deref_mut().filter(|trace| !trace.loss_only);
-    let placed = fs.unlocked(|| walk(walked.run.as_ref().unwrap_or(run)).readable(walked, glyphs_read));
+    let placed =
+        fs.unlocked(|| walk(walked.run.as_ref().unwrap_or(run)).readable(walked, closed, glyphs_read));
     work.placed(placed.1.glyphs.len());
     let spent = work.spent(path);
     #[cfg(any(test, fuzzing))]
@@ -3855,20 +3734,27 @@ fn place(
             held: work.held_again(),
             again: spent.saturating_sub(before_again),
         };
-        if closed {
-            LAST_RING.with(|last| last.set(Some(laid)));
-            RING_CROSSED.with(|crossed| crossed.set(work.crossed()));
-            RING_LATE.with(|late| late.set(work.late()));
-            if work.loss().is_some() {
-                RINGS_STOPPED.with(|count| count.set(count.get() + 1));
-            }
-        } else {
-            LAST_OPEN.with(|last| last.set(Some((laid, work.crossed(), work.late()))));
-        }
+        note_laid(closed, laid, work.crossed(), work.late());
     }
-    #[cfg(test)]
-    GLYPHS_PLACED.with(|count| count.set(count.get() + placed.1.glyphs.len()));
     placed
+}
+
+/// Records a placement as laid, along a closed path or an open one: how
+/// far past its budget it was when a walk found it spent, and along an
+/// open path how often phase 2's solves began with it spent — a closed one
+/// has no such solves.
+#[cfg(test)]
+fn note_laid(closed: bool, laid: LastRing, crossed: Option<usize>, late: usize) {
+    GLYPHS_PLACED.with(|count| count.set(count.get() + laid.placed));
+    if closed {
+        LAST_RING.with(|last| last.set(Some(laid)));
+        RING_CROSSED.with(|last| last.set(crossed));
+        if laid.loss.is_some() {
+            RINGS_STOPPED.with(|count| count.set(count.get() + 1));
+        }
+    } else {
+        LAST_OPEN.with(|last| last.set(Some((laid, crossed, late))));
+    }
 }
 
 /// What a placement of `run` along `path` (`closed`, or open) in `fit`
@@ -3946,7 +3832,6 @@ fn once_text(run: &ShapedRun, walk: &PathWalk<'_>, gap: f32) -> (Walked, Option<
         copy: 1,
         slack: 0.0,
         whole_words: false,
-        even: false,
     };
     (walked, next)
 }
@@ -4041,7 +3926,6 @@ fn once<'p>(
         copy: copy.len(),
         slack: 0.0,
         whole_words: false,
-        even: false,
     }
 }
 
@@ -4123,9 +4007,7 @@ fn repeat(run: &ShapedRun, walk: &PathWalk<'_>, gap: f32, closed: bool) -> Walke
     if let (Some((laying, _)), Some(work)) = (&closing, walk.work) {
         work.closed(laying.glyphs.len());
     }
-    // A closed ring's walk ends where its spacing was solved to; phase 2
-    // solves its spacing again as the ring is read (`Walked::even`).
-    let even = closing.is_some();
+    // A closed ring's walk ends where its spacing was solved to.
     let (glyphs, truncated, gap, ends) = match closing {
         Some((glyphs, gap)) => (glyphs, false, gap, Ends::Exactly),
         None => (glyphs, truncated, gap, Ends::Within),
@@ -4141,7 +4023,6 @@ fn repeat(run: &ShapedRun, walk: &PathWalk<'_>, gap: f32, closed: bool) -> Walke
         copy: 1,
         slack: 0.0,
         whole_words: false,
-        even,
     }
 }
 
@@ -4750,7 +4631,6 @@ fn fit_to<'p>(
         let walked = Walked {
             slack,
             whole_words: scale > least,
-            even: false,
             ..spread(placed_run, &placed_walk, slack)
         };
         // Its read measured as phase 2 would lay it, which reads no budget

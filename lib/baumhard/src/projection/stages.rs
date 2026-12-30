@@ -918,7 +918,8 @@ impl Projector {
                     offset_outline(&node_outline, grown)
                 };
                 // A `repeat` ring is laid clear of its outline by its
-                // inks (ruling B52.2), so a text's are read before it is.
+                // inks (rulings B52.2 and B63.1), so they are read before
+                // it is.
                 let clear = matches!(ring.fit, FitMode::Repeat) && !layout.directional.is_set();
                 let inked = clear.then(|| ring_inked(&input, true, was_inked.take(), fonts));
                 let params = (&path, frame.start, frame.direction, &ring.fit, &layout, &text);
