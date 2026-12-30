@@ -231,49 +231,54 @@ fn test_far_line_dragged_across_a_limit_changes_once() {
     }
 }
 
-/// Dragging one line across the distance lays no other line of its hub
-/// again, and moves none: the line stays among those that leave its side.
+/// A line dragged across the distance leaves its place among the lines on
+/// its node's side to them, and takes it again when it comes back (#427):
+/// another there is drawn, far or near, as in a map projected with it so,
+/// which without the first is a straighter one. A line on another side is
+/// not written again.
+///
+/// Controls, each seen red: a far line that keeps its place; its side not
+/// fanned again when it leaves.
 #[test]
-fn test_far_line_crossing_moves_no_other_line() {
+fn test_far_line_crossing_leaves_its_neighbors_its_room() {
     let small = json!({"min_size": [100.0, 50.0]});
-    let links = json!([{"to": 2}, {"to": 3}]);
-    let mut p = Projected::new(load_map(json!({"defaults": {"far_beyond": 900.0}, "nodes": [
-        node(1, None, merged(small.clone(), json!({"links": links}))),
-        node(2, None, merged(small.clone(), json!({"position": [980.0, 0.0]}))),
-        node(3, None, merged(small, json!({"position": [500.0, 400.0]}))),
-    ]})));
-    let one = ident(&p.doc, 1);
-    let ids: Vec<NodeId> = one
-        .children(p.doc.tree().arena())
-        .filter(|&id| {
-            p.projector
-                .units
-                .get(&id)
-                .is_some_and(|u| matches!(u.body, UnitBody::Line(_)))
-        })
-        .collect();
-    let [moved, other] = ids[..] else { panic!("two lines") };
-    let before = p.projector.curve(other).unwrap().to_vec();
+    let map = |links: Value, x: f32| {
+        load_map(json!({"defaults": {"far_beyond": 900.0}, "nodes": [
+            node(1, None, merged(small.clone(), json!({"links": links}))),
+            node(2, None, merged(small.clone(), json!({"position": [x, 0.0]}))),
+            node(3, None, merged(small.clone(), json!({"position": [700.0, 200.0]}))),
+            node(4, None, merged(small.clone(), json!({"position": [0.0, 500.0]}))),
+        ]}))
+    };
+    let all = json!([{"to": 3}, {"to": 4}, {"to": 2}]);
+    let mut p = Projected::new(map(all.clone(), 980.0));
+    let ids = kids(&p.doc, ident(&p.doc, 1), DocKind::Link);
+    let [beside, below, moved] = ids[..] else { panic!("three lines") };
+    let curve = |p: &Projected| p.projector.curve(beside).unwrap().to_vec();
+    let alone = curve(&Projected::new(map(json!([{"to": 3}, {"to": 4}]), 980.0)));
+    let fanned = curve(&p);
+    assert_ne!(fanned, alone, "precondition: the two share a side");
     // A nudge that keeps the order at the hub and its side.
     for (x, want) in [(1_020.0, true), (980.0, false)] {
-        let node = ident(&p.doc, 2);
         let mutation = single(
             DocKind::Node,
             DocMutation::Node(NodeOp::SetPosition(Vec2::new(x, 0.0))),
         );
+        let node = vec![ident(&p.doc, 2)];
         p.doc
             .apply(
-                request(mutation, vec![node], "move"),
+                request(mutation, node, "move"),
                 crate::document::writer::ChangeSource::Action,
             )
             .unwrap();
         let changes = p.sync();
         assert_eq!(far(&p, moved), want);
-        assert_eq!(p.projector.curve(other).unwrap(), before, "the other line stands");
+        assert_eq!(curve(&p) == alone, want, "{x}: it has the side alone");
+        assert_eq!(curve(&p) == fanned, !want, "{x}: it shares the side");
         for layer in Layer::HIT_ORDER {
             for (glyph, _) in changes.journal(layer).touched() {
                 let of = p.projector.element_of(layer, glyph);
-                assert_ne!(of, Some(other), "not written again");
+                assert_ne!(of, Some(below), "not written again");
             }
         }
         p.check().unwrap();

@@ -1252,22 +1252,79 @@ pub(crate) fn label_center(path: &[Curve], t: f32, offset: f32) -> Vec2 {
     point + left_normal(tangent) * offset
 }
 
-/// Where along `outline`'s perimeter it faces `toward`, another node's
-/// center: where the ray from the outline's own center through it leaves
-/// the outline, as an arc length from the start of its top side,
-/// clockwise; and the perimeter's length. Cost: one arc-length walk of the
-/// outline (a table for an ellipse), and a nearest-point search.
-pub(crate) fn outline_facing(outline: &Outline, toward: Vec2) -> (f32, f32) {
-    let arc = outline_arc(outline);
-    (arc.nearest(ray_exit(outline, toward)), arc.length())
+/// Where a far line's voice starts (#427).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Stand {
+    /// The point its trail's path leaves from, clear of its node's rings.
+    pub(crate) point: Vec2,
+    /// The way out of the node there.
+    pub(crate) normal: Vec2,
+    /// How far back toward the node its first mark may stand, to keep its
+    /// line's gap from the rings and no more.
+    pub(crate) back: f32,
 }
 
-/// The point `s` along `outline`'s perimeter ([`outline_facing`]), and the
-/// outward normal there. Cost: one arc-length walk of the outline and a
-/// lookup.
-pub(crate) fn outline_point(outline: &Outline, s: f32) -> (Vec2, Vec2) {
-    let point = outline_arc(outline).offset_at(s, 0.0);
-    (point.point, point.normal)
+/// A node's outline, once round it, and how far its rings stand out past
+/// it: what a voice bound to no side starts from (#427).
+#[derive(Debug)]
+pub(crate) struct Rim<'a> {
+    outline: &'a Outline,
+    /// Clockwise from the start of its top side.
+    round: ArcPath,
+    /// How far the box round the rings lies past the outline's: on the
+    /// left and at the top, and on the right and at the bottom.
+    past: [Vec2; 2],
+}
+
+impl<'a> Rim<'a> {
+    /// The rim of a node of this `outline`, the box round whose rings'
+    /// inks is `reach`. O(1), but for an ellipse its arc-length table.
+    pub(crate) fn new(outline: &'a Outline, reach: Rect) -> Self {
+        let start = StartPoint {
+            edge: Edge::Top,
+            at: 0.0,
+        };
+        let rect = outline.rect();
+        Rim {
+            outline,
+            round: ArcPath::closed(outline, start, Direction::Clockwise, POINT_TABLE_SPACING),
+            past: [rect.origin - reach.origin, reach.max() - rect.max()].map(|p| p.max(Vec2::ZERO)),
+        }
+    }
+
+    /// How long it is.
+    pub(crate) fn length(&self) -> f32 {
+        self.round.length()
+    }
+
+    /// Where along it it faces `toward`, another node's center: where the
+    /// straight way there from its own center leaves it. O(1), but for an
+    /// ellipse a nearest-point search.
+    pub(crate) fn facing(&self, toward: Vec2) -> f32 {
+        self.round.nearest(ray_exit(self.outline, toward))
+    }
+
+    /// Where along it is nearest `point`. O(1), but for an ellipse a search.
+    pub(crate) fn nearest(&self, point: Vec2) -> f32 {
+        self.round.nearest(point)
+    }
+
+    /// Where a voice starts `along` it, taken once round it: off the
+    /// outline as far as the rings stand out past it there. O(1), but for
+    /// an ellipse a lookup.
+    pub(crate) fn stand(&self, along: f32) -> Stand {
+        let at = self
+            .round
+            .offset_at(along.rem_euclid(self.length().max(f32::MIN_POSITIVE)), 0.0);
+        let [before, after] = self.past;
+        let out = |n: f32, before: f32, after: f32| n * n * if n < 0.0 { before } else { after };
+        let back = out(at.normal.x, before.x, after.x) + out(at.normal.y, before.y, after.y);
+        Stand {
+            point: at.point + at.normal * back,
+            normal: at.normal,
+            back,
+        }
+    }
 }
 
 /// The inverse of [`label_center`]: the label place nearest `point` on
@@ -1298,16 +1355,6 @@ pub(crate) fn label_at(path: &[Curve], point: Vec2) -> (f32, f32) {
 /// height. O(its glyphs).
 pub(crate) fn run_size(run: &crate::flow::ShapedRun) -> Vec2 {
     Vec2::new(run.glyphs.iter().map(|g| g.advance).sum(), run.line_height)
-}
-
-/// `outline` walked once clockwise from the start of its top side: what
-/// a voice's start along the perimeter is measured on.
-fn outline_arc(outline: &Outline) -> ArcPath {
-    let start = StartPoint {
-        edge: Edge::Top,
-        at: 0.0,
-    };
-    ArcPath::closed(outline, start, Direction::Clockwise, POINT_TABLE_SPACING)
 }
 
 /// A path that leaves a node, as the voices there keep clear of it

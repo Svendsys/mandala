@@ -69,4 +69,5 @@ mod steps_tests;
 pub mod support;
 /// Far voices: what a far line draws at its ends (#421).
 #[cfg(test)]
+mod voice_place_tests;
 mod voice_tests;

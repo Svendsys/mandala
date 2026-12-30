@@ -159,6 +159,14 @@ pub struct Projector {
     /// Where each drawn connector's and link's glyphs and label are:
     /// what a node's region finds the paths it hides by (#332).
     pub(crate) path_cells: behind::PathCells,
+    /// Where each far line's four texts would be with nothing in their way
+    /// ([`state::FarState::still`]), by the line, an index a text: what the
+    /// voices at other nodes keep theirs clear of (#427).
+    pub(crate) stills: [hit::BodyIndex; 4],
+    /// By each node with voices, the box round every place they last
+    /// looked for other nodes and other voices' texts in: where a change of
+    /// either leans them again (#427).
+    pub(crate) looks: hit::BodyIndex,
     /// Each label a unit projects, and that unit: what
     /// [`Projector::label_pos`] reads.
     pub(crate) label_hosts: FxHashMap<NodeId, NodeId>,

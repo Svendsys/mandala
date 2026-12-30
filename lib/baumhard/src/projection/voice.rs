@@ -5,11 +5,14 @@
 //! its way to the other node — its *trail* — and past them, small and in
 //! its color, the first words of the node it leads to.
 //!
-//! What keeps the voices of a map apart: two at one node each turn a
-//! little from their own way where they would meet, by what `Taken`
-//! holds of what is round the node; the two of one line, which face each
+//! What keeps the voices of a map apart: one starts where its node's
+//! outline faces the other node, and moves along it, and turns, where it
+//! would meet what `Taken` holds of what is round the node — the
+//! lines there, the voices placed before it — or its texts would meet
+//! another node, or the place of a text of a voice elsewhere with nothing
+//! in its way (`Projector::lean`). The two of one line, which face each
 //! other, draw no more than fits between them as they lie, and neither
-//! turns to where it would reach past its share of the air between them
+//! goes where it would reach past its share of the air between them
 //! (`Projector::face`, `furthest`).
 
 use glam::Vec2;
@@ -22,15 +25,17 @@ use crate::document::resolve::{resolve_text_in, Binding, Input as DocInput, Reso
 use crate::document::values::{FontSize, Rgba};
 use crate::engine::tree::Tree;
 use crate::flow::{Curve, Rect, TrailEnd};
-use crate::projection::geometry::{left_normal, reach};
+use crate::projection::geometry::{left_normal, reach, Stand};
 use crate::projection::input::{ProjectionInput, Reads};
-use crate::projection::state::{Attach, Lean};
 
 /// How long a trail is, in sizes of the line's glyphs, and the fewest and
 /// the most inks it is made of.
 pub(crate) const LENGTH: f32 = 6.5;
 const FEWEST: usize = 7;
 const MOST: usize = 24;
+
+/// The fewest beats its trail is shortened to before its words go.
+pub(crate) const SHORTEST: usize = 5;
 
 /// How much wider its last gap is than its first, as a share of the
 /// size: a line coming apart.
@@ -243,31 +248,25 @@ pub(crate) fn words(
     None
 }
 
-/// The path a trail about `length` long takes from `attach`: straight out
-/// of its side, then straight toward `toward`, turned by `turn` from there;
+/// The path a trail about `length` long takes from `stand`: straight out
+/// of its node, then straight toward `toward`, turned by `turn` from there;
 /// a `straight` line's straight there from the start.
-pub(crate) fn trail_path(
-    attach: &Attach,
-    turn: f32,
-    toward: Vec2,
-    length: f32,
-    straight: bool,
-) -> Vec<Curve> {
-    let way = (toward - attach.point).try_normalize().unwrap_or(attach.normal);
+pub(crate) fn trail_path(stand: &Stand, turn: f32, toward: Vec2, length: f32, straight: bool) -> Vec<Curve> {
+    let way = (toward - stand.point).try_normalize().unwrap_or(stand.normal);
     let way = Vec2::from_angle(turn).rotate(way);
     // Never back over its own node.
-    let across = way - attach.normal * way.dot(attach.normal);
+    let across = way - stand.normal * way.dot(stand.normal);
     let way = match across.try_normalize() {
-        Some(across) if way.dot(attach.normal) < LEAST_OUTWARD => {
-            attach.normal * LEAST_OUTWARD + across * (1.0 - LEAST_OUTWARD * LEAST_OUTWARD).sqrt()
+        Some(across) if way.dot(stand.normal) < LEAST_OUTWARD => {
+            stand.normal * LEAST_OUTWARD + across * (1.0 - LEAST_OUTWARD * LEAST_OUTWARD).sqrt()
         }
         _ => way,
     };
-    let from = attach.point;
+    let from = stand.point;
     if straight {
         return vec![Curve::Line(from, from + way * length)];
     }
-    let bend = from + attach.normal * (LEAN * length);
+    let bend = from + stand.normal * (LEAN * length);
     let to = bend + way * (LEAN * length);
     vec![Curve::Quadratic(from, bend, to)]
 }
@@ -335,13 +334,14 @@ const LEVEL: f32 = 0.1;
 /// trail's sizes.
 const LABEL_GAP: f32 = 0.1;
 
-/// The ways a voice may leave its node, the nearest its line's own first:
-/// from its side's middle on its own way, then ever further along the
-/// side, no more than `half` from the middle, and ever further turned, by
-/// [`TURN_STEP`] at a time as far as [`TURNS`] steps either way. One
-/// `outward`, `1.0` or `-1.0` along the side, is where the way itself goes,
-/// and is the nearer of the two. O([`WAYS`]).
-pub(crate) fn ways(points: f32, half: f32, outward: f32) -> Vec<Lean> {
+/// The ways a voice may leave its node, the nearest its own first, each
+/// how far along its side or its node's outline it starts from its own
+/// place and how far it turns: ever further along, no more than `half`
+/// either way, and ever further turned, by [`TURN_STEP`] at a time as far
+/// as [`TURNS`] steps either way. One `outward`, `1.0` or `-1.0` along, is
+/// where the way itself goes, and is the nearer of the two; neither is with
+/// `0.0`. O([`WAYS`]).
+pub(crate) fn ways(points: f32, half: f32, outward: f32) -> Vec<(f32, f32)> {
     let step = (0.5 * points).max(half / SHIFTS as f32);
     let shifts = (half / step) as i32;
     let mut ways = Vec::with_capacity(WAYS);
@@ -352,24 +352,26 @@ pub(crate) fn ways(points: f32, half: f32, outward: f32) -> Vec<Lean> {
             // one turned far points elsewhere: a turn costs ever more.
             let along = shift.unsigned_abs() as f32 * if back { 3.0 } else { 2.0 };
             let turned = turn.unsigned_abs() as f32;
-            let lean = Lean {
-                along: shift as f32 * step,
-                turn: turn as f32 * TURN_STEP,
-            };
-            ways.push((along + turned + 0.25 * turned * turned, lean));
+            let way = (shift as f32 * step, turn as f32 * TURN_STEP);
+            ways.push((along + turned + 0.25 * turned * turned, way));
         }
     }
     ways.sort_by(|a, b| a.0.total_cmp(&b.0));
-    ways.into_iter().map(|(_, lean)| lean).collect()
+    ways.into_iter().map(|(_, way)| way).collect()
 }
 
 /// Six degrees.
 const TURN_STEP: f32 = std::f32::consts::PI / 30.0;
 const TURNS: i32 = 12;
-/// The most steps along its side a voice starts from the middle.
+/// The most steps along its side or its outline a voice starts from its own
+/// place.
 const SHIFTS: i32 = 8;
 /// The most ways a voice may take.
 const WAYS: usize = (2 * SHIFTS as usize + 1) * (2 * TURNS as usize + 1);
+
+/// How many beats over something else a text over another node, or where a
+/// voice elsewhere has one, counts as: hidden, or unread.
+pub(crate) const TEXT_MET: usize = 4;
 
 /// The air two facing voices leave between them, in their sizes.
 pub(crate) const FACING_AIR: f32 = 1.5;

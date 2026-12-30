@@ -301,11 +301,11 @@ pub(crate) struct LineState {
 }
 
 /// How a far line's trail leaves its node (#427): the free room it takes
-/// there. Nothing for one that leaves as its line would.
+/// there.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Lean {
-    /// How far along its side it starts from the side's middle.
-    pub(crate) along: f32,
+    /// Where it starts.
+    pub(crate) stand: super::geometry::Stand,
     /// How far its way turns from the way to the other node.
     pub(crate) turn: f32,
 }
@@ -346,6 +346,9 @@ pub(crate) struct Attach {
     pub(crate) node: NodeId,
     /// The side, never [`Anchor::Auto`](crate::document::values::Anchor::Auto).
     pub(crate) side: crate::document::values::Anchor,
+    /// Whether the side was found, not set: a far line's voice is bound to
+    /// none (#427).
+    pub(crate) free: bool,
     /// The side's midpoint.
     pub(crate) point: Vec2,
     /// The side's outward normal.
@@ -377,7 +380,8 @@ pub(crate) struct EndState {
     /// Its label.
     pub(crate) label: LabelState,
     /// Where its words center, once placed, or its trail's last ink, or,
-    /// with neither, where it is anchored.
+    /// with neither, where it is anchored; at the end of a line of one mark,
+    /// that mark.
     pub(crate) center: Option<Vec2>,
 }
 
@@ -388,16 +392,27 @@ pub(crate) struct FarState {
     pub(crate) end: [EndState; 2],
     /// The nodes whose voices' junction each end is in.
     pub(crate) at: [Option<NodeId>; 2],
-    /// Where each end's trail starts on
-    /// its side and how far it turns from the way to the other node, to
-    /// keep clear of what is there.
+    /// Where each end's voice starts with nothing in its way: where its
+    /// node's outline faces the other node, or, at a set anchor, at that
+    /// side's middle (#427).
+    pub(crate) own: [super::geometry::Stand; 2],
+    /// Where each end's trail starts and how far it turns, to keep clear of
+    /// what is there.
     pub(crate) lean: [Lean; 2],
-    /// How far each end may reach on the
-    /// way between where the line is anchored at its nodes, whichever way
-    /// its trail turns.
+    /// The place its texts would take with nothing in their way — the
+    /// words at its start, the label there, and those at its end — which
+    /// the voices at other nodes keep their texts clear of (#427), as
+    /// [`Projector::stills`](super::Projector) holds them.
+    pub(crate) still: [Option<Rect>; 4],
+    /// Whether its nodes nearly touch, so its ends share one mark in the
+    /// middle between them, its start's (#427).
+    pub(crate) shared: bool,
+    /// How far each end may reach from where it starts on the way to where
+    /// the other does, whichever way its trail turns.
     pub(crate) room: [f32; 2],
-    /// Its runs as laid, in its voices' slots' order: what its hide stage leaves its glyphs behind other
-    /// nodes out of, as it does of [`LineState::laid`].
+    /// Its runs as laid, in its voices' slots' order: what its hide stage
+    /// leaves its glyphs behind other nodes out of, as it does of
+    /// [`LineState::laid`].
     pub(crate) laid: [Option<GlyphRunData>; 6],
 }
 
@@ -433,15 +448,8 @@ impl UnitBody {
         }
     }
 
-    /// The two voices the unit draws in place of a path (#421). O(1).
-    pub(crate) fn far(&self) -> Option<&FarState> {
-        match self {
-            UnitBody::Line(line) => line.far.as_deref(),
-            _ => None,
-        }
-    }
-
-    /// [`Self::far`], to change.
+    /// The two voices the unit draws in place of a path (#421), to change.
+    /// O(1).
     pub(crate) fn far_mut(&mut self) -> Option<&mut FarState> {
         match self {
             UnitBody::Line(line) => line.far.as_deref_mut(),
