@@ -640,7 +640,7 @@ fn test_projection_a_lone_line_of_words_draws_as_before() {
     let mut wrong = Vec::new();
     for (text, middles) in ["because ", "כל נחלים "].into_iter().zip(LONE) {
         let cases = sides.iter().flat_map(|sides| places.map(|at| (*sides, at)));
-        for ((sides, (x, y)), middle) in cases.zip(middles.chunks_exact(2)) {
+        for ((sides, (x, y)), middle) in cases.zip(middles.as_chunks::<2>().0) {
             let stand = Stand {
                 at: Vec2::new(x, y),
                 sides,
