@@ -283,6 +283,16 @@ fn test_the_structured_loader_seeds_hold_the_shapes_they_are_named_for() {
                         })
                     })
             }
+            // Two nodes, one over the other, and far lines alone between
+            // them by the thousand (#436): each timed the fuzz target out
+            // while their voices were laid again and again, or, with no
+            // room round their nodes, looked at one another.
+            n if n.starts_with("many_far_lines_") => {
+                got.outcome.ends_with(": loaded")
+                    && nodes.len() == 2
+                    && nodes[0].links.len() >= 1000
+                    && nodes[0].link_tails.iter().all(|tail| tail == r#", "far": true"#)
+            }
             // A map with a background that loads (V1-B12): a literal,
             // and a theme variable. `check_generated` draws the
             // background, after its own steps, so it is read from there.

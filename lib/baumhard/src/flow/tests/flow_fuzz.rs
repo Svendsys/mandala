@@ -454,8 +454,8 @@ impl InputWork {
     /// a ring its cap cut short: properties. A ring cut
     /// (`PlacedRun::truncated`) that kept a whole copy was stopped by its
     /// cap, and says so: the one cut that reports nothing is the path's,
-    /// of a ring too short for one copy, which keeps less than a copy (of
-    /// letters, not each of its letters). A
+    /// of a ring too short for one copy, which lacks a letter or a mark of
+    /// it, however many glyphs it lays. A
     /// ring its budget stopped after whole copies is not cut — it keeps
     /// them, unclosed — so this does not see it; the ring grid's silence
     /// check does (`ring_budget_tests`, ruling B17.1c).
@@ -505,15 +505,16 @@ impl InputWork {
         }
         // A ring of letters too short for one copy lays the marks between
         // two copies at both its meetings: its glyphs may count a copy where
-        // it lacks a letter of one (#425).
-        let lettered = || {
-            let mut left: BTreeSet<usize> = (0..copy).filter(|&i| run.glyphs[i].letter).collect();
+        // it lacks a letter of one, or a mark (#425). A line drops its spaces
+        // where it parts, so those are not counted.
+        let whole = || {
+            let mut left: BTreeSet<usize> = (0..copy).filter(|&i| !run.glyphs[i].blank).collect();
             placed.glyphs.iter().for_each(|g| {
                 left.remove(&(g.glyph as usize));
             });
             left.is_empty()
         };
-        if placed.truncated && copy > 0 && placed.glyphs.len() >= copy && lettered() && trace.ring.is_none() {
+        if placed.truncated && copy > 0 && placed.glyphs.len() >= copy && whole() && trace.ring.is_none() {
             return Err(format!(
                 "{what}: a ring cut at {} glyphs of {copy} a copy, its cap {cap}, reported nothing: capped silently",
                 placed.glyphs.len()
