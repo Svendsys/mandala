@@ -1139,7 +1139,7 @@ place of its frame one input in four. The harnesses lay it at most
 `MAX_RING_GLYPHS` (154) glyphs, the most whose budget fits an input
 (rulings B17.2a, B17.2b): its whole text round its whole outline, so
 that a ring far from the origin is walked there, over fewer glyphs,
-where a map's cap would budget it 196,608,000 steps. Every placement
+where a map's cap would budget it 26,214,400 steps. Every placement
 along an open path, and a connector's whole-glyph pattern
 (`place_pitched`), is budgeted as a ring is since #313, so each is an
 input's one budgeted placement as well: flow_raw lays one along its line

@@ -62,8 +62,8 @@
 //! frame's outermost outline grown from it, as it holds every coordinate
 //! (`drawn_bound`, `outline_reach`). The cap of a placement (R41) bounds
 //! its glyphs, not their work: a ring's work is its glyphs times its
-//! path's reads a glyph, and its budget bounds that, 196,608,000 glyph
-//! steps at the cap (ruling B17.2c), far past the timeout. Inside the
+//! path's reads a glyph, and its budget bounds that, 26,214,400 glyph
+//! steps at the most (ruling B17.2c, #410), far past the timeout. Inside the
 //! extent an `f32` point is a thousandth of a unit or finer, and a glyph's
 //! ink is set apart from the last in a few reads; 10¹⁰ out a point is a
 //! thousand units from the next, and each glyph of a ring of dots read its
@@ -627,11 +627,11 @@ pub const MOST_RING_GLYPHS: usize = (INPUT_STEPS / RING_LAYS_A_CHECK - RING_SETU
 const RING_STEP_NANOS: u64 = 8_900;
 
 /// The most glyph steps a `Repeat` ring's lays in search of its push
-/// (`flow::place_ring_clear`: at most eleven, most rings' one or two) may
+/// (`flow::place_ring_clear`: at most twelve, most rings' one or two) may
 /// take together in one projection (#400), 168,539: what laid
 /// [`RING_LAYS_A_CHECK`] times takes no longer than an input's share of the
 /// timeout, at [`RING_STEP_NANOS`] a step. Not bounded before the ring is
-/// laid: eleven lays each at the most of [`RING_STEPS_A_GLYPH`] would run
+/// laid: twelve lays each at the most of [`RING_STEPS_A_GLYPH`] would run
 /// past it, and no ring does that. Of 2,223 rings the bound admits — 39
 /// texts, ornaments, letters, emoji and code points no face draws, at 0.05
 /// and 0.25 of their node, spaced 0, 0.25 and 1, round an ellipse, a sharp

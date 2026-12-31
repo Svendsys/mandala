@@ -3767,6 +3767,15 @@ impl Work {
         work
     }
 
+    /// Hold its budget to what a ring round an outline may take
+    /// ([`MOST_RING_STEPS`](super::ring::MOST_RING_STEPS), #410): one of
+    /// repeated letters.
+    pub(super) fn round_an_outline(self) -> Self {
+        self.budget
+            .set(self.budget.get().min(super::ring::most_ring_steps()));
+        self
+    }
+
     /// Count `steps` glyph steps taken.
     pub(super) fn take(&self, steps: usize) {
         // The part of the take past the budget less what is held back for

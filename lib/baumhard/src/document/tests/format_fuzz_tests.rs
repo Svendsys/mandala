@@ -204,7 +204,7 @@ fn test_a_ring_past_the_body_index_cells_is_projected() {
 /// thousand units from the next, and each glyph read its path a thousand
 /// times setting its ink apart from the last, in every projection the
 /// check made. The cap bounds a ring's glyphs, not their work, which its
-/// budget does, 196,608,000 steps at the cap (ruling B17.2c), past the
+/// budget does, 26,214,400 steps at the most (ruling B17.2c, #410), past the
 /// timeout. The map is outside the bound on both counts: its ring lies
 /// past the extent (ruling B47.1: the bound holds a frame's outline within
 /// it, as every coordinate), and lays past `MOST_RING_GLYPHS` (ruling

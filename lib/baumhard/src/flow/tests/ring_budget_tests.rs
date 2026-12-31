@@ -10,7 +10,7 @@ use glam::Vec2;
 
 use crate::document::values::{Direction, Edge, FitMode, Percent, Shape, StartPoint};
 use crate::flow::place::halves::{BUDGET_OVERRIDE, PAST_BUDGET};
-use crate::flow::place::ring::{phase_two_steps, ring_overshoot, RingLoss};
+use crate::flow::place::ring::{phase_two_steps, ring_overshoot, RingLoss, MOST_RING_STEPS_OVERRIDE};
 use crate::flow::place::{place_on_closed_capped, Trace, LAST_RING, RING_CROSSED};
 use crate::flow::tests::halves_tests::with_seam;
 use crate::flow::tests::support::{real_run, style, with_fonts};
@@ -748,4 +748,36 @@ fn test_flow_ring_budget_a_copy_of_long_words_is_parted_in_step_with_it() {
         twice < once * 5 / 2,
         "{twice} steps for twice the copy, against {once}"
     );
+}
+
+/// #410: a ring round an outline takes the most a ring may
+/// ([`MOST_RING_STEPS`](crate::flow::place::ring::MOST_RING_STEPS)) and its
+/// overshoot, whatever its size and place: of marks and of letters, round
+/// every one of [`outlines`] at the cap a map lays it with, the most set at
+/// 300,000 for the test. Rings of marks 10¹⁸ across would take more, and are
+/// stopped there, and say so; those that report nothing are laid as they
+/// are with no such bound.
+///
+/// Controls: a ring of marks' budget not held to the most, red (budgeted
+/// 3,765,000 round the ellipse of 2,000); a letter ring's, red (2,727,000).
+#[test]
+fn test_flow_ring_budget_a_ring_takes_the_most_a_ring_may_wherever_it_lies() {
+    const MOST: usize = 300_000;
+    let mut stopped = 0;
+    for (what, far, shape) in outlines() {
+        for text in ["·", "ab "] {
+            let laid = with_seam(&MOST_RING_STEPS_OVERRIDE, MOST, || {
+                ring(text, &shape, true, None, MAX_PLACED_GLYPHS)
+            });
+            let what = format!("{text:?} round the {what}");
+            let allowed = MOST + ring_overshoot(laid.copy, laid.tables, 0);
+            assert!(laid.budget <= MOST, "{what}: budgeted {}", laid.budget);
+            assert!(laid.spent <= allowed, "{what}: {} past {allowed}", laid.spent);
+            if far {
+                assert!(laid.loss.is_some(), "{what}: stopped silently");
+                stopped += usize::from(laid.spent > MOST - MOST / 10);
+            }
+        }
+    }
+    assert!(stopped > 0, "precondition: the bound stops some ring");
 }

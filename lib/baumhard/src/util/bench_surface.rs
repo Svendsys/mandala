@@ -374,7 +374,17 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
         ),
         (
             "flow/tests/clear_tests.rs",
+            "test_flow_clear_a_ring_its_floats_cannot_measure_is_laid_once",
+            Unconverted,
+        ),
+        (
+            "flow/tests/clear_tests.rs",
             "test_flow_clear_an_ink_is_short_where_it_reaches_into_the_outline",
+            Unconverted,
+        ),
+        (
+            "flow/tests/clear_tests.rs",
+            "test_flow_clear_the_lays_of_one_ring_share_its_bound",
             Unconverted,
         ),
         (
@@ -411,6 +421,11 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
             "flow/tests/directional_tests.rs",
             "test_flow_directional_lays_no_less_for_more_budget",
             CannotCompileIntoTheLibrary,
+        ),
+        (
+            "flow/tests/pitch_tests.rs",
+            "test_flow_pitched_says_where_it_passes_a_loop",
+            Unconverted,
         ),
         (
             "flow/tests/pitch_tests.rs",
