@@ -85,6 +85,11 @@ pub(crate) use place::halves::inked;
 /// What a frame may take past its budget, and past a harness's ceiling.
 #[cfg(test)]
 pub(crate) use place::halves::overshoot_steps;
+/// The glyphs read on this thread to find the faces of runs' spans, a
+/// test counter: what the projection's test of a ring of many spans
+/// counts (#424).
+#[cfg(test)]
+pub(crate) use place::halves::BAND_GLYPHS;
 /// The last frame laid by halves on this thread, its text's glyphs and its
 /// work, a test counter: what the projection harness's bound holds a text
 /// frame's work to (ruling B47.3).
