@@ -505,3 +505,48 @@ fn test_each_console_line_that_opens_an_editor_opens_it() {
     console(init, "color picker off");
     assert_eq!(open(init), Vec::<String>::new());
 }
+
+/// `scene.hit_test` names what is drawn at the point it was asked
+/// about, in canvas units and in surface pixels, and nothing far off
+/// the map. The camera is moved first, so the two spaces differ.
+#[test]
+fn test_scene_hit_test_answers_in_either_space() {
+    let Some(mut app) = headless_app(&fixture()) else {
+        return;
+    };
+    let init = &mut app.init;
+    init.input_context().drain_frame(Beat::Loop);
+    run(init, json!("ZoomIn"));
+    let scene = |init: &mut InitState, request: Value| {
+        run_attached(&request.to_string(), &mut IpcCommandTarget::new(init)).0["result"].clone()
+    };
+    for ident in [1u32, 3] {
+        let geometry = scene(
+            init,
+            json!({"id": 1, "cmd": "scene.node_geometry", "node_id": ident}),
+        );
+        let center = |space: &str| {
+            let rect = &geometry[space];
+            let at = |corner: &str, size: &str| {
+                rect[corner].as_f64().expect("a corner") + rect[size].as_f64().expect("a size") / 2.0
+            };
+            (at("x", "w"), at("y", "h"))
+        };
+        assert_ne!(center("canvas"), center("surface"), "control: the spaces differ");
+        for space in ["canvas", "surface"] {
+            let (x, y) = center(space);
+            let report = scene(
+                init,
+                json!({"id": 1, "cmd": "scene.hit_test", "x": x, "y": y, "space": space}),
+            );
+            assert_eq!(report["click_hit"]["kind"], "Element", "{space}: {report}");
+            assert_eq!(report["hit"]["node"]["node"], ident, "{space}: {report}");
+        }
+    }
+    let off = scene(
+        init,
+        json!({"id": 1, "cmd": "scene.hit_test", "x": -1.0e6, "y": -1.0e6, "space": "canvas"}),
+    );
+    assert_eq!(off["click_hit"], json!({"kind": "Empty"}));
+    assert_eq!(off["hit"], Value::Null);
+}
