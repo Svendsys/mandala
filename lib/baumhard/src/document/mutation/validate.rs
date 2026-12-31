@@ -25,8 +25,9 @@
 
 use crate::arena::NodeId;
 use crate::document::bounds::{
-    check_canvas_coord, check_channel, check_control_points, check_extent, check_fit, check_font_size_pt,
-    check_non_negative, check_ornament, check_rel_size, check_unit_interval, check_zoom_window, BoundError,
+    check_canvas_coord, check_channel, check_control_points, check_crossings, check_extent, check_fit,
+    check_font_size_pt, check_non_negative, check_ornament, check_rel_size, check_unit_interval,
+    check_zoom_window, BoundError,
 };
 use crate::document::element::{
     DefaultsData, DocElement, DocKind, FlowStyle, FrameStyle, LabelStyle, NodeStyle, PaletteGroup, PathData,
@@ -526,6 +527,7 @@ impl<'d> Validator<'d> {
             | PathOp::SetVisible(_)
             | PathOp::SetStraight(_)
             | PathOp::SetFar(_) => Ok(()),
+            PathOp::SetCrossings(crossings) => self.crossings(*crossings),
             PathOp::SetControlPoints(points) => self.control_points(points, false),
             PathOp::MoveControlPoint { index, to } => {
                 // The point must be one a path can have; whether the
@@ -550,6 +552,10 @@ impl<'d> Validator<'d> {
             .try_for_each(|point| self.canvas("path.control_points", *point))
     }
 
+    fn crossings(&self, crossings: u8) -> Result<(), MutationError> {
+        self.bound("path.crossings", check_crossings(crossings))
+    }
+
     fn flow(&self, flow: &FlowStyle) -> Result<(), MutationError> {
         self.fit("path.fit", flow.fit.as_ref())?;
         self.length("path.spacing", flow.spacing)?;
@@ -560,6 +566,7 @@ impl<'d> Validator<'d> {
     fn path_data(&self, path: &PathData) -> Result<(), MutationError> {
         self.flow(&path.flow)?;
         self.control_points(&path.control_points, path.straight)?;
+        self.crossings(path.crossings)?;
         self.zoom("path.zoom", path.zoom.as_ref())
     }
 

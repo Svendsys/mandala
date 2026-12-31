@@ -1111,6 +1111,13 @@ pub(crate) struct PathDto<'a> {
         deserialize_with = "present"
     )]
     pub far: Option<bool>,
+    /// How often it crosses the lines beside it: at most 12.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub crossings: Option<u8>,
     /// Whether it is drawn.
     #[serde(
         default,
@@ -1217,6 +1224,13 @@ pub(crate) struct LinkDto<'a> {
         deserialize_with = "present"
     )]
     pub far: Option<bool>,
+    /// How often it crosses the lines beside it: at most 12.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub crossings: Option<u8>,
     /// Whether it is drawn.
     #[serde(
         default,

@@ -511,6 +511,8 @@ pub(crate) enum PathOpDto {
     /// Draw it as a far line however near its ends are, or let its
     /// length decide.
     SetFar(bool),
+    /// Set how often it crosses the lines beside it.
+    SetCrossings(u8),
     /// Show or hide.
     SetVisible(bool),
     /// Set the zoom range.

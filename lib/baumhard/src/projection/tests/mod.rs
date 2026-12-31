@@ -81,6 +81,9 @@ pub mod support;
 mod voice_place_tests;
 #[cfg(test)]
 mod voice_tests;
+/// Lines that cross on purpose (#443).
+#[cfg(test)]
+mod weave_tests;
 /// Lines of words that share a side (#431).
 #[cfg(test)]
 mod word_fan_tests;

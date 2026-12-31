@@ -199,6 +199,9 @@ pub(crate) struct LabelState {
     pub(crate) offset: f32,
     /// Its shaping.
     pub(crate) flow: Option<BoxFlow>,
+    /// For the label of a path, its shaping and the box of the letters of
+    /// it ([`ShapedBox::ink_box`]), read of that: what words keep clear of.
+    pub(crate) letters: Option<(Arc<ShapedBox>, Option<Rect>)>,
     /// Where its box centers, once placed.
     pub(crate) center: Option<Vec2>,
 }
@@ -306,18 +309,56 @@ pub(crate) struct LineState {
     /// How each end leaves its junction, as the junction was last fanned
     /// (#296).
     pub(crate) fans: [Fanned; 2],
-    /// Its control points, and whether it is straight, as its geometry
-    /// stage read them: what its junctions are untangled by.
+    /// Its control points, whether it is straight, and how often it is to
+    /// cross the lines beside it, as its geometry stage read them: what its
+    /// junctions are untangled by.
     pub(crate) via: Vec<Vec2>,
     pub(crate) straight: bool,
+    pub(crate) crossings: u8,
+    /// What its label asks of its band, if it has one, as its geometry
+    /// stage read it.
+    pub(crate) tag: Option<Tag>,
+    /// The labels of the lines of its band, its own with them, in the order
+    /// of the lines, as its junction was last fanned (#443); none for a
+    /// line in no band.
+    pub(crate) tags: Arc<[Tag]>,
     /// Its curves, once placed: empty until then.
     pub(crate) path: Vec<Curve>,
     /// Its body's, its caps' and its label's runs as laid, every glyph:
     /// what its slots want but for what its hide stage leaves out — the
     /// glyphs, and the label, whole, the nodes it does not end at hide
-    /// (#332), and the glyphs within its gap of its own drawn label
-    /// (#340).
+    /// (#332), and the glyphs within its gap of a drawn label (#340), its
+    /// own or one beside it in its band. A body of words that repeats is
+    /// laid clear of those already ([`Self::opens`]).
     pub(crate) laid: [Option<GlyphRunData>; 4],
+}
+
+/// The label of a line in a band, as the lines beside it keep clear of it
+/// (#443): the box round its text, the box round its letters, and the zoom
+/// window it is drawn in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BandLabel {
+    pub(crate) text: Rect,
+    pub(crate) letters: Rect,
+    pub(crate) zoom: Option<ZoomWindow>,
+}
+
+/// A label of a line in a band (#443): what the band's labels find room
+/// beside one another by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Tag {
+    /// The line it labels.
+    pub(crate) line: NodeId,
+    /// Which of the band's lines that is, and how far beside the band's
+    /// middle it runs ([`Banded::aside`]).
+    pub(crate) at: usize,
+    pub(crate) aside: [f32; 2],
+    /// Its box.
+    pub(crate) size: Vec2,
+    /// How far beside its line it stands, positive as `aside` is, where the
+    /// map does not say how far along it; `None` for one whose place the
+    /// map gives, which keeps it.
+    pub(crate) free: Option<f32>,
 }
 
 /// How a far line's trail leaves its node (#427): the free room it takes
@@ -339,7 +380,8 @@ pub(crate) struct Fanned {
     /// How far out its first glyph is held, its center along the path.
     pub(crate) hold: f32,
     /// The share of its handles it keeps, from `1`; the path takes the
-    /// smaller of its two ends'.
+    /// smaller of its two ends'. All of it for a line of a band, which eases
+    /// by its room.
     pub(crate) handles: f32,
     /// Whether a line of words leaves the junction, this path or another:
     /// what is not laid as whole glyphs is then held out as they are (#431).
@@ -366,6 +408,9 @@ pub(crate) struct Banded {
     /// how far it runs straight.
     pub(crate) turn: f32,
     pub(crate) lead: f32,
+    /// How it winds about the middle, where the band's lines cross (#443):
+    /// it runs side by side with them otherwise.
+    pub(crate) weave: Option<super::geometry::Weave>,
 }
 
 impl Default for Fanned {
@@ -418,6 +463,9 @@ pub(crate) struct Attach {
     /// How tall its glyphs stand, which the air between the lines of a band
     /// is measured by (#438).
     pub(crate) tall: f32,
+    /// What it is made of where the lines beside it cross it (#443); `None`
+    /// for one whose text is not repeated, which none crosses.
+    pub(crate) strand: Option<super::geometry::Strand>,
 }
 
 /// One end of a far line (#421): a voice.

@@ -580,6 +580,7 @@ ends alone ([far lines](#far-lines)).
 | `control_points` | array of `[x, y]` | no | `[]` | [Points the path passes through](#control-points): at most 8, and none on a straight path. |
 | `straight` | boolean | no | `false` | One straight segment from its start's side midpoint to its end's. At a shared side it leaves in its own direction, the other paths [fan round it](./projection.md#where), and its first glyphs are held out as any path's are. Two straight paths that leave one side in exactly one direction cannot be told apart, and overlap (put to the owner on #326). A straight path takes no `control_points`: a file that gives it some is refused at the first. |
 | `far` | boolean | no | `false` | Always draws as a [far line](#far-lines), however near its two ends are. |
+| `crossings` | whole number, `0` to `12` | no | `0` | How often it and the lines beside it, between the same two sides of the same two nodes, cross each other: `0` side by side, `1` an infinity sign, `3` a chain, more a cord. The highest number among them is what they all do; fewer are drawn where they are too short for it ([lines that cross](./projection.md)). |
 | `visible` | boolean | no | `true` | Whether it is drawn. |
 | `zoom` | [zoom](#zoom) | no | none | |
 | `spans` | array of [spans](#span) | no | `[]` | The line's content (`"─"`, `"·"`, a line of poetry). |
@@ -606,6 +607,7 @@ is a path key, as for a [connector](#connector).
 | `control_points` | array of `[x, y]` | no | `[]` | At most 8, and none when straight. |
 | `straight` | boolean | no | `false` | |
 | `far` | boolean | no | `false` | |
+| `crossings` | whole number, `0` to `12` | no | `0` | |
 | `visible` | boolean | no | `true` | |
 | `zoom` | [zoom](#zoom) | no | none | |
 | `spans` | array of [spans](#span) | no | `[]` | |
@@ -688,7 +690,7 @@ Text along a path.
 
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `t` | number, `0` to `1` | no | unset | The position along the path. |
+| `t` | number, `0` to `1` | no | unset | The position along the path. Unset, its middle; among lines that run between the same two sides of two nodes, a place near it where their labels stand clear of each other and, where the lines cross, in an eye between two crossings; on a line of words, moved from there to between two words ([labels](./projection.md#labels-on-words)). |
 | `offset` | number | no | unset | The distance from the path along its normal. |
 | `font` | string | no | unset | |
 | `size` | number | no | unset | Points. |
@@ -1156,6 +1158,7 @@ its path.
 | Corner radius | `0` to `100` |
 | Weight | 100, 200, ... 900 |
 | `control_points` | at most 8 (`MAX_CONTROL_POINTS`); none on a `straight` path |
+| `crossings` | at most 12 (`MAX_CROSSINGS`) |
 | A node's `id` and `parent`, a link's `to` | `1` to `4294967294` (`MAX_NODE_IDENT`); a larger integer is this bound, not another error |
 | `channel` (node, section, ring) | `0` to `4294967295` (`MAX_CHANNEL`), the most a `usize` holds on wasm32, so every target accepts the same files |
 | `palettes`, theme variables, theme variants, `verbs`, `edits`, `presentations` | at most 65536 each, the most an index addresses |

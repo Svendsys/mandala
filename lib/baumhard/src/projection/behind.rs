@@ -26,7 +26,20 @@
 //! on #345). A label hidden hides nothing of its path. The label and the
 //! gap are both the path's own state, so a label moved, re-texted or
 //! removed, or the path's gap changed, lays the path again and hides it
-//! again: nothing else reads it.
+//! again.
+//!
+//! The labels of the lines beside it in its band, between the same two
+//! sides of the same nodes, hide a path's glyphs as its own does (#443): a
+//! line of the band whose label comes, goes or stands elsewhere hides again
+//! the paths with a glyph where it was or where it is, found in the paths'
+//! index as for a node.
+//!
+//! A line of words that repeats is not cut by a label (#443): it is laid
+//! clear of its own and of those of the lines beside it, open between two
+//! words as it is at a crossing
+//! ([`Clearings`](crate::flow::Clearings)), so only a node leaves out
+//! glyphs of its body. Its opening stays where a node hides the label:
+//! nothing is laid here.
 //!
 //! A node hides a path only where it is drawn wherever the path is: at an
 //! opacity above 0, in a zoom window that holds the path's
@@ -81,7 +94,7 @@ use crate::gfx_structs::shape::NodeShape;
 use crate::projection::geometry::node_shape;
 use crate::projection::hit::{cell_count, cells, span, BodyIndex, RectTree};
 use crate::projection::stages::{gap_and_size, glyph_ink, run_data};
-use crate::projection::state::{UnitBody, LINE_SLOTS, TRAIL_SLOTS, VOICE_SLOTS};
+use crate::projection::state::{BandLabel, UnitBody, LINE_SLOTS, TRAIL_SLOTS, VOICE_SLOTS};
 use crate::projection::Projector;
 
 /// A grid cell, as the body index numbers them.
@@ -592,9 +605,11 @@ impl Projector {
     /// grown by its gap, meet the box round the label's text are left out
     /// too (#340), a cap's as its body's, so the path stops one gap short
     /// of its label on each side; a label hidden hides nothing of its
-    /// path. Sets where its glyphs and its label are, drawn or not, by
-    /// which a node that changes finds it again ([`Self::rehide`]), and
-    /// records no reads. A path not drawn has nothing hidden, and leaves
+    /// path. The body of a line of words laid clear of the labels
+    /// (`LineState::opens`) loses glyphs to nodes alone. Sets where its
+    /// glyphs and its label are, drawn or not, by which a node that
+    /// changes finds it again ([`Self::rehide`]), and records no reads. A
+    /// path not drawn has nothing hidden, and leaves
     /// the paths' index. Every path laid again is hidden again, so `id` is
     /// noted as one whose curve the update may have moved
     /// ([`Projector::geometry_moved`]). A far line (#421) has
@@ -663,12 +678,28 @@ impl Projector {
                 own_labels[k / 3] = Some(text);
             }
         }
+        // The labels of the lines beside it in its band, drawn over it as its
+        // own is, each with whether it hides what it meets: one that a node
+        // hides, or that is not drawn wherever the path is, hides nothing
+        // (#443). A node that comes to one finds the path by it.
+        let zoom = laid.iter().flatten().next().and_then(GlyphRunData::zoom);
+        let beside = line
+            .tags
+            .iter()
+            .filter(|tag| tag.line != id && line.far.is_none());
+        let mates: Vec<(Rect, bool)> = beside
+            .filter_map(|tag| self.band_label(tag.line))
+            .map(|BandLabel { text, zoom: own, .. }| (text, drawn_wherever(own, zoom) && !behind(text, own)))
+            .collect();
+        let mut met = vec![false; mates.len()];
         // What each slot held: a run whose glyphs left out are the same as
         // before keeps its placed `Arc`, as `settle` keeps it, so it is
         // written nothing.
         let slots = self.units.get(&id).map_or(&[][..], |u| &u.slots);
         let before = |k: usize| slots.get(first + k).and_then(|s| s.want.as_ref());
         let far = line.far.is_some();
+        // Its words are laid clear of every label already.
+        let opens = !far && line.opens();
         let shown_of = |(k, run): (usize, Option<GlyphRunData>)| {
             let run = run?;
             let (shaped, placed) = match run.shaped() {
@@ -684,8 +715,21 @@ impl Projector {
                 let grown = ink.grown(gap);
                 boxes.push(grown);
                 let by_node = behind(grown, run.zoom());
+                if opens && k == 0 {
+                    if !by_node {
+                        shown.push(*g);
+                    }
+                    continue;
+                }
                 let by_label = own_labels.iter().flatten().any(|text| meet(&grown, text));
-                if !by_node && !by_label {
+                let mut by_mate = false;
+                for ((text, hides), met) in mates.iter().zip(&mut met) {
+                    if meet(&grown, text) {
+                        *met = true;
+                        by_mate |= *hides;
+                    }
+                }
+                if !by_node && !by_label && !by_mate {
                     shown.push(*g);
                 }
             }
@@ -712,6 +756,13 @@ impl Projector {
             )
         };
         let wants: Vec<Option<GlyphRunData>> = laid.into_iter().enumerate().map(shown_of).collect();
+        boxes.extend(
+            mates
+                .iter()
+                .zip(met)
+                .filter(|(_, met)| *met)
+                .map(|((text, _), _)| *text),
+        );
         self.path_cells.set(id, &boxes);
         if let Some(unit) = self.units.get_mut(&id) {
             for (slot, want) in unit.slots.iter_mut().skip(first).zip(wants) {

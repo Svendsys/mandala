@@ -454,6 +454,10 @@ pub struct PathData {
     /// ends: a trail at each end, fading on its way to the other, instead
     /// of along its whole path.
     pub far: bool,
+    /// How often the lines it runs beside, between the same two sides of
+    /// the same two nodes, cross on their way (#443), if none of them asks
+    /// for more: `0`, side by side.
+    pub crossings: u8,
     /// Whether it is drawn.
     pub visible: bool,
     /// The zoom range it renders in.

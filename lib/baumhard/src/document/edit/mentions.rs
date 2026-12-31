@@ -426,6 +426,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                 | PathOpDto::SetControlPoints(_)
                 | PathOpDto::MoveControlPoint { index: _, to: _ }
                 | PathOpDto::SetFar(_)
+                | PathOpDto::SetCrossings(_)
                 | PathOpDto::SetVisible(_)
                 | PathOpDto::SetZoom(_) => {}
             }),

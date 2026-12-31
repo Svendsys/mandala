@@ -136,13 +136,42 @@ node to the node it leads to.
   another path leaves either node so near that they would meet, the band
   draws closer together, evenly and only as far as it must, down to half
   that height of air; and where that is not enough it runs straighter from
-  node to node. In a bend the inner path comes to its place sooner and the
+  node to node, by an eighth of its bend at a time and only while that takes
+  it further from what it is near. So it eases as something nears it, and
+  does not jump. In a bend the inner path comes to its place sooner and the
   outer later. A
   path with [control points](./schema.md#control-points) of its own, or a
   straight one, takes its place in the fan and none in the band. Where the
   nodes stand too near each other for a path to come all the way over, it
   comes as near its place as it can: four lines of words between nodes
   some 300 units apart may touch as they come over.
+- **Lines that cross.** Lines side by side of which one asks for
+  [`crossings`](./schema.md#connector) wind about each other instead, all
+  of them, as often as the highest number among them asks: each two cross
+  that many times, evenly spaced along the way a path alone would take,
+  bent half as much. Two draw round eyes between their crossings; three
+  or more are plaited, no three through one point. An eye is as high as
+  its length and the lines' letters ask, with air inside. From its node a
+  line runs to its first outermost place in one arch; one that crosses
+  another before it gets there keeps its place between its neighbors until
+  a little before that crossing. The more lines beyond three, the longer the way
+  before they first cross and after they last do. Where they have
+  no length for the number asked, fewer are drawn, down to none, which is
+  side by side: the number follows from the two points they leave and
+  arrive at and from what they hold, so each number has one distance from
+  which on it is drawn.
+
+  At a crossing one line runs on and the other opens for it, each by
+  turns over and under along its way. A line of words opens between two
+  words, and its text goes on after the opening, a space or a mark
+  between the words left out with it; each part between two openings holds
+  a whole word of more than one letter. A path of marks passes between
+  the other's marks, or opens by a mark or two.
+
+  Lines cross only where every one of them holds a text that repeats
+  ([`fit`](./schema.md#fit) `repeat`): beside a path of another fit they
+  run side by side, as do more than eight. A path with control points of
+  its own, a straight and a far one cross none.
 - **Its glyphs.** A `repeat` path whose text has ink to measure — an
   ornament, `·` or `~` — holds a whole number of glyphs: as many as
   bring every gap between two inks, box to box, nearest the gap its font
@@ -194,7 +223,10 @@ node to the node it leads to.
   drawn, so the path stops at least one gap short of its label on each
   side and carries on past it. A cap is hidden as the body is: a label
   at the path's end hides the arrow under it. A label hidden behind
-  another node hides nothing of its path.
+  another node hides nothing of its path. A `repeat` line of words is not
+  cut by a label at all: its text opens for one between two words
+  ([labels](#labels-on-words)), and stays open for a label another node
+  hides.
 
 **Caps** are centered on the path's start (`cap_start`) and end
 (`cap_end`).
@@ -202,7 +234,30 @@ node to the node it leads to.
 **A label on a path** centers at `t`, a fraction of the path's length
 (held to `0..1`), moved `offset` along the path's normal there — positive
 to the left of the direction of travel, so above a path running right —
-its lines centered.
+its lines centered. With no `t` it stands at the middle; the labels
+without one of lines side by side stand one after another along the band,
+in the order of its lines, evenly about its middle and only as far apart
+as leaves half a line's height of air between them, and where the lines
+cross, each in an eye and not on a crossing. The glyphs of every line of
+the band stop short of such a label, as its own line's do.
+
+<a id="labels-on-words"></a>
+
+**A label on a line of words** (a `repeat` line whose text is letters) opens
+the text between two of its words, as a crossing does, whether the line
+crosses another or not, and so does the label of a line beside it that
+reaches into its words. No word is cut and none left out: the text goes on
+after the label with its next word. Between the label's letters and the word
+on each side lies air about the height of a letter, half the text's size, or
+a little more, about as much on both. The words are set so that they fill
+the line to both its ends; where that would leave more air on one side of
+the label than on the other, the only label of a line, or of lines side by
+side that do not cross, moves along the line to the middle of its opening,
+less than the length of a word. A label with a `t` keeps its place, and so
+does each of several labels in a band: there the words come up to the label
+from both sides, and what is left over goes to the ends of the line. In an
+eye too short for a word on each side of its middle, a label with no `t`
+stands at one end of the eye, with the words on its other side.
 
 **A far line** is drawn at each of its two nodes as a voice: a trail,
 the words past it, and the line's label beside it.

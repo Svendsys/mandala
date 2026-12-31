@@ -38,6 +38,11 @@ pub const MAX_PERCENT: u8 = 100;
 /// has room to show.
 pub const MAX_CONTROL_POINTS: usize = 8;
 
+/// The most times two lines between the same two sides of the same two
+/// nodes may be asked to cross (#443): a cord along the longest line a
+/// screen shows.
+pub const MAX_CROSSINGS: u8 = 12;
+
 /// The largest ident a node may carry — read at load or issued by the
 /// counter, one ceiling for both, so whatever the counter issues loads
 /// again. One below `u32::MAX`, so the counter, one past the highest
@@ -429,6 +434,19 @@ pub fn check_control_points(count: usize, straight: bool) -> Result<usize, Bound
         Err(BoundError::TooMany { count, max })
     } else {
         Ok(count)
+    }
+}
+
+/// How often a path crosses those beside it, if it is at most
+/// [`MAX_CROSSINGS`]. O(1).
+pub fn check_crossings(crossings: u8) -> Result<u8, BoundError> {
+    if crossings > MAX_CROSSINGS {
+        Err(BoundError::Above {
+            value: f32::from(crossings),
+            max: f32::from(MAX_CROSSINGS),
+        })
+    } else {
+        Ok(crossings)
     }
 }
 

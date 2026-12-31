@@ -14,6 +14,7 @@ use crate::document::element::DocKind;
 use crate::document::mutation::compose;
 use crate::document::mutation::ops::{DocMutation, SpanOp};
 use crate::document::tests::writer_support::{place, request, single};
+use crate::document::values::Anchor;
 use crate::document::writer::EditRequest;
 use crate::projection::geometry::Room;
 use crate::projection::state::{LineState, UnitBody};
@@ -24,9 +25,9 @@ use crate::projection::tests::word_fan_tests::{inks, over};
 /// How two nodes stand to each other: where node 2 is from node 1, and the
 /// sides their lines leave node 1 and node 2 by.
 #[derive(Clone, Copy, Debug)]
-struct Stand {
-    at: Vec2,
-    sides: [&'static str; 2],
+pub(super) struct Stand {
+    pub(super) at: Vec2,
+    pub(super) sides: [&'static str; 2],
 }
 
 /// Two nodes that face each other all round at four distances, and two whose
@@ -59,14 +60,14 @@ const TEXTS: [[&str; 2]; 4] = [
 /// Lines between nodes 1 and 2: what each says, and whether it starts at
 /// node 1.
 #[derive(Clone, Debug)]
-struct Pair {
-    stand: Stand,
-    lines: Vec<(&'static str, bool)>,
+pub(super) struct Pair {
+    pub(super) stand: Stand,
+    pub(super) lines: Vec<(&'static str, bool)>,
 }
 
 impl Pair {
     /// Every line a link, in the order given; `more` is one more, of node 1.
-    fn map(&self, more: Option<Value>) -> Value {
+    pub(super) fn map(&self, more: Option<Value>) -> Value {
         let ends = self.stand.sides;
         let mut links = [Vec::new(), Vec::new()];
         for &(text, onward) in &self.lines {
@@ -88,13 +89,13 @@ impl Pair {
 
 /// Every link of nodes 1 and 2, node 1's first, and whether it is one of
 /// those.
-fn joined(p: &Projected) -> Vec<(NodeId, bool)> {
+pub(super) fn joined(p: &Projected) -> Vec<(NodeId, bool)> {
     let of = |id: u32| kids(&p.doc, ident(&p.doc, id), DocKind::Link);
     let onward = of(1).into_iter().map(|id| (id, true));
     onward.chain(of(2).into_iter().map(|id| (id, false))).collect()
 }
 
-fn state(p: &Projected, id: NodeId) -> &LineState {
+pub(super) fn state(p: &Projected, id: NodeId) -> &LineState {
     match p.projector.units.get(&id).map(|u| &u.body) {
         Some(UnitBody::Line(state)) => state,
         _ => panic!("a drawn line"),
@@ -102,7 +103,7 @@ fn state(p: &Projected, id: NodeId) -> &LineState {
 }
 
 /// The way a line takes from node 1 to node 2, as points a few units apart.
-fn way(p: &Projected, (id, onward): (NodeId, bool)) -> Vec<Vec2> {
+pub(super) fn way(p: &Projected, (id, onward): (NodeId, bool)) -> Vec<Vec2> {
     let curves = &state(p, id).path;
     let mut points: Vec<Vec2> = curves
         .iter()
@@ -529,4 +530,131 @@ fn test_projection_a_band_edited_in_place_equals_a_full_projection() {
         step(&mut p, EditRequest::new(steps, "a line leaves"), left);
     }
     assert_eq!(places(&p), [None], "one alone is no band");
+}
+
+/// How far each way moved, at the most, from one lay to the next.
+fn moved(before: &[Vec<Vec2>], after: &[Vec<Vec2>]) -> f32 {
+    let far = |a: &Vec<Vec2>, b: &Vec<Vec2>| a.iter().map(|&p| p.distance(nearest(b, p))).fold(0.0, f32::max);
+    before
+        .iter()
+        .zip(after)
+        .map(|(a, b)| far(a, b))
+        .fold(0.0, f32::max)
+}
+
+/// As a sibling is dragged past a band, two units at a time, the band eases
+/// where it gives way: no step moves a line of it by more than a letter's
+/// height, but where the sibling's own line leaves by another side (#443).
+#[test]
+fn test_projection_a_band_eases_where_it_gives_way() {
+    let (away, tall) = (800.0_f32, tall("the first day "));
+    let mut wrong = Vec::new();
+    let mut gave = 0;
+    for (turn, count) in [(1, 2), (2, 3), (7, 2), (14, 3)] {
+        let mut map = beside(turn, away, 40.0, count, 17.0);
+        map["nodes"].as_array_mut().expect("nodes").pop();
+        let mut p = Projected::new_shared(load_map(map));
+        let sibling = ident(&p.doc, 3);
+        let line = kid(&p.doc, sibling, DocKind::Connector);
+        let lines = joined(&p);
+        let mut was: Option<(Vec<Vec<Vec2>>, [Anchor; 2], Room)> = None;
+        let mut by = 21.0_f32;
+        while by > 4.0 {
+            let at = Vec2::from_angle(turn as f32 * TAU / 16.0 - by.to_radians()) * away;
+            p.apply(place(vec![sibling], at)).unwrap();
+            let sides = state(&p, line).attach.map(|a| a.expect("an end").side);
+            let ways: Vec<_> = lines.iter().map(|&l| way(&p, l)).collect();
+            if let Some((before, _, _)) = was.as_ref().filter(|(_, on, _)| *on == sides) {
+                let moved = moved(before, &ways) / tall;
+                if moved > 1.0 {
+                    wrong.push(format!(
+                        "{turn} {count} {by:.1}: {moved:.2} letters, to {:?}",
+                        room(&p)
+                    ));
+                }
+            }
+            gave += usize::from(was.is_some_and(|(_, _, had)| had != room(&p)));
+            was = Some((ways, sides, room(&p)));
+            by -= (2.0 / away).to_degrees();
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(
+        gave > 20,
+        "the bands gave way or took their room back in {gave} steps"
+    );
+}
+
+/// The middles of the letters of a lone line of words, x and y, of each text
+/// of [`test_projection_a_lone_line_of_words_draws_as_before`] in each of its
+/// places: as they were drawn before a line opened for a label (#443).
+#[rustfmt::skip]
+const LONE: [[f32; 84]; 2] = [
+    [
+        260.4, 39.8, -138.6, 189.1, 60.0, 290.6, 410.4, 165.0, 211.3, -111.1, -64.5, -259.3,
+        373.4, 39.8, 11.5, 225.1, 202.7, 290.2, 583.0, 124.2, 353.4, -83.0, 96.1, -271.7, 174.1,
+        39.8, -203.6, 112.7, 8.7, 243.0, 238.2, 205.8, 136.4, -50.7, -147.3, -202.5, 174.1,
+        39.8, -289.5, 153.5, -82.7, 290.2, 238.2, 205.8, 68.2, -138.5, -225.8, -248.1, 261.3,
+        -76.2, -151.4, 40.0, 60.0, 221.8, 415.9, 13.7, 195.1, -248.7, -37.2, -423.9, 260.4,
+        39.8, -139.3, 189.6, 60.0, 289.5, 410.4, 165.0, 210.2, -110.4, -64.0, -259.2, 260.1,
+        39.9, -138.6, 189.1, 60.0, 290.6, 410.5, 165.0, 210.4, -110.8, -64.9, -259.6,
+    ],
+    [
+        258.3, 40.8, -142.3, 192.2, 60.0, 295.7, 408.6, 165.2, 207.9, -107.6, -66.2, -261.7,
+        362.2, 40.8, 7.9, 228.0, 204.9, 308.4, 602.6, 136.0, 353.5, -85.2, 89.6, -286.1, 145.5,
+        40.8, -203.7, 114.1, 12.0, 259.8, 214.3, 195.0, 150.4, -56.5, -146.5, -199.7, 145.5,
+        40.8, -291.9, 155.9, -85.7, 273.7, 214.3, 195.0, 62.4, -130.2, -222.3, -234.9, 257.7,
+        -75.6, -152.8, 40.4, 60.0, 193.4, 411.4, 12.4, 195.0, -249.8, -40.0, -429.2, 258.3,
+        40.8, -141.6, 191.3, 59.7, 291.5, 408.6, 165.2, 209.1, -107.9, -66.6, -260.3, 257.5,
+        41.5, -142.3, 192.2, 60.0, 295.7, 407.7, 165.3, 209.2, -108.2, -64.9, -258.7,
+    ],
+];
+
+/// A line of words by itself, with no label, is laid as it was before a line
+/// opened for a label or a crossing: where its text turns over on its way to
+/// stand upright, what is left of the way stands half before its words and
+/// half after. Read off where the letters are drawn, over nodes all round one
+/// another and the sides a line may leave them by.
+///
+/// Control: with what is left put before or after the words by which way they
+/// are turned, as in a part of a line that opens, red.
+#[test]
+fn test_projection_a_lone_line_of_words_draws_as_before() {
+    let sides = [
+        ["auto", "auto"],
+        ["right", "right"],
+        ["left", "auto"],
+        ["left", "left"],
+        ["top", "top"],
+        ["right", "left"],
+        ["bottom", "top"],
+    ];
+    let places = [
+        (400.0, 0.0),
+        (-400.0, 300.0),
+        (0.0, 500.0),
+        (700.0, 250.0),
+        (300.0, -300.0),
+        (-250.0, -600.0),
+    ];
+    let mut wrong = Vec::new();
+    for (text, middles) in ["because ", "כל נחלים "].into_iter().zip(LONE) {
+        let cases = sides.iter().flat_map(|sides| places.map(|at| (*sides, at)));
+        for ((sides, (x, y)), middle) in cases.zip(middles.as_chunks::<2>().0) {
+            let stand = Stand {
+                at: Vec2::new(x, y),
+                sides,
+            };
+            let lines = vec![(text, true)];
+            let p = Projected::new_shared(load_map(Pair { stand, lines }.map(None)));
+            let inks = inks(&p, joined(&p)[0].0);
+            let sum: Vec2 = inks.iter().map(|ink| ink.center()).sum();
+            let off = sum / inks.len() as f32 - Vec2::new(middle[0], middle[1]);
+            // Written to a tenth.
+            if off.abs().max_element() > 0.1 {
+                wrong.push(format!("{text:?} by {sides:?} to {x}, {y}: {off}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

@@ -106,7 +106,11 @@ pub fn do_document_validate_refuses_a_payload_of_another_kind() {
     );
     assert_eq!(validate(&below_node(DocKind::Node, opacity), &doc), Ok(()));
     for kind in [DocKind::Connector, DocKind::Link] {
-        for op in [PathOp::SetVisible(false), PathOp::SetFar(true)] {
+        for op in [
+            PathOp::SetVisible(false),
+            PathOp::SetFar(true),
+            PathOp::SetCrossings(1),
+        ] {
             let mutation = DocMutation::Path(op);
             assert_eq!(validate(&at_root(kind, mutation), &doc), Ok(()), "{kind:?}");
         }
@@ -180,6 +184,7 @@ pub fn do_document_validate_refuses_every_literal_out_of_bounds() {
         (DocKind::Ring, DocMutation::Ring(RingOp::SetCorners(Some(["┌", "┐", &"─".repeat(86), "└"].map(String::from)))), DocMutation::Ring(RingOp::SetCorners(Some(["┌", "┐", &"─".repeat(85), "└"].map(String::from)))), "ring.corners[2]"),
         (DocKind::Link, DocMutation::Path(PathOp::SetSpacing(Some(-1.0))), DocMutation::Path(PathOp::SetSpacing(Some(0.0))), "path.spacing"),
         (DocKind::Link, DocMutation::Path(PathOp::SetSize(Some(5000.0))), DocMutation::Path(PathOp::SetSize(Some(MAX_FONT_SIZE_PT))), "path.size"),
+        (DocKind::Link, DocMutation::Path(PathOp::SetCrossings(13)), DocMutation::Path(PathOp::SetCrossings(12)), "path.crossings"),
         (DocKind::Link, DocMutation::Path(PathOp::SetControlPoints(points(9))), DocMutation::Path(PathOp::SetControlPoints(points(8))), "path.control_points"),
         (DocKind::Link, DocMutation::Path(PathOp::SetControlPoints(vec![Vec2::new(2.0e9, 0.0)])), DocMutation::Path(PathOp::SetControlPoints(vec![Vec2::new(1.0e9, 0.0)])), "path.control_points"),
         (DocKind::Link, DocMutation::Path(PathOp::MoveControlPoint { index: 8, to: Vec2::ZERO }), DocMutation::Path(PathOp::MoveControlPoint { index: 7, to: Vec2::ZERO }), "path.control_points"),

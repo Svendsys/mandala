@@ -1237,15 +1237,15 @@ pub fn do_document_resolve_frame_ring_path_and_label() {
     );
 
     let label = |b: &DocumentBuilder| resolve_label(b.tree(), ids.b_label, &mut ());
-    assert_eq!((label(&builder).t, label(&builder).offset), (0.5, 0.0));
+    assert_eq!((label(&builder).t, label(&builder).offset), (None, 0.0));
     defaults(&mut builder, |d| d.label.t = Some(0.2));
-    assert_eq!(label(&builder).t, 0.2);
+    assert_eq!(label(&builder).t, Some(0.2));
     builder.edit(ids.b_label, |e| {
         if let DocElement::Label(l) = e {
             l.style.t = Some(0.9);
         }
     });
-    assert_eq!(label(&builder).t, 0.9);
+    assert_eq!(label(&builder).t, Some(0.9));
 }
 
 #[test]

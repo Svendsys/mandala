@@ -5,6 +5,8 @@
 //! points, where a label sits and a voice starts. Pure functions over plain
 //! values; `format/projection.md` is the spelling of every rule here.
 
+use std::ops::Range;
+
 use glam::{DVec2, Vec2};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -527,6 +529,528 @@ pub(crate) fn path_beside(middle: &[Curve], aside: f32, ends: [(Vec2, f32); 2]) 
     curves
 }
 
+/// The most lines of one band that are woven (#443): more run side by side.
+pub(crate) const MAX_WOVEN: usize = 8;
+
+/// How one line of a band is woven with the others (#443): each winds about
+/// the band's middle as a wave of the one height and length, the lines a
+/// share of a wave behind one another, so that each two of them cross every
+/// half wave and no three at one point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Weave {
+    /// Which of the band's lines it is, from the left of the way from the
+    /// node of the lower id to the other, and how many there are.
+    pub(crate) line: usize,
+    pub(crate) of: usize,
+    /// How often each two of them cross.
+    pub(crate) crossings: usize,
+    /// What the eyes between them are measured by: how far apart two of the
+    /// lines clear each other.
+    pub(crate) unit: f32,
+    /// What each of them is made of.
+    pub(crate) strands: [Strand; MAX_WOVEN],
+}
+
+/// What a line that others cross is made of (#443): what it opens by.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Strand {
+    /// The box round the largest of its glyphs.
+    pub(crate) ink: Vec2,
+    /// The gap between two of its marks.
+    pub(crate) gap: f32,
+    /// For a line of words, how far it runs, level and upright, before it
+    /// has set a whole word of more than one letter, wherever in its text it
+    /// goes on; nothing for one of marks.
+    pub(crate) word: Vec2,
+    /// How far from its node its first letter stands.
+    pub(crate) air: f32,
+}
+
+impl Strand {
+    fn worded(&self) -> bool {
+        self.word != Vec2::ZERO
+    }
+}
+
+/// The least length of an eye, and its least and its most height, in
+/// [`Weave::unit`]s.
+const LEAST_EYE: f32 = 4.5;
+const EYE_HEIGHT: [f32; 2] = [2.0, 7.0];
+
+/// How much of its bend the middle of a band keeps where its lines cross:
+/// about a straighter one the eyes to either side of it are alike.
+pub(crate) const WOVEN_BEND: f32 = 0.5;
+
+/// How steeply a line at the most crosses the way of the weave: what holds
+/// the height of an eye to its length, and words set along it readable.
+const WEAVE_STEEP: f32 = 0.58;
+
+/// How many knots [`Weave::curves`] draws an eye from.
+const EYE_KNOTS: f32 = 6.0;
+
+impl Weave {
+    /// It, crossing as often between the two `points` as it can of the times
+    /// it asks to: as often as leaves the eyes open and
+    /// [`the words room`](Self::holds_words); `None` where its lines run
+    /// side by side. It reads nothing but the two points and what the lines
+    /// are made of, and each number has the one distance from which on it is
+    /// drawn, so that none comes and goes as a node is dragged.
+    ///
+    /// Cost: at most the crossings asked for times [`Self::holds_words`].
+    pub(crate) fn fitting(self, points: [Vec2; 2]) -> Option<Weave> {
+        if !(2..=MAX_WOVEN).contains(&self.of) {
+            return None;
+        }
+        let chord = points[0].distance(points[1]);
+        let straight = [Curve::Line(points[0], points[1])];
+        let arc = ArcPath::open(&straight, chord.max(1e-2));
+        let fits = |weave: &Weave| {
+            let open = Weave::eyes(weave.of, weave.crossings) * LEAST_EYE * weave.unit <= chord;
+            open && weave.holds_words(&arc)
+        };
+        (1..=self.crossings)
+            .rev()
+            .map(|crossings| Weave { crossings, ..self })
+            .find(fits)
+    }
+
+    /// Whether every part of a line of words between two openings, or an
+    /// opening and a node, holds a whole word of more than one letter, its
+    /// eyes at their least height along `arc`.
+    ///
+    /// Cost: O(lines² × crossings), at most `8 × 7 × 12 / 2` openings.
+    fn holds_words(&self, arc: &ArcPath) -> bool {
+        let wave = Wave::new(self, arc, 0.0);
+        (0..self.of)
+            .filter(|&line| self.strands[line].worded())
+            .all(|line| {
+                let own = self.strands[line];
+                let opens = wave.opens(line);
+                let starts = opens.iter().map(|open| open.start);
+                let ends = opens.iter().map(|open| open.end);
+                let parts = std::iter::once(own.air)
+                    .chain(ends)
+                    .zip(starts.chain([arc.length() - own.air]));
+                parts.into_iter().all(|(from, to)| {
+                    let (_, way) = wave.at(line, 0.5 * (from + to));
+                    to - from >= own.word.dot(way.abs())
+                })
+            })
+    }
+
+    /// How many eyes long a weave of `of` lines that cross `n` times is,
+    /// from node to node: its [`lead`](Self::lead) at each, and a half
+    /// between one crossing and the next.
+    fn eyes(of: usize, n: usize) -> f32 {
+        let between = if of == 2 {
+            (n - 1) as f32
+        } else {
+            0.5 * (n * of - 1) as f32
+        };
+        2.0 * Weave::lead(of) + between
+    }
+
+    /// How many eyes it is from a node to the first crossing: a whole one,
+    /// and of more lines than three, longer. The outermost of them swing out
+    /// farther for the length of an eye, and nearer would rise to their
+    /// first peak steeper than they leave their node, bending out before
+    /// they bend over.
+    fn lead(of: usize) -> f32 {
+        1.0 + LEAD_A_LINE * of.saturating_sub(3) as f32
+    }
+
+    /// An eye, in radians of the wave.
+    fn eye(&self) -> f32 {
+        std::f32::consts::TAU / self.of as f32
+    }
+
+    /// The wave's phase where it first crosses.
+    fn first(&self) -> f32 {
+        match self.of {
+            2 => std::f32::consts::PI,
+            _ => 0.25 * self.eye(),
+        }
+    }
+
+    /// Where `line` is in its wave as the weave begins: the lines lie in
+    /// their order there.
+    fn phase(&self, line: usize) -> f32 {
+        use std::f32::consts::PI;
+        if self.of == 2 {
+            return if line == 0 { PI } else { 0.0 };
+        }
+        let off = if self.of.is_multiple_of(2) {
+            0.25 * self.eye()
+        } else {
+            0.0
+        };
+        let mut phases: Vec<f32> = (0..self.of).map(|k| k as f32 * self.eye() + off).collect();
+        phases.sort_by(|a, b| a.sin().total_cmp(&b.sin()));
+        phases[line]
+    }
+
+    /// The phases at which `line` crosses each other, with which that is,
+    /// and whether it runs on over it there: by turns along it, and by turns
+    /// across the weave.
+    fn crossed(&self, line: usize) -> Vec<(f32, usize, bool)> {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let phases: Vec<f32> = (0..self.of).map(|k| self.phase(k)).collect();
+        let own = phases[line];
+        let from = 0.5 * self.first();
+        let mut out = Vec::new();
+        for (other, phase) in phases.iter().enumerate().filter(|o| o.0 != line) {
+            let first = (FRAC_PI_2 - 0.5 * (own + phase) - from).rem_euclid(PI) + from;
+            for k in 0..self.crossings {
+                let at = first + k as f32 * PI;
+                let height = (at + own).sin();
+                let below = phases.iter().filter(|p| (at + *p).sin() < height - 1e-3).count();
+                let rises = (at + own).cos() > 0.0;
+                out.push((at, other, rises == (below % 2 == 0)));
+            }
+        }
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out
+    }
+
+    /// Where `line` swings out the farthest, midway along an eye, in eyes
+    /// from the weave's first end, in order: all there are, and one past
+    /// either end.
+    fn peaks(&self, line: usize) -> impl Iterator<Item = f32> {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let first = (FRAC_PI_2 - self.phase(line) - self.first()).rem_euclid(PI) / self.eye();
+        let (half, lead) = (PI / self.eye(), Weave::lead(self.of));
+        (-1..=2 * self.crossings as i32 + 2).map(move |k| lead + first + k as f32 * half)
+    }
+
+    /// How far from each node, in eyes, the line comes to its wave: from
+    /// where to where. That is at its first peak from there (ruling B70.4),
+    /// and of a line that comes to a crossing before it has one, anywhere in
+    /// the quarter eye before the crossing: sooner, it would run into the
+    /// line that peaks beside it. Several such lines come to it where that
+    /// quarter begins. O(lines x crossings).
+    fn joins(&self) -> [Range<f32>; 2] {
+        let eyes = Weave::eyes(self.of, self.crossings);
+        let own = |phase: f32| Weave::lead(self.of) + (phase - self.first()) / self.eye();
+        let crossed = self.crossed(self.line);
+        let join = |from: &dyn Fn(f32) -> f32, crossing: Option<&(f32, usize, bool)>| {
+            let crossing = crossing.map_or(0.5 * eyes, |c| from(own(c.0)));
+            // Two of its crossings lie half an eye apart, and its peak
+            // midway between two that lie a whole one apart.
+            let peak = self
+                .peaks(self.line)
+                .map(from)
+                .find(|at| (crossing - at - 0.5).abs() < 0.05);
+            peak.map_or(crossing - 0.25..crossing - 0.05, |peak| peak..peak)
+        };
+        [
+            join(&|at| at, crossed.first()),
+            join(&|at| eyes - at, crossed.last()),
+        ]
+    }
+
+    /// The way of the line about the band's `middle`, leaving and reaching
+    /// it as `ends` say (as [`path_beside`]), its eyes as high as `air`, a
+    /// share of the room for them, leaves; and which of its curves lie where
+    /// it opens for a line that runs on over it.
+    pub(crate) fn curves(
+        &self,
+        middle: &[Curve],
+        ends: [(Vec2, f32); 2],
+        air: f32,
+    ) -> (Vec<Curve>, Vec<Range<usize>>) {
+        let (Some(first), Some(last)) = (middle.first(), middle.last()) else {
+            return (Vec::new(), Vec::new());
+        };
+        let points = [first.point(0.0), last.point(1.0)];
+        let chord = points[0].distance(points[1]);
+        let arc = ArcPath::open(middle, (chord / BESIDE_READS).max(1e-2));
+        let length = arc.length();
+        let wave = Wave::new(self, &arc, air);
+        let (eye, opens) = (wave.eye, wave.opens(self.line));
+        // It leaves each node as the fan has it.
+        let before = if self.of == 2 {
+            0.5
+        } else {
+            Weave::lead(self.of) - 0.25
+        };
+        let from = [0, 1].map(|k| {
+            let (way, hold) = ends[k];
+            let hold = if hold.is_finite() { hold } else { 0.0 };
+            points[k] + way * (BESIDE_HOLD * hold).clamp(0.0, 0.6 * before * eye)
+        });
+        let limits = [
+            opens.first().map_or(length, |o| o.start),
+            opens.last().map_or(length, |o| length - o.end),
+        ];
+        let joins = self.joins();
+        // Of four lines or more, two or more have no peak at a node. They
+        // keep their order on the way from it: they come to the wave at one
+        // place, by handles of one length, the first no longer than the wave
+        // is high and the last too short to reach back to where the wave
+        // itself has them in another order.
+        let several = self.of > 3;
+        let inner = |(from, out): (Vec2, Vec2), (to, into): (Vec2, Vec2), k: usize| {
+            let third = from.distance(to) / 3.0;
+            let (node, waved) = (third.min(wave.high), third.min(INNER_REACH * eye));
+            let [first, last] = if k == 0 { [node, waved] } else { [waved, node] };
+            Curve::Cubic(from, from + out * first, to - into * last, to)
+        };
+        let join = [0, 1].map(|k| {
+            let (from, limit) = (from[k], limits[k]);
+            let there = |by: f32| {
+                let by = (by * eye).min(limit);
+                if k == 0 {
+                    by
+                } else {
+                    length - by
+                }
+            };
+            let sharp = |by: &f32| {
+                let (to, way) = wave.at(self.line, there(*by));
+                let way = if k == 0 { way } else { -way };
+                sharpest(&arch((from, ends[k].0), (to, way), EVEN), ends[k].0, way)
+            };
+            let Range { start, end } = joins[k];
+            if start == end || several {
+                return there(start);
+            }
+            let tries = (0..=JOIN_TRIES).map(|t| start + (end - start) * t as f32 / JOIN_TRIES as f32);
+            let evenest = tries.min_by(|a, b| sharp(a).total_cmp(&sharp(b)));
+            there(evenest.unwrap_or(start))
+        });
+        let mut knots: Vec<(f32, bool)> = opens
+            .iter()
+            .flat_map(|o| [(o.start, true), (o.end, true)])
+            .collect();
+        let step = eye / EYE_KNOTS;
+        let count = ((join[1] - join[0]) / step).round().max(1.0);
+        for k in 0..=count as usize {
+            let s = join[0] + (join[1] - join[0]) * k as f32 / count;
+            if opens
+                .iter()
+                .all(|o| (o.start - s).abs().min((o.end - s).abs()) > 0.4 * step)
+            {
+                knots.push((s, false));
+            }
+        }
+        knots.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut curves = Vec::with_capacity(knots.len() + 3);
+        if from[0] != points[0] {
+            curves.push(Curve::Line(points[0], from[0]));
+        }
+        // A pair's first arch is a quarter of its wave as it is. One with a
+        // peak rises to it as fast as it can, and the lines inside it, that
+        // have none, stay clear of it.
+        let outer = |a, b, k: usize| match &joins[k] {
+            _ if self.of == 2 => bend(a, b),
+            Range { start, end } if start == end => arch(a, b, 1.0),
+            _ if several => inner(a, b, k),
+            _ => arch(a, b, EVEN),
+        };
+        let mut edges = Vec::new();
+        let mut here: Option<(Vec2, Vec2)> = None;
+        for (s, edge) in knots {
+            let there = wave.at(self.line, s);
+            curves.push(match here {
+                Some(here) => bend(here, there),
+                None => outer((from[0], ends[0].0), there, 0),
+            });
+            here = Some(there);
+            if edge {
+                edges.push(curves.len());
+            }
+        }
+        let here = here.unwrap_or((from[0], ends[0].0));
+        curves.push(outer(here, (from[1], -ends[1].0), 1));
+        if from[1] != points[1] {
+            curves.push(Curve::Line(from[1], points[1]));
+        }
+        (curves, edges.chunks(2).map(|o| o[0]..o[1]).collect())
+    }
+}
+
+impl Weave {
+    /// Where the band's labels stand, its lines woven about `middle` with
+    /// `air` as in [`Self::curves`]: each on its line midway along an eye,
+    /// one after another in the order of the lines, as near the middle as
+    /// leaves each clear of the others. `labels` are each one's line, how
+    /// far beside it the label stands, and its size.
+    ///
+    /// Cost: at most about 200 tries of the at most [`MAX_WOVEN`] labels, two
+    /// by two.
+    pub(crate) fn label_seats(&self, middle: &[Curve], air: f32, labels: &[(usize, f32, Vec2)]) -> Vec<Vec2> {
+        let arc = ArcPath::open(middle, POINT_TABLE_SPACING);
+        let wave = Wave::new(self, &arc, air);
+        let seats: Vec<Vec<f32>> = labels.iter().map(|l| wave.seats(l.0).collect()).collect();
+        let half = 0.5 * arc.length();
+        let count = labels.len();
+        // Each at the seat nearest its place; the first half of them at the
+        // one before where two are as near, the others at the one after.
+        let stand = |apart: f32, split: bool| -> Vec<Vec2> {
+            let place = |k: usize| {
+                let (line, aside, _) = labels[k];
+                let to = half + (k as f32 - 0.5 * (count - 1) as f32) * apart;
+                let after = if split && 2 * k >= count.max(2) {
+                    1e-2
+                } else {
+                    -1e-2
+                };
+                let to = to + after * wave.eye;
+                let near = |s: &&f32| (**s - to).abs();
+                let seat = seats[k].iter().min_by(|a, b| near(a).total_cmp(&near(b)));
+                let (point, way) = wave.at(line, seat.copied().unwrap_or(half));
+                point + way.perp() * aside
+            };
+            (0..count).map(place).collect()
+        };
+        let clear = |at: &Vec<Vec2>| {
+            (1..count).all(|k| (0..k).all(|j| labels_clear(at[k] - at[j], [labels[j].2, labels[k].2])))
+        };
+        let step = 0.25 * wave.eye;
+        let tries = (arc.length() / (step * count.saturating_sub(1).max(1) as f32)) as usize;
+        // Where they find no room one after another, as in the two eyes of a
+        // short pair, each at the same end.
+        (0..=tries.min(200))
+            .map(|k| stand(k as f32 * step, true))
+            .find(clear)
+            .unwrap_or_else(|| stand(0.0, false))
+    }
+}
+
+/// A weave drawn about a middle.
+struct Wave<'a> {
+    weave: &'a Weave,
+    arc: &'a ArcPath,
+    /// How long an eye is along the middle.
+    eye: f32,
+    /// How far the lines swing out to either side.
+    high: f32,
+    phases: [f32; MAX_WOVEN],
+}
+
+impl Wave<'_> {
+    /// Its eyes as high as `air`, a share of the room for them, leaves.
+    fn new<'a>(weave: &'a Weave, arc: &'a ArcPath, air: f32) -> Wave<'a> {
+        let eye = arc.length() / Weave::eyes(weave.of, weave.crossings);
+        // How high the wave is for an eye of so many units, and for so steep
+        // a line.
+        let of = |units: f32| 0.5 * units * weave.unit / (0.5 * weave.eye()).sin();
+        let most = (WEAVE_STEEP * eye / weave.eye()).min(of(EYE_HEIGHT[1]));
+        let least = of(EYE_HEIGHT[0]).min(most);
+        let mut phases = [0.0; MAX_WOVEN];
+        (0..weave.of).for_each(|line| phases[line] = weave.phase(line));
+        Wave {
+            weave,
+            arc,
+            eye,
+            high: least + (most - least) * air,
+            phases,
+        }
+    }
+
+    /// The point of `line` beside the middle's `s`. O(log its samples).
+    fn point(&self, line: usize, s: f32) -> Vec2 {
+        let weave = self.weave;
+        let phase = weave.first() + (s / self.eye - Weave::lead(weave.of)) * weave.eye();
+        let (point, way) = self.arc.at(s);
+        point + way.perp() * (self.high * (phase + self.phases[line]).sin())
+    }
+
+    /// The same, and which way it runs on there.
+    fn at(&self, line: usize, s: f32) -> (Vec2, Vec2) {
+        let nudge = 1e-3 * self.arc.length();
+        let way = self.point(line, s + nudge) - self.point(line, s - nudge);
+        (self.point(line, s), way.normalize_or(self.arc.at(s).1))
+    }
+
+    /// Where along the middle `line` opens for the lines that run on over
+    /// it: to either side of the crossing until its glyphs are clear of a
+    /// straight as wide as the other's. O(its crossings).
+    fn opens(&self, line: usize) -> Vec<Range<f32>> {
+        let (weave, eye) = (self.weave, self.eye);
+        let own = weave.strands[line];
+        let mut opens: Vec<Range<f32>> = Vec::new();
+        for (phase, other, _) in weave.crossed(line).into_iter().filter(|c| !c.2) {
+            let middle = eye * (Weave::lead(weave.of) + (phase - weave.first()) / weave.eye());
+            let (cross, way) = self.at(other, middle);
+            let across = way.perp();
+            let air = if own.worded() {
+                OPENING_AIR * own.ink.y
+            } else {
+                0.0
+            };
+            let clear = across.abs().dot(0.5 * (own.ink + weave.strands[other].ink) + air);
+            let edge = |sign: f32| {
+                let there = |by: &f32| {
+                    let point = self.point(line, middle + sign * by);
+                    (point - cross).dot(across).abs() >= clear
+                };
+                let mut far = (1..=30).map(|k| 0.02 * k as f32 * eye);
+                let by = far.find(there).unwrap_or(0.6 * eye);
+                let (_, way) = self.at(line, middle + sign * by);
+                let reach = 0.5 * own.ink.dot(way.abs()) + own.gap;
+                middle + sign * (by - reach).max(0.02 * eye)
+            };
+            let open = edge(-1.0)..edge(1.0);
+            match opens.last_mut() {
+                Some(last) if last.end >= open.start => last.end = open.end,
+                _ => opens.push(open),
+            }
+        }
+        opens
+    }
+
+    /// Where along the middle `line` swings out the farthest, midway along
+    /// an eye, from the first time to the last.
+    fn seats(&self, line: usize) -> impl Iterator<Item = f32> + '_ {
+        let eyes = Weave::eyes(self.weave.of, self.weave.crossings);
+        // Its first and its last half eye it is still coming from its node.
+        self.weave
+            .peaks(line)
+            .filter(move |at| (0.49..=eyes - 0.49).contains(at))
+            .map(|at| at * self.eye)
+    }
+}
+
+/// How many places a line of a weave looks at to come to its wave by the
+/// evenest arch.
+const JOIN_TRIES: usize = 8;
+
+/// The share of the way to where two ways meet that an [`arch`]'s handles
+/// are for it to bend the most evenly: a longer one runs flat at its end.
+const EVEN: f32 = 2.0 / 3.0;
+
+/// How long the handle is, in eyes, by which one of several lines that have
+/// no peak at a node comes to its wave.
+const INNER_REACH: f32 = 0.3;
+
+/// How much longer the way from a node to a weave's first crossing is for
+/// each of its lines past three, in eyes.
+const LEAD_A_LINE: f32 = 0.17;
+
+/// How much air a line of words keeps to a line it opens for, in heights of
+/// its letters.
+const OPENING_AIR: f32 = 0.35;
+
+/// `curves` run from the last to the first, and `openings`, which of them.
+/// O(both).
+pub(crate) fn run_back(curves: &[Curve], openings: &[Range<usize>]) -> (Vec<Curve>, Vec<Range<usize>>) {
+    let count = curves.len();
+    let back = |curve: &Curve| match *curve {
+        Curve::Line(a, b) => Curve::Line(b, a),
+        Curve::Quadratic(a, b, c) => Curve::Quadratic(c, b, a),
+        Curve::Cubic(a, b, c, d) => Curve::Cubic(d, c, b, a),
+    };
+    (
+        curves.iter().rev().map(back).collect(),
+        openings
+            .iter()
+            .rev()
+            .map(|o| count - o.end..count - o.start)
+            .collect(),
+    )
+}
+
 /// How much of its hold a line of a band keeps before it eases over, bent
 /// slowly at first; and how much of what a lane of a road goes further round
 /// a bend its outer lines wait. Chosen by the letters of two to four lines
@@ -546,6 +1070,36 @@ fn bend((from, out): (Vec2, Vec2), (to, into): (Vec2, Vec2)) -> Curve {
     let half = 0.25 * out.angle_to(into);
     let handle = from.distance(to) / (3.0 * half.cos().powi(2));
     Curve::Cubic(from, from + out * handle, to - into * handle, to)
+}
+
+/// The curve of [`bend`], its handles no longer than the `share` given of
+/// the way to where the two ways meet: past that point it would bend back
+/// before it came to its end. O(1).
+fn arch((from, out): (Vec2, Vec2), (to, into): (Vec2, Vec2), share: f32) -> Curve {
+    let turn = out.perp_dot(into);
+    let meet = [(to - from).perp_dot(into), out.perp_dot(to - from)].map(|far| far / turn);
+    match bend((from, out), (to, into)) {
+        Curve::Cubic(_, a, b, _) if meet.iter().all(|far| *far > 0.0) => {
+            let [first, last] = meet.map(|far| far * share);
+            let (first, last) = (from.distance(a).min(first), to.distance(b).min(last));
+            Curve::Cubic(from, from + out * first, to - into * last, to)
+        }
+        curve => curve,
+    }
+}
+
+/// The most `curve` bends anywhere, one over the radius it has there, read
+/// at 16 steps along it; and where it meets what lies before and after it,
+/// which run `out` to it and `into` what follows: with a handle of no length
+/// it is as good as straight, and turns a corner there. O(1).
+fn sharpest(curve: &Curve, out: Vec2, into: Vec2) -> f32 {
+    let points: [Vec2; 17] = std::array::from_fn(|k| curve.point(k as f32 / 16.0));
+    let [first, last] = [points[1] - points[0], points[16] - points[15]].map(Vec2::length);
+    let legs = points.windows(2).map(|w| w[1] - w[0]);
+    let legs = std::iter::once(out * first).chain(legs).chain([into * last]);
+    let legs: Vec<Vec2> = legs.collect();
+    let bend = |w: &[Vec2]| w[0].angle_to(w[1]).abs() / (0.5 * (w[0].length() + w[1].length())).max(1e-3);
+    legs.windows(2).map(bend).fold(0.0, f32::max)
 }
 
 /// `curves` less how far a path is held out at its start and at its end
@@ -629,7 +1183,7 @@ pub(crate) struct Lane {
     /// handles do not bend.
     pub(crate) straight: bool,
     /// Its place in a band, whose lines keep the air between them that
-    /// their places give them and turn as one.
+    /// their places give them.
     pub(crate) band: Option<Beside>,
 }
 
@@ -648,6 +1202,12 @@ pub(crate) struct Beside {
 }
 
 impl Lane {
+    /// Whether no halving of the handles moves it: a straight one has none,
+    /// and a band's eases by its room ([`band_room`]). O(1).
+    fn fixed(&self) -> bool {
+        self.straight || self.band.is_some()
+    }
+
     /// Its curves, with `handles` of its handles left. O(its control
     /// points).
     fn curves(&self, handles: f32) -> Vec<Curve> {
@@ -718,10 +1278,10 @@ impl Lane {
 /// near, fewer when a halving parts them.
 ///
 /// The lines of one band ([`Beside`]) are not too near each other, whatever
-/// is between them, which their places in it say; and they keep the least
-/// handles of any of them, as they bend together (#438). They are read as
+/// is between them, which their places in it say (#438). They are read as
 /// near each other as the band comes, so that no path turns sooner for the
-/// air between them: that gives way instead ([`band_room`]).
+/// air between them, and keep their handles: a band gives way after this,
+/// as one and by small steps ([`band_room`]).
 ///
 /// Cost: at most [`UNTANGLE_ROUNDS`] rounds. The first samples every
 /// lane's curves, each to at most the sampling's cap (`sample`), and each
@@ -775,7 +1335,6 @@ pub(crate) fn untangle(lanes: &[Lane], words: bool) -> Vec<f32> {
     // as clear, as they were ([`NearGrid`]).
     let mut grid = NearGrid::new(&widths);
     grid.bands = lanes.iter().map(|lane| lane.band.map(|b| b.id)).collect();
-    let bands = grid.bands.iter().flatten().max().map_or(0, |last| last + 1);
     for (k, points) in samples.iter().enumerate() {
         #[cfg(test)]
         UNTANGLE_GRIDDED.with(|count| count.set(count.get() + points.len()));
@@ -814,29 +1373,16 @@ pub(crate) fn untangle(lanes: &[Lane], words: bool) -> Vec<f32> {
             break;
         }
         for (k, h) in handles.iter_mut().enumerate() {
-            // A straight lane is fixed: its segment follows no handles,
-            // so it keeps them.
+            // A straight lane's segment follows no handles, and a band's
+            // lines ease by its room.
             let follows = words && near[k].is_some_and(|j| lanes[k].follows(&lanes[j], j < k));
-            let halved = if near[k].is_some() && !lanes[k].straight && !follows {
+            let halved = if near[k].is_some() && !lanes[k].fixed() && !follows {
                 (*h * 0.5).max(LEAST_HANDLES)
             } else {
                 *h
             };
             fresh[k] = halved != *h;
             *h = halved;
-        }
-        // The lines of a band turn as one, as soon as the soonest of them.
-        let mut least = vec![1.0_f32; bands];
-        for (band, h) in grid.bands.iter().zip(&handles) {
-            if let Some(b) = *band {
-                least[b] = least[b].min(*h);
-            }
-        }
-        for (k, band) in grid.bands.iter().enumerate() {
-            if let Some(b) = *band {
-                fresh[k] |= least[b] != handles[k];
-                handles[k] = least[b];
-            }
         }
     }
     best.1
@@ -851,13 +1397,17 @@ pub(crate) struct Passing {
     pub(crate) hold: f32,
     /// Which band it is of.
     pub(crate) band: Option<usize>,
+    /// Whether it ends at the node, and does not start there.
+    pub(crate) arrives: bool,
 }
 
 /// How much a band gives of the air between its lines at a time.
 const AIR_STEP: f32 = 0.25;
 
-/// The least share a band's middle keeps of its handles, halved down to
-/// from all of them.
+/// How much of its middle's handles a band gives at a time.
+const HANDLES_STEP: f32 = 0.125;
+
+/// The least share a band's middle keeps of its handles.
 const LEAST_BAND_HANDLES: f32 = 0.25;
 
 /// What the paths beside a band leave it (#438), as shares of what it takes
@@ -878,6 +1428,21 @@ impl Room {
         handles: 1.0,
     };
 
+    /// A step less: of its air, and once that is gone of its handles.
+    /// `None` where it has no more to give.
+    fn less(self) -> Option<Room> {
+        let Room { air, handles } = self;
+        if air > 0.0 {
+            let air = (air - AIR_STEP).max(0.0);
+            return Some(Room { air, handles });
+        }
+        let straighter = (handles - HANDLES_STEP).max(LEAST_BAND_HANDLES);
+        (straighter < handles).then_some(Room {
+            air,
+            handles: straighter,
+        })
+    }
+
     /// The smaller of two of each: a band has a node at either end.
     pub(crate) fn least(self, other: Room) -> Room {
         Room {
@@ -891,15 +1456,18 @@ impl Room {
 /// nearer a path beside it than [`untangle`] has two paths come (#438): all
 /// of it where they clear it so. Where not, a band gives first of its air,
 /// a step at a time, and once that is gone it runs straighter, down to the
-/// least of its handles, where it may still come near. `paths` are those
+/// least of its handles, for as long as that takes it farther off what it is
+/// near ([`gap`]); it may still come near. So as a path beside it moves, it
+/// eases by a step or two at a time, and by more only where that path leaves
+/// by another side (#443). `paths` are those
 /// that leave one node, from any of its sides, and `curves` those that one
 /// of them runs along where its band has the room given; their first and
 /// last steps, where they meet at their nodes, are not read.
 ///
 /// Cost: nothing where one band is all there is; else every path sampled
 /// once, and gridded, and the lines of a band that gives way once more
-/// for each step it gives, at most six, against what lies round them
-/// ([`NearGrid::near_lanes`]).
+/// for each step it gives, at most ten, and the one it does not take,
+/// against what lies round them ([`NearGrid::near_lanes`]).
 pub(crate) fn band_room(
     paths: &[Passing],
     bands: usize,
@@ -930,6 +1498,9 @@ pub(crate) fn band_room(
         while taken.last().is_some_and(|p| p.distance(end) < skip) {
             taken.pop();
         }
+        if path.arrives {
+            taken.reverse();
+        }
         taken
     };
     let widths: Vec<f32> = paths.iter().map(|path| path.width).collect();
@@ -943,39 +1514,87 @@ pub(crate) fn band_room(
     let mut near = vec![None; paths.len()];
     loop {
         near = grid.near_lanes(&samples, &fresh, &near);
-        let mut gives = vec![false; bands];
+        let mut pairs = Vec::new();
         for (k, j) in near.iter().enumerate().filter_map(|(k, j)| Some((k, (*j)?))) {
-            for b in [k, j].into_iter().filter_map(|k| paths[k].band) {
-                gives[b] = room[b].handles > LEAST_BAND_HANDLES;
+            for (k, j) in [(k, j), (j, k)] {
+                pairs.extend(paths[k].band.map(|b| (b, k, j)));
             }
         }
-        if !gives.contains(&true) {
+        let mut next: Vec<Option<Room>> = vec![None; bands];
+        for &(b, ..) in &pairs {
+            next[b] = room[b].less();
+        }
+        let mut laid: Vec<Option<Vec<Vec2>>> = (paths.iter().enumerate())
+            .map(|(k, path)| Some(lay(k, next[path.band?]?)))
+            .collect();
+        // Straighter only where that takes it farther off what it is near.
+        let mut gaps = vec![[f32::INFINITY; 2]; bands];
+        for &(b, k, j) in &pairs {
+            if let Some(laid) = &laid[k] {
+                let [now, then] = &mut gaps[b];
+                *now = now.min(gap(&samples[k], &samples[j]));
+                *then = then.min(gap(laid, &samples[j]));
+            }
+        }
+        for ((next, room), [now, then]) in next.iter_mut().zip(&room).zip(gaps) {
+            next.take_if(|_| room.air <= 0.0 && then <= now);
+        }
+        if next.iter().all(Option::is_none) {
             break;
         }
-        for (room, _) in room.iter_mut().zip(&gives).filter(|(_, gives)| **gives) {
-            match room.air > 0.0 {
-                true => room.air = (room.air - AIR_STEP).max(0.0),
-                false => room.handles *= 0.5,
-            }
-        }
         for (k, path) in paths.iter().enumerate() {
-            fresh[k] = path.band.is_some_and(|b| gives[b]);
-            if let (true, Some(b)) = (fresh[k], path.band) {
+            fresh[k] = path.band.is_some_and(|b| next[b].is_some());
+            if let (true, Some(laid)) = (fresh[k], laid[k].take()) {
                 grid.remove(k, &samples[k]);
-                samples[k] = lay(k, room[b]);
+                samples[k] = laid;
                 grid.insert(k, &samples[k]);
             }
+        }
+        for (room, next) in room.iter_mut().zip(next) {
+            *room = next.unwrap_or(*room);
         }
     }
     room
 }
 
+/// How far `path` keeps from `other` on the side their far ends have them
+/// on, where it keeps least: less than nothing where it lies across it. Both
+/// run out from one node, and are read abreast along the way from `path`'s
+/// first point to its last, but where they turn back on it; infinite where
+/// they are never abreast. O(their points).
+fn gap(path: &[Vec2], other: &[Vec2]) -> f32 {
+    let ([first, .., last], [.., far]) = (path, other) else {
+        return f32::INFINITY;
+    };
+    let Some(way) = (*last - *first).try_normalize() else {
+        return f32::INFINITY;
+    };
+    let side = way.perp_dot(*far - *first).signum();
+    let (mut at, mut gone, mut least) = (0, f32::NEG_INFINITY, f32::INFINITY);
+    for point in path {
+        let along = way.dot(*point);
+        if along <= gone {
+            continue;
+        }
+        gone = along;
+        while at < other.len() && way.dot(other[at]) < along {
+            at += 1;
+        }
+        if at == other.len() {
+            break;
+        }
+        if at > 0 {
+            least = least.min(side * way.perp_dot(other[at] - *point));
+        }
+    }
+    least
+}
+
 /// How many of `lanes` come too near another in every round of
 /// [`untangle`], whatever their handles: those with samples that no
 /// halving moves nearer another's such samples than [`CLEARANCE`] times
-/// the wider of their `widths` — a straight lane's every one, as it was
-/// `taken` in the first round and in each since, and a curved lane's
-/// `fixed_samples`; of a band's lane, none. A round can keep fewer paths
+/// the wider of their `widths` — every one of a lane no halving moves, as it
+/// was `taken` in the first round, and a curved lane's `fixed_samples`. A round can keep fewer paths
 /// too near than this no more than any other. O(the curved lanes' leads'
 /// samples, and the samples measured as a round measures them).
 fn always_near(lanes: &[Lane], widths: &[f32], taken: &[Vec<Vec2>]) -> usize {
@@ -983,10 +1602,8 @@ fn always_near(lanes: &[Lane], widths: &[f32], taken: &[Vec<Vec2>]) -> usize {
         .iter()
         .zip(taken)
         .map(|(lane, taken)| {
-            if lane.straight {
+            if lane.fixed() {
                 std::borrow::Cow::Borrowed(&taken[..])
-            } else if lane.band.is_some() {
-                std::borrow::Cow::Owned(Vec::new())
             } else {
                 std::borrow::Cow::Owned(fixed_samples(lane))
             }
@@ -1530,8 +2147,9 @@ thread_local! {
     /// builds with): a shipped build has no ceiling and reads none.
     pub(crate) static UNTANGLE_CEILING: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// Whether [`UNTANGLE_CEILING`] has cut an [`untangle`] or a
-    /// [`band_room`] short on this thread since it was last cleared: what was laid out then is not
-    /// what the map lays out. Test and fuzz builds only.
+    /// [`band_room`] short on this thread since it was last cleared: what
+    /// was laid out then is not what the map lays out. Test and fuzz builds
+    /// only.
     pub(crate) static UNTANGLE_CUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -1605,6 +2223,12 @@ pub(crate) fn left_normal(tangent: Vec2) -> Vec2 {
         .unwrap_or(Vec2::new(0.0, -1.0))
 }
 
+/// How long a path is. Cost: one arc-length table of the curve (none for a
+/// line).
+pub(crate) fn path_length(path: &[Curve]) -> f32 {
+    ArcPath::open(path, POINT_TABLE_SPACING).length()
+}
+
 /// Where a path's label centers (#241 §2): at `t` — a fraction of the
 /// curve's arc length, held to `0..=1`, `0.5` when not a number — moved
 /// `offset` along the curve's left normal there. Cost: one arc-length
@@ -1615,6 +2239,48 @@ pub(crate) fn label_center(path: &[Curve], t: f32, offset: f32) -> Vec2 {
     let (point, tangent) = arc.at(t * arc.length());
     let offset = if offset.is_finite() { offset } else { 0.0 };
     point + left_normal(tangent) * offset
+}
+
+/// How much air lies between two labels of a band (#443), in heights of the
+/// taller.
+const LABEL_AIR: f32 = 0.5;
+
+/// Whether two labels of these sizes, their centers `apart`, are clear of
+/// each other.
+fn labels_clear(apart: Vec2, sizes: [Vec2; 2]) -> bool {
+    let room = 0.5 * (sizes[0] + sizes[1]) + LABEL_AIR * sizes[0].y.max(sizes[1].y);
+    apart.x.abs() >= room.x || apart.y.abs() >= room.y
+}
+
+/// How far apart along a band that runs side by side along `middle` its
+/// labels stand, one after another: the least that leaves each clear of the
+/// others, and no more than the band holds. `labels` are how far beside the
+/// middle each stands, and its size, from the first line to the last.
+///
+/// Cost: O(the labels).
+pub(crate) fn labels_apart(middle: &[Curve], labels: &[(f32, Vec2)]) -> f32 {
+    let arc = ArcPath::open(middle, POINT_TABLE_SPACING);
+    let (_, way) = arc.at(0.5 * arc.length());
+    // By the one axis or by the other for all of them, so that where each is
+    // clear of the next, each is clear of all.
+    let by = |axis: usize| {
+        let (way, across) = (way[axis], way.perp()[axis]);
+        let pairs = || {
+            labels.windows(2).map(|two| {
+                let room = 0.5 * (two[0].1 + two[1].1) + LABEL_AIR * two[0].1.y.max(two[1].1.y);
+                (across * (two[1].0 - two[0].0), room[axis])
+            })
+        };
+        // Clear as they stand, all to the same side of the last.
+        let clear = |sign: f32| pairs().all(|(apart, room)| apart * sign >= room);
+        if clear(1.0) || clear(-1.0) {
+            return 0.0;
+        }
+        let step = |(apart, room): (f32, f32)| (room - apart * way.signum()) / way.abs().max(1e-3);
+        pairs().map(step).fold(0.0, f32::max)
+    };
+    let most = 0.8 * arc.length() / labels.len().saturating_sub(1).max(1) as f32;
+    by(0).min(by(1)).min(most)
 }
 
 /// Where a far line's voice starts (#427).

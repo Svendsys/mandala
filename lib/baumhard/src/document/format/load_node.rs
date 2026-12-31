@@ -298,7 +298,7 @@ impl Builder {
             flow_in!(dto),
             dto.anchors,
             &dto.control_points,
-            (dto.straight, dto.far),
+            (dto.straight, dto.far, dto.crossings),
             dto.visible,
             dto.zoom.as_ref(),
         )?;
@@ -324,7 +324,7 @@ impl Builder {
         flow: crate::document::format::load_style::FlowIn<'_>,
         anchors: Option<[AnchorDto; 2]>,
         control_points: &[[f32; 2]],
-        (straight, far): (Option<bool>, Option<bool>),
+        (straight, far, crossings): (Option<bool>, Option<bool>, Option<u8>),
         visible: Option<bool>,
         zoom: Option<&crate::document::format::dto::ZoomDto>,
     ) -> LoadResult<PathData> {
@@ -352,6 +352,7 @@ impl Builder {
             control_points: points,
             straight: straight == Some(true),
             far: far == Some(true),
+            crossings: self.bounded("crossings", bounds::check_crossings(crossings.unwrap_or(0)))?,
             visible: visible.unwrap_or(true),
             zoom: zoom.map(|zoom| self.zoom("zoom", zoom)).transpose()?,
         })
@@ -411,7 +412,7 @@ impl Builder {
             flow_in!(dto),
             dto.anchors,
             &dto.control_points,
-            (dto.straight, dto.far),
+            (dto.straight, dto.far, dto.crossings),
             dto.visible,
             dto.zoom.as_ref(),
         )?;
@@ -454,6 +455,7 @@ fn default_path() -> PathData {
         control_points: Vec::new(),
         straight: false,
         far: false,
+        crossings: 0,
         visible: true,
         zoom: None,
     }

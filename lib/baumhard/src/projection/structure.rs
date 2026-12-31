@@ -541,7 +541,7 @@ impl Projector {
                 }
                 self.queue(work, Dependent::new(id, Stage::Geometry));
             } else if let Some(unit) = self.own_unit(tree, id) {
-                let stage = self.touch_stage(el, id, unit);
+                let stage = self.touch_stage(tree, el, id, unit);
                 if matches!(el, DocElement::Span(_)) {
                     self.mark_text(unit, work);
                 }
@@ -576,9 +576,12 @@ impl Projector {
     ///   its box (`Geometry`); a line's anchors, read where it finds its
     ///   ends (`Geometry`), and its control points and zoom window, read
     ///   when it is laid, which its ends queue.
-    fn touch_stage(&self, el: &DocElement, id: NodeId, unit: NodeId) -> Stage {
+    fn touch_stage(&self, tree: &Tree<DocElement>, el: &DocElement, id: NodeId, unit: NodeId) -> Stage {
         if id != unit {
             return match el.kind() {
+                // Its band's labels make room for it anew where it is given
+                // a place of its own, or left without one (#443).
+                DocKind::Label if self.untagged(tree, unit) => Stage::Geometry,
                 DocKind::Label | DocKind::CapStart | DocKind::CapEnd => Stage::Place,
                 _ => Stage::Resolve,
             };
@@ -592,6 +595,15 @@ impl Projector {
         match projected.body {
             UnitBody::Section(_) | UnitBody::Line(_) => Stage::Geometry,
             _ => Stage::Place,
+        }
+    }
+
+    /// Whether the label of the line `unit` asks something else of its band
+    /// than when the line's ends were last found. O(1).
+    fn untagged(&self, tree: &Tree<DocElement>, unit: NodeId) -> bool {
+        match self.units.get(&unit).map(|u| &u.body) {
+            Some(UnitBody::Line(line)) => line.tag != self.tag(tree, unit, &mut Vec::new()),
+            _ => false,
         }
     }
 

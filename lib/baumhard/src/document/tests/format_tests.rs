@@ -380,6 +380,7 @@ pub fn do_format_full_fixture_reads_as_written() {
             control_points: Vec::new(),
             straight: false,
             far: false,
+            crossings: 0,
             visible: true,
             zoom: None,
         },

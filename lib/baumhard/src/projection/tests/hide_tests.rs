@@ -112,7 +112,7 @@ fn region_of(p: &Projected, node: u32) -> Rect {
 }
 
 /// The run of `element` the connections layer holds.
-fn drawn(p: &Projected, element: NodeId) -> GlyphRunData {
+pub(super) fn drawn(p: &Projected, element: NodeId) -> GlyphRunData {
     runs(p, element, Layer::Connections)
         .into_iter()
         .next()
@@ -799,7 +799,7 @@ fn label_of(p: &Projected, path: NodeId) -> Rect {
 
 /// The box a path's label's run spans as laid: its shaped box, spaces
 /// and all.
-fn label_box_of(p: &Projected, path: NodeId) -> Rect {
+pub(super) fn label_box_of(p: &Projected, path: NodeId) -> Rect {
     let Some(UnitBody::Line(line)) = p.projector.units.get(&path).map(|u| &u.body) else {
         panic!("{path:?} is a line");
     };
@@ -1082,29 +1082,33 @@ fn test_projection_a_path_stops_short_of_its_own_label() {
     p.check().unwrap();
 }
 
-/// A text path stops short of its own label as an ornament path does: its
-/// letters, boxed by their advance and the line height, are left out
-/// within its gap of the label's text, and the label is drawn.
+/// A text path is laid clear of its own label, where an ornament path
+/// leaves out the glyphs under it: its hide stage leaves none of its
+/// letters out, and none lies on the label. Which words stand beside it:
+/// `weave_tests::test_projection_a_label_opens_a_line_between_two_words`.
 ///
-/// Control: with the hide stage ignoring the path's own label, red on the
-/// text path drawn whole.
+/// Control: with the label not handed to what lays the path, red on the
+/// letters under it.
 #[test]
-fn test_projection_a_text_path_stops_short_of_its_own_label() {
-    let text = merged(
-        json!({"fit": "repeat", "spans": [{"text": "words along a path "}]}),
-        labeled("LABEL", 0.5, 0.0),
-    );
-    let mut p = Projected::new(two_paths(AWAY, json!({}), text));
-    let path = path_of(&p, 2);
-    let count = |run: Option<&GlyphRunData>| run.map_or(0, |r| r.shaped().glyph_count());
-    let laid = count(p.projector.laid(path));
-    let shown = count(Some(&drawn(&p, path)));
-    assert!(label_drawn(&p, path), "the label is drawn");
-    assert!(
-        shown < laid,
-        "the text path stops short of its label: {shown} of {laid} drawn"
-    );
-    p.check().unwrap();
+fn test_projection_a_text_path_is_laid_clear_of_its_own_label() {
+    for t in [0.3, 0.4, 0.5, 0.6, 0.7] {
+        let text = merged(
+            json!({"fit": "repeat", "spans": [{"text": "words along a path "}]}),
+            labeled("LABEL", t, 0.0),
+        );
+        let mut p = Projected::new(two_paths(AWAY, json!({}), text));
+        let path = path_of(&p, 2);
+        let count = |run: Option<&GlyphRunData>| run.map_or(0, |r| r.shaped().glyph_count());
+        let shown = drawn(&p, path);
+        assert!(label_drawn(&p, path), "the label is drawn");
+        assert_eq!(count(Some(&shown)), count(p.projector.laid(path)));
+        let label = label_box_of(&p, path);
+        let letters = super::weave_tests::seen(&p, path);
+        assert!(!letters.is_empty(), "its letters are read");
+        let on = letters.iter().filter(|ink| meet(ink, &label)).count();
+        assert_eq!(on, 0, "{t}: letters lie on the label");
+        p.check().unwrap();
+    }
 }
 
 /// A path's own glyphs follow its label as it changes, each time through
