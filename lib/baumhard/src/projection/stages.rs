@@ -473,27 +473,24 @@ impl Projector {
         let mut labels = Vec::new();
         let mut beside: BTreeSet<NodeId> = BTreeSet::new();
         while let Some(id) = work.lay.pop() {
-            if !work.take(Dependent::new(id, Stage::Place)) {
-                continue;
-            }
-            let was = self.band_label(id);
-            self.line_place(tree, id, work, fonts);
-            self.queue(work, Dependent::new(id, Stage::Hide));
-            let now = self.band_label(id);
-            if was != now {
-                // The lines beside it in its band stop short of its label:
-                // lines of words are laid again, once every label stands.
-                // A label's place hangs on how its own line's text is laid
-                // at the most, and only where no other label is in the band.
-                let tags = self.line(id).map_or(&[][..], |l| &l.tags);
-                beside.extend(tags.iter().map(|tag| tag.line).filter(|&line| line != id));
-                labels.extend(was.into_iter().chain(now).map(|label| label.text));
+            if work.take(Dependent::new(id, Stage::Place)) {
+                let was = self.band_label(id);
+                self.line_place(tree, id, work, fonts);
+                self.queue(work, Dependent::new(id, Stage::Hide));
+                let now = self.band_label(id);
+                if was != now {
+                    // The lines beside it in its band stop short of its
+                    // label: lines of words are laid again, once every label
+                    // stands. A label's place hangs on how its own line's
+                    // text is laid at the most, and only where no other
+                    // label is in the band.
+                    beside.extend(self.lines_beside(id));
+                    labels.extend(was.into_iter().chain(now).map(|label| label.text));
+                }
             }
             if work.lay.is_empty() {
                 for line in std::mem::take(&mut beside) {
-                    if self.line(line).is_some_and(LineState::opens) {
-                        self.queue(work, Dependent::new(line, Stage::Place));
-                    }
+                    self.queue(work, Dependent::new(line, Stage::Place));
                 }
             }
         }
@@ -1406,6 +1403,18 @@ impl Projector {
             text: at(label.text_box()?),
             letters: at(line.label.letters()?),
             zoom: run.zoom(),
+        })
+    }
+
+    /// The lines of words in the band of the labeled line `id`, itself left
+    /// out: those whose text opens for its label (#443). O(the lines of its
+    /// side of a node, times the labels of their bands).
+    fn lines_beside(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        let start = self.line(id).and_then(|line| line.attach[0]);
+        let joined = start.and_then(|a| self.junctions.get(&(a.node, Some(a.side))));
+        joined.into_iter().flatten().copied().filter(move |&other| {
+            let named = |line: &LineState| line.opens() && line.tags.iter().any(|tag| tag.line == id);
+            other != id && self.line(other).is_some_and(named)
         })
     }
 
