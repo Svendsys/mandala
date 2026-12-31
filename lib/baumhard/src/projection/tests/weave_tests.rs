@@ -436,7 +436,13 @@ fn test_projection_a_weave_edited_in_place_equals_a_full_projection() {
 
 /// The boxes of what a line draws, its glyphs its band's labels hide left
 /// out.
-fn seen(p: &Projected, id: NodeId) -> Vec<Rect> {
+pub(super) fn seen(p: &Projected, id: NodeId) -> Vec<Rect> {
+    shown(p, id).into_iter().map(|(_, ink)| ink).collect()
+}
+
+/// What a line draws, each glyph with ink by its place in the line's text,
+/// in the order they run in.
+fn shown(p: &Projected, id: NodeId) -> Vec<(usize, Rect)> {
     let run = drawn(p, id);
     let origin = run.origin();
     let RunShape::Path { run: path, placed } = run.shaped() else {
@@ -446,7 +452,7 @@ fn seen(p: &Projected, id: NodeId) -> Vec<Rect> {
     let ink = |g: &PlacedGlyph| {
         let ink = path.glyphs[g.glyph as usize].ink?;
         let pen = origin + g.pos + Vec2::new(0.0, path.baseline());
-        Some(Rect::new(pen + ink.min, ink.max - ink.min))
+        Some((g.glyph as usize, Rect::new(pen + ink.min, ink.max - ink.min)))
     };
     placed.glyphs.iter().filter_map(ink).collect()
 }
@@ -454,11 +460,17 @@ fn seen(p: &Projected, id: NodeId) -> Vec<Rect> {
 /// Labels in a band can be read: each clear of the others and of every
 /// glyph of the band, one after another along it in the order of its lines,
 /// evenly about its middle, and where the lines cross in an eye, over no
-/// crossing.
+/// crossing. In a band too short for that each is clear all the same.
 #[test]
 fn test_projection_labels_in_a_band_stand_clear_one_after_another() {
     let said = ["in hope", "in joy", "in peace"];
-    for (x, y) in [(1300.0, 0.0), (1100.0, 500.0), (0.0, 1200.0)] {
+    for (x, y) in [
+        (1300.0, 0.0),
+        (1100.0, 500.0),
+        (0.0, 1200.0),
+        (660.0, 0.0),
+        (420.0, 0.0),
+    ] {
         for (count, texts, n) in [
             (2, TEXTS[0], 0),
             (2, TEXTS[0], 1),
@@ -497,6 +509,9 @@ fn test_projection_labels_in_a_band_stand_clear_one_after_another() {
                     }
                 }
             }
+            if x < 700.0 && y == 0.0 {
+                continue;
+            }
             // Along the straight line between the nodes, by the order the
             // lines leave node 1 in.
             let on = Vec2::new(x, y).normalize();
@@ -514,7 +529,8 @@ fn test_projection_labels_in_a_band_stand_clear_one_after_another() {
 
 /// A label whose place the map gives keeps it, in a band that crosses as in
 /// one alone. One whose place it does not give is at the middle of its line,
-/// but where the lines cross there: then it stands in the eye beside it.
+/// or by it where its words open there, but where the lines cross there: then
+/// it stands in the eye beside it.
 #[test]
 fn test_projection_a_label_given_its_place_keeps_it() {
     for (given, share) in [(json!({"t": 0.25}), 0.25), (json!({}), 0.5)] {
@@ -532,6 +548,10 @@ fn test_projection_a_label_given_its_place_keeps_it() {
             let long = along(&ways, *ways.last().unwrap());
             let at = label_box_of(&p, line.0).center();
             let gone = along(&ways, at) / long;
+            // The only label of lines that do not cross, where it is free to
+            // move, stands in the middle of the opening there, less than a
+            // word from the line's.
+            let near = if share == 0.5 && n == 0 { 0.03 } else { 0.001 };
             if share == 0.5 && n > 0 {
                 assert!(
                     (0.2..0.4).contains(&gone),
@@ -539,10 +559,236 @@ fn test_projection_a_label_given_its_place_keeps_it() {
                 );
             } else {
                 assert!(
-                    (gone - share).abs() < 0.001,
+                    (gone - share).abs() < near,
                     "{count} lines crossing {n} times: at {gone}"
                 );
             }
         }
+    }
+}
+
+/// The box round the ink of a line's label.
+fn label_ink(p: &Projected, id: NodeId) -> Rect {
+    let run = state(p, id).laid[3].as_ref().expect("the label is laid");
+    let RunShape::Box(shaped) = run.shaped() else {
+        panic!("a box run");
+    };
+    let ink = shaped.ink_box(fonts().fonts()).expect("the label has ink");
+    Rect::new(run.origin() + ink.origin, ink.size)
+}
+
+/// How far two boxes that lie apart are from each other.
+fn apart(a: &Rect, b: &Rect) -> f32 {
+    let off = (a.center() - b.center()).abs() - 0.5 * (a.size + b.size);
+    off.max(Vec2::ZERO).length()
+}
+
+/// The next letter after each of a line's letters, the first after the last,
+/// and whether a space or a mark stands between the two: `None` for a glyph
+/// that is no letter.
+fn nexts(p: &Projected, id: NodeId) -> Vec<Option<(usize, bool)>> {
+    let run = &line(&p.projector, id).0.run;
+    let count = run.glyphs.len();
+    let next = |k: usize| {
+        let mut after = (1..=count).map(|on| (k + on) % count);
+        let to = after.find(|&to| run.glyphs[to].letter)?;
+        run.glyphs[k].letter.then_some((to, to != (k + 1) % count))
+    };
+    (0..count).map(next).collect()
+}
+
+/// A label on a line of words opens its text between two of them (ruling
+/// B70.3): lines alone and side by side, that cross and do not, level,
+/// aslant, upright, bent, started from either end and written leftward.
+/// The text goes on after the label with its next word, none of it left
+/// out, and the air is as wide on both sides, about the height of a letter.
+///
+/// Controls: with the labels not handed to what lays the words, with
+/// `hide` leaving out the glyphs under them besides, with a label's letters
+/// boxed by its cells, and with a label staying in the middle of an eye too
+/// short for it, each red on the air or on the letters left out; with the
+/// label drawn where it stood before its line was laid, red on the air.
+#[test]
+fn test_projection_a_label_opens_a_line_between_two_words() {
+    let stands = [
+        (1300.0, 0.0),
+        (1100.0, 500.0),
+        (0.0, 1200.0),
+        (-1100.0, 300.0),
+        (420.0, 0.0),
+    ];
+    let bent = json!([[0.0, -70.0], [0.0, 70.0]]);
+    let mut cases = Vec::new();
+    for (x, y) in stands {
+        for (count, n) in [(1, 0), (2, 0), (2, 1), (2, 2), (3, 3)] {
+            for given in [None, Some(0.3)] {
+                cases.push((facing(x, y), &TEXTS[0], count, n, given, None));
+            }
+        }
+    }
+    const HEBREW: [&str; 4] = ["כל נחלים הלכים אל הים ✦ "; 4];
+    cases.push((facing(1300.0, 0.0), &HEBREW, 1, 0, None, None));
+    cases.push((facing(1100.0, 500.0), &HEBREW, 2, 0, None, None));
+    for given in [None, Some(0.3)] {
+        cases.push((facing(1300.0, 0.0), &TEXTS[0], 1, 0, given, Some(&bent)));
+    }
+    let mut wrong = Vec::new();
+    for (stand, texts, count, n, given, via) in cases {
+        let what = format!(
+            "{count} lines {n} times to {:?}, {given:?}, {:?}, bent {}",
+            stand.at,
+            texts[0],
+            via.is_some()
+        );
+        let mut map = asking(stand, texts, count, n);
+        let mut says = ["in hope", "in joy", "in peace"].into_iter();
+        for node in [0, 1] {
+            for link in map["nodes"][node]["links"].as_array_mut().unwrap() {
+                link["label"] = json!({"spans": [{"text": says.next().unwrap()}]});
+                if let Some(t) = given {
+                    link["label"]["t"] = json!(t);
+                }
+                if let Some(via) = via {
+                    link["control_points"] = via.clone();
+                }
+            }
+        }
+        let p = Projected::new_shared(load_map(map));
+        for line in joined(&p) {
+            let (shown, nexts) = (shown(&p, line.0), nexts(&p, line.0));
+            // From one letter drawn to the next, no letter of the text is
+            // left out.
+            let follows = |a: usize, b: usize| nexts[a].filter(|next| next.0 == b);
+            let read: Vec<_> = shown.iter().filter(|(at, _)| nexts[*at].is_some()).collect();
+            let forth = read.windows(2).all(|two| follows(two[0].0, two[1].0).is_some());
+            let back = read.windows(2).all(|two| follows(two[1].0, two[0].0).is_some());
+            if !forth && !back {
+                wrong.push(format!("{what}: letters left out"));
+            }
+            let (label, ways) = (label_ink(&p, line.0), way(&p, line));
+            let at = along(&ways, label.center());
+            let gone = |ink: &Rect| along(&ways, ink.center()) - at;
+            let near = |inks: &[&(usize, Rect)], after: bool| {
+                let inks = inks.iter().copied().filter(|(_, ink)| (gone(ink) > 0.0) == after);
+                inks.min_by(|a, b| gone(&a.1).abs().total_cmp(&gone(&b.1).abs()))
+                    .copied()
+            };
+            if let [Some(a), Some(b)] = [near(&read, false), near(&read, true)] {
+                let between = follows(a.0, b.0).or(follows(b.0, a.0));
+                if !between.is_some_and(|(_, space)| space) {
+                    wrong.push(format!("{what}: it stands in a word"));
+                }
+            }
+            let inks: Vec<_> = shown.iter().collect();
+            let air = [false, true]
+                .map(|after| near(&inks, after).map_or(f32::MAX, |(_, ink)| apart(&ink, &label)));
+            let (least, most) = (air[0].min(air[1]), air[0].max(air[1]));
+            // An eye of a short band or of a plait may have room for words
+            // on one side only, and one no wider than a label whose place
+            // the map gives for none.
+            let short = stand.at.x == 420.0 && count > 1;
+            let far = if short && given.is_some() { f32::MAX } else { 14.0 };
+            let uneven = if count == 1 { 2.5 } else { 4.5 };
+            let lopsided = count < 3 && !short && most - least > uneven;
+            if !(5.0..far).contains(&least) || lopsided {
+                wrong.push(format!("{what}: {air:?} of air"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A line whose label is free to move reaches both its ends as it does with
+/// no label, to less than half a letter.
+///
+/// Controls: with the label not moved to the middle of its opening, and
+/// with the words on its two sides not opened alike, each red.
+#[test]
+fn test_projection_a_line_opened_for_its_label_reaches_both_its_ends() {
+    for (x, y) in [(1300.0, 0.0), (1100.0, 500.0), (0.0, 1200.0), (-1100.0, 300.0)] {
+        for text in TEXTS[0] {
+            let ends = |labeled: bool| {
+                let mut map = asking(facing(x, y), &[text], 1, 0);
+                if labeled {
+                    map["nodes"][0]["links"][0]["label"] = json!({"spans": [{"text": "in hope"}]});
+                }
+                let p = Projected::new_shared(load_map(map));
+                let line = joined(&p)[0];
+                let ways = way(&p, line);
+                let gone = |ink: &Rect| along(&ways, ink.center());
+                let inks = seen(&p, line.0);
+                let long = along(&ways, *ways.last().unwrap());
+                let first = inks.iter().map(gone).fold(f32::MAX, f32::min);
+                [first, long - inks.iter().map(gone).fold(0.0, f32::max)]
+            };
+            let (plain, open) = (ends(false), ends(true));
+            let less = [open[0] - plain[0], open[1] - plain[1]];
+            assert!(
+                less.iter().all(|&by| by < 5.0),
+                "{x}, {y}, {text}: {plain:?}, {open:?}"
+            );
+        }
+    }
+}
+
+/// The box round a label's letters is that of their inks, as a line's are
+/// read.
+///
+/// Control: with each letter's cell taken for its ink, red.
+#[test]
+fn test_projection_a_labels_letters_are_boxed_by_their_inks() {
+    for text in ["h", "g", "o", "✦"] {
+        let spans = json!([{"text": text, "size": 20.0}]);
+        let mut map = asking(facing(700.0, 0.0), &["x"], 1, 0);
+        let link = &mut map["nodes"][0]["links"][0];
+        link["spans"] = spans.clone();
+        link["label"] = json!({"spans": spans});
+        let p = Projected::new_shared(load_map(map));
+        let line = joined(&p)[0].0;
+        let ink = letters(&p, line)[0].1.unwrap();
+        let label = label_ink(&p, line);
+        assert!(
+            (ink.size - label.size).length() < 0.01,
+            "{text}: {ink:?}, {label:?}"
+        );
+    }
+}
+
+/// Edits to the label of a line of words lay its words anew, as a full
+/// projection does.
+///
+/// Control: with the box of the label's letters kept from its first text,
+/// red on the edit of its text.
+#[test]
+fn test_projection_a_line_of_words_follows_its_label() {
+    use crate::document::mutation::ops::SpanOp;
+    let mut map = asking(facing(1300.0, 0.0), &TEXTS[0], 1, 0);
+    map["nodes"][0]["links"][0]["label"] = json!({"spans": [{"text": "in hope"}]});
+    let mut p = Projected::new_shared(load_map(map));
+    let line = joined(&p)[0].0;
+    let label = kid(&p.doc, line, DocKind::Label);
+    let span = kid(&p.doc, label, DocKind::Span);
+    let on = |op: LabelOp| (DocKind::Label, label, DocMutation::Label(op));
+    let steps = [
+        on(LabelOp::SetT(Some(0.3))),
+        on(LabelOp::SetT(None)),
+        (
+            DocKind::Span,
+            span,
+            DocMutation::Span(SpanOp::SetText("in the morning".into())),
+        ),
+        on(LabelOp::SetOffset(Some(40.0))),
+        on(LabelOp::SetOffset(Some(0.0))),
+    ];
+    let mut edits: Vec<EditRequest> = (steps.into_iter())
+        .map(|(kind, id, op)| request(single(kind, op), vec![id], "a label edited"))
+        .collect();
+    let gone = compose::remove(&p.doc, DocKind::Label, &[label]).unwrap();
+    edits.push(EditRequest::new(gone, "a label removed"));
+    for (k, edit) in edits.into_iter().enumerate() {
+        let was = seen(&p, line);
+        p.apply(edit).unwrap();
+        p.check().unwrap_or_else(|e| panic!("edit {k}: {e}"));
+        assert!(was != seen(&p, line), "edit {k}: the words stand as they stood");
     }
 }

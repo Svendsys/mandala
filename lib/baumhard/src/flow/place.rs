@@ -861,7 +861,8 @@ pub(crate) struct Trace {
     /// line at its two ends alone.
     pub(crate) capped: bool,
     /// For a line laid with a label that is free to move along it
-    /// ([`Clearings::free`]), the point of its path the label stands at.
+    /// ([`Clearings::free`]), the point of its path the label stands at;
+    /// `None` for one in an eye that kept its place.
     pub(crate) seat: Option<Vec2>,
 }
 
@@ -876,6 +877,9 @@ pub(crate) struct Clearings<'a> {
     /// Where the first of `labels` is free to move along the path: the
     /// point of the path it stands at, and how far from that its middle is.
     pub(crate) free: Option<(Vec2, Vec2)>,
+    /// Whether that one stands in an eye of lines that cross, and keeps its
+    /// place there but where it has no word beside it.
+    pub(crate) in_eye: bool,
 }
 
 /// What a text frame's last resorts — a `Fit` frame's shrink, then the

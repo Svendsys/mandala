@@ -690,7 +690,7 @@ Text along a path.
 
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `t` | number, `0` to `1` | no | unset | The position along the path. Unset, its middle; among lines that run between the same two sides of two nodes, a place near it where their labels stand clear of each other and, where the lines cross, in an eye between two crossings ([labels](./projection.md)). |
+| `t` | number, `0` to `1` | no | unset | The position along the path. Unset, its middle; among lines that run between the same two sides of two nodes, a place near it where their labels stand clear of each other and, where the lines cross, in an eye between two crossings; on a line of words, moved from there to between two words ([labels](./projection.md#labels-on-words)). |
 | `offset` | number | no | unset | The distance from the path along its normal. |
 | `font` | string | no | unset | |
 | `size` | number | no | unset | Points. |

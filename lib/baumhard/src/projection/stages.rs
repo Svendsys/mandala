@@ -482,8 +482,7 @@ impl Projector {
                     // The lines beside it in its band stop short of its
                     // label: lines of words are laid again, once every label
                     // stands. A label's place hangs on how its own line's
-                    // text is laid at the most, and only where no other
-                    // label is in the band.
+                    // text is laid at the most, never on another label.
                     beside.extend(self.lines_beside(id));
                     labels.extend(was.into_iter().chain(now).map(|label| label.text));
                 }
@@ -2036,8 +2035,10 @@ impl Projector {
                     .collect();
                 // Its own is free to move along it where the map gives it no
                 // place and it has the band to itself: no other label's seat
-                // is counted from there, nor an eye's.
-                let alone = line.tags.len() <= 1 && fans[0].band.is_none_or(|band| band.weave.is_none());
+                // is counted from there. In an eye it moves to one end of it
+                // at most, where it is as clear of the others.
+                let in_eye = fans[0].band.is_some_and(|band| band.weave.is_some());
+                let alone = line.tags.len() <= 1 || in_eye;
                 let free = label_at.zip(label_center_at).filter(|_| label_free && alone);
                 let free = free.map(|((t, _), center)| {
                     let on = label_center(&curves, t, 0.0);
@@ -2047,6 +2048,7 @@ impl Projector {
                     openings: &openings,
                     labels: &labels,
                     free,
+                    in_eye,
                 };
                 let params = (laid_along, clear, &resolved.fit, resolved.spacing, &text);
                 memo::laid(&input, &params, || {

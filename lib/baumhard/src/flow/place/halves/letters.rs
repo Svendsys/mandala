@@ -922,7 +922,9 @@ impl EndAir {
 /// near to it, about a letter's height ([`LetterLine::passes`]), and one that
 /// is free to move stands where its line's text reaches both ends: the line
 /// is laid at most [`SEATS`] times, each time with the label moved by what
-/// the lay before left over.
+/// the lay before left over. One in an eye too short for a word on each side
+/// of its middle stands at the end of it that leaves room for the most text:
+/// up to three lays more.
 #[allow(clippy::too_many_arguments)] // The placement's inputs, the cap and the trace.
 pub(in crate::flow::place) fn place_letter_line(
     run: &ShapedRun,
@@ -1020,29 +1022,35 @@ pub(in crate::flow::place) fn place_letter_line(
         };
         let walk = line_walk(&ahead, &drawn, false);
         let stretches = line.stretches(&walk, run.line_height, spare);
-        // The line, a label that is free to move `seat` along it, and how
-        // far on from there the label stands in the middle of its opening,
-        // the words on both sides opened alike.
-        let lay = |seat: Option<f32>| {
+        // The line, a label that is free to move `seat` along it; how far on
+        // from there the label stands in the middle of its opening, the
+        // words on both sides opened alike; and the middle of each part, and
+        // how many glyphs it holds.
+        let lay = |seat: Option<f32>, labels: &[Rect]| {
+            line.cut.set(false);
+            line.loss.set(None);
+            line.capped.set(false);
             let (mut placed, mut words, mut next) = (Vec::new(), Vec::new(), 0);
             let (free, given) = match seat.and_then(moved) {
                 Some(label) => (Some(label), &labels[1..]),
-                None => (None, &labels[..]),
+                None => (None, labels),
             };
             let labels = free
                 .iter()
                 .chain(given)
                 .flat_map(|label| line.passes(&walk, *label));
             let openings = Opening::merged(crossed.iter().cloned().chain(labels).collect());
-            let mut on = None;
+            let (mut on, mut held) = (None, Vec::new());
             for stretch in &stretches {
                 let mut spare = Vec::new();
                 for part in stretch.parted(&openings) {
+                    let middle = 0.5 * (part.range.start + part.range.end);
                     let (path, part) = turned(&part);
                     let walk = line_walk(path, &drawn, false);
                     let laid;
                     (laid, next) = line.stretch(&walk, &part, next, cap - placed.len());
                     words.extend(line.words_in(&laid.glyphs, placed.len()));
+                    held.push((middle, laid.glyphs.len()));
                     placed.extend(laid.glyphs);
                     spare.push(laid.spare);
                 }
@@ -1051,22 +1059,60 @@ pub(in crate::flow::place) fn place_letter_line(
                     on = Some(if stretch.backward { -on_from } else { on_from });
                 }
             }
-            (placed, words, on)
+            (placed, words, on, held)
         };
-        let mut laid = lay(seat);
+        if clear.in_eye {
+            // By its own label alone: where the others stand may hang on
+            // where it does.
+            let own = &labels[..labels.len().min(1)];
+            let to_an_end = |s: f32| {
+                let from = crossed.iter().map(|o| o.range.end).filter(|&end| end <= s);
+                let to = crossed.iter().map(|o| o.range.start).filter(|&start| start >= s);
+                let eye = from.fold(0.0, f32::max)..to.fold(length, f32::min);
+                let mut open = line.passes(&walk, moved(s)?).into_iter();
+                let Opening { range: open, .. } = open.find(|o| o.range.contains(&s))?;
+                let holds = |range: Range<f32>| {
+                    let part = Stretch {
+                        range,
+                        backward: false,
+                        turns: [Some(0.0); 2],
+                        labels: [false; 2],
+                        parted: true,
+                    };
+                    spare(&part).is_some()
+                };
+                if holds(eye.start..open.start) || holds(open.end..eye.end) {
+                    return None;
+                }
+                let beside = |s: f32| -> usize {
+                    let held = lay(Some(s), own).3.into_iter();
+                    held.filter(|(at, _)| eye.contains(at))
+                        .map(|(_, count)| count)
+                        .sum()
+                };
+                let before = line.work.spent.get();
+                if beside(s) > 0 || !line.work.affords(3 * (line.work.spent.get() - before)) {
+                    return None;
+                }
+                let ends = [s + eye.start - open.start, s + eye.end - open.end];
+                let best = ends.map(|s| (beside(s), s)).into_iter().max_by_key(|end| end.0)?;
+                (best.0 > 0).then_some(best.1)
+            };
+            seat = seat.and_then(to_an_end);
+        }
+        let mut laid = lay(seat, &labels);
         let cost = line.work.spent.get();
         for _ in 1..SEATS {
-            let (Some(s), Some(on)) = (seat, laid.2) else { break };
+            let (Some(s), Some(on)) = (seat.filter(|_| !clear.in_eye), laid.2) else {
+                break;
+            };
             if on.abs() < SEATED || !line.work.affords(cost) {
                 break;
             }
             seat = Some((s + on).clamp(0.0, length));
-            line.cut.set(false);
-            line.loss.set(None);
-            line.capped.set(false);
-            laid = lay(seat);
+            laid = lay(seat, &labels);
         }
-        let (mut placed, words, _) = laid;
+        let (mut placed, words, ..) = laid;
         if line.pattern.leftward {
             leftward::mirror(&mut placed, &drawn, 0.0);
         }

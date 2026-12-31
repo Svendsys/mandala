@@ -2040,7 +2040,9 @@ the layers to learn what the document is, and nothing flows back.
   path's); and the path's label is left out whole where the box round
   its text meets such a region. A label drawn is text, which wins over
   its own line: the path's glyphs within its gap of the label's text,
-  its body's and its caps' alike, are left out too (#340). It is a view
+  its body's and its caps' alike, are left out too (#340) — but a
+  `repeat` line of words is laid open for the label between two words, the
+  way it opens at a crossing, and loses none of them (#443). It is a view
   decision: the document keeps the path, the projector keeps the run as
   laid (`Projector::laid`), and the glyph comes back when the node moves
   off. Indices on the hit grid keep it incremental: the regions, a body

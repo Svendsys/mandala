@@ -219,7 +219,10 @@ node to the node it leads to.
   drawn, so the path stops at least one gap short of its label on each
   side and carries on past it. A cap is hidden as the body is: a label
   at the path's end hides the arrow under it. A label hidden behind
-  another node hides nothing of its path.
+  another node hides nothing of its path. A `repeat` line of words is not
+  cut by a label at all: its text opens for one between two words
+  ([labels](#labels-on-words)), and stays open for a label another node
+  hides.
 
 **Caps** are centered on the path's start (`cap_start`) and end
 (`cap_end`).
@@ -233,6 +236,24 @@ in the order of its lines, evenly about its middle and only as far apart
 as leaves half a line's height of air between them, and where the lines
 cross, each in an eye and not on a crossing. The glyphs of every line of
 the band stop short of such a label, as its own line's do.
+
+<a id="labels-on-words"></a>
+
+**A label on a line of words** (a `repeat` line whose text is letters) opens
+the text between two of its words, as a crossing does, whether the line
+crosses another or not, and so does the label of a line beside it that
+reaches into its words. No word is cut and none left out: the text goes on
+after the label with its next word. Between the label's letters and the word
+on each side lies air about the height of a letter, half the text's size, or
+a little more, about as much on both. The words are set so that they fill
+the line to both its ends; where that would leave more air on one side of
+the label than on the other, the only label of a line, or of lines side by
+side that do not cross, moves along the line to the middle of its opening,
+less than the length of a word. A label with a `t` keeps its place, and so
+does each of several labels in a band: there the words come up to the label
+from both sides, and what is left over goes to the ends of the line. In an
+eye too short for a word on each side of its middle, a label with no `t`
+stands at one end of the eye, with the words on its other side.
 
 **A far line** is drawn at each of its two nodes as a voice: a trail,
 the words past it, and the line's label beside it.
