@@ -3855,6 +3855,19 @@ fn place(
     placed
 }
 
+/// Says of the last ring laid that it is [`RingLoss::Uneven`], where its
+/// own work did not leave it worse: a search for its push that ended with
+/// none found (`clear::place_ring_clear`, #410).
+#[cfg(test)]
+fn uneven_last_ring() {
+    LAST_RING.with(|last| {
+        last.set(last.get().map(|ring| LastRing {
+            loss: ring.loss.max(Some(RingLoss::Uneven)),
+            ..ring
+        }));
+    });
+}
+
 /// Records a placement as laid, along a closed path or an open one: how
 /// far past its budget it was when a walk found it spent, and along an
 /// open path how often phase 2's solves began with it spent — a closed one

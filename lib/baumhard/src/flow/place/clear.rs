@@ -9,19 +9,24 @@
 //! solved for but searched ([`least_clear`]): the ring is laid, its inks
 //! are measured against the outline ([`short_of`]), and it is laid again.
 //!
-//! **Cost:** at most [`LAYS`] + 1 lays of the ring, 2 of one that a bound
-//! on its work stopped, its budget or its cap, each a
+//! **Cost:** at most [`LAYS`] + 2 lays of the ring, 3 of one whose first a
+//! bound on its work stopped, its budget or its cap, each a
 //! [`place_on_closed`](crate::flow::place_on_closed) and one O(1) test an
 //! ink. A ring that clears where it was to run, as most rings of text do,
 //! is laid once.
 //!
 //! **Its bound** (#410): the lays share the most a ring round an outline is
 //! budgeted, [`MOST_RING_STEPS`](super::ring::MOST_RING_STEPS): once another lay like the last would pass
-//! it, the search ends as one whose lay was stopped does. So whatever the
-//! ring's size and place, its lays take two of it and the last's: less than
-//! three times it, and each what it runs past its budget. Before, each of
-//! the eleven had a budget of its own, and a map of one ring 10⁹ out took
-//! six minutes to load. And where the floats of the outline are coarser
+//! it, the search ends as one whose lay was stopped does: where none has
+//! cleared, with a lay at what the last was short by, and only where that
+//! crosses too with one at the push that surely clears, which a test reads
+//! as [`RingLoss::Uneven`]. So whatever the ring's size and place, the lays
+//! before the last searched take less than it, and that one and the two
+//! after it no more than it each: less than four times it in all, and each
+//! what it runs past its budget. Before, each of the eleven had a budget of
+//! its own, and a map of one ring 10⁹ out took six minutes to load. Few
+//! rings come to it: `·` round an ellipse 20,000 × 12,000 at 8 points,
+//! 18,700 glyphs, or 12,000 × 8,000 at 3. And where the floats of the outline are coarser
 //! than the push that surely clears, no push is measured and the ring is
 //! laid once, at that push: that far out what an ink is short by is the
 //! rounding of its place, not its distance.
@@ -34,6 +39,8 @@ use crate::flow::outline::{offset, Outline, Rect};
 use crate::flow::path::direction_of;
 use crate::flow::place::halves::{clears_at, resolved};
 use crate::flow::place::ring::{most_ring_steps, RingLoss};
+#[cfg(test)]
+use crate::flow::place::uneven_last_ring;
 use crate::flow::place::{place_on_closed_traced, PlacedRun, RingLayout, Trace};
 #[cfg(any(test, fuzzing))]
 use crate::flow::place::{CLOSED_STEPS, MOST_RING_SEARCH};
@@ -126,7 +133,14 @@ pub(crate) fn place_ring_clear(
         ((replaced, placed), short, cut)
     };
     let laid = if measures(path, sure) {
-        least_clear(sure, lay)
+        let (laid, found) = least_clear(sure, lay);
+        #[cfg(test)]
+        if !found {
+            uneven_last_ring();
+        }
+        #[cfg(not(test))]
+        let _ = found;
+        laid
     } else {
         let mut lay = lay;
         lay(sure).0
@@ -148,7 +162,8 @@ fn measures(path: &Outline, sure: f32) -> bool {
     resolved(0.0, furthest) < sure
 }
 
-/// What `lay` lays at the least push at which it clears. `lay` answers for
+/// What `lay` lays at the least push at which it clears, and whether the
+/// search found it: not where it is laid at `sure`. `lay` answers for
 /// a push what it laid, how much further out the worst of it must go to
 /// clear (negative: how much nearer in it could stand), and whether a bound
 /// on its work stopped it, which a path too short for one whole copy is
@@ -168,9 +183,12 @@ fn measures(path: &Outline, sure: f32) -> bool {
 /// it, not the least there is.
 ///
 /// **It always ends:** after [`LAYS`] lays with the least push found
-/// clear, and where none was, or a lay that crosses was stopped, with
-/// one at `sure`.
-pub(in crate::flow) fn least_clear<T>(sure: f32, mut lay: impl FnMut(f32) -> (T, f32, bool)) -> T {
+/// clear, and where none was, with one at `sure`. A lay that crosses and
+/// was stopped ends it too, before any was found clear with one more first:
+/// further out by what it was short and [`CLOSE`], which is mostly enough
+/// and lies near the least, where `sure` lies far off it (review
+/// 6575415921).
+pub(in crate::flow) fn least_clear<T>(sure: f32, mut lay: impl FnMut(f32) -> (T, f32, bool)) -> (T, bool) {
     let mut crossing = 0.0_f32;
     let mut clear: Option<(f32, T)> = None;
     let mut pushed = 0.0;
@@ -180,6 +198,13 @@ pub(in crate::flow) fn least_clear<T>(sure: f32, mut lay: impl FnMut(f32) -> (T,
         if short > CROSSING {
             crossing = pushed;
             if cut {
+                // One more, a little to spare past what this was short.
+                if clear.is_none() {
+                    let (laid, short, _) = lay(pushed + short + CLOSE);
+                    if short <= CROSSING {
+                        return (laid, true);
+                    }
+                }
                 break;
             }
             if pushed > 0.0 {
@@ -203,8 +228,8 @@ pub(in crate::flow) fn least_clear<T>(sure: f32, mut lay: impl FnMut(f32) -> (T,
         }
     }
     match clear {
-        Some((_, laid)) => laid,
-        None => lay(sure).0,
+        Some((_, laid)) => (laid, true),
+        None => (lay(sure).0, false),
     }
 }
 

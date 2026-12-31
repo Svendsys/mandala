@@ -43,8 +43,10 @@
 //! read its path a thousand times each, ran to the 196,608,000 steps a
 //! frame of the cap's 65,536 glyphs may take, and a map of one node took
 //! minutes to load. It stops at 26,214,400, [`RING_STEPS_PER_GLYPH`] a
-//! glyph of the cap, which every ordinary ring of the cap's glyphs is
-//! under. The flow
+//! glyph of the cap, which one lay of every ordinary ring of the cap's
+//! glyphs is under. The lays that search for a ring's push share it, and
+//! those of a ring of some 18,000 glyphs or more may pass it together:
+//! that ends the search (`clear`'s module docs). The flow
 //! fuzzers pass the cap that fits what an input may take, so the same
 //! ring, its whole text and path, lays a few glyphs there and is short.
 //! Its first walk stops at the cap: a ring the cap stops is short
@@ -365,8 +367,9 @@ pub(crate) fn ring_overshoot(glyphs: usize, tables: usize, setup: usize) -> usiz
 pub(crate) const RING_STEPS_PER_GLYPH: usize = 400;
 
 /// The most glyph steps a ring round an outline is budgeted, and the most
-/// its lays in search of its push take before the search ends
-/// (`clear::place_ring_clear`, #410): 26,214,400. Below 8,739 glyphs its
+/// its lays in search of its push take together before the search ends
+/// (`clear::place_ring_clear`, #410): 26,214,400. One lay of an ordinary
+/// ring is under it; the several of a very large one may not be. Below 8,739 glyphs its
 /// budget is a frame's of as many.
 pub(crate) const MOST_RING_STEPS: usize = RING_STEPS_PER_GLYPH * MAX_PLACED_GLYPHS;
 

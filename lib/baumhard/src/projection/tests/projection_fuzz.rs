@@ -627,11 +627,11 @@ pub const MOST_RING_GLYPHS: usize = (INPUT_STEPS / RING_LAYS_A_CHECK - RING_SETU
 const RING_STEP_NANOS: u64 = 8_900;
 
 /// The most glyph steps a `Repeat` ring's lays in search of its push
-/// (`flow::place_ring_clear`: at most eleven, most rings' one or two) may
+/// (`flow::place_ring_clear`: at most twelve, most rings' one or two) may
 /// take together in one projection (#400), 168,539: what laid
 /// [`RING_LAYS_A_CHECK`] times takes no longer than an input's share of the
 /// timeout, at [`RING_STEP_NANOS`] a step. Not bounded before the ring is
-/// laid: eleven lays each at the most of [`RING_STEPS_A_GLYPH`] would run
+/// laid: twelve lays each at the most of [`RING_STEPS_A_GLYPH`] would run
 /// past it, and no ring does that. Of 2,223 rings the bound admits — 39
 /// texts, ornaments, letters, emoji and code points no face draws, at 0.05
 /// and 0.25 of their node, spaced 0, 0.25 and 1, round an ellipse, a sharp
