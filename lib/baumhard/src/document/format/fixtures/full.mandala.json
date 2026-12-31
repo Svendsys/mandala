@@ -395,6 +395,9 @@
           }
         },
         {
+          "theme": "light"
+        },
+        {
           "present": "intro",
           "on": "self"
         }

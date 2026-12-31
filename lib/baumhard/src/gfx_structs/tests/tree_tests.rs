@@ -2267,8 +2267,8 @@ fn test_font_metric_setters_clamp_to_the_shaper_domain() {
 ///
 /// The document trust boundary screens authored geometry, but the
 /// scale and line height are also written at runtime — by a
-/// map-carried `CustomMutation` firing on a click, by a console
-/// verb, by a macro, by IPC. All of those land on these setters, and
+/// map-carried edit, by a verb firing on a click, by a console
+/// line, by a macro, by IPC. All of those land on these setters, and
 /// the value becomes a `cosmic_text::Metrics` term where zero trips
 /// an `assert!` that aborts the process outright.
 ///
@@ -2323,7 +2323,7 @@ pub fn do_font_metric_setters_clamp_to_the_shaper_domain() {
 /// The same invariant on the **delta** path, which is a different
 /// door into the same two fields.
 ///
-/// `apply_operation` is what a map-carried `CustomMutation` reaches
+/// `apply_operation` is what a map-carried edit reaches
 /// — a `GlyphAreaField::Scale` under `ApplyOperation::Add` — and it
 /// composes into a local before storing, so `Add` still adds while
 /// the *result* is what gets bounded. `do_area_block_commands` drives

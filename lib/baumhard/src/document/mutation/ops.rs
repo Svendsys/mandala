@@ -430,12 +430,7 @@ impl DocMutation {
     }
 }
 
-/// Literal mutations only: the document's mutator trees are built by
-/// code — the composite builders, handlers, the writer — never from a
-/// template, so the builder's runtime look-up has nothing to resolve.
 impl Mutation<DocElement> for DocMutation {
-    type Template = ();
-
     /// Write the field the op names on `target`. `inherited` is the
     /// target's parent's state, read only by `GrowSize` and `ScaleSize`
     /// on an element that sets no size of its own. See the module docs

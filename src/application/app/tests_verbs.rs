@@ -29,8 +29,10 @@ use super::dispatch::families::verbs::{self, Host};
 /// A map whose node 1 holds `go` on its click and `lift` on its hover,
 /// whose node 2 has a span linking to `go` and one linking to an
 /// address, and whose presentations are `p` (`while`, in over 100 ms,
-/// out over 200) and `h` (`hold`). Node 5 is another top-level node.
+/// out over 200) and `h` (`hold`). Node 5 is another top-level node. The
+/// theme's variants are `dark`, the active one, and `light`.
 const MAP: &str = r##"{"format":1,"name":"verbs",
+"theme":{"active":"dark","variants":{"dark":{},"light":{}}},
 "edits":[{"id":"e","name":"E","reach":"self","target":"node","mutations":[{"node":{"nudge":[10.0,0.0]}}]},
  {"id":"slow","name":"Slow","reach":"self","target":"node","mutations":[{"node":{"nudge":[0.0,100.0]}}],"animate":{"ms":1000}}],
 "presentations":[
@@ -40,7 +42,8 @@ const MAP: &str = r##"{"format":1,"name":"verbs",
 "verbs":[
  {"id":"go","name":"Go","steps":[{"present":"h","on":{"nodes":[5]}}]},
  {"id":"lift","name":"Lift","steps":[{"present":"p","on":"self"},{"wait":300},{"present":"h","on":"children"}]},
- {"id":"edits","name":"Edits","steps":[{"edit":"e","on":"self"},{"present":"h","on":{"nodes":[5]}}]}
+ {"id":"edits","name":"Edits","steps":[{"edit":"e","on":"self"},{"present":"h","on":{"nodes":[5]}}]},
+ {"id":"light","name":"Light","steps":[{"theme":"light"},{"present":"h","on":{"nodes":[5]}}]}
 ],
 "nodes":[
  {"id":1,"position":[0,0],"on":{"click":"go","hover":"lift"},"sections":[{"spans":[{"text":"one"}]}]},
@@ -429,6 +432,90 @@ fn test_an_edit_step_is_skipped_while_an_interaction_is_open() {
     .invoke("edits", Some(one), false, 0.0)
     .expect("runs");
     assert_eq!(doc.doc().history().count(), 1);
+}
+
+/// **A `theme` step yields to an interactive transaction too (D28)**: with
+/// one open it is skipped, with no entry and no status line, and the run
+/// goes on.
+///
+/// Control, seen red: without the performer's check the step reaches the
+/// writer, which refuses it and sets the status line.
+#[test]
+fn test_a_theme_step_is_skipped_while_an_interaction_is_open() {
+    let mut doc = map();
+    assert!(doc.begin(
+        ChangeSource::Input,
+        baumhard::document::writer::transaction::TransactionKind::Interactive,
+        Interaction::Test
+    ));
+    Host {
+        doc: &mut doc,
+        drawn: &mut Undrawn,
+        edits: &registry(),
+    }
+    .invoke("light", None, false, 0.0)
+    .expect("the run itself is not refused");
+    assert_eq!(active_variant(&doc), "dark", "the switch was skipped");
+    assert_eq!(doc.status(), None, "with a warning, not on the status line");
+    assert_eq!(playing(&doc, "h"), [(5, Direction::Hold)], "the run went on");
+    assert!(doc.cancel(Interaction::Test));
+}
+
+/// The name of the theme's active variant.
+fn active_variant(doc: &MindMapDocument) -> &str {
+    let theme = doc.doc().theme();
+    &theme.variants[usize::from(theme.active)].name
+}
+
+/// **A click on each theme button of `theme_demo` switches the theme**
+/// (ruling B75.1 on #255; what `main`'s `OnClick` theme actions did): the
+/// variant its text names is the active one, as one history entry of the
+/// verb's, and one undo brings back the one before. A click on the button
+/// of the variant that is active makes no entry.
+///
+/// Controls, seen red: the three `on.click`s taken off the map trigger
+/// nothing; `Host::theme` recording `ChangeSource::Edit` fails the source.
+#[test]
+fn test_a_click_on_each_theme_button_of_the_demo_switches_the_theme() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/maps/theme_demo.mandala.json"
+    ))
+    .expect("the bundled map");
+    let mut doc = MindMapDocument::from_json_str(&text, None, 50).expect("the bundled map loads");
+    // Each button, what it switches to, and what an undo goes back to.
+    let click = |doc: &mut MindMapDocument, ident: u32| {
+        let button = node(doc, ident);
+        let on = hit(button, button, None);
+        assert!(
+            Host {
+                doc,
+                drawn: &mut Undrawn,
+                edits: &registry(),
+            }
+            .click(Some(&on), 0.0),
+            "node {ident} has a verb on its click"
+        );
+    };
+    assert_eq!(active_variant(&doc), "dark", "precondition");
+    click(&mut doc, 4);
+    assert_eq!(active_variant(&doc), "dark");
+    assert_eq!(doc.doc().history().count(), 0, "already dark: nothing to undo");
+    for (button, to) in [(5, "light"), (6, "forest"), (4, "dark")] {
+        let was = active_variant(&doc).to_string();
+        let entries = doc.doc().history().count();
+        click(&mut doc, button);
+        assert_eq!(active_variant(&doc), to, "the button [ {to} ]");
+        assert_eq!(doc.doc().history().count(), entries + 1);
+        assert_eq!(
+            doc.doc().history().last().map(|entry| entry.source),
+            Some(ChangeSource::Verb)
+        );
+        doc.undo();
+        assert_eq!(active_variant(&doc), was, "one undo takes [ {to} ] back");
+        click(&mut doc, button);
+        assert_eq!(active_variant(&doc), to);
+    }
 }
 
 /// **A verb's edit step runs the map's edit at its index, never one

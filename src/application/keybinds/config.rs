@@ -477,8 +477,7 @@ keybind_surface! {
         /// Font size in pixels for the console overlay. Clamped to a
         /// 4.0 floor at resolve time.
         pub console_font_size: f32 = 16.0,
-        /// Map of key combo → edit id (design §14: what was
-        /// `custom_mutation_bindings`): the key runs the edit at the
+        /// Map of key combo → edit id (design §14): the key runs the edit at the
         /// selection (`format/edits.md`).
         pub edit_bindings: HashMap<String, String> = HashMap::new(),
         /// Map of key combo → macro id. Macros resolve AFTER

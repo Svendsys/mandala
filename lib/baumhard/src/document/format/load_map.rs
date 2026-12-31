@@ -328,11 +328,19 @@ impl Builder {
                 self.verbs.insert_first(id, VerbId(index));
             }
         }
-        let verbs = crate::document::verb::load::definitions(&dto.verbs, &self.verbs, &presentations, &edits)
-            .map_err(|(mut segs, kind)| {
-                segs.insert(0, Seg::Key("verbs"));
-                self.error_under(&segs, kind)
-            })?;
+        // The theme is the map's first child, attached before this runs.
+        let variants = crate::document::ids::theme(&self.tree).map_or(&[][..], |(_, theme)| &theme.variants);
+        let verbs = crate::document::verb::load::definitions(
+            &dto.verbs,
+            &self.verbs,
+            &presentations,
+            &edits,
+            variants,
+        )
+        .map_err(|(mut segs, kind)| {
+            segs.insert(0, Seg::Key("verbs"));
+            self.error_under(&segs, kind)
+        })?;
         Ok(Definitions {
             edits,
             presentations,

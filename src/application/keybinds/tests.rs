@@ -77,209 +77,152 @@ fn test_matches_modifiers_exactly() {
     assert!(!k.matches("z", false, false, false));
 }
 
-/// One row of [`test_default_config_resolves_every_documented_binding`]'s
-/// table: `(context, key, ctrl, shift, alt, expected_action)`.
-/// Named because the tuple is six wide and
-/// `clippy::type_complexity` is right that the inline spelling is unreadable.
-type BindingCase = (Option<InputContext>, &'static str, bool, bool, bool, Action);
-
-/// Default-config bindings resolve in every context Mandala
-/// honors: the bare `Document` context plus the four modal
-/// contexts (`Console`, `ColorPicker`, `LabelEdit`, `TextEdit`).
-/// Table-driven so a binding rename / removal triggers exactly
-/// one diffable failure rather than scrolling through a wall
-/// of bespoke `assert_eq!`s.
+/// **Every combination the app ships bound, and what it does.** One row
+/// per combination of `KeybindConfig::default()`: the context it is
+/// pressed in, its spelling and its Action. The table is the whole of the
+/// defaults — a binding added, dropped or changed in `keybind_surface!`
+/// fails here until its row says so — and each row resolves to its Action
+/// in its context.
 #[test]
 fn test_default_config_resolves_every_documented_binding() {
-    let resolved = KeybindConfig::default().resolve();
-
-    let cases: &[BindingCase] = &[
-        // Document context (the bare-context resolver).
-        (None, "z", true, false, false, Action::Undo),
-        (None, "p", true, false, false, Action::EnterReparentMode),
-        (None, "d", true, false, false, Action::EnterConnectMode),
-        (None, "delete", false, false, false, Action::DeleteSelection),
-        (None, "escape", false, false, false, Action::ExitMode),
-        (None, "n", true, false, false, Action::CreateOrphanNode),
-        (None, "o", true, false, false, Action::OrphanSelection),
-        (None, "enter", false, false, false, Action::EditSelection),
-        (None, "backspace", false, false, false, Action::EditSelectionClean),
-        (None, "undo", false, false, false, Action::Undo), // bare alias
-        // Console.
-        (
-            Some(InputContext::Console),
-            "escape",
-            false,
-            false,
-            false,
-            Action::ConsoleClose,
-        ),
-        (
-            Some(InputContext::Console),
-            "enter",
-            false,
-            false,
-            false,
-            Action::ConsoleSubmit,
-        ),
-        (
-            Some(InputContext::Console),
-            "tab",
-            false,
-            false,
-            false,
-            Action::ConsoleTabComplete,
-        ),
-        (
-            Some(InputContext::Console),
-            "c",
-            true,
-            false,
-            false,
-            Action::ConsoleClearLine,
-        ),
-        (
-            Some(InputContext::Console),
-            "a",
-            true,
-            false,
-            false,
-            Action::ConsoleJumpStart,
-        ),
-        (
-            Some(InputContext::Console),
-            "e",
-            true,
-            false,
-            false,
-            Action::ConsoleJumpEnd,
-        ),
-        (
-            Some(InputContext::Console),
-            "u",
-            true,
-            false,
-            false,
-            Action::ConsoleKillToStart,
-        ),
-        (
-            Some(InputContext::Console),
-            "w",
-            true,
-            false,
-            false,
-            Action::ConsoleKillWord,
-        ),
-        (
-            Some(InputContext::Console),
-            "backspace",
-            false,
-            false,
-            false,
-            Action::ConsoleDeleteBack,
-        ),
-        (
-            Some(InputContext::Console),
-            "space",
-            false,
-            false,
-            false,
-            Action::ConsoleInsertSpace,
-        ),
-        // ColorPicker.
-        (
-            Some(InputContext::ColorPicker),
-            "escape",
-            false,
-            false,
-            false,
-            Action::PickerCancel,
-        ),
-        (
-            Some(InputContext::ColorPicker),
-            "enter",
-            false,
-            false,
-            false,
-            Action::PickerCommit,
-        ),
-        (
-            Some(InputContext::ColorPicker),
-            "h",
-            false,
-            false,
-            false,
-            Action::PickerNudgeHueDown,
-        ),
-        (
-            Some(InputContext::ColorPicker),
-            "h",
-            false,
-            true,
-            false,
-            Action::PickerNudgeHueUp,
-        ),
-        (
-            Some(InputContext::ColorPicker),
-            "s",
-            false,
-            false,
-            false,
-            Action::PickerNudgeSatDown,
-        ),
-        (
-            Some(InputContext::ColorPicker),
-            "v",
-            false,
-            false,
-            false,
-            Action::PickerNudgeValDown,
-        ),
-        // LabelEdit.
-        (
-            Some(InputContext::LabelEdit),
-            "escape",
-            false,
-            false,
-            false,
-            Action::LabelEditCancel,
-        ),
-        (
-            Some(InputContext::LabelEdit),
-            "enter",
-            false,
-            false,
-            false,
-            Action::LabelEditCommit,
-        ),
-        // TextEdit.
-        (
-            Some(InputContext::TextEdit),
-            "escape",
-            false,
-            false,
-            false,
-            Action::TextEditCancel,
-        ),
+    use InputContext::{ColorPicker, Console, Document, LabelEdit, NodeEdit, TextEdit};
+    #[rustfmt::skip]
+    let cases: &[(InputContext, &str, Action)] = &[
+        (Document, "Ctrl+Z", Action::Undo),
+        (Document, "Undo", Action::Undo),
+        (Document, "Ctrl+Shift+Z", Action::Redo),
+        (Document, "Ctrl+Y", Action::Redo),
+        (Document, "Ctrl+P", Action::EnterReparentMode),
+        (Document, "Ctrl+D", Action::EnterConnectMode),
+        (Document, "r", Action::EnterResizeMode),
+        (Document, "LongPress", Action::EnterResizeMode),
+        (Document, "Ctrl+RightDrag", Action::FastResizeStart),
+        (Document, "Delete", Action::DeleteSelection),
+        (Document, "Escape", Action::ExitMode),
+        (Document, "Ctrl+N", Action::CreateOrphanNode),
+        (Document, "Ctrl+O", Action::OrphanSelection),
+        (Document, "Enter", Action::EditSelection),
+        (Document, "Backspace", Action::EditSelectionClean),
+        (NodeEdit, "Enter", Action::EnterSectionEdit),
+        (Document, "/", Action::OpenConsole),
+        (Document, "Ctrl+S", Action::SaveDocument),
+        (Document, "Ctrl+C", Action::Copy),
+        (Document, "Copy", Action::Copy),
+        (Document, "Ctrl+V", Action::Paste),
+        (Document, "Paste", Action::Paste),
+        (Document, "Ctrl+X", Action::Cut),
+        (Document, "Cut", Action::Cut),
+        (Console, "Escape", Action::ConsoleClose),
+        (Console, "Enter", Action::ConsoleSubmit),
+        (Console, "Tab", Action::ConsoleTabComplete),
+        (Console, "ArrowUp", Action::ConsoleHistoryUp),
+        (Console, "Up", Action::ConsoleHistoryUp),
+        (Console, "ArrowDown", Action::ConsoleHistoryDown),
+        (Console, "Down", Action::ConsoleHistoryDown),
+        (Console, "ArrowLeft", Action::ConsoleCursorLeft),
+        (Console, "Left", Action::ConsoleCursorLeft),
+        (Console, "ArrowRight", Action::ConsoleCursorRight),
+        (Console, "Right", Action::ConsoleCursorRight),
+        (Console, "Home", Action::ConsoleCursorHome),
+        (Console, "End", Action::ConsoleCursorEnd),
+        (Console, "Backspace", Action::ConsoleDeleteBack),
+        (Console, "Delete", Action::ConsoleDeleteForward),
+        (Console, "Space", Action::ConsoleInsertSpace),
+        (Console, "Shift+Space", Action::ConsoleInsertSpace),
+        (Console, "Ctrl+C", Action::ConsoleClearLine),
+        (Console, "Ctrl+A", Action::ConsoleJumpStart),
+        (Console, "Ctrl+E", Action::ConsoleJumpEnd),
+        (Console, "Ctrl+U", Action::ConsoleKillToStart),
+        (Console, "Ctrl+W", Action::ConsoleKillWord),
+        (Console, "Shift+ArrowUp", Action::ConsoleScrollUp),
+        (Console, "Shift+Up", Action::ConsoleScrollUp),
+        (Console, "Shift+ArrowDown", Action::ConsoleScrollDown),
+        (Console, "Shift+Down", Action::ConsoleScrollDown),
+        (Console, "PageUp", Action::ConsoleScrollPageUp),
+        (Console, "PageDown", Action::ConsoleScrollPageDown),
+        (Console, "Shift+End", Action::ConsoleScrollEnd),
+        (Console, "Shift+Home", Action::ConsoleScrollHome),
+        (ColorPicker, "Escape", Action::PickerCancel),
+        (ColorPicker, "Enter", Action::PickerCommit),
+        (ColorPicker, "h", Action::PickerNudgeHueDown),
+        (ColorPicker, "Shift+h", Action::PickerNudgeHueUp),
+        (ColorPicker, "s", Action::PickerNudgeSatDown),
+        (ColorPicker, "Shift+s", Action::PickerNudgeSatUp),
+        (ColorPicker, "v", Action::PickerNudgeValDown),
+        (ColorPicker, "Shift+v", Action::PickerNudgeValUp),
+        (LabelEdit, "Escape", Action::LabelEditCancel),
+        (LabelEdit, "Enter", Action::LabelEditCommit),
+        (TextEdit, "Escape", Action::TextEditCancel),
+        (Document, "DoubleClick", Action::DoubleClickActivate),
+        (Document, "LeftDrag", Action::PanCanvas),
+        (Document, "MiddleClick", Action::PanCanvas),
+        (Document, "WheelUp", Action::ZoomIn),
+        (Document, "WheelDown", Action::ZoomOut),
+        (Document, "Ctrl+0", Action::ZoomReset),
+        (Document, "Ctrl+1", Action::ZoomFit),
+        (Document, "Alt+ArrowUp", Action::PanCameraNorth),
+        (Document, "Alt+ArrowDown", Action::PanCameraSouth),
+        (Document, "Alt+ArrowRight", Action::PanCameraEast),
+        (Document, "Alt+ArrowLeft", Action::PanCameraWest),
+        (Document, "Ctrl+.", Action::CenterOnSelection),
+        (Document, "Ctrl+a", Action::SelectAll),
+        (Document, "Ctrl+Shift+i", Action::InvertSelection),
+        (Document, "Alt+p", Action::SelectParent),
+        (Document, "Alt+c", Action::SelectChild),
+        (Document, "Alt+j", Action::SelectNextSibling),
+        (Document, "Alt+k", Action::SelectPrevSibling),
+        (TextEdit, "ArrowLeft", Action::TextEditCursorLeft),
+        (TextEdit, "ArrowRight", Action::TextEditCursorRight),
+        (TextEdit, "ArrowUp", Action::TextEditCursorUp),
+        (TextEdit, "ArrowDown", Action::TextEditCursorDown),
+        (TextEdit, "Home", Action::TextEditCursorHome),
+        (TextEdit, "End", Action::TextEditCursorEnd),
+        (TextEdit, "Shift+ArrowLeft", Action::TextEditCursorLeftSelect),
+        (TextEdit, "Shift+ArrowRight", Action::TextEditCursorRightSelect),
+        (TextEdit, "Shift+ArrowUp", Action::TextEditCursorUpSelect),
+        (TextEdit, "Shift+ArrowDown", Action::TextEditCursorDownSelect),
+        (TextEdit, "Shift+Home", Action::TextEditCursorHomeSelect),
+        (TextEdit, "Shift+End", Action::TextEditCursorEndSelect),
+        (TextEdit, "Ctrl+ArrowLeft", Action::TextEditWordLeft),
+        (TextEdit, "Ctrl+ArrowRight", Action::TextEditWordRight),
+        (TextEdit, "Backspace", Action::TextEditDeleteBack),
+        (TextEdit, "Delete", Action::TextEditDeleteForward),
+        (TextEdit, "Ctrl+Backspace", Action::TextEditDeleteWordBack),
+        (TextEdit, "Ctrl+Delete", Action::TextEditDeleteWordForward),
+        (TextEdit, "Space", Action::TextEditInsertSpace),
+        (TextEdit, "Shift+Space", Action::TextEditInsertSpace),
+        (LabelEdit, "ArrowLeft", Action::LabelEditCursorLeft),
+        (LabelEdit, "ArrowRight", Action::LabelEditCursorRight),
+        (LabelEdit, "Home", Action::LabelEditCursorHome),
+        (LabelEdit, "End", Action::LabelEditCursorEnd),
+        (LabelEdit, "Backspace", Action::LabelEditDeleteBack),
+        (LabelEdit, "Delete", Action::LabelEditDeleteForward),
+        (LabelEdit, "Space", Action::LabelEditInsertSpace),
+        (LabelEdit, "Shift+Space", Action::LabelEditInsertSpace),
     ];
 
-    for &(ctx, key, ctrl, shift, alt, ref expected) in cases {
-        let actual = match ctx {
-            None => resolved.action_for(key, ctrl, shift, alt),
-            Some(c) => resolved.action_for_context(c, key, ctrl, shift, alt),
-        };
-        let ctx_label = ctx.map_or("Document", |c| match c {
-            InputContext::Console => "Console",
-            InputContext::ColorPicker => "ColorPicker",
-            InputContext::LabelEdit => "LabelEdit",
-            InputContext::TextEdit => "TextEdit",
-            InputContext::NodeEdit => "NodeEdit",
-            InputContext::Document => "Document",
-        });
+    let config = KeybindConfig::default();
+    let serialized = serde_json::to_value(&config).expect("the config serializes");
+    let mut shipped: Vec<&str> = serialized
+        .as_object()
+        .expect("an object")
+        .values()
+        .filter_map(serde_json::Value::as_array)
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    let mut listed: Vec<&str> = cases.iter().map(|&(_, combo, _)| combo).collect();
+    shipped.sort_unstable();
+    listed.sort_unstable();
+    assert_eq!(listed, shipped);
+
+    let resolved = config.resolve();
+    for (context, combo, expected) in cases {
+        let bind = KeyBind::parse(combo).expect("a default parses");
         assert_eq!(
-            actual.as_ref(),
-            Some(expected),
-            "{ctx_label} ctrl={ctrl} shift={shift} alt={alt} key={key:?}",
+            resolved.action_for_context(*context, &bind.key, bind.ctrl, bind.shift, bind.alt),
+            Some(expected.clone()),
+            "{combo} in {context:?}",
         );
     }
 }
@@ -1388,36 +1331,6 @@ fn test_open_console_in_document_context() {
         resolved.action_for_context(InputContext::Document, "/", false, false, false),
         Some(Action::OpenConsole),
     );
-}
-
-#[test]
-fn test_all_document_defaults_resolve_via_action_for_context() {
-    // Parametric coverage for every default Document-context
-    // binding under the new resolver. Catches any regression that
-    // slips past the single-action tests above.
-    let r = KeybindConfig::default().resolve();
-    let doc = InputContext::Document;
-    let cases: &[(Action, &str, bool, bool, bool)] = &[
-        (Action::Undo, "z", true, false, false),
-        (Action::Undo, "undo", false, false, false),
-        (Action::Redo, "z", true, true, false),
-        (Action::Redo, "y", true, false, false),
-        (Action::ExitMode, "escape", false, false, false),
-        (Action::OpenConsole, "/", false, false, false),
-        (Action::SaveDocument, "s", true, false, false),
-    ];
-    for (action, key, ctrl, shift, alt) in cases {
-        assert_eq!(
-            r.action_for_context(doc, key, *ctrl, *shift, *alt),
-            Some(action.clone()),
-            "expected {:?} for key={:?} ctrl={} shift={} alt={}",
-            action,
-            key,
-            ctrl,
-            shift,
-            alt,
-        );
-    }
 }
 
 #[test]

@@ -125,7 +125,7 @@ pub enum GfxElement {
     ///
     /// Wraps a heap-allocated [`GlyphRunData`] that shares its shaping
     /// by `Arc`. One element whatever the glyph count: a run is never
-    /// split into per-glyph elements. Nothing renders it until V1-C2.
+    /// split into per-glyph elements.
     GlyphRun {
         run: Box<GlyphRunData>,
         flags: FxHashSet<Flag>,

@@ -375,6 +375,24 @@ fn test_verify_exits_1_with_the_loaders_path_on_a_refused_map() {
         "{}",
         run.stderr
     );
+    // A verb's step to a theme variant the map does not have (ruling B75.1
+    // on #255), at the step.
+    let dangling = write(
+        &dir,
+        "dangling.mandala.json",
+        r##"{"format": 1, "name": "d",
+             "theme": {"active": "dark", "variants": {"dark": {"bg": "#000000"}}},
+             "verbs": [{"id": "v", "name": "V", "steps": [{"theme": "dusk"}]}]}"##,
+    );
+    let run = maptool(&["verify", arg(&dangling)]);
+    assert_eq!((run.status, run.stdout.as_str()), (1, ""));
+    assert!(
+        run.stderr.contains(
+            "dangling.mandala.json: verbs[0].steps[0].theme: the map's theme has no variant `dusk`"
+        ),
+        "{}",
+        run.stderr
+    );
     let other = write(&dir, "map.json", r#"{"format": 1, "name": "b"}"#);
     let run = maptool(&["verify", arg(&other)]);
     assert_eq!(run.status, 1);

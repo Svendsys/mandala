@@ -335,6 +335,40 @@ fn test_a_name_the_author_chose_is_quoted_in_a_path_unless_it_is_plain() {
     rejects(&map_of(r#","bogus":1"#), "nodes[0].bogus", unknown("bogus"));
 }
 
+/// **A link has one form, a line** (B64): the keys an earlier format
+/// gave it — a kind, a word and a color per end, a place on the
+/// border — are unknown keys, refused by name. `kind` and `ends` are
+/// words of plain English, so this test holds what
+/// `util::tests::retired_names_tests` cannot. The control is the same
+/// link without them.
+#[test]
+fn test_a_retired_link_key_is_refused() {
+    let link = |extra: &str| {
+        map_with(
+            "",
+            &format!(
+                "{},{}",
+                node_of(1, &format!(r#","links":[{{"to":2{extra}}}]"#)),
+                node_of(2, "")
+            ),
+        )
+    };
+    assert!(load(&link("")).is_ok(), "the control: a link without them reads");
+    for (retired, value) in [
+        ("kind", r#""line""#),
+        ("ends", r#"[{"text":"a"},{"text":"b"}]"#),
+        ("border_t", "0.5"),
+    ] {
+        rejects(
+            &link(&format!(r#","{retired}":{value}"#)),
+            &format!("nodes[0].links[0].{retired}"),
+            LoadErrorKind::UnknownKey {
+                key: retired.to_string(),
+            },
+        );
+    }
+}
+
 #[test]
 fn test_an_unknown_key_in_a_nested_object_is_refused() {
     let key = |key: &str| LoadErrorKind::UnknownKey { key: key.to_string() };

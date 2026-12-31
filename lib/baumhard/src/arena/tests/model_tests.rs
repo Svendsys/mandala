@@ -471,13 +471,13 @@ fn step(rng: &mut StdRng, arena: &mut Arena<u32>, model: &mut Reference, done: &
             let Some(parent) = model.node(h).parent else {
                 return;
             };
-            let parent_id = model.ids[parent];
+            let under = model.ids[parent];
             id.detach(arena);
             model.detach(h);
             let row = model.node(parent).children.clone();
             let at = rng.random_range(0..=row.len());
             let previous = at.checked_sub(1).map(|i| model.ids[row[i]]);
-            assert_eq!(id.reattach_in_row(parent_id, previous, arena), Ok(()));
+            assert_eq!(id.reattach_in_row(under, previous, arena), Ok(()));
             model.attach(h, parent, at);
             done.reattached += 1;
         }

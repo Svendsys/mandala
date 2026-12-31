@@ -130,7 +130,7 @@ fn execute_theme(args: &Args, eff: &mut ConsoleEffects) -> ExecResult {
                 return ExecResult::err(usage::subverb_usage(descent.level, subverb));
             };
             let steps = map::activate(eff.document(), name);
-            super::edit(eff, steps, "theme variant")
+            super::edit(eff, steps, map::SWITCH_VARIANT)
         }
         Some(Route::Set) => {
             if let Some(extra) = slots.get(0) {

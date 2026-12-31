@@ -2,8 +2,8 @@
 
 //! Render-side graph structures — the glyph instantiation of the
 //! [mutation engine](crate::engine): the `GfxElement` element type, its
-//! `GfxMutation` payload, how it answers predicates, its builder
-//! template, the spatial queries only glyph trees answer, and the
+//! `GfxMutation` payload, how it answers predicates, the
+//! spatial queries only glyph trees answer, and the
 //! `Scene` that composes multiple trees into one frame. Mindmap nodes,
 //! borders, connections, and overlay UI all compile down to
 //! `GfxElement`s; mutations flow through the engine's walker to
@@ -44,9 +44,6 @@ pub mod scene;
 /// Per-node hit-test shape enum shared by the BVH hit test and the
 /// border builder.
 pub mod shape;
-/// `CellField` — the glyph payload's builder template — and the
-/// helpers that resolve one into an `AreaDelta`.
-pub mod template;
 /// Test bodies exposed via `pub mod tests` so `benches/test_bench.rs`
 /// can reuse the `do_*()` functions as micro-benchmarks (§B8).
 /// `#[allow(clippy::unwrap_used)]` because this is a tests tree

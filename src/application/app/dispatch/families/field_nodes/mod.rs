@@ -193,3 +193,6 @@ mod tests;
 
 #[cfg(test)]
 mod ring_cycle_tests;
+
+#[cfg(test)]
+mod ring_colors_tests;

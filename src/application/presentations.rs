@@ -23,6 +23,8 @@ use baumhard::document::ids::Document;
 use baumhard::document::presentation::{parse_presentations, PresentationDef};
 use rustc_hash::FxHashMap;
 
+use crate::application::user_config::salvage::parse_definitions;
+
 /// The bundled presentations.
 const APP_PRESENTATIONS: &str = include_str!("../../assets/presentations.json");
 
@@ -88,8 +90,9 @@ impl PresentationRegistry {
     }
 
     /// The bundled presentations and the user's (`presentations.json`),
-    /// never failing: a user file that does not read is logged and
-    /// ignored whole.
+    /// never failing: a user entry that does not read is logged and
+    /// skipped, and a user file that is not such a file is logged and
+    /// ignored.
     pub(crate) fn load() -> Self {
         let mut registry = Self::bundled();
         registry.user = load_user();
@@ -156,9 +159,15 @@ impl PresentationRegistry {
     }
 }
 
-/// Read a user `presentations.json`.
+/// Read a user `presentations.json`, entry by entry.
 fn parse(json: &str) -> Result<Vec<PresentationDef>, String> {
-    parse_presentations(json).map_err(|error| error.to_string())
+    parse_definitions(
+        LABEL,
+        "presentations",
+        json,
+        parse_presentations,
+        |presentation| presentation.id.as_str(),
+    )
 }
 
 /// The user's presentations: the XDG `presentations.json` on native.
@@ -195,6 +204,7 @@ mod tests {
     use super::*;
     use baumhard::document::format::load;
     use baumhard::document::presentation::Play;
+    use baumhard::util::log::capture::capture;
 
     /// A presentations-file entry `id`, called `name`, of `play`.
     fn entry(id: &str, name: &str, play: &str) -> String {
@@ -237,17 +247,17 @@ mod tests {
 
     /// A presentation that would change the map's structure reaches no
     /// tier by a file: the App's and the User's are read by one
-    /// function, which refuses the whole file at the mutation's path —
-    /// so a user file holding one beside a good presentation gives no
-    /// User tier at all (`load_desktop_layered` keeps nothing of a file
-    /// that does not parse). The map's own list is refused by the same
+    /// strict reader, which refuses it at the mutation's path — so in a
+    /// user file that presentation is skipped and the good one beside it
+    /// loads. The map's own list is refused by the same
     /// reader (`presentation_tests`), and a definition built in code
     /// cannot hold one by its type; the layer refuses a mutator that
     /// does all the same (`layer::tests`).
     ///
     /// Control: the same file with the field write alone reads.
     #[test]
-    fn test_a_file_with_a_structural_mutation_gives_no_tier() {
+    fn test_a_structural_presentation_reaches_no_tier_by_a_file() {
+        baumhard::util::test_logger::install();
         let file = |mutation: &str| {
             format!(
                 r#"{{"presentations":[{},{{"id":"s","name":"S","play":"hold","target":"node","mutations":[{{"node":{{"set_hidden":true}}}},{mutation}]}}]}}"#,
@@ -264,14 +274,21 @@ mod tests {
             r#"{"section":{"split":{"at":1}}}"#,
             r#"{"structure":{"remove":true}}"#,
         ] {
-            let refused = parse(&file(structural)).expect_err(structural);
+            let (read, captured) = capture(|| parse(&file(structural)).expect(structural));
+            let ids: Vec<&str> = read.iter().map(|def| def.id.as_str()).collect();
+            assert_eq!(ids, ["good"], "{structural}");
+            let messages: Vec<&str> = captured.records.iter().map(|r| r.message.as_str()).collect();
+            assert_eq!(messages.len(), 1, "{structural}: {messages:?}");
             assert!(
-                refused.contains("presentations[1].mutations[1]"),
-                "{structural}: refused where it is written: {refused}"
+                messages[0].contains("presentations[1].mutations[1]"),
+                "{structural}: refused where it is written: {messages:?}"
             );
         }
         // And the bundled file, read by the same function, holds none.
-        assert_eq!(parse(APP_PRESENTATIONS).map(|read| read.len()), Ok(3));
+        assert_eq!(
+            parse_presentations(APP_PRESENTATIONS).map(|read| read.len()),
+            Ok(3)
+        );
     }
 
     /// App < User < Map, by id, whole definition — and each tier is

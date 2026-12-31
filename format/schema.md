@@ -85,7 +85,7 @@ What holds for every value:
   without alpha digits), they read to the same value and the saver
   writes the canonical one.
 - **A reference that names nothing is an error:** a `parent`, a link's
-  `to`, a verb, a palette, a theme variable. A font is not one: a name
+  `to`, a verb, a palette, a theme variable or variant. A font is not one: a name
   no compiled face bears is an installed family, which the machine
   opening the map may lack ([Fonts](#fonts)).
 - **Names become indices when the file is read and never again.** A
@@ -223,7 +223,7 @@ the list.)
   - a size in the wrong unit for where it sits (points on a frame or a
     ring, a fraction elsewhere), and a span `size` inside a ring;
   - the fallback face as an explicit `font`;
-  - a reference to a theme variable, palette or verb the document does
+  - a reference to a theme variable or variant, a palette or a verb the document does
     not define (so a `var()` with nothing behind it is never written);
   - two theme variants, two theme variables or two palettes of one name,
     and two edits, presentations or verbs of one `id`;
@@ -1047,6 +1047,40 @@ its frame and both defaults, and the ring's [fit](#fit) is
 `{ "once": { "filler": … } }`, the filler is its sides, in the ring's
 text color: round a frame, what the two lines leave is the breaks. The
 saver writes `{ "content": … }` without a `color` as the bare string.
+
+### Colors in turn
+
+A ring whose glyphs take several colors in turn has no key of its own:
+its [spans](#span) hold them, one span for each run of glyphs of one
+color. What a `repeat` ring repeats is its whole text, spans together,
+so a pattern of ornaments has no seam when the text holds as many copies
+as it takes for the colors to come out even: `"✦ "` in three colors is
+three spans. A `repeat` ring of [letters](#rings-of-letters) is two
+lines, each of whole copies of that text from its start: the colors run
+even along each line, and where the two meet, the same letter in the
+same color stands on both sides.
+
+```json
+"spans": [
+  {"text": "✦ ", "color": "#ff5050"},
+  {"text": "✦ ", "color": "#ffd040"},
+  {"text": "✦ ", "color": "#40b0ff"}
+]
+```
+
+The console's `frame ring <i> colors=<color>,<color>,…` writes them: it
+deals the colors, [theme variables](#colors) included, over the
+ring's visible glyphs in order, white space taking none, and writes the
+text of a `repeat` ring out until they come out even. It refuses a list
+that would write more glyphs than one path places
+(`MAX_PLACED_GLYPHS`, 65,536), more than 4,096 spans or more than
+262,144 bytes. `color=` gives the ring one color, and its shortest
+text, again. Once the ring has been given another fit, the copies can
+no longer be told from the author's text: give `color=` before that
+`fit=` or on one line with it, or `text=` after it. `frame show` prints
+what each ring is drawn with, and what sets it. The colors are the
+spans' alone: a ring's `vertical`, `corners` and `sides` keep its own
+color.
 
 ### Control points
 

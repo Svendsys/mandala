@@ -1812,6 +1812,7 @@ interface — what makes a map interactive.
 | `present` | start a presentation on the targets |
 | `stop` | stop a presentation on the targets (it plays its way out) |
 | `edit` | apply an edit to the targets — an undoable change to the map, recorded with `ChangeSource::Verb` |
+| `theme` | make a variant of the map's theme the active one — an undoable change to the map, recorded with `ChangeSource::Verb`; it takes no `on` (ruling B75.1 on #255) |
 | `wait` | wait on the app clock (virtual-clock aware, so headless and IPC runs are deterministic) |
 | `verb` | run another verb (recursion is bounded and checked at load) |
 
@@ -1825,7 +1826,7 @@ id that names no node is skipped at run time with a logged warning
 still loads. Its id is never issued to a new node while the verb names
 it (D32).
 
-**Edits are visible in a verb.** A verb that contains `edit` steps is
+**Edits are visible in a verb.** A verb that contains `edit` or `theme` steps is
 listed as changing the map (`verb list`, `describe`), so "Flower
 arrangement" on a button is visibly a save-able change, and "Reveal"
 is visibly a performance.
@@ -1851,7 +1852,11 @@ separate design discussion).
 ### §11.3 Trust boundary
 
 A map's verbs can only start and stop presentations, apply the map's
-own edits (including built-in edit handlers), wait, and call verbs.
+own edits (including built-in edit handlers), make a variant of the
+map's own theme the active one, wait, and call verbs. A variant switch
+(ruling B75.1 on #255, for the theme buttons `main` had) changes only
+the map, by a list the map itself holds, so it reaches nothing the
+other steps do not.
 They cannot run console lines, Actions or anything that touches files
 or the process. **Map verbs replace the map-level and node-level macro
 tiers** (`MindMap.macros`, `MindNode.inline_macros`), which today can

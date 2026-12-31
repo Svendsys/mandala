@@ -49,8 +49,7 @@
 /// [`Anchors`](anchor::Anchors) — where an anchored walk
 /// ([`MutatorTree::apply_at`](tree::MutatorTree::apply_at)) starts.
 pub mod anchor;
-/// Builder DSL: the [`MutatorNode`](builder::MutatorNode) AST, the
-/// [`BuildContext`](builder::BuildContext) runtime look-up and
+/// Builder DSL: the [`MutatorNode`](builder::MutatorNode) AST and
 /// [`build`](builder::build()).
 pub mod builder;
 /// [`TreeElement`](element::TreeElement) — what an element type

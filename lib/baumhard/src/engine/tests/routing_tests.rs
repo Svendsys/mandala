@@ -13,10 +13,9 @@
 //! has a bench entry in `benches/test_bench.rs`.
 
 use crate::arena::NodeId;
-use crate::engine::builder::{build, BuildError, ChannelSrc, CountSrc, MutationSrc, MutatorNode, NoRuntime};
+use crate::engine::builder::{build, MutatorNode};
 use crate::engine::key::BranchKey;
 use crate::engine::mutator::Mutator;
-use crate::engine::tests::builder_tests::IndexContext;
 use crate::engine::tests::test_element::{
     add, add_mutator, marked, plain, row, value, TestElement, TestKind, TestMutation, TestMutator,
 };
@@ -177,96 +176,11 @@ pub fn do_mutator_and_ast_json_carry_the_kind() {
     let missing = serde_json::from_value::<Node>(json!({"Void": {"channel": 2}})).unwrap_err();
     assert!(missing.to_string().contains("missing field `kind`"), "{missing}");
     let node: Node = serde_json::from_value(json!({"Void": {"kind": "Marked", "channel": 2}})).unwrap();
-    let mt = build(&node, &NoRuntime).unwrap();
+    let mt = build(&node).unwrap();
     assert_eq!(mt.arena()[mt.root()].get().key(), marked(2));
 }
 
 // ── the builder's keys ────────────────────────────────────────────
-
-#[test]
-fn test_engine_build_repeat_emits_its_kind_on_consecutive_channels() {
-    do_engine_build_repeat_emits_its_kind_on_consecutive_channels();
-}
-
-/// A `Marked` `Repeat` over channels 1 and 2 builds two mutators keyed
-/// `(Marked, 1)` and `(Marked, 2)`: they reach the two `Marked` targets
-/// on those channels and not the `Plain` target on channel 1.
-pub fn do_engine_build_repeat_emits_its_kind_on_consecutive_channels() {
-    let node: MutatorNode<TestElement, TestMutation> = MutatorNode::Void {
-        kind: TestKind::Plain,
-        channel: 0,
-        children: vec![MutatorNode::Repeat {
-            kind: TestKind::Marked,
-            section: "cells".into(),
-            channel_base: 1,
-            count: CountSrc::Literal(2),
-            skip_indices: vec![],
-            template: Box::new(MutatorNode::Single {
-                kind: TestKind::Marked,
-                channel: ChannelSrc::SectionIndex,
-                mutation: MutationSrc::Template(TestMutation::Add(10)),
-            }),
-        }],
-    };
-    let mt = build(&node, &IndexContext).unwrap();
-    let keys: Vec<BranchKey<TestKind>> = mt
-        .root()
-        .children(mt.arena())
-        .map(|id| mt.arena()[id].get().key())
-        .collect();
-    assert_eq!(keys, vec![marked(1), marked(2)]);
-
-    let mut tree = Tree::new_non_indexed_with(TestElement::new(0, 0));
-    let root = tree.root();
-    let p1 = add(&mut tree, root, TestElement::new(1, 100));
-    let m1 = add(&mut tree, root, TestElement::marked(1, 200));
-    let m2 = add(&mut tree, root, TestElement::marked(2, 300));
-    mt.apply_to(&mut tree, &0);
-    assert_eq!(value(&tree, m1), 210, "iteration 0: Add(10 + 0)");
-    assert_eq!(value(&tree, m2), 311, "iteration 1: Add(10 + 1)");
-    assert_eq!(
-        value(&tree, p1),
-        100,
-        "a Plain target on channel 1 is another key"
-    );
-}
-
-#[test]
-fn test_engine_build_refuses_a_template_of_another_kind() {
-    do_engine_build_refuses_a_template_of_another_kind();
-}
-
-/// Every key a `Repeat` emits carries its kind, so a template naming
-/// another kind is [`BuildError::TemplateKindDiffers`]; the same AST
-/// with the kinds agreeing builds.
-pub fn do_engine_build_refuses_a_template_of_another_kind() {
-    let with = |template_kind: TestKind| -> MutatorNode<TestElement, TestMutation> {
-        MutatorNode::Void {
-            kind: TestKind::Plain,
-            channel: 0,
-            children: vec![MutatorNode::Repeat {
-                kind: TestKind::Marked,
-                section: "cells".into(),
-                channel_base: 1,
-                count: CountSrc::Literal(2),
-                skip_indices: vec![],
-                template: Box::new(MutatorNode::Single {
-                    kind: template_kind,
-                    channel: ChannelSrc::SectionIndex,
-                    mutation: MutationSrc::Template(TestMutation::Add(10)),
-                }),
-            }],
-        }
-    };
-    assert_eq!(
-        build(&with(TestKind::Plain), &IndexContext).err(),
-        Some(BuildError::TemplateKindDiffers)
-    );
-    assert!(
-        build(&with(TestKind::Marked), &IndexContext).is_ok(),
-        "the control: the same kind builds"
-    );
-}
 
 #[test]
 fn test_engine_build_inserts_children_in_key_order() {
@@ -279,18 +193,9 @@ fn test_engine_build_inserts_children_in_key_order() {
 pub fn do_engine_build_inserts_children_in_key_order() {
     let single = |kind: TestKind, channel: usize, n: i64| MutatorNode::Single {
         kind,
-        channel: ChannelSrc::Literal(channel),
-        mutation: MutationSrc::Runtime(format!("{n}")),
+        channel,
+        mutation: TestMutation::Set(n),
     };
-    struct Numbered;
-    impl crate::engine::builder::BuildContext<TestElement, TestMutation> for Numbered {
-        fn mutation(&self, label: &str) -> TestMutation {
-            TestMutation::Set(label.parse().unwrap())
-        }
-        fn resolve(&self, _: &str, _: usize, _: &TestMutation) -> TestMutation {
-            unreachable!("no templates")
-        }
-    }
     let node: MutatorNode<TestElement, TestMutation> = MutatorNode::Void {
         kind: TestKind::Plain,
         channel: 0,
@@ -301,7 +206,7 @@ pub fn do_engine_build_inserts_children_in_key_order() {
             single(TestKind::Plain, 5, 4),
         ],
     };
-    let mt = build(&node, &Numbered).unwrap();
+    let mt = build(&node).unwrap();
     assert_eq!(mt.check_sorted(), Ok(()));
     let order: Vec<(BranchKey<TestKind>, TestMutation)> = mt
         .root()

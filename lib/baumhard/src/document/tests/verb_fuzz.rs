@@ -7,8 +7,8 @@
 //!
 //! - **no panic**, in the reader, an invocation, a frame at any clock
 //!   reading, or a release;
-//! - **the sandbox**: a step is one of the five kinds or the map does not
-//!   load — a step with any other key, or with none of the five, is
+//! - **the sandbox**: a step is one of the six kinds or the map does not
+//!   load — a step with any other key, or with none of the six, is
 //!   refused, at its path under `verbs[i]`;
 //! - **the load decides as the format says**: a map whose verbs a
 //!   reference model accepts — every name the map's own, every wait
@@ -41,9 +41,9 @@ use crate::arena::NodeId;
 use crate::document::bounds::{MAX_ANIMATE_MS, MAX_DEFINITION_PARTS, MAX_NODE_IDENT};
 use crate::document::element::{DocElement, DocKind};
 use crate::document::format::{load, LoadErrorKind};
-use crate::document::ids::{Document, NodeIdent};
+use crate::document::ids::{self, Document, NodeIdent};
 use crate::document::mutation::compose;
-use crate::document::mutation::ops::{DocMutation, SpanOp};
+use crate::document::mutation::ops::{DocMutation, SpanOp, ThemeOp};
 use crate::document::presentation::{InstanceId, PresentError};
 use crate::document::tests::edit_fuzz::Boxes;
 use crate::document::values::{EditId, LinkTarget, PresentationId};
@@ -54,9 +54,10 @@ use crate::util::tests::choices::Choices;
 
 /// The map verbs are read into and run on: five nodes — 1 (children 2
 /// and 3), 2 (child 4), and 5 — two presentations, `p` (`while`) and
-/// `h` (`hold`), and one edit, `e`. Its `verbs` value is where an
-/// input goes.
+/// `h` (`hold`), one edit, `e`, and a theme of two variants, `dark` (the
+/// active one) and `light`. Its `verbs` value is where an input goes.
 pub const MAP_BEFORE_VERBS: &str = r##"{"format":1,"name":"verbs",
+"theme":{"active":"dark","variants":{"dark":{"bg":"#101010"},"light":{"bg":"#f0f0f0"}}},
 "edits":[{"id":"e","name":"E","reach":"self","target":"node","mutations":[{"node":{"nudge":[10.0,0.0]}}]}],
 "presentations":[
  {"id":"p","name":"P","play":"while","target":"node","mutations":[{"node":{"set_opacity":0.5}}],"animate":{"ms":100}},
@@ -88,8 +89,9 @@ pub struct OnTheDocument<'d> {
     pub(in crate::document) doc: &'d mut Document,
     /// What is selected.
     pub(in crate::document) selection: Vec<NodeId>,
-    /// Every call, as `(what, the presentation's or the edit's id, the
-    /// nodes, the time)`.
+    /// Every call, as `(what, the presentation's or the edit's id or
+    /// the variant's name, the nodes, the time)`; a theme step has no
+    /// nodes and no time.
     pub(in crate::document) calls: Vec<(&'static str, String, Vec<NodeId>, f64)>,
 }
 
@@ -163,6 +165,27 @@ impl Performer for OnTheDocument<'_> {
             .map_err(|error| error.to_string())?;
         self.doc
             .apply(request, ChangeSource::Verb)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    }
+
+    fn theme(&mut self, variant: u16) -> Result<(), String> {
+        let (theme, data) = ids::theme(self.doc.tree()).ok_or("the map has no theme")?;
+        let named = data
+            .variants
+            .get(usize::from(variant))
+            .map(|variant| variant.name.to_string())
+            .ok_or_else(|| format!("no variant at {variant}"))?;
+        self.calls.push(("theme", named, Vec::new(), 0.0));
+        let steps = compose::set(
+            self.doc,
+            DocKind::Theme,
+            vec![DocMutation::Theme(ThemeOp::SetActive(variant))],
+            &[theme],
+        )
+        .map_err(|error| error.to_string())?;
+        self.doc
+            .apply(EditRequest::new(steps, "theme".to_string()), ChangeSource::Verb)
             .map(drop)
             .map_err(|error| error.to_string())
     }
@@ -389,11 +412,13 @@ enum GenStep {
     /// A `present`, `stop` or `edit` naming something the map has or
     /// lacks, on a target whose node ids are each in bounds or not.
     Targeted { known: bool, ids_ok: bool, parts: usize },
+    /// A `theme` naming a variant the map has or lacks.
+    Theme { known: bool },
     /// A `wait` of this many milliseconds.
     Wait(u64),
     /// A `verb` call to the verb with this index, or one the map lacks.
     Call(Option<usize>),
-    /// A step that is no step: none of the five keys, two of them, an
+    /// A step that is no step: none of the six keys, two of them, an
     /// unknown key, or `on` where it is not taken.
     Malformed,
 }
@@ -738,12 +763,12 @@ fn generate(choices: &mut Choices<'_>) -> Vec<Generated> {
 /// its names the map's, its target's ids each one a node can carry (the
 /// map's or not, D27), its wait within the bound and its call to a later
 /// verb — or, when `fault`, one of the ways a step is refused: a name the
-/// map lacks, an id no node can carry, a wait past the bound, a call to
+/// map lacks (a variant's too), an id no node can carry, a wait past the bound, a call to
 /// a verb the map lacks or back to an earlier one (which may close a
 /// cycle), or no step at all.
 fn step(choices: &mut Choices<'_>, n: usize, count: usize, fault: bool) -> (GenStep, String) {
     if fault {
-        return match choices.below(6) {
+        return match choices.below(7) {
             0 => {
                 let (kind, name) =
                     *choices.pick(&[("present", "no-such"), ("stop", "lift"), ("edit", "missing")]);
@@ -781,6 +806,7 @@ fn step(choices: &mut Choices<'_>, n: usize, count: usize, fault: bool) -> (GenS
                 let callee = choices.index(n + 1);
                 (GenStep::Call(Some(callee)), format!(r#"{{"verb":"v{callee}"}}"#))
             }
+            5 => (GenStep::Theme { known: false }, r#"{"theme":"dusk"}"#.to_string()),
             _ => {
                 let json = *choices.pick(&[
                     r#"{}"#,
@@ -789,6 +815,8 @@ fn step(choices: &mut Choices<'_>, n: usize, count: usize, fault: bool) -> (GenS
                     r#"{"action":"Quit"}"#,
                     r#"{"wait":10,"on":"self"}"#,
                     r#"{"verb":"v0","on":"self"}"#,
+                    r#"{"theme":"dark","on":"self"}"#,
+                    r#"{"theme":0}"#,
                     r#"{"present":"p"}"#,
                     r#"{"present":"p","on":"everything"}"#,
                     r#"{"present":"p","on":{"nodes":[1],"channel":1,"within":"map"}}"#,
@@ -799,7 +827,7 @@ fn step(choices: &mut Choices<'_>, n: usize, count: usize, fault: bool) -> (GenS
             }
         };
     }
-    match choices.below(7) {
+    match choices.below(8) {
         0..=3 => {
             let (kind, name) = *choices.pick(&[
                 ("present", "p"),
@@ -825,6 +853,10 @@ fn step(choices: &mut Choices<'_>, n: usize, count: usize, fault: bool) -> (GenS
                 _ => 0,
             };
             (GenStep::Wait(ms), format!(r#"{{"wait":{ms}}}"#))
+        }
+        5 => {
+            let name = *choices.pick(&["dark", "light"]);
+            (GenStep::Theme { known: true }, format!(r#"{{"theme":"{name}"}}"#))
         }
         _ if n + 1 < count => {
             let callee = n + 1 + choices.index(count - n - 1);
@@ -892,6 +924,7 @@ fn model_accepts(verbs: &[Generated]) -> bool {
         .flat_map(|verb| &verb.steps)
         .all(|(step, _)| match step {
             GenStep::Targeted { known, ids_ok, .. } => *known && *ids_ok,
+            GenStep::Theme { known } => *known,
             GenStep::Wait(ms) => *ms <= u64::from(MAX_ANIMATE_MS),
             GenStep::Call(callee) => callee.is_some(),
             GenStep::Malformed => false,

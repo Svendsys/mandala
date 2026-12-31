@@ -1305,11 +1305,11 @@ define, and a `node` the map does not have, are `not_found`; a verb that
 acts on `self` sent with no `node` is `invalid_params` naming `node`.
 
 Result: `changes_the_map` (boolean): whether the verb has an `edit`
-step, its own or one of a verb it runs — a change of the map, one
-history entry per step, reported by the `document_changed` events —
+or a `theme` step, its own or one of a verb it runs — a change of the
+map, one history entry per step, reported by the `document_changed` events —
 or is a performance, which moves only the presentation epoch. A verb's
-`edit` step that the writer refuses (an interactive transaction is open,
-D28) is skipped, logged and reported as a `log_warn` warning; the rest
+`edit` or `theme` step that the writer refuses (an interactive
+transaction is open, D28) is skipped, logged and reported as a `log_warn` warning; the rest
 of the verb runs.
 
 ```jsonc

@@ -210,6 +210,12 @@ const CASES: &[Case] = &[
         input: Input::Line("node radius=25"),
         edits: &[(N1_COLOR, "      \"shape\": {\"rectangle\": {\"radius\": 25}},\n      \"color\": \"var(fg)\",\n")],
     },
+    Case {
+        name: "node channel",
+        select: N3,
+        input: Input::Line("node channel=3"),
+        edits: &[("\"id\": 3,\n", "\"id\": 3,\n      \"channel\": 3,\n")],
+    },
     // ── section ──
     Case {
         name: "section move by a delta",
@@ -289,6 +295,12 @@ const CASES: &[Case] = &[
             "{\"fit\": \"repeat\", \"rings\"",
             "{\"fit\": \"repeat\", \"span\": \"natural\", \"sides\": \"✦\", \"spacing\": 2.0, \"rings\"",
         )],
+    },
+    Case {
+        name: "frame reset takes a field away",
+        select: N1,
+        input: Input::Line("frame fit=reset"),
+        edits: &[("{\"fit\": \"repeat\", \"rings\"", "{\"rings\"")],
     },
     Case {
         name: "frame sides off",
@@ -416,6 +428,12 @@ const CASES: &[Case] = &[
         select: N3,
         input: Input::Line("zoom max=4"),
         edits: &[(N3_ZOOM, "      \"zoom\": {\"min\": 0.25, \"max\": 4.0},\n")],
+    },
+    Case {
+        name: "zoom unset takes a bound away",
+        select: N3,
+        input: Input::Line("zoom min=unset max=3"),
+        edits: &[(N3_ZOOM, "      \"zoom\": {\"max\": 3.0},\n")],
     },
     Case {
         name: "zoom clear",

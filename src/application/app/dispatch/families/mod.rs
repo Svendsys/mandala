@@ -1,20 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! The Actions whose bodies edited the old model, by the issue that
-//! rebuilds each family on the one writer (design §8; V1-C3 #244, its
-//! "Ownership of every removed editing family").
+//! The Actions whose bodies change the document, one file per family,
+//! all on the one writer (design §8).
 //!
-//! One file per family, so the fan-out issues fill disjoint files:
-//!
-//! | File | Family | Owner |
+//! | File | Family | Built by |
 //! |---|---|---|
-//! | [`structure`] | create, delete, reparent, orphan, connect, clipboard | V1-C4 (#245), rebuilt |
-//! | [`field_nodes`] | node, section, frame, theme and defaults fields; selection-wide style | V1-C5 (#246), rebuilt |
-//! | [`field_paths`] | connector, link and label fields | V1-C6 (#247), rebuilt |
-//! | `transactions` (native) | the resize mode, the fast resize, the color picker (the drags are not Actions: `app::live`) | V1-C7 (#248), rebuilt |
-//! | [`text`] | text editing on spans, node editing | V1-C8 (#249), rebuilt |
-//! | [`edits`] | the edit funnel: keys bound to edits, the macro `Edit` step, the console | V1-D1 (#250), rebuilt |
-//! | [`verbs`] | map verbs: click, hover and link triggers, the console, IPC, the macro `Verb` step | V1-D3 (#252), landed |
+//! | [`structure`] | create, delete, reparent, orphan, connect, clipboard | V1-C4 (#245) |
+//! | [`field_nodes`] | node, section, frame, theme and defaults fields; selection-wide style | V1-C5 (#246) |
+//! | [`field_paths`] | connector, link and label fields | V1-C6 (#247) |
+//! | `transactions` (native) | the resize mode, the fast resize, the color picker (the drags are not Actions: `app::live`) | V1-C7 (#248) |
+//! | [`text`] | text editing on spans, node editing | V1-C8 (#249) |
+//! | [`edits`] | the edit funnel: keys bound to edits, the macro `Edit` step, the console | V1-D1 (#250) |
+//! | [`verbs`] | map verbs: click, hover and link triggers, the console, IPC, the macro `Verb` step | V1-D3 (#252) |
 //!
 //! Presentations (V1-D2, #251) have no Action and no dispatch entry of
 //! their own: the console's `present` verb starts and stops them
@@ -23,16 +20,12 @@
 //! have here is [`the_map`](super::the_map): every Action that reads the
 //! map runs with them set aside.
 //!
-//! Every family has landed. [`structure`], [`field_nodes`],
-//! [`field_paths`] and [`text`] are asked first on both targets
+//! [`structure`], [`field_nodes`], [`field_paths`] and [`text`] are asked first on both targets
 //! ([`structure::dispatch`], [`field_nodes::dispatch`],
 //! [`field_paths::dispatch`], [`text::dispatch`]); `transactions`, whose
 //! Actions are `NativeOnly`, and the single-line half of [`text`] are
 //! asked by the native funnel after the cross-platform stage
-//! (`transactions::dispatch`, `text::dispatch_native`). The cut-over's
-//! one temporary scaffolding — a family that answered its Actions
-//! `Unhandled` until its owner rebuilt them — is gone with the last
-//! owner, V1-C8 (#249).
+//! (`transactions::dispatch`, `text::dispatch_native`).
 
 pub(in crate::application::app) mod edits;
 pub(in crate::application::app) mod field_nodes;

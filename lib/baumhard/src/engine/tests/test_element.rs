@@ -221,10 +221,6 @@ pub enum TestMutation {
 }
 
 impl Mutation<TestElement> for TestMutation {
-    /// A template is a mutation whose operand the build context offsets
-    /// by the iteration index (see `IndexContext` in `builder_tests`).
-    type Template = TestMutation;
-
     fn apply_to(&self, target: &mut TestElement, inherited: &i64) {
         match self {
             TestMutation::Add(n) => target.value += n,
@@ -373,8 +369,6 @@ impl TreeElement for SpatialTestElement {
 }
 
 impl Mutation<SpatialTestElement> for TestMutation {
-    type Template = TestMutation;
-
     /// The same operations as on [`TestElement`].
     fn apply_to(&self, target: &mut SpatialTestElement, inherited: &i64) {
         match self {

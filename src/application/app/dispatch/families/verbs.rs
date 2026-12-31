@@ -26,9 +26,9 @@
 //! The console's `present start` settles one first, as every console
 //! verb that reads the map does (D28); a hover runs at the pace of the
 //! pointer and must not cut short the edit the user is watching, so
-//! nothing here does. A verb's `edit` step does settle one — it is an
-//! apply, and every apply does (D28) — and while an interactive
-//! transaction is open it is skipped with a warning.
+//! nothing here does. A verb's `edit` step and its `theme` step do settle
+//! one — each is an apply, and every apply does (D28) — and while an
+//! interactive transaction is open they are skipped with a warning.
 //!
 //! The runs are the open map's ([`MindMapDocument::take_runs`]): a map
 //! that is replaced takes its runs with it. The frame resumes the ones a
@@ -47,7 +47,7 @@ use super::edits::{run_map_edit, Drawn};
 use crate::application::document::selection::selectable;
 use crate::application::document::{Hover, MindMapDocument};
 use crate::application::edits::EditRegistry;
-use crate::application::fields::node_named;
+use crate::application::fields::{self, map, node_named};
 
 /// What a verb runs against: the open map, where it is drawn (an edit
 /// handler reads it), and the edits' funnel.
@@ -126,6 +126,28 @@ impl Performer for Host<'_> {
             ChangeSource::Verb,
             at_ms,
         )
+    }
+
+    fn theme(&mut self, variant: u16) -> Result<(), String> {
+        // D28: it yields to an interactive transaction, as an edit step
+        // does.
+        if let Some(interaction) = self.doc.open_interaction() {
+            let named = self
+                .doc
+                .doc()
+                .theme()
+                .variants
+                .get(usize::from(variant))
+                .map_or("?", |variant| variant.name.as_str());
+            return Err(format!(
+                "theme `{}` skipped: {interaction:?} is open (D28), and a verb's theme step waits for nobody",
+                baumhard::document::format::context::shown(named)
+            ));
+        }
+        let steps = map::activate_at(self.doc, variant);
+        fields::apply(self.doc, steps, map::SWITCH_VARIANT, ChangeSource::Verb)
+            .map(drop)
+            .map_err(|refused| refused.message().to_string())
     }
 }
 

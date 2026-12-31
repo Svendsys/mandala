@@ -8,6 +8,8 @@
 use baumhard::arena::NodeId;
 use baumhard::document::edit::EditDef;
 use baumhard::document::element::{DocElement, DocKind};
+use baumhard::document::resolve::resolve_text;
+use baumhard::document::values::FontSize;
 use baumhard::document::writer::ChangeSource;
 use glam::Vec2;
 
@@ -264,6 +266,38 @@ fn test_an_unknown_edit_is_refused_and_changes_nothing() {
     .unwrap_err();
     assert_eq!(error, "no edit is called `spiral`");
     assert_eq!(doc.revision(), revision);
+}
+
+/// The two font edits do what they are named: every span of the selected
+/// nodes is 2 points larger after the one, and as it was after the other.
+#[test]
+fn test_the_font_edits_grow_and_shrink_by_two_points() {
+    let (mut doc, mut view) = setup();
+    let registry = bundled(true);
+    fn sizes_under(doc: &MindMapDocument, id: NodeId, sizes: &mut Vec<f32>) {
+        let d = doc.doc();
+        if d.get(id).is_some_and(|element| element.kind() == DocKind::Span) {
+            match resolve_text(d.tree(), id, &mut ()).size {
+                FontSize::Pt(points) => sizes.push(points),
+                FontSize::Rel(_) => (),
+            }
+        }
+        d.children(id).for_each(|child| sizes_under(doc, child, sizes));
+    }
+    let sizes = |doc: &MindMapDocument| {
+        let mut sizes = Vec::new();
+        doc.selection
+            .iter()
+            .for_each(|node| sizes_under(doc, node, &mut sizes));
+        sizes
+    };
+    let before = sizes(&doc);
+    assert!(!before.is_empty(), "control: there is text to size");
+    run(&mut doc, &mut view, &registry, "grow-font-2pt", 0.0);
+    let grown: Vec<f32> = before.iter().map(|size| size + 2.0).collect();
+    assert_eq!(sizes(&doc), grown);
+    run(&mut doc, &mut view, &registry, "shrink-font-2pt", 0.0);
+    assert_eq!(sizes(&doc), before);
 }
 
 /// A map with one span at 10 pt and two edits of its own: `grow` (10 pt

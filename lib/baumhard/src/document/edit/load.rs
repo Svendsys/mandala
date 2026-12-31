@@ -37,7 +37,7 @@ use crate::document::format::error::{render_path, LoadError, LoadErrorKind, Seg}
 use crate::document::format::index::parse_extent;
 use crate::document::keyed::KeyedSet;
 use crate::document::place::{name_fault, NameFault};
-use crate::engine::builder::{build, NoRuntime};
+use crate::engine::builder::build;
 use serde_json::value::RawValue;
 
 /// The deepest JSON nesting inside a map's `edits`, or an edits file,
@@ -210,7 +210,7 @@ pub(crate) fn definition(dto: EditDto) -> Result<EditDef, (Vec<Seg>, LoadErrorKi
         measure(&mutator, 1, &mut parts, &mut vec![Seg::Key("mutator")])?;
         let node = resolve::mutator(&mutator, None).map_err(|f| fault(vec![Seg::Key("mutator")], f))?;
         let nested = target == Target::Node && matches!(dto.reach, ReachDto::Descendants | ReachDto::Subtree);
-        if nested && build(&node, &NoRuntime).is_ok_and(|tree| tree.reaches_below_root()) {
+        if nested && build(&node).is_ok_and(|tree| tree.reaches_below_root()) {
             return Err(invalid(
                 vec![Seg::Key("mutator")],
                 "a mutator that reaches below its root walks only from the outermost of the nodes \

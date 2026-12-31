@@ -296,13 +296,12 @@ done
 "$CTL" input.mouse_button middle release --wait-settled >/dev/null || fail "middle release failed"
 [ "$(field "$("$CTL" query.mode)" drag_state.kind)" = '"None"' ] || fail "the middle release did not end its pan"
 
-# ---- Editing Actions answer unhandled until rebuilt -------------------
+# ---- An Action with nothing to act on is refused ----------------------
 
-# The cut-over (V1-C3, #244) deleted every editing body; each Action stays
-# and answers `unhandled` until its owner rebuilds it on the document's
-# writer (resize: V1-C7, #248). Over the socket, in a launched app: the
-# Action is refused and changes neither the mode nor the drag state.
-step "removed editing Actions are refused"
+# Nothing is selected and no pointer is over a node here, so an editing
+# Action has nothing to edit. Over the socket, in a launched app: it
+# answers `unhandled` and changes neither the mode nor the drag state.
+step "an editing Action with nothing selected is refused"
 for action in EnterResizeMode FastResizeStart DeleteSelection; do
     reply="$("$CTL" act.action "$action")" || fail "act.action $action failed"
     [ "$(field "$reply" outcome)" = '"unhandled"' ] || fail "act.action $action ran: $reply"

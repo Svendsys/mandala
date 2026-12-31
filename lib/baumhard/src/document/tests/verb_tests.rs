@@ -107,14 +107,24 @@ fn test_a_cycle_a_chain_too_deep_and_an_unknown_verb_are_refused() {
     );
 }
 
-/// **A step names the map's own presentations and edits** (amendment 2
-/// on #252): one the map does not define is refused at its key — the App
-/// tier's `lift` too, which a console could start — while the map's own
-/// load.
+/// **A step names the map's own presentations, edits and theme variants**
+/// (amendment 2 on #252; ruling B75.1 on #255): one the map does not
+/// define is refused at its key — the App tier's `lift` too, which a
+/// console could start — while the map's own load.
+///
+/// Control, seen red: the load reading an unknown variant as the first
+/// (`unwrap_or(0)`) loads `dusk`.
 #[test]
-fn test_a_presentation_or_an_edit_the_map_lacks_is_refused() {
+fn test_a_presentation_an_edit_or_a_variant_the_map_lacks_is_refused() {
     with(
-        r#"[{"id":"a","name":"A","steps":[{"present":"p","on":"self"},{"edit":"e","on":"self"},{"stop":"h","on":"self"}]}]"#,
+        r#"[{"id":"a","name":"A","steps":[{"present":"p","on":"self"},{"edit":"e","on":"self"},{"stop":"h","on":"self"},{"theme":"light"}]}]"#,
+    );
+    assert_eq!(
+        refused(r#"[{"id":"a","name":"A","steps":[{"theme":"dusk"}]}]"#),
+        (
+            "verbs[0].steps[0].theme".to_string(),
+            LoadErrorKind::UnknownVariant { name: "dusk".into() }
+        )
     );
     assert_eq!(
         refused(r#"[{"id":"a","name":"A","steps":[{"present":"lift","on":"self"}]}]"#),
@@ -152,8 +162,8 @@ fn test_a_missing_node_loads_and_an_impossible_one_does_not() {
     );
 }
 
-/// **No step kind beyond the five** — the sandbox (§11.3): a step with a
-/// key of its own, with none of the five or with two, with `on` where
+/// **No step kind beyond the six** — the sandbox (§11.3): a step with a
+/// key of its own, with none of the six or with two, with `on` where
 /// it takes none or without `on` where it needs one, and a target of no
 /// spelling the format has, are each refused at the step; a `wait` past
 /// a minute is refused as a bound (ruling D3.1).
@@ -162,7 +172,7 @@ fn test_a_missing_node_loads_and_an_impossible_one_does_not() {
 /// (`kinds > 1`) lets `{}` through to no kind, and it is not refused as
 /// the step it is.
 #[test]
-fn test_a_step_is_one_of_five_and_nothing_else() {
+fn test_a_step_is_one_of_six_and_nothing_else() {
     for (step, at) in [
         (r#"{"console":"save"}"#, "verbs[0].steps[0]"),
         (r#"{"action":"Quit"}"#, "verbs[0].steps[0]"),
@@ -188,6 +198,7 @@ fn test_a_step_is_one_of_five_and_nothing_else() {
     for step in [
         r#"{}"#,
         r#"{"present":"p","stop":"p","on":"self"}"#,
+        r#"{"theme":"dark","wait":1}"#,
         r#"{"present":"p"}"#,
     ] {
         let (path, kind) = refused(&format!(r#"[{{"id":"a","name":"A","steps":[{step}]}}]"#));
@@ -197,7 +208,11 @@ fn test_a_step_is_one_of_five_and_nothing_else() {
             "{step}: {kind:?}"
         );
     }
-    for step in [r#"{"wait":1,"on":"self"}"#, r#"{"verb":"a","on":"self"}"#] {
+    for step in [
+        r#"{"wait":1,"on":"self"}"#,
+        r#"{"verb":"a","on":"self"}"#,
+        r#"{"theme":"dark","on":"self"}"#,
+    ] {
         let (path, kind) = refused(&format!(r#"[{{"id":"a","name":"A","steps":[{step}]}}]"#));
         assert_eq!(path, "verbs[0].steps[0].on", "{step}");
         assert!(
@@ -269,22 +284,22 @@ fn names_compared<R>(f: impl FnOnce() -> R) -> (usize, R) {
 
 /// **A step's name is one probe, however long the lists it names
 /// into** (#380 review, item 1; D29; rulings D3.3 item 3 and D3.4 item
-/// 4): a map of 2,048 presentations, 2,048 edits and 2,048 verbs, each
-/// verb naming the far end of each list, loads having compared one name
-/// per name its steps spell — 4 × 2,048 − 1 — where a scan compares on the
-/// order of 2,048 for each. Two things are counted beside those. Building
-/// the three indexes reads each definition's id once (`as_str`, which
-/// counts as a compare does): 3 × 2,048, whatever the key. And a table's
-/// probe or insert now and then compares a name whose hash shares the
-/// seven bits it keeps of each: some 430 here, for which an eighth of the
-/// names is room, and too little for a second probe of any one kind of
+/// 4): a map of 2,048 presentations, 2,048 edits, 2,048 theme variants and
+/// 2,048 verbs, each verb naming the far end of each list, loads having
+/// compared one name per name its steps spell — 5 × 2,048 − 1 — where a
+/// scan compares on the order of 2,048 for each. Two things are counted
+/// beside those. Building the indexes reads each definition's id once
+/// (`as_str`, which counts as a compare does): 3 × 2,048, whatever the key;
+/// a variant's name is a plain `String`, whose read counts nothing. And a
+/// table's probe or insert now and then compares a name whose hash shares
+/// the seven bits it keeps of each: some 500 here, for which an eighth of
+/// the names is room, and too little for a second probe of any one kind of
 /// step.
 ///
-/// The keys are fixed (`keyed::fixed`), so the count is one number. Over
-/// 400 random ones the mean was 14,766, but the last verb is looked up
-/// 2,047 times, and a key that puts a false match in its way, about one in
-/// a hundred, adds 2,047 at once: four of the 400 passed the 16,382 this
-/// test allowed until #402, as CI met.
+/// The keys are fixed (`keyed::fixed`), so the count is one number. The
+/// last verb is looked up 2,047 times, and a random key that puts a false
+/// match in its way, about one in a hundred, adds 2,047 at once: four of
+/// 400 random keys passed what this test allowed until #402, as CI met.
 ///
 /// What is counted is every compare of a name a lookup could scan: the
 /// indexes' keys (through `Borrow`, the one body a probe compares
@@ -331,12 +346,16 @@ fn test_a_step_resolves_each_name_in_one_probe() {
                 String::new()
             };
             format!(
-                r#"{{"id":"v{n}","name":"V","steps":[{{"present":"p{far}","on":"self"}},{{"stop":"p{far}","on":"self"}},{{"edit":"e{far}","on":"self"}}{call}]}}"#
+                r#"{{"id":"v{n}","name":"V","steps":[{{"present":"p{far}","on":"self"}},{{"stop":"p{far}","on":"self"}},{{"edit":"e{far}","on":"self"}},{{"theme":"t{far}"}}{call}]}}"#
             )
         })
         .collect();
+    let variants: Vec<String> = (0..N)
+        .map(|n| format!(r##""t{n}":{{"bg":"#101010"}}"##))
+        .collect();
     let map = format!(
-        r#"{{"format":1,"name":"wide","edits":[{}],"presentations":[{}],"verbs":[{}],"nodes":[{{"id":1,"position":[0,0],"sections":[{{"spans":[{{"text":"one"}}]}}]}}]}}"#,
+        r#"{{"format":1,"name":"wide","theme":{{"active":"t0","variants":{{{}}}}},"edits":[{}],"presentations":[{}],"verbs":[{}],"nodes":[{{"id":1,"position":[0,0],"sections":[{{"spans":[{{"text":"one"}}]}}]}}]}}"#,
+        variants.join(","),
         edits.join(","),
         presentations.join(","),
         verbs.join(",")
@@ -344,7 +363,7 @@ fn test_a_step_resolves_each_name_in_one_probe() {
     let (compared, doc) = keyed::fixed::keys(|| names_compared(|| load(&map)));
     let doc = doc.unwrap_or_else(|error| panic!("the wide map loads: {error}"));
     assert_eq!(doc.definitions().verbs.len(), N);
-    let (names, building) = (4 * N - 1, 3 * N);
+    let (names, building) = (5 * N - 1, 3 * N);
     assert!(
         (names..=names + names / 8).contains(&(compared - building)),
         "{compared} keys compared for {names} names, {building} of them to build the indexes"
@@ -1110,6 +1129,46 @@ fn test_an_edit_step_is_one_entry_with_the_verbs_source() {
         (at(&doc, 1), at(&doc, 5)),
         (one_was + Vec2::new(10.0, 0.0), five_was)
     );
+}
+
+/// **A `theme` step switches the active variant as one history entry,
+/// recorded as the verb's** (ruling B75.1 on #255), and one undo brings the
+/// variant back; a step to the variant that is active already changes
+/// nothing and makes no entry. The verb changes the map, and needs no node
+/// to run on.
+///
+/// Control, seen red: a runner that resolves the step to nothing
+/// (`Act::Nothing`) leaves the variant as it was.
+#[test]
+fn test_a_theme_step_is_one_entry_that_one_undo_takes_back() {
+    let mut doc = with(r#"[{"id":"v","name":"V","steps":[{"theme":"light"},{"theme":"light"}]}]"#);
+    let active = |doc: &Document| {
+        let theme = doc.theme();
+        theme.variants[usize::from(theme.active)].name.to_string()
+    };
+    assert_eq!(active(&doc), "dark", "precondition");
+    let definitions = doc.definitions();
+    assert!(definitions.verbs[0].changes_the_map(definitions));
+    let mut runs = Runs::default();
+    let calls = {
+        let mut performer = OnTheDocument::new(&mut doc);
+        runs.invoke(verb(0), None, false, 0.0, &mut performer)
+            .expect("runs on no node");
+        performer.calls
+    };
+    assert_eq!(
+        calls
+            .iter()
+            .map(|(what, name, ..)| (*what, name.as_str()))
+            .collect::<Vec<_>>(),
+        [("theme", "light"), ("theme", "light")],
+        "both steps ran"
+    );
+    assert_eq!(active(&doc), "light");
+    let history: Vec<ChangeSource> = doc.history().map(|entry| entry.source).collect();
+    assert_eq!(history, [ChangeSource::Verb]);
+    doc.undo();
+    assert_eq!(active(&doc), "dark");
 }
 
 /// **A held run's release** stops every `while` instance it started — it

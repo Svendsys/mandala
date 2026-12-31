@@ -199,11 +199,10 @@ pub struct NodeEditPlace {
 }
 
 impl NodeEditPlace {
-    /// The status line, as on `main` (`scene_rebuild::mode_status_line`),
-    /// with the node's integer id: `editing: <id>` on a node of one
-    /// section, which has nothing to pick; on a node of more, `editing:
-    /// <id> — section [N of M]`, and `-` for `N` while no section of the
-    /// node is focused.
+    /// The status line, with the node's integer id: `editing: <id>` on a
+    /// node of one section, which has nothing to pick; on a node of more,
+    /// `editing: <id> — section [N of M]`, and `-` for `N` while no
+    /// section of the node is focused.
     pub fn line(&self) -> String {
         let NodeEditPlace {
             node,

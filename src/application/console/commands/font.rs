@@ -74,16 +74,16 @@ const BOOLS: &[Word] = &[
     Word::new(values::RESET, "inherit"),
 ];
 
+/// A font family a map can name, or `reset`: `font family=` and `frame
+/// ring <i> font=`.
+pub(crate) const FAMILY_VOCAB: Vocabulary = Vocabulary::Rows {
+    placeholder: "family",
+    rows: family_rows,
+    sentinels: RESET,
+};
+
 const KEYS: &[Key] = &[
-    Key::new(
-        "family",
-        "a font family a map can name",
-        Vocabulary::Rows {
-            placeholder: "family",
-            rows: family_rows,
-            sentinels: RESET,
-        },
-    ),
+    Key::new("family", "a font family a map can name", FAMILY_VOCAB),
     Key::new(
         "size",
         "size in points",
