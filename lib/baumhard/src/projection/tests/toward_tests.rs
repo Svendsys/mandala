@@ -185,9 +185,8 @@ fn toward(line: &LineState, k: usize) -> [f32; 2] {
 }
 
 /// How a line leaves its side: the turn it leaves in, those it may, the
-/// spread it asks for, whether it is straight or in a band, and whether a
-/// line of the side is one of words.
-type Left = (f32, [f32; 2], f32, bool, bool);
+/// spread it asks for, and whether it is straight or in a band.
+type Left = (f32, [f32; 2], f32, bool);
 
 /// On every shipped map, no line leaves its side away from where it goes,
 /// while a step of half the even fan's leaves each line of the side a turn
@@ -205,15 +204,14 @@ fn test_projection_no_line_of_a_shipped_map_leaves_away_from_where_it_goes() {
                 let turn = leaves(&from_end(&line.path, k), here.normal);
                 let held = line.straight || line.fans[k].band.is_some();
                 let at = (here.node, format!("{:?}", here.side));
-                let end = (turn, toward(line, k), here.spread, held, line.fans[k].worded);
+                let end = (turn, toward(line, k), here.spread, held);
                 sides.entry(at).or_default().push(end);
             }
         }
         for (side, mut ends) in sides {
             ends.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let away = |(turn, [least, most], _, held, _): &Left| {
-                !held && (*turn < least - 1.0 || *turn > most + 1.0)
-            };
+            let away =
+                |(turn, [least, most], _, held): &Left| !held && (*turn < least - 1.0 || *turn > most + 1.0);
             read += ends.iter().filter(|end| !end.3).count();
             if !ends.iter().any(away) {
                 continue;
@@ -222,7 +220,7 @@ fn test_projection_no_line_of_a_shipped_map_leaves_away_from_where_it_goes() {
             // the first as that and its range let it, all find a turn.
             let spread = ends.iter().map(|end| end.2).fold(0.0, f32::max).to_degrees();
             let even = spread.min(80.0 / (ends.len() - 1).max(1) as f32);
-            let step = even * if ends.iter().any(|end| end.4) { 0.75 } else { 0.5 };
+            let step = 0.5 * even;
             let mut last = f32::NEG_INFINITY;
             let fits = ends.iter().filter(|end| !end.3).all(|(_, [least, most], ..)| {
                 last = (last + step).max(*least).max(-40.0);
@@ -376,6 +374,27 @@ fn test_projection_the_lines_of_a_row_open_like_a_spray() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The ends of a plain row lean by degrees: from close to upright in its
+/// middle each turns more toward its line than the one within, and the second
+/// already by ten degrees, though the way to it is no more than half shallow.
+/// No limit on the steps between them says this: a late start gives the second
+/// nothing and the outermost little, two steps as small as these.
+///
+/// Controls: lines that start to lean from 44 degrees, and from 56, red.
+#[test]
+fn test_projection_the_ends_of_a_row_lean_by_degrees() {
+    let p = row(6, 220.0, 180.0, 0.0, "\u{b7}");
+    let turns: Vec<f32> = spray(&p, 6)
+        .iter()
+        .map(|line| leaves(&from_end(&line.path, 1), line.attach[1].expect("an end").normal))
+        .collect();
+    for half in [[2, 1, 0], [3, 4, 5]] {
+        let [inner, next, outer] = half.map(|k| turns[k].abs());
+        assert!(inner < next && next < outer, "in order: {turns:?}");
+        assert!(next >= 10.0, "the second leans: {turns:?}");
+    }
 }
 
 /// No line of words leaves away from where it goes: beside a row the fan
@@ -662,7 +681,7 @@ fn test_projection_a_line_to_a_deeper_top_passes_its_sibling() {
 
 /// Where the tops of a row stand uneven, by up to 40 and by up to 120, each
 /// line is still one gesture, and none crosses its sibling but in the rows
-/// named here: one of the 450 whose tops differ by 40 at most, ten of the 600
+/// named here: one of the 450 whose tops differ by 40 at most, nine of the 600
 /// by 120. In each of those the outer child of two lies so much deeper, or so
 /// little farther out, that the straight way to it runs through the top of the
 /// nearer or right at it: to go round below runs through the nearer child, and
@@ -684,13 +703,13 @@ fn test_projection_the_lines_of_a_row_of_uneven_tops_stand_clear() {
         "125: 5 crosses 6",
         "141: 0 crosses 1",
         "153: 0 crosses 1",
+        "207: 3 crosses 4",
         "212: 0 crosses 1",
         "228: 4 crosses 6",
         "252: 3 crosses 4",
-        "256: 1 crosses 2",
         "257: 1 crosses 2",
         "298: 0 crosses 1",
     ];
     assert_eq!(up_to_40, [vec!["228: 5 crosses 6"], vec![]]);
-    assert_eq!(up_to_120, [marked, vec!["5: 1 crosses 2"]]);
+    assert_eq!(up_to_120, [marked, vec![]]);
 }

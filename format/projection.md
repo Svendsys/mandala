@@ -143,14 +143,16 @@ node to the node it leads to.
   it. Five or more lines of words that all bend to one side within a few
   words' length may still touch where they turn.
 - **A shallow way.** A path between two facing sides whose other end lies
-  much further aside than ahead leans toward it, at both its ends and
+  further aside than well ahead leans toward it, at both its ends and
   alone on its side too, past the 40° if need be: to 22° short of the way
   there, and never more than 65° from the normal. So it is one long
   shallow S rather than a drop, a shelf and a drop. The lean sets in as
-  the way passes 56° from the normal and is whole at 74°; for a line of
-  words alone on its side from 70° to 84°, so that its words stay as
-  level as they can. A fan opens as far as its outermost paths lean, and
-  each of the others asks for the turn of its own way.
+  the way passes 34° from the normal and is whole at 74°, so that the
+  lines of a row arrive upright in its middle and lean more by degrees
+  toward its ends; for a line of words alone on its side from 70° to 84°,
+  so that its words stay as level as they can. A fan opens as far as its
+  outermost paths lean, and each of the others asks for the turn of its
+  own way.
 - **Coming round.** A path between a side and one turned a quarter from
   it arrives square to it where it lies ahead, in one arch. Where the way
   to a path's other end lies beside or behind the side instead — from a

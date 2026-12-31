@@ -810,9 +810,10 @@ struct End {
     /// Its side's midpoint and outward normal, on the frame's ink box.
     mid: Vec2,
     normal: Vec2,
-    /// Where the path starts at this end, and how far it turns from the
-    /// normal there, degrees.
+    /// Where the path starts at this end, the way it leaves in, and how far
+    /// that turns from the normal, degrees.
     start: Vec2,
+    way: Vec2,
     turn: f32,
 }
 
@@ -837,7 +838,10 @@ struct End {
 ///   where the paths that share the side are fanned, the path starts on
 ///   the midpoint, within half a pixel, and its end glyph lies in the cone
 ///   between the normal and its turn, which is at most 65° (#450): an end
-///   that turns toward where its line goes is so fanned, alone or not. The
+///   that turns toward where its line goes is so fanned, alone or not. Where
+///   a corner of the ring stands above the side's own ink, the end glyph comes
+///   past the midpoint, which lies on the outermost, to its gap (a) from that
+///   ink: it then lies on the path carried straight on. The
 ///   last two letters of a line of words sit off the midpoint by at most
 ///   half a step each, in place of the step's direction, and a fanned one's
 ///   end letter off its cone by as much: no two letters are as tall;
@@ -864,6 +868,8 @@ struct End {
 /// fan held out half as far (`fan`), red on (h), and ×1.6 as far, red on (a);
 /// with the hold gone, red on the precondition that some end is held out; with
 /// a path's lean (`lean`) let to 75° and to 2° short of its way, red on (g);
+/// with a path carried on past its end level instead of straight (`Open::at`),
+/// red on (a) and (g) at testament's rings of diamonds;
 /// with a text ring's inks read as its glyphs' boxes, red on (a) and (g) at
 /// ecclesiastes' text frame; with no fan, red on the precondition that some
 /// end is fanned. On genesis' lines of words:
@@ -931,12 +937,8 @@ fn test_maps_hold_the_connector_rules() {
                     (last.point(1.0), -last.derivative(1.0))
                 };
                 let (mid, normal) = side_of(&ink_bounds(&frames[&p.ends[k]]), start);
-                let turn = tangent
-                    .normalize_or_zero()
-                    .dot(normal)
-                    .clamp(-1.0, 1.0)
-                    .acos()
-                    .to_degrees();
+                let way = tangent.normalize_or_zero();
+                let turn = way.dot(normal).clamp(-1.0, 1.0).acos().to_degrees();
                 let key = (
                     p.ends[k],
                     [(mid.x * 10.0).round() as i32, (mid.y * 10.0).round() as i32],
@@ -948,6 +950,7 @@ fn test_maps_hold_the_connector_rules() {
                     mid,
                     normal,
                     start,
+                    way,
                     turn,
                 });
             }
@@ -1041,20 +1044,28 @@ fn test_maps_hold_the_connector_rules() {
             } else if end.turn > 0.5 {
                 fanned += 1;
                 let reach = ink.center() - end.start;
-                let cone = reach
-                    .normalize_or_zero()
-                    .dot(end.normal)
-                    .clamp(-1.0, 1.0)
-                    .acos()
-                    .to_degrees();
+                let from = |way: Vec2| {
+                    reach
+                        .normalize_or_zero()
+                        .dot(way)
+                        .clamp(-1.0, 1.0)
+                        .acos()
+                        .to_degrees()
+                };
+                let cone = from(end.normal);
                 let off = end.start.distance(end.mid) * zoom;
                 let mut slack = 0.5 + raster_degrees(reach.length());
                 if p.words {
                     slack += (0.5 * pitch[end.path]).atan2(reach.length()).to_degrees();
                 }
-                // One within half a step of the point, where a letter of its
-                // ring stands above the rest, has no way to speak of.
-                let astray = cone > end.turn + slack && reach.length() > 0.5 * pitch[end.path];
+                // The point lies on the frame's outermost ink. Where a corner
+                // of its ring stands above the side's own, the end glyph
+                // comes past the point to its gap from that, straight on.
+                let astray = if reach.dot(end.normal) < 0.0 {
+                    from(-end.way) > slack
+                } else {
+                    cone > end.turn + slack
+                };
                 if off > 0.5 || astray || end.turn > TURN_CAP + 0.01 {
                     faults.push(format!(
                         "(g) {tag}: fanned {:.1}°, starts {off:.2}px off its side's midpoint, its end glyph {cone:.1}° off the normal",

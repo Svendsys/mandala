@@ -75,25 +75,36 @@ const NARROWED: f32 = 0.5;
 /// little ahead (#450), all in radians. It leaves [`SHORT_OF_WAY`] short of
 /// the way there, so that its bend is spread over all of it, but never
 /// flatter than [`LEAN_CAP`], so that it still reads as leaving its side.
-/// It starts to lean where the way is [`SHALLOW`]'s first from the normal
+/// It starts to lean where the way is [`LEANING`]'s first from the normal
 /// and leans in full from its second; past a way that runs level it leans
 /// less again, and no more once the other end lies as far behind as
-/// [`BEHIND`]'s second. A line of words alone on its side starts later, from
-/// [`SHALLOW_WORDS`]: where one of a fan arrives at a slant, it runs closer to
-/// its neighbors than its letters are tall.
+/// [`BEHIND`]'s second. The start is early, so that the ends of a row go from
+/// upright in its middle to leaning at its edge by degrees: a late one sets
+/// one that leans beside one that does not. A line of words alone on its side
+/// starts later, from [`LEANING_WORDS`]: where one of a fan arrives at a
+/// slant, it runs closer to its neighbors than its letters are tall.
 const SHORT_OF_WAY: f32 = 22.0 * std::f32::consts::PI / 180.0;
 const LEAN_CAP: f32 = 65.0 * std::f32::consts::PI / 180.0;
-const SHALLOW: (f32, f32) = (
-    56.0 * std::f32::consts::PI / 180.0,
+const LEANING: (f32, f32) = (
+    34.0 * std::f32::consts::PI / 180.0,
     74.0 * std::f32::consts::PI / 180.0,
 );
-const SHALLOW_WORDS: (f32, f32) = (
+const LEANING_WORDS: (f32, f32) = (
     70.0 * std::f32::consts::PI / 180.0,
     84.0 * std::f32::consts::PI / 180.0,
 );
 const BEHIND: (f32, f32) = (
     90.0 * std::f32::consts::PI / 180.0,
     110.0 * std::f32::consts::PI / 180.0,
+);
+
+/// The ways, in radians from a side's normal, over which a path's handles
+/// lose reach to its room ahead ([`HANDLE_AHEAD_SHALLOW`]): none at the
+/// first, all of it from the second. Later than [`LEANING`], for a way that
+/// is not yet shallow keeps its full handles while its ends start to lean.
+const SHALLOW: (f32, f32) = (
+    56.0 * std::f32::consts::PI / 180.0,
+    74.0 * std::f32::consts::PI / 180.0,
 );
 
 /// How a path comes round between two sides a quarter turn apart (#450), all
@@ -516,10 +527,10 @@ pub(crate) fn range(to: f32, arrives: f32) -> (f32, f32) {
 /// drop, a shelf and a drop. `words` says that it is a line of words alone on
 /// its side. Continuous. O(1).
 pub(crate) fn lean(ahead: f32, aside: f32, words: bool) -> f32 {
-    let shallow = if words { SHALLOW_WORDS } else { SHALLOW };
+    let leaning = if words { LEANING_WORDS } else { LEANING };
     let way = aside.abs().atan2(ahead);
     let turn = (way - SHORT_OF_WAY).clamp(0.0, LEAN_CAP);
-    let lean = turn * smoothstep(shallow, way) * (1.0 - smoothstep(BEHIND, way));
+    let lean = turn * smoothstep(leaning, way) * (1.0 - smoothstep(BEHIND, way));
     if lean.is_finite() {
         lean.copysign(aside)
     } else {

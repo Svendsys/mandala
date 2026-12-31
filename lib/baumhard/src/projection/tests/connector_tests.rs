@@ -667,31 +667,46 @@ fn test_projection_paths_that_share_a_side_leave_one_point_fanned() {
         "their first glyphs {first} apart, their own gap {own}"
     );
     p.check().unwrap();
-    // One child alone leaves along the normal.
-    let mut lone = fan_of(&[260.0]);
-    let one = branches(&lone, 1);
-    assert!(
-        degrees(one[0].0[0].derivative(0.0), Vec2::Y) < 0.01,
-        "a lone path is not turned"
-    );
-    lone.check().unwrap();
-    // Seven children turn no further than the cap, the outermost to it.
-    let mut wide = fan_of(&[-480.0, -320.0, -160.0, 0.0, 160.0, 320.0, 480.0]);
-    let seven = branches(&wide, 7);
-    let most = seven
-        .iter()
-        .map(|b| degrees(Vec2::Y, b.0[0].derivative(0.0)))
-        .fold(0.0_f32, f32::max);
-    assert!(
-        (most - SPLAY_CAP.to_degrees()).abs() < 0.01,
-        "the outermost at the cap: {most}°"
-    );
-    // At the cap the turn alone no longer clears their first glyphs: each
-    // path is held straight on past the point until they clear. Along the
-    // whole of each path, no glyph comes nearer another's than their own
-    // gap allows.
-    clear_along(&seven, "seven children in a row");
-    wide.check().unwrap();
+    // One child alone, well ahead, leaves along the normal and arrives so.
+    // One on a slant of some 60° leans toward its way at both ends, as it
+    // would with siblings beside it (#450). Control: a lone path given no
+    // lean, red.
+    for (x, least, most) in [(100.0, 0.0, 0.01), (400.0, 20.0, SPLAY_CAP.to_degrees())] {
+        let mut lone = fan_of(&[x]);
+        let one = &branches(&lone, 1)[0].0;
+        for along in [one[0].derivative(0.0), one[one.len() - 1].derivative(1.0)] {
+            // To the right of straight down is a turn to the left.
+            let turn = -Vec2::Y.angle_to(along).to_degrees();
+            assert!(
+                (least - 0.01..=most).contains(&turn),
+                "alone at {x}, turned {turn}°"
+            );
+        }
+        lone.check().unwrap();
+    }
+    // Seven children whose ways lie ahead turn no further than the cap, the
+    // outermost to it. Nearer, the outermost lean past it toward theirs
+    // (#450).
+    let xs = [-480.0, -320.0, -160.0, 0.0, 160.0, 320.0, 480.0];
+    for (y, leans) in [(900.0, false), (260.0, true)] {
+        let mut wide = fan_of_glyph(&xs, y, "");
+        let seven = branches(&wide, 7);
+        let most = seven
+            .iter()
+            .map(|b| degrees(Vec2::Y, b.0[0].derivative(0.0)))
+            .fold(0.0_f32, f32::max);
+        let past = most - SPLAY_CAP.to_degrees();
+        assert!(
+            if leans { past > 1.0 } else { past.abs() < 0.01 },
+            "seven children {y} below, the outermost turned {most}°"
+        );
+        // The turn alone no longer clears their first glyphs: each path is
+        // held straight on past the point until they clear. Along the whole
+        // of each path, no glyph comes nearer another's than their own gap
+        // allows.
+        clear_along(&seven, "seven children in a row");
+        wide.check().unwrap();
+    }
 }
 
 #[test]
