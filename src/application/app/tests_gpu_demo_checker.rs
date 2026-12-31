@@ -860,10 +860,13 @@ struct End {
 /// Controls: with the reach a node's drawn rectangle (`Projector::reach`
 /// ignoring the rings), red on (a), (g) and (h); with no lead
 /// (`path_through`'s `lead` 0), red on (g); with the pitch laid as a
-/// `repeat` walk (`place_on_open`), red on (a) and (h); with no hold at a
-/// capped fan, red on (h); with a text ring's inks read as its glyphs'
-/// boxes, red on (a) and (g) at ecclesiastes' text frame; with no fan, red
-/// on the precondition that some end is fanned. On genesis' lines of words:
+/// `repeat` walk (`place_on_open`), red on (a) and (h); with every path of a
+/// fan held out half as far (`fan`), red on (h), and ×1.6 as far, red on (a);
+/// with the hold gone, red on the precondition that some end is held out; with
+/// a path's lean (`lean`) let to 75° and to 2° short of its way, red on (g);
+/// with a text ring's inks read as its glyphs' boxes, red on (a) and (g) at
+/// ecclesiastes' text frame; with no fan, red on the precondition that some
+/// end is fanned. On genesis' lines of words:
 /// with no space in their end air (`EndAir::at`), red on (a); with their
 /// letters laid 6 units off their path, red on (g); with one line's spacing
 /// at 3, red on (j). On cords' and braids' lines that cross: opened for
