@@ -136,7 +136,9 @@ node to the node it leads to.
   another path leaves either node so near that they would meet, the band
   draws closer together, evenly and only as far as it must, down to half
   that height of air; and where that is not enough it runs straighter from
-  node to node. In a bend the inner path comes to its place sooner and the
+  node to node, by an eighth of its bend at a time and only while that takes
+  it further from what it is near. So it eases as something nears it, and
+  does not jump. In a bend the inner path comes to its place sooner and the
   outer later. A
   path with [control points](./schema.md#control-points) of its own, or a
   straight one, takes its place in the fan and none in the band. Where the

@@ -1716,6 +1716,7 @@ impl Projector {
                 },
                 hold: line.fans[0].hold.max(line.fans[1].hold),
                 band,
+                arrives: k == 1,
             });
             ways.push((id, k, there.node, start, end, line));
         }
@@ -2828,7 +2829,6 @@ fn line_way(
         return (vec![Curve::Line(start.point, end.point)], Vec::new());
     }
     let turned = |a: &Attach, turn: f32| Vec2::from_angle(turn).rotate(a.normal);
-    let handles = fans[0].handles.min(fans[1].handles);
     let ways = [turned(start, fans[0].turn), turned(end, fans[1].turn)];
     if let (Some(a), Some(b)) = (fans[0].band, fans[1].band) {
         let room = a.room.least(b.room);
@@ -2837,7 +2837,7 @@ fn line_way(
             (start.point, turned(start, a.turn), a.lead),
             (end.point, turned(end, b.turn), b.lead),
             &[],
-            handles.min(room.handles) * bend,
+            room.handles * bend,
         );
         let mut ends = [(ways[0], fans[0].hold), (ways[1], fans[1].hold)];
         if let Some(weave) = a.weave {
@@ -2858,7 +2858,7 @@ fn line_way(
         (start.point, ways[0], start.lead + fans[0].hold),
         (end.point, ways[1], end.lead + fans[1].hold),
         via,
-        handles,
+        fans[0].handles.min(fans[1].handles),
     );
     (curves, Vec::new())
 }

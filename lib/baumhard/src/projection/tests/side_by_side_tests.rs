@@ -14,6 +14,7 @@ use crate::document::element::DocKind;
 use crate::document::mutation::compose;
 use crate::document::mutation::ops::{DocMutation, SpanOp};
 use crate::document::tests::writer_support::{place, request, single};
+use crate::document::values::Anchor;
 use crate::document::writer::EditRequest;
 use crate::projection::geometry::Room;
 use crate::projection::state::{LineState, UnitBody};
@@ -24,14 +25,14 @@ use crate::projection::tests::word_fan_tests::{inks, over};
 /// How two nodes stand to each other: where node 2 is from node 1, and the
 /// sides their lines leave node 1 and node 2 by.
 #[derive(Clone, Copy, Debug)]
-struct Stand {
-    at: Vec2,
-    sides: [&'static str; 2],
+pub(super) struct Stand {
+    pub(super) at: Vec2,
+    pub(super) sides: [&'static str; 2],
 }
 
 /// Two nodes that face each other all round at four distances, and two whose
 /// lines turn a corner, hook over, and go round one side.
-fn stands() -> Vec<Stand> {
+pub(super) fn stands() -> Vec<Stand> {
     let round = |k: usize| {
         let far = [300.0, 420.0, 700.0, 1100.0][k % 4];
         let at = Vec2::from_angle(k as f32 * 0.6) * far;
@@ -59,14 +60,14 @@ const TEXTS: [[&str; 2]; 4] = [
 /// Lines between nodes 1 and 2: what each says, and whether it starts at
 /// node 1.
 #[derive(Clone, Debug)]
-struct Pair {
-    stand: Stand,
-    lines: Vec<(&'static str, bool)>,
+pub(super) struct Pair {
+    pub(super) stand: Stand,
+    pub(super) lines: Vec<(&'static str, bool)>,
 }
 
 impl Pair {
     /// Every line a link, in the order given; `more` is one more, of node 1.
-    fn map(&self, more: Option<Value>) -> Value {
+    pub(super) fn map(&self, more: Option<Value>) -> Value {
         let ends = self.stand.sides;
         let mut links = [Vec::new(), Vec::new()];
         for &(text, onward) in &self.lines {
@@ -88,13 +89,13 @@ impl Pair {
 
 /// Every link of nodes 1 and 2, node 1's first, and whether it is one of
 /// those.
-fn joined(p: &Projected) -> Vec<(NodeId, bool)> {
+pub(super) fn joined(p: &Projected) -> Vec<(NodeId, bool)> {
     let of = |id: u32| kids(&p.doc, ident(&p.doc, id), DocKind::Link);
     let onward = of(1).into_iter().map(|id| (id, true));
     onward.chain(of(2).into_iter().map(|id| (id, false))).collect()
 }
 
-fn state(p: &Projected, id: NodeId) -> &LineState {
+pub(super) fn state(p: &Projected, id: NodeId) -> &LineState {
     match p.projector.units.get(&id).map(|u| &u.body) {
         Some(UnitBody::Line(state)) => state,
         _ => panic!("a drawn line"),
@@ -102,7 +103,7 @@ fn state(p: &Projected, id: NodeId) -> &LineState {
 }
 
 /// The way a line takes from node 1 to node 2, as points a few units apart.
-fn way(p: &Projected, (id, onward): (NodeId, bool)) -> Vec<Vec2> {
+pub(super) fn way(p: &Projected, (id, onward): (NodeId, bool)) -> Vec<Vec2> {
     let curves = &state(p, id).path;
     let mut points: Vec<Vec2> = curves
         .iter()
@@ -413,7 +414,7 @@ fn test_projection_a_bent_line_of_another_size_crosses_none() {
 }
 
 /// The places of the lines in their band, in the order of [`joined`].
-fn places(p: &Projected) -> Vec<Option<f32>> {
+pub(super) fn places(p: &Projected) -> Vec<Option<f32>> {
     let aside = |(id, _)| state(p, id).fans[0].band.map(|b| b.aside[1]);
     joined(p).into_iter().map(aside).collect()
 }
@@ -529,4 +530,57 @@ fn test_projection_a_band_edited_in_place_equals_a_full_projection() {
         step(&mut p, EditRequest::new(steps, "a line leaves"), left);
     }
     assert_eq!(places(&p), [None], "one alone is no band");
+}
+
+/// How far each way moved, at the most, from one lay to the next.
+fn moved(before: &[Vec<Vec2>], after: &[Vec<Vec2>]) -> f32 {
+    let far = |a: &Vec<Vec2>, b: &Vec<Vec2>| a.iter().map(|&p| p.distance(nearest(b, p))).fold(0.0, f32::max);
+    before
+        .iter()
+        .zip(after)
+        .map(|(a, b)| far(a, b))
+        .fold(0.0, f32::max)
+}
+
+/// As a sibling is dragged past a band, two units at a time, the band eases
+/// where it gives way: no step moves a line of it by more than a letter's
+/// height, but where the sibling's own line leaves by another side (#443).
+#[test]
+fn test_projection_a_band_eases_where_it_gives_way() {
+    let (away, tall) = (800.0_f32, tall("the first day "));
+    let mut wrong = Vec::new();
+    let mut gave = 0;
+    for (turn, count) in [(1, 2), (2, 3), (7, 2), (14, 3)] {
+        let mut map = beside(turn, away, 40.0, count, 17.0);
+        map["nodes"].as_array_mut().expect("nodes").pop();
+        let mut p = Projected::new_shared(load_map(map));
+        let sibling = ident(&p.doc, 3);
+        let line = kid(&p.doc, sibling, DocKind::Connector);
+        let lines = joined(&p);
+        let mut was: Option<(Vec<Vec<Vec2>>, [Anchor; 2], Room)> = None;
+        let mut by = 21.0_f32;
+        while by > 4.0 {
+            let at = Vec2::from_angle(turn as f32 * TAU / 16.0 - by.to_radians()) * away;
+            p.apply(place(vec![sibling], at)).unwrap();
+            let sides = state(&p, line).attach.map(|a| a.expect("an end").side);
+            let ways: Vec<_> = lines.iter().map(|&l| way(&p, l)).collect();
+            if let Some((before, _, _)) = was.as_ref().filter(|(_, on, _)| *on == sides) {
+                let moved = moved(before, &ways) / tall;
+                if moved > 1.0 {
+                    wrong.push(format!(
+                        "{turn} {count} {by:.1}: {moved:.2} letters, to {:?}",
+                        room(&p)
+                    ));
+                }
+            }
+            gave += usize::from(was.is_some_and(|(_, _, had)| had != room(&p)));
+            was = Some((ways, sides, room(&p)));
+            by -= (2.0 / away).to_degrees();
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(
+        gave > 20,
+        "the bands gave way or took their room back in {gave} steps"
+    );
 }

@@ -978,7 +978,7 @@ pub(crate) struct Lane {
     /// handles do not bend.
     pub(crate) straight: bool,
     /// Its place in a band, whose lines keep the air between them that
-    /// their places give them and turn as one.
+    /// their places give them.
     pub(crate) band: Option<Beside>,
 }
 
@@ -997,6 +997,12 @@ pub(crate) struct Beside {
 }
 
 impl Lane {
+    /// Whether no halving of the handles moves it: a straight one has none,
+    /// and a band's eases by its room ([`band_room`]). O(1).
+    fn fixed(&self) -> bool {
+        self.straight || self.band.is_some()
+    }
+
     /// Its curves, with `handles` of its handles left. O(its control
     /// points).
     fn curves(&self, handles: f32) -> Vec<Curve> {
@@ -1067,10 +1073,10 @@ impl Lane {
 /// near, fewer when a halving parts them.
 ///
 /// The lines of one band ([`Beside`]) are not too near each other, whatever
-/// is between them, which their places in it say; and they keep the least
-/// handles of any of them, as they bend together (#438). They are read as
+/// is between them, which their places in it say (#438). They are read as
 /// near each other as the band comes, so that no path turns sooner for the
-/// air between them: that gives way instead ([`band_room`]).
+/// air between them, and keep their handles: a band gives way after this,
+/// as one and by small steps ([`band_room`]).
 ///
 /// Cost: at most [`UNTANGLE_ROUNDS`] rounds. The first samples every
 /// lane's curves, each to at most the sampling's cap (`sample`), and each
@@ -1124,7 +1130,6 @@ pub(crate) fn untangle(lanes: &[Lane], words: bool) -> Vec<f32> {
     // as clear, as they were ([`NearGrid`]).
     let mut grid = NearGrid::new(&widths);
     grid.bands = lanes.iter().map(|lane| lane.band.map(|b| b.id)).collect();
-    let bands = grid.bands.iter().flatten().max().map_or(0, |last| last + 1);
     for (k, points) in samples.iter().enumerate() {
         #[cfg(test)]
         UNTANGLE_GRIDDED.with(|count| count.set(count.get() + points.len()));
@@ -1163,29 +1168,16 @@ pub(crate) fn untangle(lanes: &[Lane], words: bool) -> Vec<f32> {
             break;
         }
         for (k, h) in handles.iter_mut().enumerate() {
-            // A straight lane is fixed: its segment follows no handles,
-            // so it keeps them.
+            // A straight lane's segment follows no handles, and a band's
+            // lines ease by its room.
             let follows = words && near[k].is_some_and(|j| lanes[k].follows(&lanes[j], j < k));
-            let halved = if near[k].is_some() && !lanes[k].straight && !follows {
+            let halved = if near[k].is_some() && !lanes[k].fixed() && !follows {
                 (*h * 0.5).max(LEAST_HANDLES)
             } else {
                 *h
             };
             fresh[k] = halved != *h;
             *h = halved;
-        }
-        // The lines of a band turn as one, as soon as the soonest of them.
-        let mut least = vec![1.0_f32; bands];
-        for (band, h) in grid.bands.iter().zip(&handles) {
-            if let Some(b) = *band {
-                least[b] = least[b].min(*h);
-            }
-        }
-        for (k, band) in grid.bands.iter().enumerate() {
-            if let Some(b) = *band {
-                fresh[k] |= least[b] != handles[k];
-                handles[k] = least[b];
-            }
         }
     }
     best.1
@@ -1200,13 +1192,17 @@ pub(crate) struct Passing {
     pub(crate) hold: f32,
     /// Which band it is of.
     pub(crate) band: Option<usize>,
+    /// Whether it ends at the node, and does not start there.
+    pub(crate) arrives: bool,
 }
 
 /// How much a band gives of the air between its lines at a time.
 const AIR_STEP: f32 = 0.25;
 
-/// The least share a band's middle keeps of its handles, halved down to
-/// from all of them.
+/// How much of its middle's handles a band gives at a time.
+const HANDLES_STEP: f32 = 0.125;
+
+/// The least share a band's middle keeps of its handles.
 const LEAST_BAND_HANDLES: f32 = 0.25;
 
 /// What the paths beside a band leave it (#438), as shares of what it takes
@@ -1227,6 +1223,21 @@ impl Room {
         handles: 1.0,
     };
 
+    /// A step less: of its air, and once that is gone of its handles.
+    /// `None` where it has no more to give.
+    fn less(self) -> Option<Room> {
+        let Room { air, handles } = self;
+        if air > 0.0 {
+            let air = (air - AIR_STEP).max(0.0);
+            return Some(Room { air, handles });
+        }
+        let straighter = (handles - HANDLES_STEP).max(LEAST_BAND_HANDLES);
+        (straighter < handles).then_some(Room {
+            air,
+            handles: straighter,
+        })
+    }
+
     /// The smaller of two of each: a band has a node at either end.
     pub(crate) fn least(self, other: Room) -> Room {
         Room {
@@ -1240,15 +1251,18 @@ impl Room {
 /// nearer a path beside it than [`untangle`] has two paths come (#438): all
 /// of it where they clear it so. Where not, a band gives first of its air,
 /// a step at a time, and once that is gone it runs straighter, down to the
-/// least of its handles, where it may still come near. `paths` are those
+/// least of its handles, for as long as that takes it farther off what it is
+/// near ([`gap`]); it may still come near. So as a path beside it moves, it
+/// eases by a step or two at a time, and by more only where that path leaves
+/// by another side (#443). `paths` are those
 /// that leave one node, from any of its sides, and `curves` those that one
 /// of them runs along where its band has the room given; their first and
 /// last steps, where they meet at their nodes, are not read.
 ///
 /// Cost: nothing where one band is all there is; else every path sampled
 /// once, and gridded, and the lines of a band that gives way once more
-/// for each step it gives, at most six, against what lies round them
-/// ([`NearGrid::near_lanes`]).
+/// for each step it gives, at most ten, and the one it does not take,
+/// against what lies round them ([`NearGrid::near_lanes`]).
 pub(crate) fn band_room(
     paths: &[Passing],
     bands: usize,
@@ -1279,6 +1293,9 @@ pub(crate) fn band_room(
         while taken.last().is_some_and(|p| p.distance(end) < skip) {
             taken.pop();
         }
+        if path.arrives {
+            taken.reverse();
+        }
         taken
     };
     let widths: Vec<f32> = paths.iter().map(|path| path.width).collect();
@@ -1292,39 +1309,87 @@ pub(crate) fn band_room(
     let mut near = vec![None; paths.len()];
     loop {
         near = grid.near_lanes(&samples, &fresh, &near);
-        let mut gives = vec![false; bands];
+        let mut pairs = Vec::new();
         for (k, j) in near.iter().enumerate().filter_map(|(k, j)| Some((k, (*j)?))) {
-            for b in [k, j].into_iter().filter_map(|k| paths[k].band) {
-                gives[b] = room[b].handles > LEAST_BAND_HANDLES;
+            for (k, j) in [(k, j), (j, k)] {
+                pairs.extend(paths[k].band.map(|b| (b, k, j)));
             }
         }
-        if !gives.contains(&true) {
+        let mut next: Vec<Option<Room>> = vec![None; bands];
+        for &(b, ..) in &pairs {
+            next[b] = room[b].less();
+        }
+        let mut laid: Vec<Option<Vec<Vec2>>> = (paths.iter().enumerate())
+            .map(|(k, path)| Some(lay(k, next[path.band?]?)))
+            .collect();
+        // Straighter only where that takes it farther off what it is near.
+        let mut gaps = vec![[f32::INFINITY; 2]; bands];
+        for &(b, k, j) in &pairs {
+            if let Some(laid) = &laid[k] {
+                let [now, then] = &mut gaps[b];
+                *now = now.min(gap(&samples[k], &samples[j]));
+                *then = then.min(gap(laid, &samples[j]));
+            }
+        }
+        for ((next, room), [now, then]) in next.iter_mut().zip(&room).zip(gaps) {
+            next.take_if(|_| room.air <= 0.0 && then <= now);
+        }
+        if next.iter().all(Option::is_none) {
             break;
         }
-        for (room, _) in room.iter_mut().zip(&gives).filter(|(_, gives)| **gives) {
-            match room.air > 0.0 {
-                true => room.air = (room.air - AIR_STEP).max(0.0),
-                false => room.handles *= 0.5,
-            }
-        }
         for (k, path) in paths.iter().enumerate() {
-            fresh[k] = path.band.is_some_and(|b| gives[b]);
-            if let (true, Some(b)) = (fresh[k], path.band) {
+            fresh[k] = path.band.is_some_and(|b| next[b].is_some());
+            if let (true, Some(laid)) = (fresh[k], laid[k].take()) {
                 grid.remove(k, &samples[k]);
-                samples[k] = lay(k, room[b]);
+                samples[k] = laid;
                 grid.insert(k, &samples[k]);
             }
+        }
+        for (room, next) in room.iter_mut().zip(next) {
+            *room = next.unwrap_or(*room);
         }
     }
     room
 }
 
+/// How far `path` keeps from `other` on the side their far ends have them
+/// on, where it keeps least: less than nothing where it lies across it. Both
+/// run out from one node, and are read abreast along the way from `path`'s
+/// first point to its last, but where they turn back on it; infinite where
+/// they are never abreast. O(their points).
+fn gap(path: &[Vec2], other: &[Vec2]) -> f32 {
+    let ([first, .., last], [.., far]) = (path, other) else {
+        return f32::INFINITY;
+    };
+    let Some(way) = (*last - *first).try_normalize() else {
+        return f32::INFINITY;
+    };
+    let side = way.perp_dot(*far - *first).signum();
+    let (mut at, mut gone, mut least) = (0, f32::NEG_INFINITY, f32::INFINITY);
+    for point in path {
+        let along = way.dot(*point);
+        if along <= gone {
+            continue;
+        }
+        gone = along;
+        while at < other.len() && way.dot(other[at]) < along {
+            at += 1;
+        }
+        if at == other.len() {
+            break;
+        }
+        if at > 0 {
+            least = least.min(side * way.perp_dot(other[at] - *point));
+        }
+    }
+    least
+}
+
 /// How many of `lanes` come too near another in every round of
 /// [`untangle`], whatever their handles: those with samples that no
 /// halving moves nearer another's such samples than [`CLEARANCE`] times
-/// the wider of their `widths` — a straight lane's every one, as it was
-/// `taken` in the first round and in each since, and a curved lane's
-/// `fixed_samples`; of a band's lane, none. A round can keep fewer paths
+/// the wider of their `widths` — every one of a lane no halving moves, as it
+/// was `taken` in the first round, and a curved lane's `fixed_samples`. A round can keep fewer paths
 /// too near than this no more than any other. O(the curved lanes' leads'
 /// samples, and the samples measured as a round measures them).
 fn always_near(lanes: &[Lane], widths: &[f32], taken: &[Vec<Vec2>]) -> usize {
@@ -1332,10 +1397,8 @@ fn always_near(lanes: &[Lane], widths: &[f32], taken: &[Vec<Vec2>]) -> usize {
         .iter()
         .zip(taken)
         .map(|(lane, taken)| {
-            if lane.straight {
+            if lane.fixed() {
                 std::borrow::Cow::Borrowed(&taken[..])
-            } else if lane.band.is_some() {
-                std::borrow::Cow::Owned(Vec::new())
             } else {
                 std::borrow::Cow::Owned(fixed_samples(lane))
             }
@@ -1879,8 +1942,9 @@ thread_local! {
     /// builds with): a shipped build has no ceiling and reads none.
     pub(crate) static UNTANGLE_CEILING: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// Whether [`UNTANGLE_CEILING`] has cut an [`untangle`] or a
-    /// [`band_room`] short on this thread since it was last cleared: what was laid out then is not
-    /// what the map lays out. Test and fuzz builds only.
+    /// [`band_room`] short on this thread since it was last cleared: what
+    /// was laid out then is not what the map lays out. Test and fuzz builds
+    /// only.
     pub(crate) static UNTANGLE_CUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 

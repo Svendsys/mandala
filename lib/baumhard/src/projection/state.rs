@@ -324,7 +324,8 @@ pub(crate) struct Fanned {
     /// How far out its first glyph is held, its center along the path.
     pub(crate) hold: f32,
     /// The share of its handles it keeps, from `1`; the path takes the
-    /// smaller of its two ends'.
+    /// smaller of its two ends'. All of it for a line of a band, which eases
+    /// by its room.
     pub(crate) handles: f32,
     /// Whether a line of words leaves the junction, this path or another:
     /// what is not laid as whole glyphs is then held out as they are (#431).
