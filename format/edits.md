@@ -316,15 +316,19 @@ across all of them; then the node stays where it belongs.
   above its rings, not behind them. The space grows with the widest
   family: its outermost child is at least 45 units down for every 100 it
   is to the side, and far enough for its line to leave the bottom of its
-  parent and enter its own top. Only a tree of one generation, of at most
-  four nodes that draw nothing outside their rectangles, keeps the 80
-  units however wide they are.
+  parent and enter its own top. That is enough for lines that choose
+  their own sides; one whose `anchors` the map sets may still pass behind
+  a sibling. Only a tree of one generation, of at most four nodes that
+  draw nothing outside their rectangles, keeps the 80 units however wide
+  they are.
 
   Where something is in the way, all that is below the node moves as a
   whole and keeps its shape. It is tried where it belongs and then farther
   down by those distances, and at each depth straight below first, then
   40 units right, 40 left, 80 right, 80 left, and so on to 16 steps each
-  way. No row leaves its parent, and no node its row.
+  way. To the side its first lines are longer, so a step there counts only
+  from the depth on that leaves them the room above. No row leaves its
+  parent, and no node its row.
 
 What is drawn is asked of the projector's indices of drawn rectangles and
 regions, a query at a time. A run keeps only the nodes it moves, what

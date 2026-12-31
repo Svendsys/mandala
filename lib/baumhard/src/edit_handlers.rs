@@ -640,6 +640,17 @@ impl Member {
     fn is_plain(&self) -> bool {
         self.drawn.bounds() == self.drawn.rect
     }
+
+    /// The highest line the top of what it draws may stand on with its center
+    /// `aside` of that of its parent, laid at `parent`, for its line to have
+    /// its [`line_drop`]. `beside` is whether its parent has nodes beside it.
+    /// O(1).
+    fn line_below(&self, parent: &Footprint, beside: bool, aside: f32) -> f32 {
+        let (from, to) = (ends_of(parent), self.ends());
+        let drop = line_drop(aside.abs(), beside.then_some(from.size), to.size);
+        // The box its line ends at may stand lower than what it draws.
+        from.max().y + drop - (to.origin.y - self.drawn.bounds().origin.y)
+    }
 }
 
 /// How far one generation of a subtree reaches to the left and to the right
@@ -877,6 +888,31 @@ fn tree_of(
     tree
 }
 
+/// Whether `tree` is one row of at most [`PLAIN_ROW`] nodes, and none of it
+/// draws outside its rectangle: such a row keeps [`ROW_GAP`] however far
+/// aside its nodes stand. O(1), or O([`PLAIN_ROW`]).
+fn is_plain_row(tree: &[Member]) -> bool {
+    tree.len() <= PLAIN_ROW + 1
+        && tree[0].children.len() + 1 == tree.len()
+        && tree.iter().all(Member::is_plain)
+}
+
+/// How much farther down than `laid` has it the tree below the anchor must
+/// go when it goes `right`, for the line of every child of the anchor to
+/// keep its [`line_drop`]: nothing straight below, where `laid_tree` left
+/// that much, and nothing for a plain row. The lines farther down move with
+/// both their ends. O(the anchor's children).
+fn deeper(tree: &[Member], laid: &[Footprint], right: f32) -> f32 {
+    if right == 0.0 || is_plain_row(tree) {
+        return 0.0;
+    }
+    let need = |i: usize| {
+        let line = tree[i].line_below(&laid[0], false, tree[i].aside + right);
+        line - laid[i].bounds().origin.y
+    };
+    tree[0].children.clone().map(need).fold(0.0, f32::max)
+}
+
 /// Where every node of `tree` is laid, its anchor where it is: across, each
 /// family below its parent's center and the subtrees as close as
 /// [`row_of`] sets them; down, each generation with the tops of what it
@@ -902,9 +938,7 @@ fn laid_tree(tree: &mut [Member]) -> Vec<Footprint> {
         outline.push(&tree[i]);
         outlines[i] = outline;
     }
-    let plain_row = tree.len() <= PLAIN_ROW + 1
-        && tree[0].children.len() + 1 == tree.len()
-        && tree.iter().all(Member::is_plain);
+    let plain_row = is_plain_row(tree);
     // Top down, a generation at a time: it is the children of the last.
     let mut laid: Vec<Footprint> = tree[..1].iter().map(|anchor| anchor.drawn).collect();
     let mut above = 0..1;
@@ -927,12 +961,7 @@ fn laid_tree(tree: &mut [Member]) -> Vec<Footprint> {
             line = line.max(lowest + (lowest - ends(i)) * LINE_TURN);
         }
         for child in tree[row.clone()].iter().filter(|_| !plain_row) {
-            let beside = (child.parent > 0).then(|| tree[child.parent].ends().size);
-            let ends = child.ends();
-            let drop = line_drop(child.aside.abs(), beside, ends.size);
-            // The box its line ends at may stand lower than what it draws.
-            let below = ends.origin.y - child.drawn.bounds().origin.y;
-            line = line.max(ends_of(&laid[child.parent]).max().y + drop - below);
+            line = line.max(child.line_below(&laid[child.parent], child.parent > 0, child.aside));
         }
         for child in &tree[row.clone()] {
             let (parent, size) = (laid[child.parent].rect, child.drawn.rect.size);
@@ -967,13 +996,17 @@ fn laid_tree(tree: &mut [Member]) -> Vec<Footprint> {
 /// [`MAX_CLEAR_STEPS`] of them, and at each depth first straight below,
 /// then shifted right and then left by one [`CLEAR_STEP`], by two, and
 /// so on to [`MAX_SIDE_STEPS`]; the depths beyond are the doubling
-/// [`probes`], each tried the same way. A node nested under another of
+/// [`probes`], each tried the same way. A step to the side counts only from
+/// the depth on at which every line from the anchor has its [`line_drop`]
+/// there too (`deeper`): the farther aside, the farther down. A node nested
+/// under another of
 /// `nodes` is laid out as part of the outer one's tree, so the walk starts
 /// from the outermost. A drawn node whose parent is not drawn stays, the
 /// anchor of a tree of its own. Iterative.
 ///
-/// Cost: O(the subtrees) to lay them, then per tree at most the [`probes`] × (2 ×
-/// [`MAX_SIDE_STEPS`] + 1) tries. A try asks per node of the tree a query
+/// Cost: O(the subtrees) to lay them, and per tree once for each of the 2 ×
+/// [`MAX_SIDE_STEPS`] steps aside a look at the anchor's children; then per
+/// tree at most the [`probes`] × (2 × [`MAX_SIDE_STEPS`] + 1) tries. A try asks per node of the tree a query
 /// of the projector's indices, a `footprint` per node it finds and a lookup
 /// of this run's placements, the node that was in the way last time first,
 /// and stops at one that is. Nothing is proportional to the map.
@@ -994,16 +1027,21 @@ pub fn cascade(doc: &Document, geometry: &dyn Geometry, nodes: &[NodeId]) -> Res
     for mut tree in trees {
         let laid = laid_tree(&mut tree);
         let by = |laid: &Footprint, d: Vec2| laid.at(laid.rect.origin + d);
-        // Straight below first, then right and left, one step further each.
-        let sideways = || {
-            std::iter::once(0.0).chain((1..=MAX_SIDE_STEPS).flat_map(|j| {
+        // Straight below first, then right and left, one step further each,
+        // and the depth from which each counts.
+        let sideways: Vec<(f32, f32)> = std::iter::once(0.0)
+            .chain((1..=MAX_SIDE_STEPS).flat_map(|j| {
                 let d = j as f32 * CLEAR_STEP;
                 [d, -d]
             }))
-        };
+            .map(|right| (right, deeper(&tree, &laid, right)))
+            .collect();
         let mut in_the_way = 1;
         let moved = probes()
-            .flat_map(|down| sideways().map(move |right| Vec2::new(right, down)))
+            .flat_map(|down| {
+                let counts = sideways.iter().filter(move |step| step.1 <= down);
+                counts.map(move |step| Vec2::new(step.0, down))
+            })
             .find(|&d| {
                 let blocked = |&i: &usize| clear.met(&by(&laid[i], d)) != Met::Nothing;
                 let met = std::iter::once(in_the_way).chain(1..laid.len()).find(blocked);

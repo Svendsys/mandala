@@ -1699,36 +1699,35 @@ fn test_a_layout_places_no_node_over_another() {
 /// (owner, on #250). A node sits under the left end of node 1's row:
 /// straight below is blocked, and one [`CLEAR_STEP`] right is clear, so
 /// the row stays at its depth, shifted right, its spacing kept, and the
-/// rows below follow their parents.
+/// rows below follow their parents. The row is two nodes: with a third, the
+/// step right would leave the last one's line too little room above it.
 ///
-/// Control: a search that only stepped down put the row one step lower.
+/// Controls: a search that only stepped down put the row one step lower;
+/// so does one that tries every depth before a step to the side.
 ///
 /// [`CLEAR_STEP`]: crate::edit_handlers::CLEAR_STEP
 #[test]
 fn test_a_blocked_cascade_row_moves_whole_sideways_before_down() {
     use crate::edit_handlers::{CLEAR_STEP, ROW_GAP};
-    let blocked = format!(
-        r#"{},{{"id":9,"channel":1,"position":[-200,120]}}]}}"#,
-        FAMILY.strip_suffix("]}").expect("FAMILY ends its list")
+    let blocked = FAMILY.replace(
+        r#"{"id":4,"parent":1,"channel":2,"position":[10,10]}"#,
+        r#"{"id":9,"channel":1,"position":[-130,120]}"#,
     );
+    assert_ne!(blocked, FAMILY, "precondition: node 9 for node 4");
     let mut doc = load(&blocked).unwrap();
     let one = n(&doc, 1);
     let cascade = edit(r#"{"id":"c","name":"C","reach":"self","target":"node","handler":"cascade"}"#);
     run(&mut doc, &cascade, &[one]).unwrap();
     let at = |i| node(&doc, i).1.position;
     let row = 40.0 + ROW_GAP;
-    let left = 50.0 - (3.0 * 100.0 + 2.0 * 40.0) / 2.0 + CLEAR_STEP;
+    let left = 50.0 - (2.0 * 100.0 + 40.0) / 2.0 + CLEAR_STEP;
     assert_eq!(
-        [at(2), at(3), at(4)],
-        [
-            Vec2::new(left, row),
-            Vec2::new(left + 140.0, row),
-            Vec2::new(left + 280.0, row)
-        ],
+        [at(2), at(3)],
+        [Vec2::new(left, row), Vec2::new(left + 140.0, row)],
         "the whole row, one step right, at its own depth"
     );
     assert_eq!(at(5), Vec2::new(left, 2.0 * row), "node 2's row follows it");
-    let moved: Vec<NodeId> = [2, 3, 4, 5, 6].iter().map(|&i| n(&doc, i)).collect();
+    let moved: Vec<NodeId> = [2, 3, 5, 6].iter().map(|&i| n(&doc, i)).collect();
     assert!(overlaps(&doc, &moved).is_empty());
 }
 

@@ -18,7 +18,8 @@ use crate::document::ids::Document;
 use crate::document::tests::format_support::node as element;
 use crate::document::tests::writer_support::saved;
 use crate::edit_handlers::{
-    line_drop, FAMILY_GAP, FAMILY_RING_GAP, LINE_CHANNEL, PLAIN_ROW, REACHED, RING_GAP, ROW_GAP, SIBLING_GAP,
+    line_drop, CLEAR_STEP, FAMILY_GAP, FAMILY_RING_GAP, LINE_CHANNEL, PLAIN_ROW, REACHED, RING_GAP, ROW_GAP,
+    SIBLING_GAP,
 };
 use crate::flow::{Curve, Rect, ShapedBox};
 use crate::projection::tests::hide_tests::left_out;
@@ -267,8 +268,11 @@ fn test_orchard_cascades_into_a_family_tree() {
 /// [`ROW_GAP`]**, however wide they are; a longer one stands as far down as
 /// its outer lines need.
 ///
+/// It keeps it too where it goes to the side of a node in the way.
+///
 /// Controls: with the rule for short rows out, four wide nodes stand lower;
-/// with it for rows of any length, five stand too high.
+/// with it for rows of any length, five stand too high; without it for the
+/// steps to the side, the four go down instead.
 #[test]
 fn test_a_short_row_without_rings_keeps_the_old_gap() {
     let _faces = any_face();
@@ -286,6 +290,60 @@ fn test_a_short_row_without_rings_keeps_the_old_gap() {
         };
         assert!((gap - want).abs() < 0.01, "{sons} sons: {gap}, not {want}");
         assert_eq!(want > ROW_GAP, sons as usize > PLAIN_ROW, "precondition: {want}");
+    }
+    // Four, and a node over the left end of where they belong.
+    let mut map = family_tree(PLAIN_ROW as u32, 1, &[([400.0, 40.0], Bare)]);
+    let mut free = Projected::new(load_map(map.clone()));
+    lay(&mut free, "cascade", 1, false);
+    let first = drawn(&free, 2).rect.origin;
+    let beside = first + Vec2::new(CLEAR_STEP / 2.0 - 100.0, 0.0);
+    let nodes = map["nodes"].as_array_mut().expect("nodes");
+    nodes.push(sized(900, None, beside.to_array(), [100.0, 40.0], json!({})));
+    let mut p = Projected::new(load_map(map));
+    lay(&mut p, "cascade", 1, false);
+    assert_eq!(drawn(&p, 2).rect.origin - first, Vec2::new(CLEAR_STEP, 0.0));
+}
+
+/// **A tree that makes way for a node keeps its lines clear of its own
+/// rings** (the review of #449): it goes to the side only as far as its
+/// lines have the room below the anchor to come down, and farther down
+/// where they need it. A node stands right under node 1, or below it to
+/// one side.
+///
+/// Control: with every step to the side counted at every depth, lines run
+/// behind the rings of the siblings they pass.
+#[test]
+fn test_a_cascade_that_makes_way_hides_no_line() {
+    let _faces = any_face();
+    let cases = [
+        ("light", 3, 1, [100.0, 80.0], 0.0),
+        ("light", 3, 1, [300.0, 80.0], 0.0),
+        ("light", 5, 1, [100.0, 80.0], 0.0),
+        ("square", 4, 1, [200.0, 80.0], 300.0),
+        ("light", 3, 2, [100.0, 80.0], 0.0),
+    ];
+    for (name, fan, levels, size, aside) in cases {
+        let mut map = family_tree(fan, levels, sizes(name).1);
+        let mut free = Projected::new(load_map(map.clone()));
+        lay(&mut free, "cascade", 1, false);
+        let [one, first] = [1, 2].map(|i| drawn(&free, i).rect);
+        // In the middle of the height the first generation takes.
+        let at = [
+            one.center().x + aside - size[0] / 2.0,
+            first.center().y - size[1] / 2.0,
+        ];
+        let nodes = map["nodes"].as_array_mut().expect("nodes");
+        nodes.push(sized(900, None, at, size, json!({})));
+        let mut p = Projected::new(load_map(map));
+        lay(&mut p, "cascade", 1, false);
+        let case = format!("{name}, {levels} levels of {fan}, {size:?} at {aside}");
+        let moved = drawn(&p, 2).rect.origin - first.origin;
+        assert!(moved.length() > 1.0, "precondition: {case} is in the way");
+        // It may stand to the side of node 1: only its lines are asked.
+        for i in 2..=(1..=levels).map(|l| fan.pow(l)).sum::<u32>() + 1 {
+            let line = kid(&p.doc, ident(&p.doc, i), DocKind::Connector);
+            assert_eq!(left_out(&p, line), 0, "{case}, moved {moved}: the line of {i}");
+        }
     }
 }
 

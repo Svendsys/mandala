@@ -1544,8 +1544,9 @@ it (`Target`), keeps those a filter passes, and changes each once:
   below, by the same index) — a flower on one circle, or a fan where the full circle is
   blocked; a node moved by hand goes where it is put. A cascade reads
   as a family tree: every family under its own parent, each generation in
-  line, and room above it that grows with its widest family, so that the
-  lines come down clear of the tree's rings.
+  line, and room above it that grows with its widest family, so that
+  lines that choose their own sides come down clear of the tree's rings;
+  one whose `anchors` the map sets may still pass behind a sibling.
 
 An edit is written with **names** (`var(accent)`, a palette, a font, a
 verb) and resolved against the open map each time it runs, because the
