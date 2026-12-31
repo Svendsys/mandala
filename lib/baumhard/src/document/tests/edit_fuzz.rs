@@ -43,15 +43,19 @@ use crate::document::writer::{ChangeSource, EditRequest};
 use crate::edit_handlers::registry;
 use crate::engine::interpolate::Snap;
 use crate::flow::{Curve, Rect, ShapedBox};
-use crate::projection::Geometry;
+use crate::gfx_structs::shape::NodeShape;
+use crate::projection::{Footprint, Geometry};
 use crate::util::tests::choices::Choices;
 use glam::Vec2;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 /// Where nodes are drawn, for a test or a fuzz run: each node a 100 × 40
-/// box at its position.
-pub struct Boxes(pub FxHashMap<NodeId, Rect>);
+/// box at its position, and the rings round it where it has any (#339).
+pub struct Boxes(
+    pub FxHashMap<NodeId, Rect>,
+    pub FxHashMap<NodeId, (Rect, NodeShape)>,
+);
 
 impl Boxes {
     /// Every node of `doc` drawn at its position. Iterative.
@@ -64,13 +68,33 @@ impl Boxes {
             }
             pending.extend(doc.children(id));
         }
-        Boxes(rects)
+        Boxes(rects, FxHashMap::default())
+    }
+
+    /// [`Boxes::of`], with an elliptic ring 10 to 50 units out round every
+    /// other node in id order, the one ringed farther than the next.
+    pub fn ringed(doc: &Document) -> Self {
+        let mut drawn = Self::of(doc);
+        let mut nodes: Vec<NodeId> = drawn.0.keys().copied().collect();
+        nodes.sort_unstable();
+        for (k, node) in nodes.into_iter().step_by(2).enumerate() {
+            let out = 10.0 * (5 - k % 5) as f32;
+            let ring = (drawn.0[&node].grown(out), NodeShape::Ellipse);
+            drawn.1.insert(node, ring);
+        }
+        drawn
     }
 }
 
 impl Geometry for Boxes {
     fn node_rect(&self, node: NodeId) -> Option<Rect> {
         self.0.get(&node).copied()
+    }
+    fn footprint(&self, node: NodeId) -> Option<Footprint> {
+        self.0.get(&node).map(|&rect| Footprint {
+            rings: self.1.get(&node).copied(),
+            ..Footprint::from(rect)
+        })
     }
     fn section_box(&self, _: NodeId) -> Option<(Vec2, &Arc<ShapedBox>)> {
         None
@@ -85,7 +109,8 @@ impl Geometry for Boxes {
         let mut found: Vec<NodeId> = self
             .0
             .iter()
-            .filter(|(_, b)| {
+            .filter(|(node, b)| {
+                let b = self.1.get(node).map_or(**b, |(ring, _)| ring.union(b));
                 rect.origin.x < b.max().x
                     && b.origin.x < rect.max().x
                     && rect.origin.y < b.max().y
@@ -321,7 +346,7 @@ fn check_text(text: &str, generated: bool, progress: &[f32], from_the_map: bool)
             from_the_map,
         )
         .map_err(|why| format!("edit `{}` under a performance: {why}", edit.id))?;
-        let geometry = Boxes::of(&doc);
+        let geometry = Boxes::ringed(&doc);
         let revision = doc.revision();
         let Ok(request) = edit.request(&doc, &geometry, &handlers, &anchors) else {
             if doc.revision() != revision {
