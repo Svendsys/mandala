@@ -497,20 +497,20 @@ fn unbroken(marks: &[Mark]) -> bool {
 }
 
 /// A pattern's own gap and size, as [`place_pitched`] lays it: the mean
-/// of its natural gaps between inks, and the largest extent, across or
-/// along, of any of its inks. `None` for a run with no ink, which
+/// of its natural gaps between inks, and the largest extent, across and
+/// down, of any of its inks. `None` for a run with no ink, which
 /// [`place_pitched`] does not lay. What the paths leaving one side of a
 /// node are fanned by (#296).
 ///
 /// Cost: O(clusters).
-pub fn pattern_gap(run: &ShapedRun, spacing: f32) -> Option<(f32, f32)> {
+pub fn pattern_gap(run: &ShapedRun, spacing: f32) -> Option<(f32, Vec2)> {
     let clusters = clusters_of(&run.glyphs, 0..run.glyphs.len());
     let marks = marks_of(run, &clusters, spacing);
     if marks.is_empty() {
         return None;
     }
     let gap = mean_gap(&marks);
-    let size = marks.iter().map(|m| m.size().max_element()).fold(0.0, f32::max);
+    let size = marks.iter().map(Mark::size).fold(Vec2::ZERO, Vec2::max);
     Some((gap, size))
 }
 

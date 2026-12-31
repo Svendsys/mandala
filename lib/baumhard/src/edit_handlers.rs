@@ -142,34 +142,32 @@ pub const ROW_GAP: f32 = 80.0;
 
 /// The clear space a cascade leaves at the least above a generation with
 /// rings, from the lowest the one above draws to the highest it draws: room
-/// for the lines, which are hidden behind a ring. A line runs straight on
-/// for up to a quarter of its length before it turns, so one to the end of a
-/// row dips deepest. At 120 the lines to a row of up to four such nodes as
-/// people draw stay clear of every sibling's rings (#339); a wider family
-/// has [`line_drop`].
-pub const LINE_CHANNEL: f32 = 120.0;
+/// for the lines, which are hidden behind a ring. As much as [`ROW_GAP`],
+/// which has a line come down to its child in one sweep; a wider family has
+/// [`line_drop`], which is what keeps its lines clear of the rings.
+pub const LINE_CHANNEL: f32 = 80.0;
 
 /// How far a cascade's family stands below its parent at the least, as a
 /// share of how far to the side its farthest child is ([`line_drop`]). A
-/// line has to come down steeply enough to pass above its siblings' rings,
-/// for which a third is enough; a little under a half has it come down in one
-/// sweep instead of along a flat shelf.
+/// line that comes down much flatter than this lies along a shelf above its
+/// siblings instead of coming down in one sweep.
 ///
-/// It, [`LINE_SPREAD`] and [`LINE_TURN`] are measured on the lines as they
-/// are drawn today: when their shape changes (#450), measure them again.
-pub const LINE_SLOPE: f32 = 0.45;
+/// It, [`LINE_CHANNEL`], [`LINE_SPREAD`] and [`LINE_TURN`] are measured on
+/// the lines as they are drawn, their ends leaning toward where they go
+/// (#450): when their shape changes, measure them again.
+pub const LINE_SLOPE: f32 = 0.35;
 
 /// How far to the side the outer lines of a family run on their first
 /// stretch, as a share of how far they come down from their parent's
 /// center: a node beside the parent that hangs lower stands clear of that.
-/// Lines leave a parent turned by at most this however far the row below
-/// is, so no drop clears such a node; only space beside it does.
+/// How far a line turns as it leaves a parent is bounded however far the row
+/// below is, so no drop clears such a node; only space beside it does.
 pub const LINE_SPREAD: f32 = 1.0;
 
 /// How far below the lowest node of its generation the next one stands at
 /// the least, as a share of how much lower that hangs than a node with a
 /// family.
-pub const LINE_TURN: f32 = 1.25;
+pub const LINE_TURN: f32 = 0.8;
 
 /// The most children a cascade of one generation without rings keeps
 /// [`ROW_GAP`] above, whatever their size.
@@ -598,7 +596,11 @@ pub fn row_gap(below: f32, above: f32) -> f32 {
 /// `parent` and `child` are the sizes of the two boxes, `parent`
 /// `None` for one with nothing beside it, whose sides are free.
 ///
-/// Measured on the lines as they are drawn today, like [`LINE_SLOPE`]. O(1).
+/// The side a line takes goes by the way between the two centers, so an end
+/// that leans changes nothing there, and [`LINE_SLOPE`] is measured with its
+/// ends leaning. For boxes as tall as wide it is the sides that need the
+/// most: a nearer row turns the outer lines into them, whatever their
+/// shape. O(1).
 pub fn line_drop(aside: f32, parent: Option<Vec2>, child: Vec2) -> f32 {
     let between = |size: Vec2| match size.x > 0.0 {
         true => aside * size.y / size.x,
@@ -607,6 +609,19 @@ pub fn line_drop(aside: f32, parent: Option<Vec2>, child: Vec2) -> f32 {
     let halves = (parent.map_or(0.0, |size| size.y) + child.y) / 2.0;
     let steep = 1.01 * between(child).max(parent.map_or(0.0, between)) - halves + 1.0;
     (aside * LINE_SLOPE).max(steep)
+}
+
+/// The least space between the box a line leaves at a parent and the one it
+/// ends at `aside` to the left or right, for it to pass below a node beside
+/// that parent whose near lower corner is `past` from where the line leaves,
+/// aside and down: the line sweeps over like a smooth step, and at the depth of
+/// that corner it is still [`RING_GAP`] short of it. It is about the root of
+/// three times `aside` times how far that node hangs lower, so it grows more
+/// slowly than the family. O(1).
+pub fn line_past(aside: f32, past: Vec2) -> f32 {
+    // Where a smooth step has come `over` of the way aside.
+    let over = ((past.x - RING_GAP).max(1.0) / aside).min(1.0);
+    past.y / (0.5 - ((1.0 - 2.0 * over).asin() / 3.0).sin())
 }
 
 /// The box a node's lines attach to: the one round its rings, or its
@@ -913,12 +928,39 @@ fn deeper(tree: &[Member], laid: &[Footprint], right: f32) -> f32 {
     tree[0].children.clone().map(need).fold(0.0, f32::max)
 }
 
+/// The highest line the tops of what the row below `above` draws may stand on
+/// for the outer lines of the family of `i` to pass below the nodes of `above`
+/// beside it that hang lower ([`line_past`]). `laid` is where those stand, and
+/// a family is centered under its parent. O(the nodes of `above` over the
+/// family): no other family of the generation stands under those.
+fn line_beside(tree: &[Member], laid: &[Footprint], above: &std::ops::Range<usize>, i: usize) -> f32 {
+    let (from, center) = (ends_of(&laid[i]).max().y, laid[i].rect.center().x);
+    // For the line of `child`, past the near lower corner of each, nearest first.
+    let below = |child: usize, corners: &mut dyn Iterator<Item = Vec2>| {
+        let (child, aside) = (&tree[child], tree[child].aside.abs());
+        let lead = child.ends().origin.y - child.drawn.bounds().origin.y;
+        corners
+            .take_while(|past| past.x < aside)
+            .filter(|past| past.y > 0.0)
+            .map(|past| from + line_past(aside, past) - lead)
+            .fold(f32::NEG_INFINITY, f32::max)
+    };
+    let (children, bounds) = (&tree[i].children, |j: usize| laid[j].bounds());
+    let mut left = (above.start..i)
+        .rev()
+        .map(|j| Vec2::new(center - bounds(j).max().x, bounds(j).max().y - from));
+    let mut right =
+        (i + 1..above.end).map(|j| Vec2::new(bounds(j).origin.x - center, bounds(j).max().y - from));
+    below(children.start, &mut left).max(below(children.end - 1, &mut right))
+}
+
 /// Where every node of `tree` is laid, its anchor where it is: across, each
 /// family below its parent's center and the subtrees as close as
 /// [`row_of`] sets them; down, each generation with the tops of what it
 /// draws on one line, below all that the one above draws by [`row_gap`], and
-/// far enough for every line's [`line_drop`] and for its turn below the lowest
-/// of the generation above ([`LINE_TURN`]). One plain row of at most
+/// far enough for every line's [`line_drop`], for its turn below the lowest
+/// of the generation above ([`LINE_TURN`]) and for it to pass below each node
+/// there that hangs in its way ([`line_past`]). One plain row of at most
 /// [`PLAIN_ROW`] keeps [`ROW_GAP`] alone. O(the tree): a node's outline is
 /// that of its deepest child, and only the others' generations are read.
 fn laid_tree(tree: &mut [Member]) -> Vec<Footprint> {
@@ -957,11 +999,14 @@ fn laid_tree(tree: &mut [Member]) -> Vec<Footprint> {
         // the lowest of the nodes beside their parent.
         let ends = |i: usize| laid[i].bounds().max().y;
         let lowest = above.clone().map(ends).fold(f32::NEG_INFINITY, f32::max);
-        for i in above.filter(|&i| tree[i].children.len() > 1) {
+        for i in above.clone().filter(|&i| tree[i].children.len() > 1) {
             line = line.max(lowest + (lowest - ends(i)) * LINE_TURN);
         }
         for child in tree[row.clone()].iter().filter(|_| !plain_row) {
             line = line.max(child.line_below(&laid[child.parent], child.parent > 0, child.aside));
+        }
+        for i in above.clone().filter(|&i| tree[i].children.len() > 1) {
+            line = line.max(line_beside(tree, &laid, &above, i));
         }
         for child in &tree[row.clone()] {
             let (parent, size) = (laid[child.parent].rect, child.drawn.rect.size);
@@ -985,8 +1030,9 @@ fn laid_tree(tree: &mut [Member]) -> Vec<Footprint> {
 /// beside it, as leaves that family's outer lines clear of it
 /// ([`LINE_SPREAD`]). A generation has the tops of what it draws, rings
 /// included, on one line, as far below the last as its lines need to come
-/// down clear of the tree's rings, farther the wider its widest family is
-/// ([`row_gap`], [`line_drop`]).
+/// down clear of the tree's rings, farther the wider its widest family is and
+/// the lower a node hangs beside the parent of a wide one
+/// ([`row_gap`], [`line_drop`], [`line_past`]).
 ///
 /// The anchor stays where it is, and what is below it is one shape
 /// (`laid_tree`). Where that would overlap a drawn node outside it —

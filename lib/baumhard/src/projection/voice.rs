@@ -67,6 +67,11 @@ const WORDS_GAP: f32 = 0.4;
 /// box is mostly leading.
 const WORDS_HIGH: f32 = 0.75;
 
+/// The air a voice's texts wish for from a line drawn whole, as a share of
+/// the size of its glyphs (#450): nearer, the line reads as touching them.
+/// No more than the air they keep from all else, which is at least this.
+pub(crate) const LINE_AIR: f32 = 0.5;
+
 /// The least the way a trail leans to goes outward from its side, as the
 /// cosine of the angle between them.
 const LEAST_OUTWARD: f32 = 0.35;
@@ -696,8 +701,8 @@ pub(crate) const FREE_OTHERS: usize = 16_384;
 
 /// What one node's voices spend between them, at most, to keep clear of
 /// lines drawn whole: one for each way tried past one clear of all else,
-/// and one for every [`BOXES_AN_ASK`] boxes held at the texts asked about.
-/// Past it they are laid over what lines there are.
+/// and one for every [`BOXES_AN_ASK`] boxes held at the texts and the beats
+/// asked about. Past it they are laid over what lines there are.
 pub(crate) const MOST_ASKS: usize = 4096;
 
 /// How many boxes of lines at a text cost a voice as much as one way tried.

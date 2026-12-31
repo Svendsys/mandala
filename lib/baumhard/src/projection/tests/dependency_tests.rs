@@ -854,7 +854,7 @@ fn test_projection_a_nudge_in_a_wide_row_lays_one_connector() {
 fn test_projection_the_moved_set_keeps_no_room_for_the_whole_map() {
     let doc = wide_row();
     let children: Vec<NodeId> = (0..WIDE).map(|i| ident(&doc, 10 + i)).collect();
-    let one = ident(&doc, 10 + WIDE / 2);
+    let [one, other] = [10 + WIDE / 2, 3].map(|id| ident(&doc, id));
     let mut p = Projected::new(doc);
     assert_eq!(p.projector.moved.capacity(), 0, "the load keeps no set");
     let small = 28;
@@ -882,9 +882,13 @@ fn test_projection_the_moved_set_keeps_no_room_for_the_whole_map() {
     );
     // The next edit clears what the big one moved, a cost proportional to
     // that edit; the one after it finds the set far larger than what moved
-    // and replaces it.
-    nudge(&mut p, Vec2::new(40.0, 520.0));
-    nudge(&mut p, Vec2::new(44.0, 520.0));
+    // and replaces it. The node is not of the row: its children, all at one
+    // place now, take their turns from one another's ways (#450).
+    for x in [4.0, 8.0] {
+        let to = DocMutation::Node(NodeOp::SetPosition(Vec2::new(x, 1300.0)));
+        p.apply(request(single(DocKind::Node, to), vec![other], "nudge node 3"))
+            .unwrap();
+    }
     let after = p.projector.moved.capacity();
     assert!(
         after <= small,
