@@ -1959,7 +1959,10 @@ the layers to learn what the document is, and nothing flows back.
   as one band about the way one alone takes (`bands_of`,
   `geometry::path_beside`, #438), closer together where another path at
   either node leaves them no more room (`Projector::settle`,
-  `geometry::band_room`).
+  `geometry::band_room`); where one of them asks for `crossings` they
+  wind about each other as a cord instead (`geometry::Weave`, #443), and
+  their labels stand clear of each other along the band
+  (`Weave::label_seats`).
   Each junction is fanned once an update, after every path's ends are
   found, and only the paths whose fan changed are laid again.
 - **Far lines** (#316, #427, `Projector::line_place`). A connector or a

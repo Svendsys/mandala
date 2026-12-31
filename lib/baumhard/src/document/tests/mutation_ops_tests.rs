@@ -837,6 +837,13 @@ pub fn do_document_path_ops_write_their_field() {
         case("SetFar", &p, DocMutation::Path(PathOp::SetFar(true)), &s, |e| {
             path(e).far = true
         });
+        case(
+            "SetCrossings",
+            &p,
+            DocMutation::Path(PathOp::SetCrossings(3)),
+            &s,
+            |e| path(e).crossings = 3,
+        );
         let zoom = Some(ZoomWindow {
             min: Some(1.0),
             max: Some(2.0),

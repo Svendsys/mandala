@@ -112,7 +112,7 @@ fn region_of(p: &Projected, node: u32) -> Rect {
 }
 
 /// The run of `element` the connections layer holds.
-fn drawn(p: &Projected, element: NodeId) -> GlyphRunData {
+pub(super) fn drawn(p: &Projected, element: NodeId) -> GlyphRunData {
     runs(p, element, Layer::Connections)
         .into_iter()
         .next()
@@ -799,7 +799,7 @@ fn label_of(p: &Projected, path: NodeId) -> Rect {
 
 /// The box a path's label's run spans as laid: its shaped box, spaces
 /// and all.
-fn label_box_of(p: &Projected, path: NodeId) -> Rect {
+pub(super) fn label_box_of(p: &Projected, path: NodeId) -> Rect {
     let Some(UnitBody::Line(line)) = p.projector.units.get(&path).map(|u| &u.body) else {
         panic!("{path:?} is a line");
     };

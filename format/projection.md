@@ -145,6 +145,30 @@ node to the node it leads to.
   nodes stand too near each other for a path to come all the way over, it
   comes as near its place as it can: four lines of words between nodes
   some 300 units apart may touch as they come over.
+- **Lines that cross.** Lines side by side of which one asks for
+  [`crossings`](./schema.md#connector) wind about each other instead, all
+  of them, as often as the highest number among them asks: each two cross
+  that many times, evenly spaced along the way a path alone would take,
+  bent half as much. Two draw round eyes between their crossings; three
+  or more are plaited, no three through one point. An eye is as high as
+  its length and the lines' letters ask, with air inside. Where they have
+  no length for the number asked, fewer are drawn, down to none, which is
+  side by side: the number follows from the two points they leave and
+  arrive at and from what they hold, so each number has one distance from
+  which on it is drawn.
+
+  At a crossing one line runs on and the other opens for it, each by
+  turns over and under along its way. A line of words opens between two
+  words, and its text goes on after the opening, a space or a mark
+  between the words left out with it; each part between two openings holds
+  a whole word of more than one letter. A path of marks passes between
+  the other's marks, or opens by a mark or two.
+
+  Lines cross only where every one of them holds a text that repeats
+  ([`fit`](./schema.md#fit) `repeat`): beside a path of another fit they
+  run side by side, as do more than eight. A path with control points of
+  its own, a straight and a far one, and a path from a node to itself
+  cross none.
 - **Its glyphs.** A `repeat` path whose text has ink to measure — an
   ornament, `·` or `~` — holds a whole number of glyphs: as many as
   bring every gap between two inks, box to box, nearest the gap its font
@@ -204,7 +228,12 @@ node to the node it leads to.
 **A label on a path** centers at `t`, a fraction of the path's length
 (held to `0..1`), moved `offset` along the path's normal there — positive
 to the left of the direction of travel, so above a path running right —
-its lines centered.
+its lines centered. With no `t` it stands at the middle; the labels
+without one of lines side by side stand one after another along the band,
+in the order of its lines, evenly about its middle and only as far apart
+as leaves half a line's height of air between them, and where the lines
+cross, each in an eye and not on a crossing. The glyphs of every line of
+the band stop short of such a label, as its own line's do.
 
 **A far line** is drawn at each of its two nodes as a voice: a trail,
 the words past it, and the line's label beside it.

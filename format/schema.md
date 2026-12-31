@@ -580,7 +580,7 @@ ends alone ([far lines](#far-lines)).
 | `control_points` | array of `[x, y]` | no | `[]` | [Points the path passes through](#control-points): at most 8, and none on a straight path. |
 | `straight` | boolean | no | `false` | One straight segment from its start's side midpoint to its end's. At a shared side it leaves in its own direction, the other paths [fan round it](./projection.md#where), and its first glyphs are held out as any path's are. Two straight paths that leave one side in exactly one direction cannot be told apart, and overlap (put to the owner on #326). A straight path takes no `control_points`: a file that gives it some is refused at the first. |
 | `far` | boolean | no | `false` | Always draws as a [far line](#far-lines), however near its two ends are. |
-| `crossings` | whole number, `0` to `12` | no | `0` | How often the lines of its band wind over and under each other: `1` is an infinity sign, `3` a chain. The lines between two sides cross as often as the highest number among them asks. |
+| `crossings` | whole number, `0` to `12` | no | `0` | How often it and the lines beside it, between the same two sides of the same two nodes, cross each other: `0` side by side, `1` an infinity sign, `3` a chain, more a cord. The highest number among them is what they all do; fewer are drawn where they are too short for it ([lines that cross](./projection.md)). |
 | `visible` | boolean | no | `true` | Whether it is drawn. |
 | `zoom` | [zoom](#zoom) | no | none | |
 | `spans` | array of [spans](#span) | no | `[]` | The line's content (`"─"`, `"·"`, a line of poetry). |
@@ -690,7 +690,7 @@ Text along a path.
 
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `t` | number, `0` to `1` | no | unset | The position along the path. |
+| `t` | number, `0` to `1` | no | unset | The position along the path. Unset, its middle; among lines that run between the same two sides of two nodes, a place near it where their labels stand clear of each other and, where the lines cross, in an eye between two crossings ([labels](./projection.md)). |
 | `offset` | number | no | unset | The distance from the path along its normal. |
 | `font` | string | no | unset | |
 | `size` | number | no | unset | Points. |

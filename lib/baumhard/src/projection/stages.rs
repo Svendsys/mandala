@@ -13,13 +13,14 @@ use glam::Vec2;
 use rustc_hash::FxHashSet;
 
 use crate::arena::NodeId;
+use crate::document::defaults::BUILT_IN;
 use crate::document::element::{DocElement, DocKind};
 use crate::document::ids::Document;
 use crate::document::resolve::{
     carry_binding, resolve_far_beyond, resolve_frame, resolve_label, resolve_node, resolve_path,
     resolve_ring_in, resolve_text_in, Binding, Content, Input as DocInput, ResolvedText,
 };
-use crate::document::values::{Align, Anchor, FitMode, FontSize};
+use crate::document::values::{Align, Anchor, FitMode, FontSize, ZoomWindow};
 use crate::engine::tree::Tree;
 use crate::flow::inked as inked_run;
 use crate::flow::{
@@ -36,7 +37,7 @@ use crate::projection::input::{Dependent, ProjectionInput, Reads, Stage};
 use crate::projection::shapes::ShapeCache;
 use crate::projection::state::{
     Attach, Banded, BoxFlow, BoxKey, EndState, Fanned, FarState, JunctionKey, LabelState, Lean, LineState,
-    OwnFields, PathFlow, Placed, ProjectedUnit, RingResolved, RunFlow, RunKey, TrailFlow, UnitBody,
+    OwnFields, PathFlow, Placed, ProjectedUnit, RingResolved, RunFlow, RunKey, Tag, TrailFlow, UnitBody,
     LINE_SLOTS,
 };
 use crate::projection::structure::element;
@@ -468,13 +469,23 @@ impl Projector {
                 .filter(|k| self.junctions.contains_key(k)),
         );
         work.phase = LAY;
+        let mut labels = Vec::new();
         while let Some(id) = work.lay.pop() {
             if !work.take(Dependent::new(id, Stage::Place)) {
                 continue;
             }
+            let was = self.band_label(id);
             self.line_place(tree, id, work, fonts);
             self.queue(work, Dependent::new(id, Stage::Hide));
+            // The lines beside it in its band stop short of its label.
+            let now = self.band_label(id);
+            if was != now {
+                labels.extend(was.into_iter().chain(now).map(|(text, _)| text));
+            }
         }
+        self.path_cells.each_meeting(&labels, |path| {
+            self.queue(work, Dependent::new(path, Stage::Hide));
+        });
         // Where the nodes hide what is behind them: the voices keep their
         // texts clear of it, so it is known before they lean.
         let changed = std::mem::take(&mut work.hiding_changed);
@@ -1241,15 +1252,14 @@ impl Projector {
         let Some((from, to)) = line.ends.filter(|_| line.drawn) else {
             return;
         };
-        self.deps.record(
-            Dependent::new(id, Stage::Geometry),
-            &[
-                ProjectionInput::Geometry(from),
-                ProjectionInput::Geometry(to),
-                ProjectionInput::Reach(from),
-                ProjectionInput::Reach(to),
-            ],
-        );
+        let mut reads = vec![
+            ProjectionInput::Geometry(from),
+            ProjectionInput::Geometry(to),
+            ProjectionInput::Reach(from),
+            ProjectionInput::Reach(to),
+        ];
+        let tag = self.tag(tree, id, &mut reads);
+        self.deps.record(Dependent::new(id, Stage::Geometry), &reads);
         let (Some(a), Some(b)) = (self.reach(from), self.reach(to)) else {
             return;
         };
@@ -1314,8 +1324,9 @@ impl Projector {
         line.apart = far || start.distance(end) > f64::from(line.beyond);
         let apart = line.apart;
         if apart {
-            line.fans = Default::default();
+            (line.fans, line.tags) = Default::default();
         }
+        line.tag = tag;
         let old = std::mem::replace(&mut line.attach, attach.map(Some));
         (line.via, line.straight, line.crossings) = (via, straight, crossings);
         let key = |a: &Attach| (a.node, Some(a.side));
@@ -1333,6 +1344,50 @@ impl Projector {
             }
         }
         self.queue(work, Dependent::new(id, Stage::Place));
+    }
+
+    /// What the label of the line `id` asks of its band, if it has one: its
+    /// place among the band's lines is the junction's to say. Its `reads`
+    /// but for the label's own fields, a touch of which
+    /// [`touch_stage`](Self::touch_stage) sorts. O(1).
+    pub(crate) fn tag(
+        &self,
+        tree: &Tree<DocElement>,
+        id: NodeId,
+        reads: &mut Vec<ProjectionInput>,
+    ) -> Option<Tag> {
+        let line = self.line(id)?;
+        let (from, to) = line.ends?;
+        let (label, flow) = (line.label.id?, line.label.flow.as_ref()?);
+        let count = reads.len();
+        let resolved = resolve_label(tree, label, &mut Reads(reads));
+        let own = ProjectionInput::Doc(DocInput::Placement(label));
+        let kept: Vec<_> = reads.drain(count..).filter(|read| *read != own).collect();
+        reads.extend(kept);
+        let offset = Some(resolved.offset).filter(|o| o.is_finite()).unwrap_or(0.0);
+        Some(Tag {
+            line: id,
+            at: 0,
+            aside: [0.0; 2],
+            size: flow.shaped.size,
+            free: match resolved.t {
+                Some(_) => None,
+                None => Some(if from < to { -offset } else { offset }),
+            },
+        })
+    }
+
+    /// Where the label of the line `id` stands and in what zoom window,
+    /// where it is in a band: what the lines beside it stop short of
+    /// (#443). O(its glyphs).
+    pub(crate) fn band_label(&self, id: NodeId) -> Option<(Rect, Option<ZoomWindow>)> {
+        let line = self.line(id).filter(|l| !l.tags.is_empty() && l.far.is_none())?;
+        let run = line.laid[3].as_ref().filter(|run| run.opacity() > 0.0)?;
+        let RunShape::Box(label) = run.shaped() else {
+            return None;
+        };
+        let text = label.text_box()?;
+        Some((Rect::new(run.origin() + text.origin, text.size), run.zoom()))
     }
 
     /// Take the path `id` out of every junction it has an end at, each to
@@ -1627,6 +1682,15 @@ impl Projector {
                     })
                     .collect();
                 let untangled = geometry::untangle(&lanes, worded);
+                let tags: Vec<Arc<[Tag]>> = bands
+                    .iter()
+                    .map(|band| {
+                        let of = |(at, &(id, aside)): (usize, &(NodeId, [f32; 2]))| {
+                            Some(Tag { at, aside, ..self.line(id)?.tag? })
+                        };
+                        band.lines.iter().enumerate().filter_map(of).collect()
+                    })
+                    .collect();
                 for (((m, &(turn, hold)), &handles), place) in
                     fan.iter().zip(&turns).zip(&untangled).zip(&places)
                 {
@@ -1646,8 +1710,9 @@ impl Projector {
                                 weave: bands[b].weave(m),
                             }),
                         };
-                        if line.fans[m.1] != value {
-                            line.fans[m.1] = value;
+                        let tags = place.map(|(b, _)| tags[b].clone()).unwrap_or_default();
+                        if line.fans[m.1] != value || line.tags != tags {
+                            (line.fans[m.1], line.tags) = (value, tags);
                             changed.push(m.0);
                             far.push(m.3.node);
                         }
@@ -1837,6 +1902,13 @@ impl Projector {
             .label
             .id
             .map(|label| resolve_label(tree, label, &mut Reads(&mut reads)));
+        let label_at = label_at.map(|label| {
+            let free = || match label.t {
+                None => label_stand(id, &start, &end, fans, &line.tags, &curves),
+                given => given,
+            };
+            (free().unwrap_or(BUILT_IN.label.t), label.offset)
+        });
         self.deps.record(Dependent::new(id, Stage::Place), &reads);
         let Some((resolved, text)) = line.resolved.clone() else {
             return;
@@ -1947,7 +2019,7 @@ impl Projector {
                 placed[k] = Some(settle(flows[k].placed.as_ref(), &input, None, p));
             }
         }
-        let label_center_at = label_at.map(|label| label_center(&curves, label.t, label.offset));
+        let label_center_at = label_at.map(|(t, offset)| label_center(&curves, t, offset));
         let Some(unit) = self.units.get_mut(&id) else {
             return;
         };
@@ -1969,9 +2041,8 @@ impl Projector {
             });
             line.flows[k].placed = placed.take();
         }
-        if let Some(label) = label_at {
-            line.label.t = label.t;
-            line.label.offset = label.offset;
+        if let Some(at) = label_at {
+            (line.label.t, line.label.offset) = at;
         }
         line.label.center = label_center_at;
         line.laid[3] = match (label_center_at, label_size) {
@@ -2011,7 +2082,7 @@ impl Projector {
         &mut self,
         tree: &Tree<DocElement>,
         id: NodeId,
-        label: Option<crate::document::resolve::ResolvedLabel>,
+        label: Option<(f32, f32)>,
         work: &mut PhaseWork,
         fonts: &mut FontSystemLease,
     ) {
@@ -2028,9 +2099,8 @@ impl Projector {
         for flow in &mut line.flows {
             flow.placed = None;
         }
-        if let Some(label) = &label {
-            line.label.t = label.t;
-            line.label.offset = label.offset;
+        if let Some(at) = label {
+            (line.label.t, line.label.offset) = at;
         }
         line.label.center = None;
         line.laid = Default::default();
@@ -2828,17 +2898,8 @@ fn line_way(
     if straight {
         return (vec![Curve::Line(start.point, end.point)], Vec::new());
     }
-    let turned = |a: &Attach, turn: f32| Vec2::from_angle(turn).rotate(a.normal);
     let ways = [turned(start, fans[0].turn), turned(end, fans[1].turn)];
-    if let (Some(a), Some(b)) = (fans[0].band, fans[1].band) {
-        let room = a.room.least(b.room);
-        let bend = a.weave.map_or(1.0, |_| geometry::WOVEN_BEND);
-        let middle = geometry::path_through(
-            (start.point, turned(start, a.turn), a.lead),
-            (end.point, turned(end, b.turn), b.lead),
-            &[],
-            room.handles * bend,
-        );
+    if let Some((a, middle, room)) = band_middle(start, end, fans) {
         let mut ends = [(ways[0], fans[0].hold), (ways[1], fans[1].hold)];
         if let Some(weave) = a.weave {
             // Every line of the band is woven from the one node to the other.
@@ -2861,6 +2922,63 @@ fn line_way(
         fans[0].handles.min(fans[1].handles),
     );
     (curves, Vec::new())
+}
+
+/// The way out of a node where a path attaches, `turn` from the normal.
+fn turned(attach: &Attach, turn: f32) -> Vec2 {
+    Vec2::from_angle(turn).rotate(attach.normal)
+}
+
+/// The middle of the band a line is in, from the line's start to its end,
+/// what the line's start says of it, and the room it has; `None` for a line
+/// in none.
+fn band_middle(
+    start: &Attach,
+    end: &Attach,
+    fans: [Fanned; 2],
+) -> Option<(Banded, Vec<Curve>, geometry::Room)> {
+    let (a, b) = (fans[0].band?, fans[1].band?);
+    let room = a.room.least(b.room);
+    let bend = a.weave.map_or(1.0, |_| geometry::WOVEN_BEND);
+    let middle = geometry::path_through(
+        (start.point, turned(start, a.turn), a.lead),
+        (end.point, turned(end, b.turn), b.lead),
+        &[],
+        room.handles * bend,
+    );
+    Some((a, middle, room))
+}
+
+/// How far along its `curves` the label of the line `id` stands, where the
+/// map does not say: clear of the labels of the band the line is in, whose
+/// `tags` these are (#443); `None` for one that has its line's middle to
+/// itself. O(the band's labels), and where its lines cross, as
+/// [`geometry::Weave::label_seats`] says.
+fn label_stand(
+    id: NodeId,
+    start: &Attach,
+    end: &Attach,
+    fans: [Fanned; 2],
+    tags: &[Tag],
+    curves: &[Curve],
+) -> Option<f32> {
+    let (band, middle, room) = band_middle(start, end, fans)?;
+    let forth = start.node < end.node;
+    let free: Vec<(&Tag, f32)> = tags.iter().filter_map(|tag| Some((tag, tag.free?))).collect();
+    let own = free.iter().position(|(tag, _)| tag.line == id)?;
+    if let Some(weave) = band.weave {
+        let middle = if forth { middle } else { geometry::run_back(&middle, &[]).0 };
+        let labels: Vec<_> = free.iter().map(|(tag, beside)| (tag.at, *beside, tag.size)).collect();
+        let seat = weave.label_seats(&middle, room.air, &labels)[own];
+        return Some(geometry::label_at(curves, seat).0);
+    }
+    let labels: Vec<_> = (free.iter())
+        .map(|(tag, beside)| (tag.aside[0] + (tag.aside[1] - tag.aside[0]) * room.air + beside, tag.size))
+        .collect();
+    let apart = geometry::labels_apart(&middle, &labels);
+    let along = (own as f32 - 0.5 * (free.len() - 1) as f32) * apart;
+    let length = geometry::path_length(curves);
+    (along != 0.0 && length > 0.0).then(|| 0.5 + if forth { along } else { -along } / length)
 }
 
 /// One path's end at a junction, as [`Projector::refan`] reads it: the

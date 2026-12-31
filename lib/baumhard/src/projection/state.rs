@@ -295,6 +295,13 @@ pub(crate) struct LineState {
     pub(crate) via: Vec<Vec2>,
     pub(crate) straight: bool,
     pub(crate) crossings: u8,
+    /// What its label asks of its band, if it has one, as its geometry
+    /// stage read it.
+    pub(crate) tag: Option<Tag>,
+    /// The labels of the lines of its band, its own with them, in the order
+    /// of the lines, as its junction was last fanned (#443); none for a
+    /// line in no band.
+    pub(crate) tags: Arc<[Tag]>,
     /// Its curves, once placed: empty until then.
     pub(crate) path: Vec<Curve>,
     /// Its body's, its caps' and its label's runs as laid, every glyph:
@@ -303,6 +310,24 @@ pub(crate) struct LineState {
     /// (#332), and the glyphs within its gap of its own drawn label
     /// (#340).
     pub(crate) laid: [Option<GlyphRunData>; 4],
+}
+
+/// A label of a line in a band (#443): what the band's labels find room
+/// beside one another by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Tag {
+    /// The line it labels.
+    pub(crate) line: NodeId,
+    /// Which of the band's lines that is, and how far beside the band's
+    /// middle it runs ([`Banded::aside`]).
+    pub(crate) at: usize,
+    pub(crate) aside: [f32; 2],
+    /// Its box.
+    pub(crate) size: Vec2,
+    /// How far beside its line it stands, positive as `aside` is, where the
+    /// map does not say how far along it; `None` for one whose place the
+    /// map gives, which keeps it.
+    pub(crate) free: Option<f32>,
 }
 
 /// How a far line's trail leaves its node (#427): the free room it takes

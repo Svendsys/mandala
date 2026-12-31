@@ -1,0 +1,500 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Lines between the same two sides that ask to cross are woven (#443,
+//! rulings B70.1 and B70.2). Read from the inks the projector placed and
+//! the ways its lines take.
+
+use glam::Vec2;
+use serde_json::{json, Value};
+
+use crate::arena::NodeId;
+use crate::document::element::DocKind;
+use crate::document::mutation::compose;
+use crate::document::mutation::ops::{DocMutation, LabelOp, PathOp};
+use crate::document::tests::writer_support::{place, request, single};
+use crate::document::writer::EditRequest;
+use crate::flow::{inked, PlacedGlyph, Rect};
+use crate::gfx_structs::run::RunShape;
+use crate::projection::tests::connector_tests::line;
+use crate::projection::tests::hide_tests::{drawn, label_box_of};
+use crate::projection::tests::maps::{ident, kid, load_map};
+use crate::projection::tests::side_by_side_tests::{joined, state, way, Pair, Stand};
+use crate::projection::tests::support::{fonts, Projected};
+use crate::projection::tests::word_fan_tests::{inks, over};
+
+/// What the lines say, by turns: words, words and marks, and marks.
+const TEXTS: [[&str; 4]; 4] = [
+    [
+        "one sows and another reaps ✦ ",
+        "that both may rejoice together ✦ ",
+        "two are better than one ✦ ",
+        "is not quickly broken ✦ ",
+    ],
+    [
+        "abide in me ✦ ",
+        "and I in you ✦ ",
+        "a threefold cord ✦ ",
+        "I will go ✦ ",
+    ],
+    ["all thy waves ✦ ", "• ", "much fruit ✦ ", "✦ "],
+    ["• ", "✦ ", "• ", "• "],
+];
+
+/// `count` of `texts` between two nodes that ask to cross `crossings` times,
+/// started from either by turns.
+fn woven(stand: Stand, texts: &[&'static str], count: usize, crossings: usize) -> Projected {
+    Projected::new_shared(load_map(asking(stand, texts, count, crossings)))
+}
+
+fn asking(stand: Stand, texts: &[&'static str], count: usize, crossings: usize) -> Value {
+    let lines = (0..count).map(|k| (texts[k], k.is_multiple_of(2))).collect();
+    let mut map = Pair { stand, lines }.map(None);
+    map["nodes"][0]["links"][0]["crossings"] = json!(crossings);
+    map
+}
+
+/// Where two ways cross, in the order the first comes to them, and how far
+/// along it each lies.
+fn crosses(a: &[Vec2], b: &[Vec2]) -> Vec<(Vec2, f32)> {
+    let mut gone = 0.0;
+    let mut out: Vec<(Vec2, f32)> = Vec::new();
+    for one in a.windows(2) {
+        let along = one[1] - one[0];
+        for two in b.windows(2) {
+            let other = two[1] - two[0];
+            let turn = along.perp_dot(other);
+            let t = (two[0] - one[0]).perp_dot(other) / turn;
+            let u = (two[0] - one[0]).perp_dot(along) / turn;
+            let at = gone + along.length() * t;
+            // One where two legs meet is found on both.
+            let anew = out.last().is_none_or(|(_, last)| at - last > 1.0);
+            if anew && (0.0..1.0).contains(&t) && (0.0..1.0).contains(&u) {
+                out.push((one[0] + along * t, at));
+            }
+        }
+        gone += along.length();
+    }
+    out
+}
+
+/// Whether two inks lie on each other: of letters, their boxes; of marks,
+/// whose boxes' corners hold no ink, the ellipses in them.
+fn lies_on(a: &Rect, b: &Rect, marks: bool) -> bool {
+    let apart = (a.center() - b.center()) / (0.5 * (a.size + b.size));
+    over(a, b) > 0.0 && (!marks || apart.length() < 1.0)
+}
+
+/// How far a box is from a point.
+fn from_point(ink: &Rect, at: Vec2) -> f32 {
+    let off = (ink.center() - at).abs() - 0.5 * ink.size;
+    off.max(Vec2::ZERO).length()
+}
+
+/// How far along a way its point nearest `from` lies.
+fn along(way: &[Vec2], from: Vec2) -> f32 {
+    let mut gone = 0.0;
+    let mut best = (f32::MAX, 0.0);
+    for leg in way.windows(2) {
+        let on = leg[1] - leg[0];
+        let t = ((from - leg[0]).dot(on) / on.length_squared().max(1e-9)).clamp(0.0, 1.0);
+        let off = from.distance(leg[0] + on * t);
+        if off < best.0 {
+            best = (off, gone + on.length() * t);
+        }
+        gone += on.length();
+    }
+    best.1
+}
+
+/// Two nodes that face each other, the second `at` this from the first.
+fn facing(x: f32, y: f32) -> Stand {
+    Stand {
+        at: Vec2::new(x, y),
+        sides: ["auto"; 2],
+    }
+}
+
+/// One line's glyphs in the order they run in: each one's letter, and its
+/// ink, none for a space.
+fn letters(p: &Projected, id: NodeId) -> Vec<(usize, Option<Rect>)> {
+    let (body, _) = line(&p.projector, id);
+    let run = inked(&body.run, fonts().fonts());
+    let letter = |g: &PlacedGlyph| {
+        let pen = g.pos + Vec2::new(0.0, run.baseline());
+        let ink = run.glyphs[g.glyph as usize].ink;
+        (g.glyph as usize, ink.map(|ink| Rect::new(pen + ink.min, ink.max - ink.min)))
+    };
+    body.placed.glyphs.iter().map(letter).collect()
+}
+
+/// Every crossing of two of the lines along their ways, which of the two
+/// runs on over the other, and how far along each it lies.
+fn turns(p: &Projected, lines: &[(NodeId, bool)]) -> Vec<Vec<(f32, bool)>> {
+    let ways: Vec<_> = lines.iter().map(|&line| way(p, line)).collect();
+    let all: Vec<_> = lines.iter().map(|line| inks(p, line.0)).collect();
+    let near = |line: usize, at: Vec2| all[line].iter().map(|ink| from_point(ink, at)).fold(f32::MAX, f32::min);
+    let long = |way: &[Vec2]| way.windows(2).map(|leg| leg[0].distance(leg[1])).sum::<f32>();
+    let mut turns = vec![Vec::new(); lines.len()];
+    for a in 0..lines.len() {
+        for b in a + 1..lines.len() {
+            let at = |one: usize, other: usize| {
+                let mut found = crosses(&ways[one], &ways[other]);
+                // At the point where all of them leave a node none crosses.
+                found.retain(|(_, gone)| (20.0..long(&ways[one]) - 20.0).contains(gone));
+                found
+            };
+            for (one, other) in [(a, b), (b, a)] {
+                let over = |x: Vec2| near(one, x) < near(other, x);
+                turns[one].extend(at(one, other).into_iter().map(|(x, gone)| (gone, over(x))));
+            }
+        }
+    }
+    for turns in &mut turns {
+        turns.sort_by(|a, b| a.0.total_cmp(&b.0));
+    }
+    turns
+}
+
+/// What is wrong with a band of `count` lines: a letter on another line's,
+/// a line that does not pass over and under by turns, or a line of words
+/// that opens inside a word, whose text does not go on, or a part of which
+/// holds no word of two letters.
+fn faults(p: &Projected, texts: &[&str]) -> Vec<String> {
+    let lines = joined(p);
+    let mut wrong = Vec::new();
+    let all: Vec<_> = lines.iter().map(|line| inks(p, line.0)).collect();
+    let marks = !texts[..lines.len()].iter().any(|text| text.contains(char::is_alphabetic));
+    for (a, one) in all.iter().enumerate() {
+        for (b, other) in all.iter().enumerate().skip(a + 1) {
+            if one.iter().any(|x| other.iter().any(|y| lies_on(x, y, marks))) {
+                wrong.push(format!("{a} lies on {b}"));
+            }
+        }
+    }
+    let turns = turns(p, &lines);
+    for (k, turns) in turns.iter().enumerate() {
+        if turns.windows(2).any(|two| two[0].1 == two[1].1) {
+            wrong.push(format!("{k} does not weave: {turns:?}"));
+        }
+    }
+    // Joined lists node 1's lines first, those of the texts at even places.
+    let count = lines.len();
+    let order = (0..count).step_by(2).chain((1..count).step_by(2));
+    for (k, text) in order.enumerate().map(|(k, at)| (k, texts[at])) {
+        let chars: Vec<char> = text.chars().collect();
+        let letter = |at: usize| chars[at % chars.len()].is_alphabetic();
+        if !letter(0) {
+            continue;
+        }
+        let (id, onward) = lines[k];
+        let ways = way(p, lines[k]);
+        // Its letters by the openings they lie between: the text of a line
+        // that starts at node 2 runs against its way.
+        let opens = turns[k].iter().filter(|turn| !turn.1).map(|turn| turn.0);
+        let opens: Vec<f32> = opens.collect();
+        let mut parts = vec![Vec::new(); opens.len() + 1];
+        let mut was = None;
+        for (at, ink) in letters(p, id) {
+            let Some(ink) = ink else { continue };
+            let gone = along(&ways, ink.center());
+            let part = opens.iter().filter(|open| **open < gone).count();
+            if let Some((before, last)) = was {
+                let skipped = (before + 1..if at > before { at } else { at + chars.len() }).any(letter);
+                if skipped || (last != part && at == before + 1 && letter(before) && letter(at)) {
+                    wrong.push(format!("{text}: {before}, then {at}"));
+                }
+            }
+            parts[part].push(at);
+            was = Some((at, part));
+        }
+        let whole = |part: &Vec<usize>| {
+            let starts = |at: usize| letter(at) && (at == 0 || !letter(at - 1));
+            part.iter().any(|&at| {
+                let long = (at..chars.len()).take_while(|&k| letter(k)).count();
+                starts(at) && long > 1 && (at..at + long).all(|k| part.contains(&k))
+            })
+        };
+        if parts.len() > 1 && !parts.iter().all(whole) {
+            let said = |part: &Vec<usize>| part.iter().map(|&at| chars[at]).collect::<String>();
+            wrong.push(format!("no word: {:?} {onward}", parts.iter().map(said).collect::<Vec<_>>()));
+        }
+    }
+    wrong
+}
+
+/// How often each two of a band's lines cross, one number for each two.
+fn pairs(p: &Projected) -> Vec<usize> {
+    let ways: Vec<_> = joined(p).into_iter().map(|line| way(p, line)).collect();
+    let two = |a: usize, b: usize| {
+        let long: f32 = ways[a].windows(2).map(|leg| leg[0].distance(leg[1])).sum();
+        let found = crosses(&ways[a], &ways[b]);
+        found.iter().filter(|(_, at)| (20.0..long - 20.0).contains(at)).count()
+    };
+    (0..ways.len())
+        .flat_map(|a| (a + 1..ways.len()).map(move |b| (a, b)))
+        .map(|(a, b)| two(a, b))
+        .collect()
+}
+
+/// Two to four lines of words, of marks, and of both, near and far, level,
+/// on a slant and upright: no glyph lies on another line's, each passes over
+/// and under by turns, no word is cut, and each two cross equally often, as
+/// often as asked where the way is long enough and never more.
+#[test]
+fn test_projection_lines_that_cross_are_woven() {
+    let stands = [
+        (400.0, 0.0),
+        (700.0, 0.0),
+        (1300.0, 0.0),
+        (2600.0, 0.0),
+        (900.0, 420.0),
+        (0.0, 900.0),
+        (-700.0, 700.0),
+    ];
+    let mut asked = [1, 2, 3, 5, 12].into_iter().cycle();
+    let mut wrong = Vec::new();
+    for count in [2, 3, 4] {
+        for (which, texts) in TEXTS.iter().enumerate() {
+            for (x, y) in stands {
+                let n = asked.next().unwrap();
+                let p = woven(facing(x, y), texts, count, n);
+                let mut found = faults(&p, texts);
+                let drawn = pairs(&p);
+                if drawn.iter().any(|&k| k != drawn[0] || k > n || (x > 2000.0 && n <= 5 && k != n)) {
+                    found.push(format!("{drawn:?} crossings"));
+                }
+                if !found.is_empty() {
+                    wrong.push(format!("{count} lines of {which}, {n} asked, at {x}, {y}: {found:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// As a node is dragged away, a few units at a time, more crossings come
+/// and none goes, from none at all to the number asked: nothing flickers,
+/// level and on a slant.
+#[test]
+fn test_projection_the_number_of_crossings_never_flickers_in_a_drag() {
+    for (texts, way) in [(TEXTS[1], Vec2::X), (TEXTS[3], Vec2::new(0.8, 0.6))] {
+        let at = way * 160.0;
+        let mut p = woven(facing(at.x, at.y), &texts, 2, 3);
+        let two = ident(&p.doc, 2);
+        let mut seen = pairs(&p)[0];
+        assert_eq!(seen, 0, "too near to cross");
+        for step in 0..160 {
+            let at = way * (160.0 + 9.0 * step as f32);
+            p.apply(place(vec![two], at)).unwrap();
+            let now = pairs(&p)[0];
+            assert!(now >= seen, "{now} crossings at {at}, {seen} before");
+            seen = now;
+        }
+        assert_eq!(seen, 3, "as asked");
+        p.check().unwrap();
+    }
+}
+
+/// What each line of a map draws: its way and its inks.
+fn drawing(map: Value) -> Vec<(Vec<Vec2>, Vec<Rect>)> {
+    let p = Projected::new_shared(load_map(map));
+    let lines = joined(&p);
+    lines.into_iter().map(|line| (way(&p, line), inks(&p, line.0))).collect()
+}
+
+/// A line with nothing to cross draws as one that asks for nothing: one
+/// alone, one beside a line with control points of its own or a straight
+/// one, and one beside a line whose text does not repeat; and `0` is as if
+/// it were not given.
+#[test]
+fn test_projection_a_line_with_nothing_to_cross_draws_as_before() {
+    let stand = facing(900.0, 200.0);
+    let one = |own: Option<Value>, crossings: Option<usize>| {
+        let mut map = asking(stand, &TEXTS[1], 1, 0);
+        let first = map["nodes"][0]["links"][0].as_object_mut().unwrap();
+        first.remove("crossings");
+        first.extend(crossings.map(|n| ("crossings".to_owned(), json!(n))));
+        if let Some(own) = own {
+            let mut line = json!({"to": 2, "spans": [{"text": "• "}], "crossings": 3});
+            line.as_object_mut().unwrap().extend(own.as_object().unwrap().clone());
+            if crossings.is_none() {
+                line.as_object_mut().unwrap().remove("crossings");
+            }
+            map["nodes"][0]["links"].as_array_mut().unwrap().push(line);
+        }
+        drawing(map)
+    };
+    for own in [
+        None,
+        Some(json!({"control_points": [[0.0, 150.0]]})),
+        Some(json!({"straight": true})),
+        Some(json!({"fit": "once"})),
+        Some(json!({"fit": "spread"})),
+    ] {
+        assert!(one(own.clone(), Some(3)) == one(own.clone(), None), "{own:?}");
+    }
+    let beside = Some(json!({}));
+    assert!(one(beside.clone(), Some(3)) != one(beside.clone(), None), "two that cross");
+    let mut none = asking(stand, &TEXTS[1], 2, 0);
+    let zero = drawing(none.clone());
+    none["nodes"][0]["links"][0].as_object_mut().unwrap().remove("crossings");
+    assert!(zero == drawing(none), "0 is the default");
+}
+
+/// Each edit of a band that crosses, in place, equals a full projection:
+/// the number set and undone, a node moved, a line that joins and leaves, a
+/// label moved, given back to its band, and removed.
+#[test]
+fn test_projection_a_weave_edited_in_place_equals_a_full_projection() {
+    let mut map = asking(facing(2200.0, 260.0), &TEXTS[1], 3, 0);
+    let label = |text: &str| json!({"spans": [{"text": text}]});
+    map["nodes"][0]["links"][0]["label"] = label("in hope");
+    map["nodes"][1]["links"][0]["label"] = label("in joy");
+    let mut p = Projected::new_shared(load_map(map));
+    let (one, two) = (ident(&p.doc, 1), ident(&p.doc, 2));
+    let lines = joined(&p);
+    // What the first two lines draw, stopped short of the labels.
+    let shown = |p: &Projected| -> Vec<_> { lines[..2].iter().map(|line| seen(p, line.0)).collect() };
+    let before = shown(&p);
+    let step = |p: &mut Projected, edit: EditRequest| {
+        let label = edit.label.clone();
+        let was = shown(p);
+        p.apply(edit).unwrap();
+        p.check().unwrap_or_else(|e| panic!("{label}: {e}"));
+        assert!(was != shown(p), "{label}: nothing moved");
+    };
+    let cross = |line: NodeId, n: u8| {
+        let set = DocMutation::Path(PathOp::SetCrossings(n));
+        request(single(DocKind::Link, set), vec![line], "cross")
+    };
+    step(&mut p, cross(lines[2].0, 2));
+    assert_eq!(pairs(&p), [2, 2, 2]);
+    // The highest number asked by any of them.
+    step(&mut p, cross(lines[0].0, 3));
+    step(&mut p, place(vec![two], Vec2::new(2500.0, -300.0)));
+    step(&mut p, place(vec![one], Vec2::new(-300.0, 100.0)));
+    assert_eq!(pairs(&p), [3, 3, 3]);
+    let tag = kid(&p.doc, lines[0].0, DocKind::Label);
+    let along = |t: Option<f32>| {
+        let set = DocMutation::Label(LabelOp::SetT(t));
+        request(single(DocKind::Label, set), vec![tag], "a label moves")
+    };
+    step(&mut p, along(Some(0.8)));
+    step(&mut p, along(None));
+    let leave = vec![compose::remove_links(vec![lines[2].0])];
+    step(&mut p, EditRequest::new(leave, "a line leaves"));
+    let back = compose::connect(&p.doc, &[two], one, false).unwrap();
+    step(&mut p, EditRequest::new(back, "a line joins"));
+    for _ in 0..8 {
+        assert!(p.doc.undo().is_some());
+        p.sync_and_discard();
+        p.check().unwrap();
+    }
+    assert!(shown(&p) == before, "undone");
+}
+
+/// The boxes of what a line draws, its glyphs its band's labels hide left
+/// out.
+fn seen(p: &Projected, id: NodeId) -> Vec<Rect> {
+    let run = drawn(p, id);
+    let origin = run.origin();
+    let RunShape::Path { run: path, placed } = run.shaped() else {
+        panic!("a path run");
+    };
+    let path = inked(path, fonts().fonts());
+    let ink = |g: &PlacedGlyph| {
+        let ink = path.glyphs[g.glyph as usize].ink?;
+        let pen = origin + g.pos + Vec2::new(0.0, path.baseline());
+        Some(Rect::new(pen + ink.min, ink.max - ink.min))
+    };
+    placed.glyphs.iter().filter_map(ink).collect()
+}
+
+/// Labels in a band can be read: each clear of the others and of every
+/// glyph of the band, one after another along it in the order of its lines,
+/// evenly about its middle, and where the lines cross in an eye, over no
+/// crossing.
+#[test]
+fn test_projection_labels_in_a_band_stand_clear_one_after_another() {
+    let said = ["in hope", "in joy", "in peace"];
+    for (x, y) in [(1300.0, 0.0), (1100.0, 500.0), (0.0, 1200.0)] {
+        for (count, texts, n) in [
+            (2, TEXTS[0], 0),
+            (2, TEXTS[0], 1),
+            (2, TEXTS[0], 2),
+            (2, TEXTS[3], 3),
+            (3, TEXTS[3], 0),
+            (3, TEXTS[3], 3),
+        ] {
+            let what = format!("{count} lines crossing {n} times at {x}, {y}");
+            let mut map = asking(facing(x, y), &texts, count, n);
+            let links = |map: &Value, of: usize| map["nodes"][of]["links"].as_array().unwrap().len();
+            let mut next = said.into_iter();
+            for of in [0, 1] {
+                for k in 0..links(&map, of) {
+                    map["nodes"][of]["links"][k]["label"] = json!({"spans": [{"text": next.next().unwrap()}]});
+                }
+            }
+            let p = Projected::new_shared(load_map(map));
+            let lines = joined(&p);
+            let ways: Vec<_> = lines.iter().map(|&line| way(&p, line)).collect();
+            let labels: Vec<_> = lines.iter().map(|line| label_box_of(&p, line.0)).collect();
+            for (a, one) in labels.iter().enumerate() {
+                for other in &labels[a + 1..] {
+                    assert!(over(one, other) < 0.0, "{what}: a label on a label");
+                }
+                for &(line, _) in &lines {
+                    let on = seen(&p, line).iter().any(|ink| over(one, ink) > 0.0);
+                    assert!(!on, "{what}: a glyph on a label");
+                }
+                for k in 0..count {
+                    for other in k + 1..count {
+                        for (at, _) in crosses(&ways[k], &ways[other]) {
+                            assert!(from_point(one, at) > 0.0, "{what}: a label on a crossing");
+                        }
+                    }
+                }
+            }
+            // Along the straight line between the nodes, by the order the
+            // lines leave node 1 in.
+            let on = Vec2::new(x, y).normalize();
+            let middle = Vec2::new(60.0, 40.0) + 0.5 * Vec2::new(x, y);
+            let gone = |label: &Rect| (label.center() - middle).dot(on);
+            let mut order: Vec<_> = (0..count).collect();
+            let turn = |k: &usize| state(&p, lines[*k].0).fans[usize::from(!lines[*k].1)].turn;
+            order.sort_by(|a, b| turn(a).total_cmp(&turn(b)));
+            let gone: Vec<_> = order.iter().map(|&k| gone(&labels[k])).collect();
+            assert!(gone.is_sorted_by(|a, b| a < &(b + 1.0)), "{what}: {gone:?}");
+            assert!((gone[0] + gone[count - 1]).abs() < 30.0, "{what}: {gone:?}");
+        }
+    }
+}
+
+/// A label whose place the map gives keeps it, in a band that crosses as in
+/// one alone. One whose place it does not give is at the middle of its line,
+/// but where the lines cross there: then it stands in the eye beside it.
+#[test]
+fn test_projection_a_label_given_its_place_keeps_it() {
+    for (given, share) in [(json!({"t": 0.25}), 0.25), (json!({}), 0.5)] {
+        for (count, n) in [(1, 0), (2, 0), (2, 1), (3, 2)] {
+            let mut map = asking(facing(1100.0, 300.0), &TEXTS[1], count, n);
+            let mut label = given.clone();
+            label["spans"] = json!([{"text": "in hope"}]);
+            map["nodes"][0]["links"][0]["label"] = label;
+            if share == 0.25 && count > 1 {
+                map["nodes"][1]["links"][0]["label"] = json!({"spans": [{"text": "in joy"}]});
+            }
+            let p = Projected::new_shared(load_map(map));
+            let line = joined(&p)[0];
+            let ways = way(&p, line);
+            let long = along(&ways, *ways.last().unwrap());
+            let at = label_box_of(&p, line.0).center();
+            let gone = along(&ways, at) / long;
+            if share == 0.5 && n > 0 {
+                assert!((0.2..0.4).contains(&gone), "{count} lines crossing {n} times: at {gone}");
+            } else {
+                assert!((gone - share).abs() < 0.001, "{count} lines crossing {n} times: at {gone}");
+            }
+        }
+    }
+}

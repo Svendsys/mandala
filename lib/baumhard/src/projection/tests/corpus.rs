@@ -600,6 +600,7 @@ pub fn edit_named(
                 },
                 "Path::SetVisible" => PathOp::SetVisible(c.one_in(2)),
                 "Path::SetFar" => PathOp::SetFar(c.one_in(2)),
+                "Path::SetCrossings" => PathOp::SetCrossings(*c.pick(&[0, 1, 1, 3, 12])),
                 _ => PathOp::SetZoom(Some(ZoomWindow {
                     min: None,
                     max: Some(4.0),
@@ -885,6 +886,7 @@ pub const EDITS: &[&str] = &[
     "Path::MoveControlPoint",
     "Path::SetVisible",
     "Path::SetFar",
+    "Path::SetCrossings",
     "Path::SetZoom",
     "Cap::Text",
     "Label::SetT",

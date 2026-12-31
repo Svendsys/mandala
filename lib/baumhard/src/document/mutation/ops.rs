@@ -279,6 +279,10 @@ pub enum PathOp {
     /// Draw it as a far line however near its ends are, or let its
     /// length decide.
     SetFar(bool),
+    /// Set how often it crosses the lines beside it in its band, at most
+    /// [`MAX_CROSSINGS`](crate::document::bounds::MAX_CROSSINGS); `0` for
+    /// side by side with them.
+    SetCrossings(u8),
     /// Move one control point; one the path does not have is left
     /// alone.
     MoveControlPoint {
@@ -638,6 +642,7 @@ fn apply_path(op: &PathOp, path: &mut crate::document::element::PathData) {
             }
         }
         PathOp::SetFar(far) => path.far = *far,
+        PathOp::SetCrossings(crossings) => path.crossings = *crossings,
         PathOp::MoveControlPoint { index, to } => match path.control_points.get_mut(*index) {
             Some(point) => *point = Vec2::new(clamp_canvas_coord(to.x), clamp_canvas_coord(to.y)),
             None => debug!("document mutation: the path has no control point {index}"),

@@ -769,6 +769,54 @@ impl Weave {
     }
 }
 
+impl Weave {
+    /// Where the band's labels stand, its lines woven about `middle` with
+    /// `air` as in [`Self::curves`]: each on its line midway along an eye,
+    /// one after another in the order of the lines, as near the middle as
+    /// leaves each clear of the others. `labels` are each one's line, how
+    /// far beside it the label stands, and its size.
+    ///
+    /// Cost: at most `4 × 50` tries of the at most [`MAX_WOVEN`] labels, two
+    /// by two.
+    pub(crate) fn label_seats(
+        &self,
+        middle: &[Curve],
+        air: f32,
+        labels: &[(usize, f32, Vec2)],
+    ) -> Vec<Vec2> {
+        let arc = ArcPath::open(middle, POINT_TABLE_SPACING);
+        let wave = Wave::new(self, &arc, air);
+        let seats: Vec<Vec<f32>> = labels.iter().map(|l| wave.seats(l.0).collect()).collect();
+        let half = 0.5 * arc.length();
+        let count = labels.len();
+        // Each at the seat nearest its place; the first half of them at the
+        // one before where two are as near, the others at the one after.
+        let stand = |apart: f32, split: bool| -> Vec<Vec2> {
+            let place = |(k, (seats, label)): (usize, (&Vec<f32>, &(usize, f32, Vec2)))| {
+                let to = half + (k as f32 - 0.5 * (count - 1) as f32) * apart;
+                let after = if split && 2 * k >= count.max(2) { 1e-2 } else { -1e-2 };
+                let to = to + after * wave.eye;
+                let near = |s: &&f32| (**s - to).abs();
+                let seat = seats.iter().min_by(|a, b| near(a).total_cmp(&near(b)));
+                let (point, way) = wave.at(label.0, seat.copied().unwrap_or(half));
+                point + way.perp() * label.1
+            };
+            seats.iter().zip(labels).enumerate().map(place).collect()
+        };
+        let clear = |at: &Vec<Vec2>| {
+            (1..count).all(|k| (0..k).all(|j| labels_clear(at[k] - at[j], [labels[j].2, labels[k].2])))
+        };
+        let step = 0.25 * wave.eye;
+        let tries = (arc.length() / (step * count.saturating_sub(1).max(1) as f32)) as usize;
+        // Where they find no room one after another, as in the two eyes of a
+        // short pair, each at the same end.
+        (0..=tries.min(200))
+            .map(|k| stand(k as f32 * step, true))
+            .find(clear)
+            .unwrap_or_else(|| stand(0.0, false))
+    }
+}
+
 /// A weave drawn about a middle.
 struct Wave<'a> {
     weave: &'a Weave,
@@ -850,6 +898,20 @@ impl Wave<'_> {
             }
         }
         opens
+    }
+
+    /// Where along the middle `line` swings out the farthest, midway along
+    /// an eye, from the first time to the last.
+    fn seats(&self, line: usize) -> impl Iterator<Item = f32> + '_ {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let weave = self.weave;
+        let first = (FRAC_PI_2 - self.phases[line] - weave.first()).rem_euclid(PI) / weave.eye();
+        let (half, eyes) = (PI / weave.eye(), Weave::eyes(weave.of, weave.crossings));
+        // Its first and its last half eye it is still coming from its node.
+        (-1..=2 * weave.crossings as i32 + 2)
+            .map(move |k| 1.0 + first + k as f32 * half)
+            .filter(move |at| (0.49..=eyes - 0.49).contains(at))
+            .map(|at| at * self.eye)
     }
 }
 
@@ -2018,6 +2080,12 @@ pub(crate) fn left_normal(tangent: Vec2) -> Vec2 {
         .unwrap_or(Vec2::new(0.0, -1.0))
 }
 
+/// How long a path is. Cost: one arc-length table of the curve (none for a
+/// line).
+pub(crate) fn path_length(path: &[Curve]) -> f32 {
+    ArcPath::open(path, POINT_TABLE_SPACING).length()
+}
+
 /// Where a path's label centers (#241 §2): at `t` — a fraction of the
 /// curve's arc length, held to `0..=1`, `0.5` when not a number — moved
 /// `offset` along the curve's left normal there. Cost: one arc-length
@@ -2028,6 +2096,48 @@ pub(crate) fn label_center(path: &[Curve], t: f32, offset: f32) -> Vec2 {
     let (point, tangent) = arc.at(t * arc.length());
     let offset = if offset.is_finite() { offset } else { 0.0 };
     point + left_normal(tangent) * offset
+}
+
+/// How much air lies between two labels of a band (#443), in heights of the
+/// taller.
+const LABEL_AIR: f32 = 0.5;
+
+/// Whether two labels of these sizes, their centers `apart`, are clear of
+/// each other.
+fn labels_clear(apart: Vec2, sizes: [Vec2; 2]) -> bool {
+    let room = 0.5 * (sizes[0] + sizes[1]) + LABEL_AIR * sizes[0].y.max(sizes[1].y);
+    apart.x.abs() >= room.x || apart.y.abs() >= room.y
+}
+
+/// How far apart along a band that runs side by side along `middle` its
+/// labels stand, one after another: the least that leaves each clear of the
+/// others, and no more than the band holds. `labels` are how far beside the
+/// middle each stands, and its size, from the first line to the last.
+///
+/// Cost: O(the labels).
+pub(crate) fn labels_apart(middle: &[Curve], labels: &[(f32, Vec2)]) -> f32 {
+    let arc = ArcPath::open(middle, POINT_TABLE_SPACING);
+    let (_, way) = arc.at(0.5 * arc.length());
+    // By the one axis or by the other for all of them, so that where each is
+    // clear of the next, each is clear of all.
+    let by = |axis: usize| {
+        let (way, across) = (way[axis], way.perp()[axis]);
+        let pairs = || {
+            labels.windows(2).map(|two| {
+                let room = 0.5 * (two[0].1 + two[1].1) + LABEL_AIR * two[0].1.y.max(two[1].1.y);
+                (across * (two[1].0 - two[0].0), room[axis])
+            })
+        };
+        // Clear as they stand, all to the same side of the last.
+        let clear = |sign: f32| pairs().all(|(apart, room)| apart * sign >= room);
+        if clear(1.0) || clear(-1.0) {
+            return 0.0;
+        }
+        let step = |(apart, room): (f32, f32)| (room - apart * way.signum()) / way.abs().max(1e-3);
+        pairs().map(step).fold(0.0, f32::max)
+    };
+    let most = 0.8 * arc.length() / labels.len().saturating_sub(1).max(1) as f32;
+    by(0).min(by(1)).min(most)
 }
 
 /// Where a far line's voice starts (#427).

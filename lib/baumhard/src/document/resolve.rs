@@ -339,8 +339,10 @@ pub struct ResolvedPath {
 /// A resolved label. Its text is [`resolve_text`] of the label.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct ResolvedLabel {
-    /// The position along the path.
-    pub t: f32,
+    /// The position along the path; `None` where the map gives none: the
+    /// label then stands at `BUILT_IN.label.t`, or in a band of lines where
+    /// it is clear of their labels (#443).
+    pub t: Option<f32>,
     /// The distance from the path.
     pub offset: f32,
 }
@@ -1161,8 +1163,8 @@ pub fn resolve_path(tree: &Tree<DocElement>, path: NodeId, rec: &mut impl ReadRe
 }
 
 /// A label's position and offset — its placement. The chain: the label,
-/// `Defaults.label`, `BUILT_IN`. Its text is [`resolve_text`] of the
-/// label.
+/// `Defaults.label`, and for the offset `BUILT_IN`. Its text is
+/// [`resolve_text`] of the label.
 ///
 /// Cost: O(1). No allocation.
 pub fn resolve_label(tree: &Tree<DocElement>, label: NodeId, rec: &mut impl ReadRecorder) -> ResolvedLabel {
@@ -1180,7 +1182,7 @@ pub fn resolve_label(tree: &Tree<DocElement>, label: NodeId, rec: &mut impl Read
         }
     }
     ResolvedLabel {
-        t: t.unwrap_or(BUILT_IN.label.t),
+        t,
         offset: offset.unwrap_or(BUILT_IN.label.offset),
     }
 }

@@ -5,17 +5,17 @@
 //! request, so one undo entry, however many paths are selected.
 //!
 //! - `path content=… fit=… spacing=… size=… color=… anchors=…
-//!   visible=…` sets those fields. Content is text (D8): `content="·"`
+//!   crossings=… visible=…` sets those fields. Content is text (D8): `content="·"`
 //!   dots the line and `content="━"` makes it heavy (D13); `content=none`
 //!   inherits. `size=` and `color=` are the whole text's, as `font` and
 //!   `color` give them (`crate::application::fields::text`). `anchors=
 //!   <from>,<to>` names where it attaches at each end;
 //! - `path straight` makes each one straight segment, dropping its
 //!   control points; `path curve` makes it the default curve again;
-//! - `path reset` gives back every field it inherits, the default curve
-//!   and `auto` anchors: its spans keep their words, face, weight and
-//!   slant and give up a color or a size of their own. Its caps, label,
-//!   visibility, `far` and zoom stay;
+//! - `path reset` gives back every field it inherits, the default curve,
+//!   beside its band's lines and not across them, and `auto` anchors: its
+//!   spans keep their words, face, weight and slant and give up a color or
+//!   a size of their own. Its caps, label, visibility, `far` and zoom stay;
 //! - `path cap start=… end=…` sets a cap's text, one span, or removes it
 //!   with `none`;
 //! - `path far on` draws each one as a far line — a short fading trail
@@ -75,6 +75,11 @@ const KEYS: &[Key] = &[
         "where it attaches at its start and end, <from>,<to>: each auto, top, right, bottom or left",
         free("from,to"),
     ),
+    Key::new(
+        "crossings",
+        "how often it and the lines beside it cross each other: 0 side by side, 1 an infinity sign, 3 a chain, up to 12",
+        free("n"),
+    ),
     Key::new("visible", "whether it is drawn", Vocabulary::Words(BOOLS)),
     Key::new(
         "start",
@@ -89,7 +94,9 @@ const KEYS: &[Key] = &[
 ];
 
 /// The keys the bare form reads, in the order help lists them.
-const FIELD_KEYS: &[&str] = &["content", "fit", "spacing", "size", "color", "anchors", "visible"];
+const FIELD_KEYS: &[&str] = &[
+    "content", "fit", "spacing", "size", "color", "anchors", "crossings", "visible",
+];
 
 const SUBVERBS: &[Subverb] = &[
     Subverb::bare(
@@ -229,7 +236,7 @@ pub const COMMAND: Command = Command {
     summary: "Set the selected connectors' and links' content, fit, spacing, size, color, anchors and caps; straighten, curve or reset them, or draw them as far lines",
     applicable: path_selected,
     grammar: &GRAMMAR,
-    synonyms: &["connector", "edge", "line", "body", "glyph", "dotted", "dashed", "anchor", "arrow", "far"],
+    synonyms: &["connector", "edge", "line", "body", "glyph", "dotted", "dashed", "anchor", "arrow", "far", "infinity", "braid", "weave"],
     execute: execute_path,
 };
 
@@ -325,6 +332,7 @@ fn fields(eff: &ConsoleEffects, pairs: &[Pair]) -> Result<PathFields, String> {
             .map(|v| values::color(eff.document().doc(), v))
             .transpose()?,
         anchors: read("anchors").map(values::anchors).transpose()?,
+        crossings: read("crossings").map(values::crossings).transpose()?,
         visible: read("visible").map(values::boolean).transpose()?,
     })
 }

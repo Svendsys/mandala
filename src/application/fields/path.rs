@@ -86,6 +86,8 @@ pub(crate) struct PathFields {
     pub color: Option<Option<ColorRef>>,
     /// Where it attaches at its start and at its end.
     pub anchors: Option<(Anchor, Anchor)>,
+    /// How often it crosses the lines beside it.
+    pub crossings: Option<u8>,
     /// Whether it is drawn.
     pub visible: Option<bool>,
 }
@@ -99,6 +101,7 @@ impl PathFields {
         ops.extend(self.fit.clone().map(PathOp::SetFit));
         ops.extend(self.spacing.map(PathOp::SetSpacing));
         ops.extend(self.anchors.map(|(from, to)| PathOp::SetAnchors(from, to)));
+        ops.extend(self.crossings.map(PathOp::SetCrossings));
         ops.extend(self.visible.map(PathOp::SetVisible));
         ops.into_iter().map(DocMutation::Path).collect()
     }
@@ -111,7 +114,8 @@ pub(crate) fn set(doc: &MindMapDocument, fields: &PathFields) -> Steps {
     }
     let ops = fields.ops();
     if ops.is_empty() && fields.size.is_none() && fields.color.is_none() {
-        return Err("path: give content=, fit=, spacing=, size=, color=, anchors= or visible=".to_string());
+        let keys = "content=, fit=, spacing=, size=, color=, anchors=, crossings= or visible=";
+        return Err(format!("path: give {keys}"));
     }
     let paths = paths(doc, "path")?;
     let mut steps = on_paths(doc.doc(), &paths, ops)?;
@@ -144,7 +148,7 @@ pub(crate) enum Geometry {
     /// points.
     Curve,
     /// Every field it inherits inherited again, its geometry the default
-    /// curve and both anchors `auto`; its text's words, its caps, label,
+    /// curve that crosses none beside it, and both anchors `auto`; its text's words, its caps, label,
     /// `visible`, `far` and zoom kept.
     Reset,
 }
@@ -162,6 +166,7 @@ impl Geometry {
                 PathOp::SetFit(None),
                 PathOp::SetSpacing(None),
                 PathOp::SetAnchors(Anchor::Auto, Anchor::Auto),
+                PathOp::SetCrossings(0),
             ]
             .into_iter()
             .chain(curve)
