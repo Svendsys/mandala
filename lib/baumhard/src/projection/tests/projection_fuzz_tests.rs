@@ -815,7 +815,7 @@ fn test_the_ring_an_edit_lays_again_is_held_to_its_work() {
         })];
         // The bare nodes set the arena's length the check's choices are
         // seeded by.
-        for id in 2..35 {
+        for id in 2..37 {
             nodes.push(json!({"id": id, "position": [10.0, 10.0]}));
         }
         let text = serde_json::to_string(

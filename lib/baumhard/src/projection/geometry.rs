@@ -776,7 +776,7 @@ impl Weave {
     /// leaves each clear of the others. `labels` are each one's line, how
     /// far beside it the label stands, and its size.
     ///
-    /// Cost: at most `4 × 50` tries of the at most [`MAX_WOVEN`] labels, two
+    /// Cost: at most about 200 tries of the at most [`MAX_WOVEN`] labels, two
     /// by two.
     pub(crate) fn label_seats(&self, middle: &[Curve], air: f32, labels: &[(usize, f32, Vec2)]) -> Vec<Vec2> {
         let arc = ArcPath::open(middle, POINT_TABLE_SPACING);
@@ -787,7 +787,8 @@ impl Weave {
         // Each at the seat nearest its place; the first half of them at the
         // one before where two are as near, the others at the one after.
         let stand = |apart: f32, split: bool| -> Vec<Vec2> {
-            let place = |(k, (seats, label)): (usize, (&Vec<f32>, &(usize, f32, Vec2)))| {
+            let place = |k: usize| {
+                let (line, aside, _) = labels[k];
                 let to = half + (k as f32 - 0.5 * (count - 1) as f32) * apart;
                 let after = if split && 2 * k >= count.max(2) {
                     1e-2
@@ -796,11 +797,11 @@ impl Weave {
                 };
                 let to = to + after * wave.eye;
                 let near = |s: &&f32| (**s - to).abs();
-                let seat = seats.iter().min_by(|a, b| near(a).total_cmp(&near(b)));
-                let (point, way) = wave.at(label.0, seat.copied().unwrap_or(half));
-                point + way.perp() * label.1
+                let seat = seats[k].iter().min_by(|a, b| near(a).total_cmp(&near(b)));
+                let (point, way) = wave.at(line, seat.copied().unwrap_or(half));
+                point + way.perp() * aside
             };
-            seats.iter().zip(labels).enumerate().map(place).collect()
+            (0..count).map(place).collect()
         };
         let clear = |at: &Vec<Vec2>| {
             (1..count).all(|k| (0..k).all(|j| labels_clear(at[k] - at[j], [labels[j].2, labels[k].2])))
