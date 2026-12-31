@@ -1402,6 +1402,10 @@ const CLEARANCE_STEP: f32 = 0.125;
 /// stand by one another in a bend may touch.
 const TOUCHING: f32 = 0.02;
 
+/// How often a part of a line is laid again for its words to end where it
+/// does ([`LetterLine::ended`]).
+const ENDING_TRIES: usize = 8;
+
 /// The most clusters of a stretch that end with a whole copy, with a whole
 /// word and with any, and how far short of its end each ends.
 #[derive(Default)]
@@ -2019,9 +2023,10 @@ impl LetterLine<'_> {
         // that takes: in its middle, at the widest, where that is wider.
         let opens = if stretch.parted { PART_OPENED } else { MOST_OPENED };
         let widest = self.wanted + opens * self.pattern.size;
-        // Of what is left over, how much stands before it: none at a label,
-        // and none at the end of the line.
+        // Of what is left over, how much stands before it: in a part of a
+        // line none at a label, and none at the end of the line.
         let before = match (stretch.labels, stretch.turns) {
+            _ if !stretch.parted => 0.5,
             ([true, false], _) => 0.0,
             ([false, true], _) => 1.0,
             (_, [None, Some(_)]) => 0.0,
@@ -2048,9 +2053,16 @@ impl LetterLine<'_> {
             if stop() {
                 self.lost(RingLoss::Uneven);
             } else if laid.0 > widest {
-                let left = left(&self.track(walk, &line, (start, to), widest), to);
-                let start = start + before * left.max(0.0);
-                return (laid.0, self.track(walk, &line, (start, to), widest));
+                let at = |on: f32| self.track(walk, &line, (start + on, to), widest);
+                let over = left(&at(0.0), to).max(0.0);
+                let shifted = at(before * over);
+                if before < 1.0 {
+                    return (laid.0, shifted);
+                }
+                return (
+                    laid.0,
+                    self.ended(over, shifted, at, |laid| left(laid, to), &stop),
+                );
             }
             laid
         };
@@ -2073,6 +2085,42 @@ impl LetterLine<'_> {
                 (LaidStretch { glyphs, spare }, after(held.0))
             },
         )
+    }
+
+    /// The words of a part of a line, `at` as far on as they end where the
+    /// part does: `left` of `laid`, the ones `on` as far as was left over,
+    /// tells how far short of it they still end. Their way there is another
+    /// than the one they were measured on, so that is taken back from them
+    /// until it is no more than what two letters may touch ([`TOUCHING`]).
+    /// The nearest that do not reach over, where that is not found.
+    ///
+    /// Cost: at most [`ENDING_TRIES`] tracks.
+    fn ended(
+        &self,
+        mut on: f32,
+        mut laid: Tracked,
+        at: impl Fn(f32) -> Tracked,
+        left: impl Fn(&Tracked) -> f32,
+        stop: &dyn Fn() -> bool,
+    ) -> Tracked {
+        // How far on they do not reach over, and how far they do.
+        let (mut short, mut past) = (0.0, f32::INFINITY);
+        for _ in 0..ENDING_TRIES {
+            let over = left(&laid);
+            if over.abs() <= TOUCHING * self.pattern.size || stop() {
+                return laid;
+            }
+            *(if over > 0.0 { &mut short } else { &mut past }) = on;
+            on += over;
+            if on <= short || on >= past {
+                on = 0.5 * (short + past);
+            }
+            laid = at(on);
+        }
+        if left(&laid) < 0.0 {
+            return at(short);
+        }
+        laid
     }
 }
 

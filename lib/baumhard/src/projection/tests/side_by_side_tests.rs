@@ -584,3 +584,77 @@ fn test_projection_a_band_eases_where_it_gives_way() {
         "the bands gave way or took their room back in {gave} steps"
     );
 }
+
+/// The middles of the letters of a lone line of words, x and y, of each text
+/// of [`test_projection_a_lone_line_of_words_draws_as_before`] in each of its
+/// places: as they were drawn before a line opened for a label (#443).
+#[rustfmt::skip]
+const LONE: [[f32; 84]; 2] = [
+    [
+        260.4, 39.8, -138.6, 189.1, 60.0, 290.6, 410.4, 165.0, 211.3, -111.1, -64.5, -259.3,
+        373.4, 39.8, 11.5, 225.1, 202.7, 290.2, 583.0, 124.2, 353.4, -83.0, 96.1, -271.7, 174.1,
+        39.8, -203.6, 112.7, 8.7, 243.0, 238.2, 205.8, 136.4, -50.7, -147.3, -202.5, 174.1,
+        39.8, -289.5, 153.5, -82.7, 290.2, 238.2, 205.8, 68.2, -138.5, -225.8, -248.1, 261.3,
+        -76.2, -151.4, 40.0, 60.0, 221.8, 415.9, 13.7, 195.1, -248.7, -37.2, -423.9, 260.4,
+        39.8, -139.3, 189.6, 60.0, 289.5, 410.4, 165.0, 210.2, -110.4, -64.0, -259.2, 260.1,
+        39.9, -138.6, 189.1, 60.0, 290.6, 410.5, 165.0, 210.4, -110.8, -64.9, -259.6,
+    ],
+    [
+        258.3, 40.8, -142.3, 192.2, 60.0, 295.7, 408.6, 165.2, 207.9, -107.6, -66.2, -261.7,
+        362.2, 40.8, 7.9, 228.0, 204.9, 308.4, 602.6, 136.0, 353.5, -85.2, 89.6, -286.1, 145.5,
+        40.8, -203.7, 114.1, 12.0, 259.8, 214.3, 195.0, 150.4, -56.5, -146.5, -199.7, 145.5,
+        40.8, -291.9, 155.9, -85.7, 273.7, 214.3, 195.0, 62.4, -130.2, -222.3, -234.9, 257.7,
+        -75.6, -152.8, 40.4, 60.0, 193.4, 411.4, 12.4, 195.0, -249.8, -40.0, -429.2, 258.3,
+        40.8, -141.6, 191.3, 59.7, 291.5, 408.6, 165.2, 209.1, -107.9, -66.6, -260.3, 257.5,
+        41.5, -142.3, 192.2, 60.0, 295.7, 407.7, 165.3, 209.2, -108.2, -64.9, -258.7,
+    ],
+];
+
+/// A line of words by itself, with no label, is laid as it was before a line
+/// opened for a label or a crossing: where its text turns over on its way to
+/// stand upright, what is left of the way stands half before its words and
+/// half after. Read off where the letters are drawn, over nodes all round one
+/// another and the sides a line may leave them by.
+///
+/// Control: with what is left put before or after the words by which way they
+/// are turned, as in a part of a line that opens, red.
+#[test]
+fn test_projection_a_lone_line_of_words_draws_as_before() {
+    let sides = [
+        ["auto", "auto"],
+        ["right", "right"],
+        ["left", "auto"],
+        ["left", "left"],
+        ["top", "top"],
+        ["right", "left"],
+        ["bottom", "top"],
+    ];
+    let places = [
+        (400.0, 0.0),
+        (-400.0, 300.0),
+        (0.0, 500.0),
+        (700.0, 250.0),
+        (300.0, -300.0),
+        (-250.0, -600.0),
+    ];
+    let mut wrong = Vec::new();
+    for (text, middles) in ["because ", "כל נחלים "].into_iter().zip(LONE) {
+        let cases = sides.iter().flat_map(|sides| places.map(|at| (*sides, at)));
+        for ((sides, (x, y)), middle) in cases.zip(middles.chunks_exact(2)) {
+            let stand = Stand {
+                at: Vec2::new(x, y),
+                sides,
+            };
+            let lines = vec![(text, true)];
+            let p = Projected::new_shared(load_map(Pair { stand, lines }.map(None)));
+            let inks = inks(&p, joined(&p)[0].0);
+            let sum: Vec2 = inks.iter().map(|ink| ink.center()).sum();
+            let off = sum / inks.len() as f32 - Vec2::new(middle[0], middle[1]);
+            // Written to a tenth.
+            if off.abs().max_element() > 0.1 {
+                wrong.push(format!("{text:?} by {sides:?} to {x}, {y}: {off}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

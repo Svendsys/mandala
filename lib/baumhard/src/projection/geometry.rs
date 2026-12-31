@@ -639,12 +639,24 @@ impl Weave {
     }
 
     /// How many eyes long a weave of `of` lines that cross `n` times is,
-    /// from node to node: a whole one from each node to the first crossing.
+    /// from node to node: its [`lead`](Self::lead) at each, and a half
+    /// between one crossing and the next.
     fn eyes(of: usize, n: usize) -> f32 {
-        match of {
-            2 => (n + 1) as f32,
-            _ => 0.5 * (n * of + 3) as f32,
-        }
+        let between = if of == 2 {
+            (n - 1) as f32
+        } else {
+            0.5 * (n * of - 1) as f32
+        };
+        2.0 * Weave::lead(of) + between
+    }
+
+    /// How many eyes it is from a node to the first crossing: a whole one,
+    /// and of more lines than three, longer. The outermost of them swing out
+    /// farther for the length of an eye, and nearer would rise to their
+    /// first peak steeper than they leave their node, bending out before
+    /// they bend over.
+    fn lead(of: usize) -> f32 {
+        1.0 + LEAD_A_LINE * of.saturating_sub(3) as f32
     }
 
     /// An eye, in radians of the wave.
@@ -700,6 +712,41 @@ impl Weave {
         out
     }
 
+    /// Where `line` swings out the farthest, midway along an eye, in eyes
+    /// from the weave's first end, in order: all there are, and one past
+    /// either end.
+    fn peaks(&self, line: usize) -> impl Iterator<Item = f32> {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let first = (FRAC_PI_2 - self.phase(line) - self.first()).rem_euclid(PI) / self.eye();
+        let (half, lead) = (PI / self.eye(), Weave::lead(self.of));
+        (-1..=2 * self.crossings as i32 + 2).map(move |k| lead + first + k as f32 * half)
+    }
+
+    /// How far from each node, in eyes, the line comes to its wave: from
+    /// where to where. That is at its first peak from there (ruling B70.4),
+    /// and of a line that comes to a crossing before it has one, anywhere in
+    /// the quarter eye before the crossing: sooner, it would run into the
+    /// line that peaks beside it. O(lines x crossings).
+    fn joins(&self) -> [Range<f32>; 2] {
+        let eyes = Weave::eyes(self.of, self.crossings);
+        let own = |phase: f32| Weave::lead(self.of) + (phase - self.first()) / self.eye();
+        let crossed = self.crossed(self.line);
+        let join = |from: &dyn Fn(f32) -> f32, crossing: Option<&(f32, usize, bool)>| {
+            let crossing = crossing.map_or(0.5 * eyes, |c| from(own(c.0)));
+            // Two of its crossings lie half an eye apart, and its peak
+            // midway between two that lie a whole one apart.
+            let peak = self
+                .peaks(self.line)
+                .map(from)
+                .find(|at| (crossing - at - 0.5).abs() < 0.05);
+            peak.map_or(crossing - 0.25..crossing - 0.05, |peak| peak..peak)
+        };
+        [
+            join(&|at| at, crossed.first()),
+            join(&|at| eyes - at, crossed.last()),
+        ]
+    }
+
     /// The way of the line about the band's `middle`, leaving and reaching
     /// it as `ends` say (as [`path_beside`]), its eyes as high as `air`, a
     /// share of the room for them, leaves; and which of its curves lie where
@@ -719,17 +766,44 @@ impl Weave {
         let length = arc.length();
         let wave = Wave::new(self, &arc, air);
         let (eye, opens) = (wave.eye, wave.opens(self.line));
-        // It leaves each node as the fan has it, and comes to its wave half
-        // an eye before it first crosses, or a quarter where three do.
-        let before = if self.of == 2 { 0.5 } else { 0.75 } * eye;
-        let join = [
-            opens.first().map_or(before, |o| before.min(o.start)),
-            length - opens.last().map_or(before, |o| before.min(length - o.end)),
-        ];
+        // It leaves each node as the fan has it.
+        let before = if self.of == 2 {
+            0.5
+        } else {
+            Weave::lead(self.of) - 0.25
+        };
         let from = [0, 1].map(|k| {
             let (way, hold) = ends[k];
             let hold = if hold.is_finite() { hold } else { 0.0 };
-            points[k] + way * (BESIDE_HOLD * hold).clamp(0.0, 0.6 * before)
+            points[k] + way * (BESIDE_HOLD * hold).clamp(0.0, 0.6 * before * eye)
+        });
+        let limits = [
+            opens.first().map_or(length, |o| o.start),
+            opens.last().map_or(length, |o| length - o.end),
+        ];
+        let joins = self.joins();
+        let join = [0, 1].map(|k| {
+            let (from, limit) = (from[k], limits[k]);
+            let there = |by: f32| {
+                let by = (by * eye).min(limit);
+                if k == 0 {
+                    by
+                } else {
+                    length - by
+                }
+            };
+            let sharp = |by: &f32| {
+                let (to, way) = wave.at(self.line, there(*by));
+                let way = if k == 0 { way } else { -way };
+                sharpest(&arch((from, ends[k].0), (to, way), EVEN))
+            };
+            let Range { start, end } = joins[k];
+            if start == end {
+                return there(start);
+            }
+            let tries = (0..=JOIN_TRIES).map(|t| start + (end - start) * t as f32 / JOIN_TRIES as f32);
+            let evenest = tries.min_by(|a, b| sharp(a).total_cmp(&sharp(b)));
+            there(evenest.unwrap_or(start))
         });
         let mut knots: Vec<(f32, bool)> = opens
             .iter()
@@ -751,17 +825,29 @@ impl Weave {
         if from[0] != points[0] {
             curves.push(Curve::Line(points[0], from[0]));
         }
-        let mut here = (from[0], ends[0].0);
+        // A pair's first arch is a quarter of its wave as it is. One with a
+        // peak rises to it as fast as it can, and the lines inside it, that
+        // have none, stay clear of it.
+        let outer = |a, b, k: usize| match &joins[k] {
+            _ if self.of == 2 => bend(a, b),
+            Range { start, end } if start == end => arch(a, b, 1.0),
+            _ => arch(a, b, EVEN),
+        };
         let mut edges = Vec::new();
+        let mut here: Option<(Vec2, Vec2)> = None;
         for (s, edge) in knots {
             let there = wave.at(self.line, s);
-            curves.push(bend(here, there));
-            here = there;
+            curves.push(match here {
+                Some(here) => bend(here, there),
+                None => outer((from[0], ends[0].0), there, 0),
+            });
+            here = Some(there);
             if edge {
                 edges.push(curves.len());
             }
         }
-        curves.push(bend(here, (from[1], -ends[1].0)));
+        let here = here.unwrap_or((from[0], ends[0].0));
+        curves.push(outer(here, (from[1], -ends[1].0), 1));
         if from[1] != points[1] {
             curves.push(Curve::Line(from[1], points[1]));
         }
@@ -851,7 +937,7 @@ impl Wave<'_> {
     /// The point of `line` beside the middle's `s`. O(log its samples).
     fn point(&self, line: usize, s: f32) -> Vec2 {
         let weave = self.weave;
-        let phase = weave.first() + (s / self.eye - 1.0) * weave.eye();
+        let phase = weave.first() + (s / self.eye - Weave::lead(weave.of)) * weave.eye();
         let (point, way) = self.arc.at(s);
         point + way.perp() * (self.high * (phase + self.phases[line]).sin())
     }
@@ -871,7 +957,7 @@ impl Wave<'_> {
         let own = weave.strands[line];
         let mut opens: Vec<Range<f32>> = Vec::new();
         for (phase, other, _) in weave.crossed(line).into_iter().filter(|c| !c.2) {
-            let middle = eye * (1.0 + (phase - weave.first()) / weave.eye());
+            let middle = eye * (Weave::lead(weave.of) + (phase - weave.first()) / weave.eye());
             let (cross, way) = self.at(other, middle);
             let across = way.perp();
             let air = if own.worded() {
@@ -903,17 +989,26 @@ impl Wave<'_> {
     /// Where along the middle `line` swings out the farthest, midway along
     /// an eye, from the first time to the last.
     fn seats(&self, line: usize) -> impl Iterator<Item = f32> + '_ {
-        use std::f32::consts::{FRAC_PI_2, PI};
-        let weave = self.weave;
-        let first = (FRAC_PI_2 - self.phases[line] - weave.first()).rem_euclid(PI) / weave.eye();
-        let (half, eyes) = (PI / weave.eye(), Weave::eyes(weave.of, weave.crossings));
+        let eyes = Weave::eyes(self.weave.of, self.weave.crossings);
         // Its first and its last half eye it is still coming from its node.
-        (-1..=2 * weave.crossings as i32 + 2)
-            .map(move |k| 1.0 + first + k as f32 * half)
+        self.weave
+            .peaks(line)
             .filter(move |at| (0.49..=eyes - 0.49).contains(at))
             .map(|at| at * self.eye)
     }
 }
+
+/// How many places a line of a weave looks at to come to its wave by the
+/// evenest arch.
+const JOIN_TRIES: usize = 8;
+
+/// The share of the way to where two ways meet that an [`arch`]'s handles
+/// are for it to bend the most evenly: a longer one runs flat at its end.
+const EVEN: f32 = 2.0 / 3.0;
+
+/// How much longer the way from a node to a weave's first crossing is for
+/// each of its lines past three, in eyes.
+const LEAD_A_LINE: f32 = 0.17;
 
 /// How much air a line of words keeps to a line it opens for, in heights of
 /// its letters.
@@ -957,6 +1052,33 @@ fn bend((from, out): (Vec2, Vec2), (to, into): (Vec2, Vec2)) -> Curve {
     let half = 0.25 * out.angle_to(into);
     let handle = from.distance(to) / (3.0 * half.cos().powi(2));
     Curve::Cubic(from, from + out * handle, to - into * handle, to)
+}
+
+/// The curve of [`bend`], its handles no longer than the `share` given of
+/// the way to where the two ways meet: past that point it would bend back
+/// before it came to its end. O(1).
+fn arch((from, out): (Vec2, Vec2), (to, into): (Vec2, Vec2), share: f32) -> Curve {
+    let turn = out.perp_dot(into);
+    let meet = [(to - from).perp_dot(into), out.perp_dot(to - from)].map(|far| far / turn);
+    match bend((from, out), (to, into)) {
+        Curve::Cubic(_, a, b, _) if meet.iter().all(|far| *far > 0.0) => {
+            let [first, last] = meet.map(|far| far * share);
+            let (first, last) = (from.distance(a).min(first), to.distance(b).min(last));
+            Curve::Cubic(from, from + out * first, to - into * last, to)
+        }
+        curve => curve,
+    }
+}
+
+/// The most `curve` bends anywhere, one over the radius it has there, read
+/// at 16 steps along it. O(1).
+fn sharpest(curve: &Curve) -> f32 {
+    let points: [Vec2; 17] = std::array::from_fn(|k| curve.point(k as f32 / 16.0));
+    let bend = |w: &[Vec2]| {
+        let (a, b) = (w[1] - w[0], w[2] - w[1]);
+        a.angle_to(b).abs() / (0.5 * (a.length() + b.length())).max(1e-3)
+    };
+    points.windows(3).map(bend).fold(0.0, f32::max)
 }
 
 /// `curves` less how far a path is held out at its start and at its end

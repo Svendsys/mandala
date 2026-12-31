@@ -1779,22 +1779,32 @@ fn test_both_seeds_of_the_far_lines_timeout_lay_one_voice_a_line() {
 }
 
 /// **Voices with no room look at no more than their node's tries pay
-/// for**: a third seed (#436), of 1,521 far lines between two nodes that
-/// the check moves apart, whose voices then lie one over the other. Of
-/// the 4,096 ways a node's voices tried, each looked at some 14,000 boxes
-/// of the voices before it.
+/// for**: a third seed (#436), of 1,521 far lines between two nodes at one
+/// place. As fuzzed, its check moved them apart, whose voices then lay one
+/// over the other, and of the 4,096 ways a node's voices tried, each looked
+/// at some 14,000 boxes of the voices before it. What a check draws moves
+/// with every edit added to it, so the nodes stand apart here to begin with.
 ///
 /// Control, run and seen red: what a way looks at not taken from the
 /// tries (`dear` nothing).
 #[test]
 fn test_voices_with_no_room_look_at_what_their_tries_pay_for() {
-    use crate::document::tests::format_fuzz::check_structured;
+    use crate::document::tests::format_fuzz::{check_structured, structured_map};
     use crate::projection::voice::{FREE_VOICES, LOOKS_A_TRY, MOST_LOOKED, MOST_TRIES};
     let path = crate::util::doc_fixtures::repo_path("fuzz/seeds/load_structured/many_far_lines_3");
+    let bytes = std::fs::read(path).unwrap();
     let (projected, skipped, cut) = projection_counts();
-    MOST_LOOKED.set(0);
-    check_structured(&std::fs::read(path).unwrap()).unwrap();
+    check_structured(&bytes).unwrap();
     assert_eq!(projection_counts(), (projected + 1, skipped, cut));
+    let mut map: serde_json::Value = serde_json::from_str(&structured_map(&bytes)).unwrap();
+    assert_eq!(
+        map["nodes"][1]["position"],
+        json!([0.0, 0.0]),
+        "both at one place"
+    );
+    map["nodes"][1]["position"] = json!([40.0, 0.0]);
+    MOST_LOOKED.set(0);
+    Projected::new(load_map(map));
     let most = MOST_LOOKED.get();
     assert!(most > 1_000_000, "precondition: they lie over each other: {most}");
     // What a way has for nothing, and what it is paid for past that.

@@ -66,9 +66,11 @@ fn crosses(a: &[Vec2], b: &[Vec2]) -> Vec<(Vec2, f32)> {
             let t = (two[0] - one[0]).perp_dot(other) / turn;
             let u = (two[0] - one[0]).perp_dot(along) / turn;
             let at = gone + along.length() * t;
-            // One where two legs meet is found on both.
+            // One where two legs meet is found on both, or by a hair on
+            // neither.
+            let on = |share: f32| (-1e-3..=1.001).contains(&share);
             let anew = out.last().is_none_or(|(_, last)| at - last > 1.0);
-            if anew && (0.0..1.0).contains(&t) && (0.0..1.0).contains(&u) {
+            if anew && on(t) && on(u) {
                 out.push((one[0] + along * t, at));
             }
         }
@@ -698,6 +700,57 @@ fn test_projection_a_label_opens_a_line_between_two_words() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Words too long to come out even beside a label still stand clear of it,
+/// on a line aslant as on a level one, and reach no farther than the line's
+/// ends: the words before the label end where its air begins, on the way they
+/// are laid on.
+///
+/// Control: with the words before a label moved on once by what was left of
+/// their way, not laid again until they end there, red on the letters over
+/// the label.
+#[test]
+fn test_projection_long_words_on_a_slant_stand_clear_of_their_label() {
+    let texts = [
+        "understanding ",
+        "docs.rs/baumhard ",
+        "righteousness and ",
+        "Straßenverkehrsordnung ",
+    ];
+    let mut wrong = Vec::new();
+    for text in texts {
+        for k in 0..60 {
+            let at = Vec2::new(500.0 + 150.0 * (k % 5) as f32, 50.0 * (k / 5) as f32);
+            for (given, count) in [(None, 1), (Some(0.3), 1), (None, 2)] {
+                let stand = Stand {
+                    at,
+                    sides: ["auto"; 2],
+                };
+                let mut map = asking(stand, &[text; 2], count, count - 1);
+                let label = &mut map["nodes"][0]["links"][0]["label"];
+                *label = json!({"spans": [{"text": "because of it"}]});
+                if let Some(t) = given {
+                    label["t"] = json!(t);
+                }
+                let what = format!("{count} of {text:?} to {at}, {given:?}");
+                let p = Projected::new_shared(load_map(map));
+                let line = joined(&p)[0];
+                let (label, inks) = (label_ink(&p, line.0), seen(&p, line.0));
+                let on = inks.iter().map(|ink| over(ink, &label)).fold(0.0, f32::max);
+                if on > 0.5 {
+                    wrong.push(format!("{what}: {on} over the label"));
+                }
+                let nodes = [Vec2::ZERO, at].map(|at| Rect::new(at, Vec2::new(120.0, 80.0)));
+                let on = inks.iter().flat_map(|ink| nodes.map(|node| over(ink, &node)));
+                let on = on.fold(0.0, f32::max);
+                if on > 0.5 {
+                    wrong.push(format!("{what}: {on} over a node"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A line whose label is free to move reaches both its ends as it does with
 /// no label, to less than half a letter.
 ///
@@ -791,4 +844,107 @@ fn test_projection_a_line_of_words_follows_its_label() {
         p.check().unwrap_or_else(|e| panic!("edit {k}: {e}"));
         assert!(was != seen(&p, line), "edit {k}: the words stand as they stood");
     }
+}
+
+/// How much a way bends to its left and to its right, in radians.
+fn bends(way: &[Vec2]) -> [f32; 2] {
+    let steps = way.windows(2).map(|leg| leg[1] - leg[0]);
+    let steps: Vec<Vec2> = steps.filter(|step| step.length() > 0.01).collect();
+    let turns = steps.windows(2).map(|two| two[0].angle_to(two[1]));
+    turns.fold([0.0; 2], |[left, right], turn| {
+        [left + turn.max(0.0), right - turn.min(0.0)]
+    })
+}
+
+/// How high `way`, that runs level, is where it has gone `far` from its
+/// start.
+fn level_at(way: &[Vec2], far: f32) -> f32 {
+    let gone = |at: Vec2| (at.x - way[0].x).abs();
+    let there = way.partition_point(|at| gone(*at) < far);
+    let [a, b] = [there.max(1) - 1, there.min(way.len() - 1)].map(|k| way[k]);
+    let share = (far - gone(a)) / (gone(b) - gone(a)).max(1e-3);
+    a.lerp(b, share.min(1.0)).y
+}
+
+/// How near two of `ways`, of a band that runs level, come on the first 0.7
+/// of the way to where they first cross, as a share of how far apart they
+/// start, over all the pairs.
+fn nearest(ways: &[Vec<Vec2>]) -> f32 {
+    let steps = ways.iter().map(|way| {
+        let steps = (2..160).map(|k| level_at(way, 10.0 * k as f32));
+        steps.collect::<Vec<_>>()
+    });
+    let steps: Vec<_> = steps.collect();
+    let pairs = steps.iter().enumerate();
+    let pairs = pairs.flat_map(|(k, a)| steps[..k].iter().map(move |b| (a, b)));
+    let near = pairs.map(|(a, b)| {
+        let gap = |k: usize| (a[k] - b[k]) / (a[0] - b[0]);
+        let cross = (0..a.len()).position(|k| gap(k) <= 0.0);
+        let until = (cross.unwrap_or(a.len()) as f32 * 0.7) as usize;
+        (0..=until).map(gap).fold(f32::MAX, f32::min)
+    });
+    near.fold(f32::MAX, f32::min)
+}
+
+/// The way of `ways[k]`, of a band that runs level, from its start to its
+/// first peak: where it is the farthest from the middle of them before it
+/// crosses another, at 0.95 of the farthest it ever is or more. None of one
+/// that crosses before it is there.
+fn first_peak(ways: &[Vec<Vec2>], k: usize) -> Option<&[Vec2]> {
+    let line = &ways[k];
+    let middle = ways.iter().map(|way| way[0].y).sum::<f32>() / ways.len() as f32;
+    let out = |at: &Vec2| (at.y - middle).abs();
+    let gone = |at: usize| (line[at].x - line[0].x).abs();
+    // Which of the others it is above, where they are as far along.
+    let above = |at: usize| {
+        let others = ways.iter().enumerate().filter(|other| other.0 != k);
+        let above = others.map(|(_, way)| level_at(way, gone(at)) > line[at].y);
+        above.collect::<Vec<_>>()
+    };
+    let start = (0..line.len()).find(|&at| gone(at) >= 20.0)?;
+    let order = above(start);
+    let free = (start..line.len()).take_while(|&at| above(at) == order).last()?;
+    let far = |a: &usize, b: &usize| out(&line[*a]).total_cmp(&out(&line[*b]));
+    let top = (0..=free).max_by(far)?;
+    let most = line.iter().map(out).fold(0.0, f32::max);
+    let over = line.get(top + 1).is_some_and(|next| out(next) < out(&line[top]));
+    (over && out(&line[top]) > 0.95 * most).then(|| &line[..=top])
+}
+
+/// A line of three to eight that cross, however often, goes from its node
+/// to its first peak in one arch, and from its last one to the other node:
+/// it bends one way only (ruling B70.4). The two that swing out first have
+/// one at each node; a line that comes to a crossing before it has one, as
+/// the middle one of three, is left out. Between nodes that face each other,
+/// as on a slant the band itself bends besides.
+///
+/// Nor does one come much nearer to its neighbor on the way to where they
+/// cross than they are at the node.
+///
+/// Controls: with every line coming to its wave three quarters of an eye
+/// from its node, and with one that has no peak coming to it up to 0.45 of
+/// an eye before its first crossing, each red.
+#[test]
+fn test_projection_a_line_of_a_braid_goes_to_its_first_peak_in_one_arch() {
+    let long = 3200.0;
+    let mut wrong = Vec::new();
+    for (count, crossings) in (1..=12).flat_map(|n| (3..=8).map(move |count| (count, n))) {
+        let p = woven(facing(long, 0.0), &["• "; 8], count, crossings);
+        let mut ways: Vec<_> = joined(&p).into_iter().map(|line| way(&p, line)).collect();
+        for end in ["first", "last"] {
+            let peaks: Vec<_> = (0..count).filter_map(|k| first_peak(&ways, k)).collect();
+            let both = peaks.iter().map(|arch| bends(arch)).map(|[a, b]| a.min(b));
+            let both = both.fold(0.0, f32::max);
+            let near = nearest(&ways);
+            if peaks.len() < 2 || both > 0.01 || near < 0.7 {
+                let peaks = peaks.len();
+                wrong.push(format!(
+                    "{count} lines, {crossings} times, at the {end} node: {peaks} peaks, \
+                     bent back by {both}, {near} apart"
+                ));
+            }
+            ways.iter_mut().for_each(|way| way.reverse());
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
