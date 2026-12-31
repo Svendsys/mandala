@@ -98,10 +98,14 @@ node to the node it leads to.
   out as any path's are.
 - **Paths that share a side.** The paths that leave one side of a node
   leave its one midpoint, fanned in the order they turn toward their
-  other ends. Those that end on sides facing this one ahead are seen
-  from as far behind the side as the nearest of them lies ahead of it,
-  unless a path beside them is straight; all others, from where their
-  first two glyphs end. None leaves away from where it goes: it may turn
+  other ends, as seen from where their first two glyphs end. Those that
+  end on sides facing this one ahead stand among themselves in another
+  order: as they are seen from as far behind the side as the nearest of
+  them lies ahead of it, unless a path beside them is straight. They
+  keep the places that the first view gives them all together. So where
+  a node is dragged until its path comes round into another side, that
+  path takes a new place, and the others keep their order unless its
+  end was the nearest. None leaves away from where it goes: it may turn
   from the side's normal, over the way to its other end, to the turn
   from which one arch would take it there. Each two neighbors are apart
   by the turn at which their first glyphs clear each other by their own

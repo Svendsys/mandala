@@ -1716,37 +1716,55 @@ impl Projector {
                     let (first, lead) = mates.entry(far_side(&m.3)).or_insert((m.0, m.3.lead));
                     (*first, *lead) = (m.0.min(*first), m.3.lead.max(*lead));
                 }
-                // Lines to facing sides ahead are seen from as far behind the
-                // fan as the nearest of them lies ahead of it: from the fan
-                // itself two at different depths tell as they start, from far
-                // behind as they end, and neither alone keeps them apart. A
-                // straight one runs as it is seen from the fan itself, and so
-                // are those beside it.
-                let faces = |m: &FanEnd| matches!(Sides::of(m.2.normal, m.3.normal), Sides::Facing(..));
-                let back = match fan.iter().any(|m| m.5) {
-                    true => 0.0,
-                    false => fan
-                        .iter()
-                        .filter(|m| faces(m))
-                        .map(|m| (m.3.point - m.2.point).dot(m.2.normal))
-                        .filter(|&ahead| ahead > 0.0)
-                        .fold(f32::INFINITY, f32::min),
-                };
                 let reached = |m: &FanEnd| {
                     let (_, ends) = mates[&far_side(&m.3)];
                     let to = m.3.point + m.3.normal * ends - m.2.point;
                     geometry::turn_to(m.2.normal, to - m.2.normal * reach)
                 };
-                let order = |m: &FanEnd| {
+                // That view tells a line that comes round into a side from the
+                // others, but not two to facing sides at different depths:
+                // from there these tell as they start, from far behind as they
+                // end, and neither alone keeps them apart. Among themselves
+                // they stand as seen from as far behind the fan as the nearest
+                // of them lies ahead of it, in the places that the common view
+                // gives them all together: turns seen from two points are
+                // never compared. Where a node is dragged until its line comes
+                // round into a side, that line takes a new place, and the
+                // others keep their order unless it was the nearest. A
+                // straight one runs as it is seen from the fan itself, and so
+                // are those beside it.
+                let faces = |m: &FanEnd| {
                     let (_, ends) = mates[&far_side(&m.3)];
-                    let to = m.3.point - m.2.point;
-                    let past = (to + m.3.normal * ends).dot(m.2.normal) > lead;
-                    match m.5 {
-                        true => geometry::turn_to(m.2.normal, to),
-                        false if past && faces(m) => geometry::turn_to(m.2.normal, to + m.2.normal * back),
-                        false => reached(m),
-                    }
+                    let to = m.3.point - m.2.point + m.3.normal * ends;
+                    let facing = matches!(Sides::of(m.2.normal, m.3.normal), Sides::Facing(..));
+                    m.5 || facing && to.dot(m.2.normal) > lead
                 };
+                let mut facing: Vec<&FanEnd> = fan.iter().filter(|m| faces(m)).collect();
+                let back = match fan.iter().any(|m| m.5) {
+                    true => 0.0,
+                    false => facing
+                        .iter()
+                        .map(|m| (m.3.point - m.2.point).dot(m.2.normal))
+                        .fold(f32::INFINITY, f32::min),
+                };
+                let seen = |m: &FanEnd| {
+                    let to = m.3.point - m.2.point;
+                    geometry::turn_to(m.2.normal, to + m.2.normal * back)
+                };
+                let mut places: Vec<f32> = facing.iter().map(|m| reached(m)).collect();
+                places.sort_by(f32::total_cmp);
+                let group = |m: &FanEnd| mates[&far_side(&m.3)].0;
+                facing.sort_by(|a, b| {
+                    let between = || group(a).cmp(&group(b));
+                    seen(a).total_cmp(&seen(b)).then_with(between)
+                });
+                // The lines between the same two sides share the first's place.
+                let mut placed: BTreeMap<(NodeId, usize), f32> = BTreeMap::new();
+                for alike in facing.chunk_by(|a, b| group(a) == group(b) && seen(a) == seen(b)) {
+                    let place = places[placed.len()];
+                    placed.extend(alike.iter().map(|m| ((m.0, m.1), place)));
+                }
+                let order = |m: &FanEnd| placed.get(&(m.0, m.1)).copied().unwrap_or_else(|| reached(m));
                 // One with control points of its own goes to the side of them
                 // that it bends to. Which of two such sets of lines comes
                 // first where they tie, the first line of each says.
@@ -1756,7 +1774,6 @@ impl Projector {
                 };
                 fan.sort_by(|a, b| {
                     let (x, y) = (order(a), order(b));
-                    let group = |m: &FanEnd| mates[&far_side(&m.3)].0;
                     let bent = || {
                         let lean = |m| lean(m).unwrap_or_else(|| reached(m));
                         lean(a).total_cmp(&lean(b))
