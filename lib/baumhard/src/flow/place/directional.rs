@@ -753,7 +753,8 @@ pub(super) fn place_directional(
         .collect();
     let need = needs.iter().copied().fold(0, usize::saturating_add);
     let estimate = need.saturating_add(corner_glyphs).min(cap);
-    let work = RingWork::new(&arc, widest(level_clusters), letters, line_height, estimate, cap);
+    let work =
+        RingWork::new(&arc, widest(level_clusters), letters, line_height, estimate, cap).round_an_outline();
     let (reshaping, inking) = setup_charges(&combined, shaped);
     #[cfg(test)]
     LAST_RESHAPE.with(|last| last.set(Some(reshaping)));

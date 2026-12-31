@@ -2782,3 +2782,50 @@ fn test_projection_no_connector_end_is_off_in_silence() {
     );
     assert!(100 * off <= ends, "{off} of {ends} ends are off their gap");
 }
+
+/// A connector too short for its pattern, curled round in the little room
+/// between two nodes, lays the inks that fit it and no more (#410): a
+/// single rule 72 points large between two nodes 68 apart, and one 24
+/// large between two that lie on each other. The place of its second ink
+/// was found on the first, and so of each after it, as many as a lay may
+/// hold: one blot of them, or too many for a line, which was then drawn as
+/// a far one. No ink stands where the one before it does.
+///
+/// Control: no place searched for (`mended` as `found.max(s)`), red (the
+/// second is not laid along its path).
+#[test]
+fn test_projection_a_connector_shorter_than_its_ink_lays_no_heap_of_them() {
+    let maps = [
+        ([134.0, 92.0], [-261.0, 19.0], [193.0, 77.0], 72.0),
+        ([118.0, 50.0], [-74.0, -35.0], [124.0, 120.0], 24.0),
+    ];
+    for (parent, position, child, size) in maps {
+        let p = Projected::new(load_map(json!({"nodes": [
+            node(1, None, json!({"min_size": parent})),
+            node(3, Some(1), json!({
+                "position": position,
+                "min_size": child,
+                "connector": {"content": "─", "fit": "repeat", "size": size}
+            })),
+        ]})));
+        let connector = kid(&p.doc, ident(&p.doc, 3), DocKind::Connector);
+        let Some(UnitBody::Line(state)) = p.projector.units.get(&connector).map(|u| &u.body) else {
+            panic!("the connector is a drawn line");
+        };
+        let Some(laid) = state.flows[0].placed.as_ref() else {
+            panic!("the connector of size {size} is laid along its path");
+        };
+        let glyphs = &laid.placed.glyphs;
+        assert!(
+            (1..=8).contains(&glyphs.len()),
+            "{} inks of size {size}",
+            glyphs.len()
+        );
+        for pair in glyphs.windows(2) {
+            assert!(
+                pair[0].pos.distance(pair[1].pos) > 1.0,
+                "two inks of size {size} stand on one point: {pair:?}"
+            );
+        }
+    }
+}

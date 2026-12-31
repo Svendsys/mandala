@@ -677,7 +677,7 @@ pub(in crate::flow::place) fn place_letter_ring(
         return None;
     }
     let (glyphs, _) = scaled_by(run, halves.path(0), true, &FitMode::Repeat, spacing, cap);
-    let work = Work::new(glyphs);
+    let work = Work::new(glyphs).round_an_outline();
     work.tabled([halves.path(0), halves.path(1)]);
     work.inked(run);
     let least = letters_of(&pattern.words).map_or(0.0, |(_, gap)| gap.max(0.0));

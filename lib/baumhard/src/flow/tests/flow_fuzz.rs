@@ -110,7 +110,7 @@ pub const MAX_FRAME_GLYPHS: usize = 151;
 /// glyphs, 462,479 steps. A ring's budget is scaled by the glyphs it will
 /// lay, at most its cap: in a map 65,536, by which a ring far from the
 /// origin, its glyphs reading its path a thousand times each, takes
-/// 196,608,000 steps (seed 2771). The harnesses lay it with this cap
+/// 26,214,400 steps, the most a ring may (seed 2771, #410). The harnesses lay it with this cap
 /// instead (`place_on_closed_capped`), its whole text and its whole path,
 /// so its far-out floats are still walked, over fewer glyphs; cutting its
 /// text cannot, since a path some 10²¹ long holds the cap's glyphs of any
