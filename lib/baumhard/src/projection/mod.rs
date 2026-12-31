@@ -113,6 +113,7 @@ pub mod equivalent;
 #[allow(clippy::unwrap_used)]
 pub mod tests;
 
+pub use behind::Footprint;
 pub use hit::Hit;
 pub use input::{installed_family, Dependent, ProjectionInput, Stage};
 pub use layers::{GlyphLayers, Layer, LayerChanges, CHILD_GROUP_CHANNEL, RUN_CHANNEL};
@@ -561,9 +562,16 @@ pub trait Geometry {
     fn section_rect(&self, _section: NodeId) -> Option<Rect> {
         None
     }
-    /// The visible nodes whose drawn rectangles `rect` meets, insides
-    /// overlapping (a shared edge does not count), in ascending node id.
-    fn nodes_meeting(&self, rect: Rect) -> Vec<NodeId>;
+    /// What a visible node takes up on the canvas: its drawn rectangle and
+    /// the region it hides paths by. Only its rectangle from a reader that
+    /// draws neither text nor rings, which an edit handler's double is.
+    fn footprint(&self, node: NodeId) -> Option<Footprint> {
+        self.node_rect(node).map(Footprint::from)
+    }
+    /// The visible nodes whose footprint `rect` may meet: the insides of
+    /// `rect` and of the box round a part of it overlap (a shared edge does
+    /// not count), in ascending node id.
+    fn footprints_meeting(&self, rect: Rect) -> Vec<NodeId>;
 }
 
 impl Geometry for Projector {
@@ -582,7 +590,10 @@ impl Geometry for Projector {
     fn section_rect(&self, section: NodeId) -> Option<Rect> {
         Projector::section_rect(self, section)
     }
-    fn nodes_meeting(&self, rect: Rect) -> Vec<NodeId> {
-        Projector::nodes_meeting(self, rect)
+    fn footprint(&self, node: NodeId) -> Option<Footprint> {
+        Projector::footprint(self, node)
+    }
+    fn footprints_meeting(&self, rect: Rect) -> Vec<NodeId> {
+        Projector::footprints_meeting(self, rect)
     }
 }

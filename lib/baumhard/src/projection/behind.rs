@@ -83,10 +83,11 @@
 //! long edge tries and indexes every glyph of that edge, and its label,
 //! again — O(the edge's length), not O(the glyphs under the node).
 
+use glam::Vec2;
 use rustc_hash::FxHashMap;
 
 use crate::arena::NodeId;
-use crate::document::values::ZoomWindow;
+use crate::document::values::{Shape, ZoomWindow};
 use crate::flow::{PlacedRun, Rect};
 use crate::gfx_structs::run::{GlyphRunData, RunShape};
 use crate::gfx_structs::shape::NodeShape;
@@ -331,6 +332,146 @@ pub(crate) fn bits(r: Rect) -> [u32; 4] {
 /// none of it, or none of any area.
 pub(crate) type Region = (Option<Rect>, Option<(Rect, NodeShape)>);
 
+/// What a drawn node takes up on the canvas: its drawn rectangle and its
+/// region (`Region`) — the box round its text, and the box round its
+/// rings' inks shaped by its outline, which run outside the rectangle.
+/// What a layout keeps its nodes clear of (#339), by the same region a
+/// node hides paths by. A node at an opacity of 0 has only its rectangle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Footprint {
+    /// The drawn rectangle.
+    pub rect: Rect,
+    /// The region's text part.
+    pub text: Option<Rect>,
+    /// The region's rings part.
+    pub rings: Option<(Rect, NodeShape)>,
+}
+
+impl From<Rect> for Footprint {
+    /// A node of which only the rectangle is drawn.
+    fn from(rect: Rect) -> Self {
+        Footprint {
+            rect,
+            text: None,
+            rings: None,
+        }
+    }
+}
+
+impl Footprint {
+    /// It with the inks of its rings in the box `rings`, round a node of the
+    /// outline `outline`. O(1).
+    pub fn with_rings(self, rings: Rect, outline: Shape) -> Self {
+        let rings = Some((rings, node_shape(outline)));
+        Footprint { rings, ..self }
+    }
+
+    /// Its parts, each a box and the shape that fills it.
+    fn parts(&self) -> impl Iterator<Item = (Rect, NodeShape)> {
+        let text = self.text.map(|text| (text, NodeShape::Rectangle));
+        [Some((self.rect, NodeShape::Rectangle)), text, self.rings]
+            .into_iter()
+            .flatten()
+    }
+
+    /// The box round all of it. O(1).
+    pub fn bounds(&self) -> Rect {
+        self.parts().fold(self.rect, |all, (part, _)| all.union(&part))
+    }
+
+    /// It where its rectangle's origin is `origin`, every part moved as
+    /// far as the rectangle. O(1).
+    pub fn at(&self, origin: Vec2) -> Footprint {
+        let by = origin - self.rect.origin;
+        let moved = |part: Rect| Rect::new(part.origin + by, part.size);
+        Footprint {
+            rect: Rect::new(origin, self.rect.size),
+            text: self.text.map(moved),
+            rings: self.rings.map(|(rings, shape)| (moved(rings), shape)),
+        }
+    }
+
+    /// How far it reaches past its rectangle: left and up, then right and
+    /// down, each at least 0. O(1).
+    pub fn overhang(&self) -> (Vec2, Vec2) {
+        let all = self.bounds();
+        (self.rect.origin - all.origin, all.max() - self.rect.max())
+    }
+
+    /// Whether the insides of the two meet, part by part: a shared edge
+    /// does not count. The empty corners of an ellipse's rings are no part
+    /// of it. Two ellipses are told apart by the box round either against
+    /// the shape of the other, so two that are clear only by both their
+    /// curves count as meeting. Symmetric. O(1).
+    pub fn meets(&self, other: &Footprint) -> bool {
+        self.parts().any(|a| {
+            other
+                .parts()
+                .any(|b| boxes_meet(a.0, b.0) && fills(a, b.0) && fills(b, a.0))
+        })
+    }
+
+    /// Whether the segment from `a` to `b` passes through the inside of any
+    /// part: touching an edge or a corner does not count. O(1).
+    pub fn crossed_by(&self, a: Vec2, b: Vec2) -> bool {
+        self.parts().any(|(part, shape)| match shape {
+            NodeShape::Rectangle => crosses_box(a, b, &part),
+            NodeShape::Ellipse => crosses_ellipse(a, b, &part),
+        })
+    }
+}
+
+/// Whether the insides of two boxes meet. O(1).
+fn boxes_meet(a: Rect, b: Rect) -> bool {
+    a.origin.x < b.max().x && b.origin.x < a.max().x && a.origin.y < b.max().y && b.origin.y < a.max().y
+}
+
+/// Whether `shape`, filling `within`, meets the box `rect`: what the hiding
+/// asks of a region and a glyph's box. O(1).
+fn fills((within, shape): (Rect, NodeShape), rect: Rect) -> bool {
+    let min = within.origin;
+    shape == NodeShape::Rectangle
+        || shape.intersects_local_aabb(rect.origin - min, rect.max() - min, within.size)
+}
+
+/// Whether the segment from `a` to `b` passes through the inside of
+/// `rect`: touching its edge or corner does not count. O(1).
+fn crosses_box(a: Vec2, b: Vec2, rect: &Rect) -> bool {
+    let d = b - a;
+    let (mut t0, mut t1) = (0.0_f32, 1.0_f32);
+    for (p, dp, lo, hi) in [
+        (a.x, d.x, rect.origin.x, rect.max().x),
+        (a.y, d.y, rect.origin.y, rect.max().y),
+    ] {
+        if dp == 0.0 {
+            if !(lo < p && p < hi) {
+                return false;
+            }
+            continue;
+        }
+        let (u, v) = ((lo - p) / dp, (hi - p) / dp);
+        t0 = t0.max(u.min(v));
+        t1 = t1.min(u.max(v));
+    }
+    t0 < t1
+}
+
+/// Whether the segment from `a` to `b` passes through the inside of the
+/// ellipse that fills `rect`: whether its nearest point to the center, the
+/// ellipse drawn as the unit circle, is inside. O(1).
+fn crosses_ellipse(a: Vec2, b: Vec2, rect: &Rect) -> bool {
+    let radii = rect.size / 2.0;
+    let from = (a - rect.center()) / radii;
+    let along = (b - a) / radii;
+    let square = along.length_squared();
+    let t = if square > 0.0 {
+        (-from.dot(along) / square).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (from + along * t).length_squared() < 1.0
+}
+
 /// The region of every visible node drawn at an opacity above 0, each part
 /// in a body index of its own: the text part as a rectangle, the rings part
 /// by the node's outline — so the corners of an ellipse's text, outside the ellipse, hide as the rest
@@ -368,6 +509,17 @@ impl Regions {
     /// tried in both parts).
     pub(crate) fn any_within(&self, rect: Rect, mut f: impl FnMut(NodeId) -> bool) -> bool {
         self.text.any_within(rect, &mut f) || self.rings.any_within(rect, f)
+    }
+
+    /// The nodes the box round either part of whose region `rect` meets,
+    /// insides overlapping, the shape not consulted, in no set order and
+    /// each at most twice ([`BodyIndex::meeting`]). O(the bodies tried in
+    /// both parts), plus a sort of each part's.
+    pub(crate) fn meeting(&self, rect: Rect) -> impl Iterator<Item = NodeId> {
+        self.text
+            .meeting(rect)
+            .into_iter()
+            .chain(self.rings.meeting(rect))
     }
 
     /// How many regions have been tried against a glyph's or a label's

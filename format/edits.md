@@ -249,28 +249,36 @@ names. A handler that declines says why, and the refusal names the edit.
 | Handler | Lays out |
 |---|---|
 | `flower` | each node's child nodes round it at one radius, evenly spaced, clockwise: on the full circle, the first at the top, or on a fan where the circle is blocked |
-| `cascade` | each node's descendants as a top-down tree, rows below their parents |
+| `cascade` | each node's descendants as a top-down family tree, every family centered below its own parent |
 
 A layout places no node over another drawn node — a sibling, the
-parent, or anything else on the map. The distances it tries, from
+parent, or anything else on the map. A node is its rectangle and the
+region it hides paths by: the box round its text, and the box round its
+rings, by its outline, so an ellipse's empty corners are free. The distances it tries, from
 where a node belongs, are 64 steps of 40 units, then doubling steps out
 to twice the canvas bound (about 19 more). Past the drawn nodes a probe
 meets nothing, so a clear place is found unless a drawn node reaches
 across all of them; then the node stays where it belongs.
 
 - A flower keeps its shape: every petal at one radius, evenly spaced.
+  The base radius is half the longer side of the parent, half that of
+  the largest child, and 40 units; or, where that is more, as far as the
+  parent's rings reach from its center, as far as any child's do from
+  its own, and 20 units.
   It tries each radius from the base out, 32 of them 20 units apart.
   At each radius it tries the full circle, turned by an eighth of the
   petals' spacing at a time; then fans 30°, 60°, … narrower than the
   full circle, each centered in turn on twelve directions from the top.
   The first that is clear is taken: no petal over a drawn node, a placed
-  petal or another petal, and no petal's line through any of them — the
-  straight line from the parent's center to the petal's, where it runs
-  outside the two. (A connector is drawn as a curve from the parent's
+  petal or another petal, and no petal's line through the rectangle of
+  any of them — the straight line from the parent's center to the
+  petal's, where it runs outside the two. (A connector is drawn as a curve from the parent's
   outline; the straight line stands for it.) A petal's own line longer
   than 16,384 units outside the parent and the petal is not checked,
   and an arrangement with one is not taken, so a flower round a very
-  large parent falls to the per-petal search below. A flower whose
+  large parent falls to the per-petal search below. A line may pass
+  behind a node's rings, but an arrangement where one does gives way to
+  any at the same radius where none does. A flower whose
   parent sits close above another node so becomes a fan that leaves a
   gap where that node is.
 
@@ -289,14 +297,41 @@ across all of them; then the node stays where it belongs.
   Only when no such arrangement is clear does each petal move outward
   along its own ray, by those distances, until it is clear of drawn
   nodes, placed petals, its parent's connector and what the run keeps.
-- A cascade row moves as a whole and keeps its spacing. It tries each
-  of those depths below where it belongs. At each depth it tries
-  straight below first, then 40 units right, 40 left, 80 right, 80
-  left, and so on to 16 steps each way. A single node never leaves its
-  row.
+- A cascade lays out the whole tree below its node as a family tree.
+  Every family stands centered under its own parent, and the nodes of one
+  generation, families in the order of their parents, have the tops of
+  what they draw, rings included, on one line. Siblings are 40 units
+  apart, and two families of one generation 80; where rings leave less
+  than 20 units between siblings, or 40 between families, they stand as
+  much farther apart as leaves that. Subtrees are set side by side
+  generation by generation, so a wide family may reach under a neighbor
+  that has no children. Where a node hangs lower than a parent beside it,
+  that parent's outer lines keep clear of it, which may set the two
+  farther apart.
 
-What is drawn is asked of the projector's index of drawn rectangles, a
-query at a time. A run keeps only the nodes it moves, the rectangles
+  A generation that draws nothing above its nodes' rectangles is at least
+  80 units below the one above, or 20 below its rings where those reach
+  farther. Any other leaves at least 120 units clear between the lowest
+  the generation above draws and the highest it draws, so the lines pass
+  above its rings, not behind them. The space grows with the widest
+  family: its outermost child is at least 45 units down for every 100 it
+  is to the side, and far enough for its line to leave the bottom of its
+  parent and enter its own top. That is enough for lines that choose
+  their own sides; one whose `anchors` the map sets may still pass behind
+  a sibling. Only a tree of one generation, of at most four nodes that
+  draw nothing outside their rectangles, keeps the 80 units however wide
+  they are.
+
+  Where something is in the way, all that is below the node moves as a
+  whole and keeps its shape. It is tried where it belongs and then farther
+  down by those distances, and at each depth straight below first, then
+  40 units right, 40 left, 80 right, 80 left, and so on to 16 steps each
+  way. To the side its first lines are longer, so a step there counts only
+  from the depth on that leaves them the room above. No row leaves its
+  parent, and no node its row.
+
+What is drawn is asked of the projector's indices of drawn rectangles and
+regions, a query at a time. A run keeps only the nodes it moves, what
 it has placed and the lines and connectors above, each kept line in
 pieces of about 256 units — at most 128 of them: the whole line up to
 32,768 units, else 64 in each of its two end stretches — filed in
@@ -312,7 +347,7 @@ is put, overlap or not.
 
 A handler places what is drawn: a hidden node, or one under a fold, is
 left where it is, and takes no place in the layout — a flower of
-twelve children with one hidden has eleven petals, and a cascade row
+twelve children with one hidden has eleven petals, and a cascade
 leaves no gap for it. A position a layout computes past the canvas
 bound (a magnitude of 1e9) is pinned at the bound; the edit is not
 refused.

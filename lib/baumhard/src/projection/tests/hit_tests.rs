@@ -559,15 +559,15 @@ fn test_projection_nodes_in_agrees_with_a_scan_of_every_body() {
     );
 }
 
-/// `Projector::nodes_meeting` answers as a scan of every body's drawn
-/// rectangle would: insides overlapping, a shared edge not, and the
+/// Of nodes with neither text nor rings, `Projector::footprints_meeting`
+/// answers as a scan of every body's drawn rectangle would: insides overlapping, a shared edge not, and the
 /// outline shape not consulted — an ellipse's corners count. Over random
 /// maps and rectangles, and rectangles that only touch a body's edge.
 ///
 /// Control: answered by `nodes_in`, the shape test and the inclusive
 /// edges disagree with the scan.
 #[test]
-fn test_projection_nodes_meeting_agrees_with_a_scan_of_every_rectangle() {
+fn test_projection_footprints_meeting_agrees_with_a_scan_of_every_rectangle() {
     let mut rng = Lcg(0x6eed);
     let (mut asked, mut found_any, mut edges) = (0, 0, 0);
     for _ in 0..12 {
@@ -603,7 +603,7 @@ fn test_projection_nodes_meeting_agrees_with_a_scan_of_every_rectangle() {
                 .collect();
             want.sort_unstable();
             assert_eq!(
-                p.projector.nodes_meeting(rect),
+                p.projector.footprints_meeting(rect),
                 want,
                 "rectangles meeting {rect:?}"
             );
@@ -614,6 +614,65 @@ fn test_projection_nodes_meeting_agrees_with_a_scan_of_every_rectangle() {
     assert!(
         edges > 0 && found_any > asked / 4 && found_any < asked,
         "hits and misses: {found_any} of {asked}"
+    );
+}
+
+/// `Projector::footprints_meeting` finds a node by its text's box and its
+/// rings' as by its rectangle (#339): as a scan of the box round each part
+/// of every node's footprint would, over nodes with rings, and rectangles
+/// about as large as the rings are wide.
+///
+/// Control: with only the drawn rectangles asked, or only one part of the
+/// regions, a rectangle inside a ring finds nothing.
+#[test]
+fn test_projection_footprints_meeting_finds_a_node_by_its_rings_and_text() {
+    let _faces = crate::util::test_faces::any_face();
+    let mut rng = Lcg(0x7eed);
+    let nodes: Vec<_> = (1..=30)
+        .map(|i| {
+            let fields = json!({
+                "position": [rng.coord(-1500, 1500), rng.coord(-1500, 1500)],
+                "min_size": [rng.coord(1, 300), rng.coord(1, 300)],
+                "shape": if rng.below(2) == 0 { json!("ellipse") } else { json!({"rectangle": {"radius": 0}}) },
+                "frame": {"inset": rng.coord(5, 80), "rings": [
+                    {"fit": "repeat", "size": 0.25, "spans": [{"text": "·"}]}
+                ]},
+                "sections": [{"offset": [-rng.coord(0, 200), 0.0], "spans": [{"text": "words"}]}],
+            });
+            node(i, None, fields)
+        })
+        .collect();
+    let doc = load_map(json!({ "nodes": nodes }));
+    let ids: Vec<NodeId> = (1..=30).map(|i| ident(&doc, i)).collect();
+    let p = Projected::new(doc);
+    let footprints: Vec<_> = ids
+        .iter()
+        .map(|&id| (id, p.projector.footprint(id).unwrap()))
+        .collect();
+    let meets = |a: Rect, b: Rect| {
+        a.origin.x < b.max().x && b.origin.x < a.max().x && a.origin.y < b.max().y && b.origin.y < a.max().y
+    };
+    let (mut by_rings, mut by_text, mut none) = (0, 0, 0);
+    for _ in 0..600 {
+        let at = Vec2::new(rng.coord(-1700, 1700), rng.coord(-1700, 1700));
+        let rect = Rect::new(at, Vec2::splat(rng.coord(1, 60)));
+        let mut want: Vec<NodeId> = Vec::new();
+        for (id, f) in &footprints {
+            let rings = f.rings.expect("each has rings").0;
+            let text = f.text.expect("each has text");
+            if [f.rect, text, rings].into_iter().any(|part| meets(rect, part)) {
+                want.push(*id);
+                by_rings += usize::from(!meets(rect, f.rect) && !meets(rect, text));
+                by_text += usize::from(!meets(rect, f.rect) && !meets(rect, rings));
+            }
+        }
+        want.sort_unstable();
+        assert_eq!(p.projector.footprints_meeting(rect), want, "meeting {rect:?}");
+        none += usize::from(want.is_empty());
+    }
+    assert!(
+        by_rings > 20 && by_text > 5 && none > 20,
+        "every kind: {by_rings}, {by_text} and {none}"
     );
 }
 
@@ -930,7 +989,7 @@ fn test_projection_a_query_past_the_cells_tries_every_body() {
         );
         assert_eq!(p.projector.nodes_in(rect), every, "a rubber band over {rect:?}");
         assert_eq!(
-            p.projector.nodes_meeting(rect),
+            p.projector.footprints_meeting(rect),
             every,
             "rectangles meeting {rect:?}"
         );
@@ -1080,7 +1139,7 @@ fn test_projection_a_query_that_is_no_rectangle_finds_nothing() {
     for (what, rect) in reaching {
         assert_eq!(p.projector.nodes_in(rect), every, "a rubber band {what}");
         assert_eq!(
-            p.projector.nodes_meeting(rect),
+            p.projector.footprints_meeting(rect),
             every,
             "a layout's rectangle {what}"
         );
@@ -1092,7 +1151,7 @@ fn test_projection_a_query_that_is_no_rectangle_finds_nothing() {
             "a rubber band with {what}"
         );
         assert_eq!(
-            p.projector.nodes_meeting(rect),
+            p.projector.footprints_meeting(rect),
             Vec::<NodeId>::new(),
             "a layout's rectangle with {what}"
         );
