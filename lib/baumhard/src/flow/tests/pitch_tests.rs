@@ -1681,7 +1681,7 @@ fn test_flow_pitched_reaches_its_gaps_where_a_path_folds() {
 /// A gap between two inks is reached where the path folds back on itself
 /// (#410), or the lay says that it is uneven: along 400 paths of three legs
 /// 20 to 200 long, each running back within 46° of the way the one before
-/// it came, straight or bent, dots with a gap of [`GAP`]. Read between the
+/// it came, straight or bent, dots with a gap of `GAP`. Read between the
 /// placed ink boxes, no lay is further than half a point off the gap most
 /// of it keeps without saying so, and none by more than its gap and its
 /// ink; and no more than 80 are off by so much at all, 73 as this is
