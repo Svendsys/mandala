@@ -91,6 +91,11 @@ fn leaves(way: &[Vec2], normal: Vec2) -> f32 {
 /// below their parent's foot and the row's middle `aside` of the parent's; the
 /// connectors draw `content` from the parent's bottom to each child's top.
 fn row(count: usize, gap: f32, apart: f32, aside: f32, content: &str) -> Projected {
+    Projected::new(load_map(row_map(count, gap, apart, aside, content)))
+}
+
+/// The map of [`row`].
+fn row_map(count: usize, gap: f32, apart: f32, aside: f32, content: &str) -> Value {
     let square = json!({"min_size": [60.0, 60.0], "sections": []});
     let first = merged(square.clone(), json!({"position": [-30.0, -60.0]}));
     let mut nodes = vec![node(1, None, first)];
@@ -100,7 +105,7 @@ fn row(count: usize, gap: f32, apart: f32, aside: f32, content: &str) -> Project
         let own = json!({"position": [x - 30.0, gap], "connector": line});
         nodes.push(node(10 + k as u32, Some(1), merged(square.clone(), own)));
     }
-    Projected::new(load_map(json!({ "nodes": nodes })))
+    json!({ "nodes": nodes })
 }
 
 /// The connector of each child of [`row`], in order.
@@ -373,6 +378,69 @@ fn test_projection_the_lines_of_a_row_open_like_a_spray() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// No line of words leaves away from where it goes: beside a row the fan
+/// narrows for that as one of marks does, though a narrower one starts its
+/// words farther out.
+///
+/// Control: a fan of words that narrows to three quarters only, red.
+#[test]
+fn test_projection_a_fan_of_words_turns_no_line_away() {
+    let (mut away, mut turned) = (Vec::new(), 0);
+    for count in [3, 5, 7, 9] {
+        for gap in [160.0, 320.0, 640.0] {
+            for aside in [0.0, 400.0, 900.0] {
+                let p = row(count, gap, 120.0, aside, "a time to plant ✦ ");
+                for (k, line) in spray(&p, count).iter().enumerate() {
+                    let [from, to] = [0, 1].map(|k| line.attach[k].expect("an end").point.x);
+                    let turn = line.fans[0].turn.to_degrees();
+                    // Down is ahead, so a turn to the right is a negative one.
+                    let toward = -turn * (to - from).signum();
+                    turned += usize::from(toward > 1.0);
+                    if (to - from).abs() > 5.0 && toward < -1.0 {
+                        away.push(format!("{count} at {gap}, {aside} aside: {k} by {turn}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        turned > 100,
+        "precondition: {turned} lines turn toward their ends"
+    );
+    assert!(away.is_empty(), "{}", away.join("\n"));
+}
+
+/// A line is held out as far as its own two neighbors need: one of large
+/// marks at the edge of a fan moves the line beside it, and none further in.
+///
+/// Control: every line held out for the widest mark of the fan, red.
+#[test]
+fn test_projection_a_large_mark_holds_out_only_the_lines_beside_it() {
+    let holds = |large: bool| -> Vec<f32> {
+        let mut map = row_map(6, 320.0, 120.0, 0.0, "✦");
+        if large {
+            map["nodes"][1]["connector"]["size"] = json!(42.0);
+        }
+        let p = Projected::new(load_map(map));
+        spray(&p, 6).iter().map(|line| line.fans[0].hold).collect()
+    };
+    let (small, large) = (holds(false), holds(true));
+    assert!(
+        large[0] > 1.5 * small[0],
+        "precondition: {large:?} against {small:?}"
+    );
+    assert!(
+        large[1] > 1.2 * small[1],
+        "the one beside it: {large:?} against {small:?}"
+    );
+    for k in 2..6 {
+        assert!(
+            (large[k] - small[k]).abs() < 0.1,
+            "line {k}: {large:?} against {small:?}"
+        );
+    }
+}
+
 /// A child carried round its parent turns the lines of the row without a
 /// jump, except where it changes their order; an update draws what a fresh
 /// load would.
@@ -569,6 +637,9 @@ fn test_projection_the_lines_of_a_row_of_mixed_widths_stand_clear() {
 
 /// Four children whose tops stand 36 apart at most, the outermost deeper than
 /// the one beside it: no line crosses another.
+///
+/// Control: siblings put in order by where each line ends, not at the level at
+/// which the nearer one does, red.
 #[test]
 fn test_projection_a_line_to_a_deeper_top_passes_its_sibling() {
     let blank =
@@ -591,10 +662,13 @@ fn test_projection_a_line_to_a_deeper_top_passes_its_sibling() {
 
 /// Where the tops of a row stand uneven, by up to 40 and by up to 120, each
 /// line is still one gesture, and none crosses its sibling but in the rows
-/// named here. In each of those the outer child of two lies so much deeper, or
-/// so little further out, that the straight way to it runs through the top of
-/// the nearer or right at it: to go round below runs through the nearer child,
-/// and to go round above takes a line laid flat and then dropped.
+/// named here: one of the 450 whose tops differ by 40 at most, ten of the 600
+/// by 120. In each of those the outer child of two lies so much deeper, or so
+/// little farther out, that the straight way to it runs through the top of the
+/// nearer or right at it: to go round below runs through the nearer child, and
+/// to go round above takes a line laid flat and then dropped.
+///
+/// Control: siblings put in order by where each line ends, red.
 #[test]
 fn test_projection_the_lines_of_a_row_of_uneven_tops_stand_clear() {
     let (marks, words) = ("\u{2726} \u{b7} ", "a time to plant ");

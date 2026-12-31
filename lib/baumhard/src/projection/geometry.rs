@@ -68,10 +68,8 @@ const HANDLE_SHARE: f32 = 0.5523;
 pub(crate) const SPLAY_CAP: f32 = 40.0 * std::f32::consts::PI / 180.0;
 
 /// The least share of an even fan's step a fan narrows to so that no path
-/// leaves away from where it goes (#450): half, and three quarters where one
-/// of them is a line of words, which a narrower step holds out much farther.
+/// leaves away from where it goes (#450).
 const NARROWED: f32 = 0.5;
-const NARROWED_WORDS: f32 = 0.75;
 
 /// How a path leans toward its other end, where that lies far aside and
 /// little ahead (#450), all in radians. It leaves [`SHORT_OF_WAY`] short of
@@ -242,8 +240,7 @@ fn held_out(step: f32, widest: f32, clear: f32) -> f32 {
 /// from it — the fan narrowed to hold it. No path leaves away from where it
 /// goes: each keeps within its `range`. The step narrows where the even
 /// fan's leaves one of them no turn there, as little as gives each one, and
-/// no further than [`NARROWED`] of it, or [`NARROWED_WORDS`] where `words`
-/// says that one of them is a line of words; where even that finds none, all
+/// no further than [`NARROWED`] of it; where even that finds none, all
 /// ranges give way alike. Within that, each stands as near its place in the
 /// even fan as it can, or its own `lean`, where that is further the way it
 /// goes; where one leans past the cap, the even fan opens on that side as
@@ -402,7 +399,7 @@ pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, f32)> {
     // The widest step, up to the even fan's, at which each path has a turn in
     // its range; where even the narrowest finds none, all ranges give way by
     // as little as lets it.
-    let floor = even * if words { NARROWED_WORDS } else { NARROWED };
+    let floor = even * NARROWED;
     let step = most(&mut |step| step <= floor || packed(step, even, 0.0), floor, even);
     let tight = most(&mut |t| packed(step, even, anywhere - t), 0.0, anywhere);
     if !packed(step, even, anywhere - tight) {
