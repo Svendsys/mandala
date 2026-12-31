@@ -492,6 +492,8 @@ struct DrawnPath {
     /// Whether it is one straight segment, which leaves and arrives along
     /// its own line rather than its sides' normals.
     straight: bool,
+    /// How often it asks the lines beside it to cross.
+    crossings: u8,
     /// The zoom window its body renders in.
     zoom: Option<ZoomWindow>,
     /// Its label as laid, if it has one: the box round its text's cells
@@ -620,6 +622,11 @@ fn drawn_paths(doc: &Document) -> (Vec<DrawnPath>, Frames, f32) {
                                 Some(DocElement::Connector(c)) => c.path.straight,
                                 Some(DocElement::Link(l)) => l.path.straight,
                                 _ => false,
+                            },
+                            crossings: match doc.get(element) {
+                                Some(DocElement::Connector(c)) => c.path.crossings,
+                                Some(DocElement::Link(l)) => l.path.crossings,
+                                _ => 0,
                             },
                         });
                     }
@@ -754,6 +761,13 @@ fn nearest_between(a: &[Ink], b: &[Ink], within: f32) -> (f32, Option<Vec2>) {
     best
 }
 
+/// Whether any line between the two nodes `ends` asks the lines there to
+/// cross, which then all do (#443).
+fn cross(paths: &[DrawnPath], [a, b]: [NodeId; 2]) -> bool {
+    let between = |p: &&DrawnPath| p.ends == [a, b] || p.ends == [b, a];
+    paths.iter().filter(between).any(|p| p.crossings > 0)
+}
+
 fn median(mut v: Vec<f32>) -> f32 {
     v.sort_by(f32::total_cmp);
     v.get(v.len() / 2).copied().unwrap_or(0.0)
@@ -821,11 +835,13 @@ struct End {
 ///   the midpoint, within half a pixel, and its end glyph lies in the cone
 ///   between the normal and its turn, which is at most 40°. The last two
 ///   letters of a line of words sit off the midpoint by at most half a step
-///   each, in place of the step's direction: no two letters are as tall;
+///   each, in place of the step's direction, and a fanned one's end letter
+///   off its cone by as much: no two letters are as tall;
 /// - **(h)** where paths share a side, no glyph of one comes nearer a
 ///   glyph of another than ×0.8 their own gap, anywhere along either
 ///   (rule 4: "no glyph overlaps", ruled on #326 to hold over the whole
-///   path);
+///   path). Lines that cross on purpose (#443) pass between each other's
+///   glyphs, so of two such none overlaps, and no more is asked;
 /// - **(j)** the paths of one style (glyph, face, size) are gapped within
 ///   ±10% of their mean ink gap (rule 5, its pitch read as the gap
 ///   between inks, box to box, as ruled on #326). The lines of words of
@@ -850,7 +866,7 @@ struct End {
 #[test]
 fn test_maps_hold_the_connector_rules() {
     let mut faults: Vec<String> = Vec::new();
-    let (mut measured, mut fanned, mut held, mut worded) = (0, 0, 0, 0);
+    let (mut measured, mut fanned, mut held, mut worded, mut crossed) = (0, 0, 0, 0, 0);
     // Which `UNROUTED` entries a pair of paths that share a side met.
     let mut visited = vec![false; UNROUTED.len()];
     for (name, path) in connector_maps() {
@@ -980,7 +996,11 @@ fn test_maps_hold_the_connector_rules() {
                     .acos()
                     .to_degrees();
                 let off = end.start.distance(end.mid) * zoom;
-                if off > 0.5 || cone > end.turn + 0.5 + raster_degrees(reach.length()) || end.turn > 40.01 {
+                let mut slack = 0.5 + raster_degrees(reach.length());
+                if p.words {
+                    slack += (0.5 * pitch[end.path]).atan2(reach.length()).to_degrees();
+                }
+                if off > 0.5 || cone > end.turn + slack || end.turn > 40.01 {
                     faults.push(format!(
                         "(g) {tag}: fanned {:.1}°, starts {off:.2}px off its side's midpoint, its end glyph {cone:.1}° off the normal",
                         end.turn
@@ -1021,6 +1041,19 @@ fn test_maps_hold_the_connector_rules() {
                     let gap = own[ea.path].max(own[eb.path]);
                     let (pa, pb) = (&paths[ea.path], &paths[eb.path]);
                     let (nearest, at) = nearest_between(&pa.inks, &pb.inks, gap);
+                    let same = pa.ends == pb.ends || pa.ends == [pb.ends[1], pb.ends[0]];
+                    if same && cross(&paths, pa.ends) {
+                        crossed += 1;
+                        if nearest <= 0.0 {
+                            faults.push(format!(
+                                "(h) {name} {} and {}: they cross, and their glyphs meet at {:.0?}",
+                                pa.name,
+                                pb.name,
+                                at.unwrap_or_default()
+                            ));
+                        }
+                        continue;
+                    }
                     let listed = UNROUTED.iter().position(|&(map, x, y)| {
                         map == name && ((x == pa.name && y == pb.name) || (x == pb.name && y == pa.name))
                     });
@@ -1074,8 +1107,8 @@ fn test_maps_hold_the_connector_rules() {
         ));
     }
     assert!(
-        measured > 0 && fanned > 0 && held > 0 && worded > 0,
-        "precondition: ends are measured ({measured}), some fanned ({fanned}), some held out ({held}) and some a line of words' ({worded})"
+        measured > 0 && fanned > 0 && held > 0 && worded > 0 && crossed > 0,
+        "precondition: ends are measured ({measured}), some fanned ({fanned}), some held out ({held}), some a line of words' ({worded}) and some lines cross ({crossed})"
     );
     faults.sort();
     assert!(
