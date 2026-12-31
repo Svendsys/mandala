@@ -12,6 +12,7 @@
 //! is the console's word for "set nothing here": the field inherits, as
 //! a key a file leaves out does.
 
+use baumhard::document::bounds::MAX_CROSSINGS;
 use baumhard::document::format;
 use baumhard::document::ids::Document;
 use baumhard::document::values::{
@@ -222,6 +223,13 @@ pub(crate) fn anchors(text: &str) -> Result<(Anchor, Anchor), String> {
         format!("'{text}' is not two anchors: `<from>,<to>`, each `auto`, `top`, `right`, `bottom` or `left`")
     })?;
     Ok((anchor(from.trim())?, anchor(to.trim())?))
+}
+
+/// How often a path crosses the lines beside it: a whole number a byte
+/// holds. The bound is the writer's, whose refusal names the field.
+pub(crate) fn crossings(text: &str) -> Result<u8, String> {
+    text.parse::<u8>()
+        .map_err(|_| format!("'{text}' is not a whole number from 0 to {MAX_CROSSINGS}"))
 }
 
 /// A label's place along its path: a number from 0 (its start) to 1 (its

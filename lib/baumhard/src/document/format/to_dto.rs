@@ -886,6 +886,7 @@ impl<'a> Saver<'a> {
             control_points: control_points(&connector.path),
             straight: connector.path.straight.then_some(true),
             far: connector.path.far.then_some(true),
+            crossings: (connector.path.crossings > 0).then_some(connector.path.crossings),
             visible: (!connector.path.visible).then_some(false),
             zoom: Self::zoom(connector.path.zoom),
             spans,
@@ -991,6 +992,7 @@ impl<'a> Saver<'a> {
             control_points: control_points(&link.path),
             straight: link.path.straight.then_some(true),
             far: link.path.far.then_some(true),
+            crossings: (link.path.crossings > 0).then_some(link.path.crossings),
             visible: (!link.path.visible).then_some(false),
             zoom: Self::zoom(link.path.zoom),
             spans,
@@ -1171,6 +1173,7 @@ fn default_path() -> PathData {
         control_points: Vec::new(),
         straight: false,
         far: false,
+        crossings: 0,
         visible: true,
         zoom: None,
     }

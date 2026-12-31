@@ -1230,6 +1230,14 @@ impl ArcPath {
         ArcPath::from_stretches(stretches, origin, 0.0)
     }
 
+    /// How far along the path, opened from `curves`, the one of index `k`
+    /// begins: its end, past the last. O(`k`).
+    pub(crate) fn begins(&self, curves: &[Curve], k: usize) -> f32 {
+        let before = curves.iter().take(k);
+        let kept = before.filter(|c| !matches!(c, Curve::Line(a, b) if a == b));
+        self.starts.get(kept.count()).copied().unwrap_or(self.length)
+    }
+
     /// The path walked from its end to its start, through the tables it
     /// was built with: it builds none of its own
     /// ([`table_samples`](Self::table_samples) is 0).

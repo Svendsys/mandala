@@ -745,6 +745,8 @@ mod tests {
             between,
             [
                 "blake.mandala.json",
+                "braids.mandala.json",
+                "cords.mandala.json",
                 "dickinson.mandala.json",
                 "ecclesiastes.mandala.json",
                 "family.mandala.json",

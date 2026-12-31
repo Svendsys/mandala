@@ -150,6 +150,7 @@ fn rich_path() -> PathData {
         control_points: vec![Vec2::new(1.0, 2.0), Vec2::new(3.0, 4.0)],
         straight: false,
         far: false,
+        crossings: 0,
         visible: true,
         zoom: None,
     }
@@ -836,6 +837,13 @@ pub fn do_document_path_ops_write_their_field() {
         case("SetFar", &p, DocMutation::Path(PathOp::SetFar(true)), &s, |e| {
             path(e).far = true
         });
+        case(
+            "SetCrossings",
+            &p,
+            DocMutation::Path(PathOp::SetCrossings(3)),
+            &s,
+            |e| path(e).crossings = 3,
+        );
         let zoom = Some(ZoomWindow {
             min: Some(1.0),
             max: Some(2.0),

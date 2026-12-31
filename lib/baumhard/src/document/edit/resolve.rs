@@ -413,6 +413,7 @@ fn path_op(dto: &PathOpDto, names: Names<'_>) -> Resolved<PathOp> {
             to: Vec2::from(*to),
         },
         PathOpDto::SetFar(value) => PathOp::SetFar(*value),
+        PathOpDto::SetCrossings(value) => PathOp::SetCrossings(*value),
         PathOpDto::SetVisible(value) => PathOp::SetVisible(*value),
         PathOpDto::SetZoom(value) => PathOp::SetZoom(opt(value, zoom)?),
     })

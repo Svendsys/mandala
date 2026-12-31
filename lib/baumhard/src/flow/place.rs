@@ -132,7 +132,7 @@ use crate::document::resolve::{ResolvedRing, ResolvedText};
 use crate::document::values::{Direction, FitMode, LineSpan, Rgba, StartPoint};
 use crate::flow::curve::Curve;
 use crate::flow::leftward;
-use crate::flow::outline::Outline;
+use crate::flow::outline::{Outline, Rect};
 use crate::flow::path::ArcPath;
 use crate::flow::shape::{reshape, GlyphMetrics, Ink, ShapedRun, FILLER_SPAN};
 use crate::flow::span::{point_size, LINE_HEIGHT_FACTOR};
@@ -860,6 +860,26 @@ pub(crate) struct Trace {
     /// than its cap lets it lay ([`RingWork::capped`], #316): what draws a
     /// line at its two ends alone.
     pub(crate) capped: bool,
+    /// For a line laid with a label that is free to move along it
+    /// ([`Clearings::free`]), the point of its path the label stands at;
+    /// `None` for one in an eye that kept its place.
+    pub(crate) seat: Option<Vec2>,
+}
+
+/// What a line of words laid along an open path lays nothing over (#443).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Clearings<'a> {
+    /// The curves, by their index, along which it opens for a line that
+    /// crosses it, in their order.
+    pub(crate) openings: &'a [std::ops::Range<usize>],
+    /// The boxes of labels' letters.
+    pub(crate) labels: &'a [Rect],
+    /// Where the first of `labels` is free to move along the path: the
+    /// point of the path it stands at, and how far from that its middle is.
+    pub(crate) free: Option<(Vec2, Vec2)>,
+    /// Whether that one stands in an eye of lines that cross, and keeps its
+    /// place there but where it has no word beside it.
+    pub(crate) in_eye: bool,
 }
 
 /// What a text frame's last resorts — a `Fit` frame's shrink, then the
@@ -3283,14 +3303,42 @@ pub(crate) fn place_on_open_capped(
     flow: &ResolvedText,
     fs: &mut FontSystemLease,
     cap: usize,
+    trace: Option<&mut Trace>,
+) -> (Option<ShapedRun>, PlacedRun) {
+    place_on_open_parted(
+        run,
+        curve,
+        Clearings::default(),
+        fit,
+        spacing,
+        flow,
+        fs,
+        cap,
+        trace,
+    )
+}
+
+/// [`place_on_open_capped`], a line of letters that repeats laying nothing
+/// where it is `clear` (#443): it opens there for a line that crosses it or
+/// for a label, between two of its words.
+#[allow(clippy::too_many_arguments)] // `place_on_open_capped`'s, and the openings.
+pub(crate) fn place_on_open_parted(
+    run: &ShapedRun,
+    curve: &(impl AsRef<[Curve]> + ?Sized),
+    clear: Clearings<'_>,
+    fit: &FitMode,
+    spacing: f32,
+    flow: &ResolvedText,
+    fs: &mut FontSystemLease,
+    cap: usize,
     mut trace: Option<&mut Trace>,
 ) -> (Option<ShapedRun>, PlacedRun) {
     if matches!(fit, FitMode::Repeat) && run.glyphs.iter().any(|glyph| glyph.letter) {
         let curves = curve.as_ref();
         let spacing = open_spacing(spacing);
         let cap = cap.min(placed_cap());
-        let laid =
-            halves::letters::place_letter_line(run, curves, spacing, flow, fs, cap, trace.as_deref_mut());
+        let trace = trace.as_deref_mut();
+        let laid = halves::letters::place_letter_line(run, curves, clear, spacing, flow, fs, cap, trace);
         if let Some(laid) = laid {
             let laid = (None, laid);
             #[cfg(test)]

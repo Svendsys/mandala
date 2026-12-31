@@ -354,6 +354,27 @@ impl ShapedBox {
         }
         out
     }
+
+    /// The box round what its glyphs ink ([`laid_ink`]), from the box's
+    /// top-left. `None` for a box that draws none.
+    ///
+    /// Cost: O(its glyphs) lookups in the caches of what glyphs ink.
+    pub(crate) fn ink_box(&self, fs: &mut FontSystem) -> Option<Rect> {
+        let mut cache = SwashCache::new();
+        let mut out: Option<Rect> = None;
+        for line in self.buffer.layout_runs() {
+            let cell = (line.line_y - line.line_top, line.line_height);
+            for glyph in line.glyphs {
+                let Some(ink) = laid_ink(fs, &mut cache, glyph, cell) else {
+                    continue;
+                };
+                let at = Vec2::new(glyph.x, line.line_y);
+                let ink = Rect::new(at + ink.min, ink.max - ink.min);
+                out = Some(out.map_or(ink, |r| r.union(&ink)));
+            }
+        }
+        out
+    }
 }
 
 /// What becomes of a flow's paragraph separators

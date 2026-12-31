@@ -124,6 +124,7 @@ fn new_path() -> PathData {
         control_points: Vec::new(),
         straight: false,
         far: false,
+        crossings: 0,
         visible: true,
         zoom: None,
     }
