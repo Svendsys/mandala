@@ -241,6 +241,8 @@ fn test_the_single_line_keys_are_mains() {
     session.apply_action(&Action::LabelEditCursorEnd);
     assert_eq!(session.apply_action(&Action::LabelEditInsertSpace), Edit::Text);
     session.apply_action(&Action::LabelEditCursorLeft);
+    session.apply_action(&Action::LabelEditCursorLeft);
+    session.apply_action(&Action::LabelEditCursorRight);
     assert_eq!(session.apply_action(&Action::LabelEditDeleteBack), Edit::Text);
     assert_eq!(session.type_key(&Key::Character(SmolStr::new("\t"))), Edit::None);
     assert_eq!(
