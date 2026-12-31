@@ -55,7 +55,7 @@ fn asking(stand: Stand, texts: &[&'static str], count: usize, crossings: usize) 
 
 /// Where two ways cross, in the order the first comes to them, and how far
 /// along it each lies.
-fn crosses(a: &[Vec2], b: &[Vec2]) -> Vec<(Vec2, f32)> {
+pub(super) fn crosses(a: &[Vec2], b: &[Vec2]) -> Vec<(Vec2, f32)> {
     let mut gone = 0.0;
     let mut out: Vec<(Vec2, f32)> = Vec::new();
     for one in a.windows(2) {

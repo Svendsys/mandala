@@ -1957,7 +1957,14 @@ the layers to learn what the document is, and nothing flows back.
   points, one cubic between each two. The paths that leave one side of
   a node share its midpoint, fanned by the turn that clears their first
   glyphs, at most 40°, and held out past the point where the cap leaves
-  them too close (`Projector::junctions`, keyed by node and side). Along
+  them too close (`Projector::junctions`, keyed by node and side). None
+  leaves away from where it goes (`geometry::range`), one whose way is
+  much further aside than ahead leans toward it at both ends
+  (`geometry::lean`), one that has to come round into a side a quarter
+  turned leans there and reaches further (`geometry::lean_round`), and
+  between two facing sides a handle stops short
+  of the room ahead, so no line runs back (`geometry::path_through`,
+  #450). Along
   their whole length they keep clear of each other: two that would come
   too near turn toward their other ends sooner (`geometry::untangle`).
   Those between the same two sides of the same two nodes run side by side
@@ -2024,13 +2031,15 @@ the layers to learn what the document is, and nothing flows back.
     (`Projector::whole`, `projection/whole.rs`: the ink of its glyphs,
     its label, and the way between glyphs, on the same grid), for words
     with a line through them read as struck out: of the ways that meet
-    the least of all else, the one with the fewest texts struck, looked
+    the least of all else, the one with the fewest texts struck and, less
+    of a flaw, with the fewest of its beats on a glyph of a line, looked
     for within a budget of its own (`MOST_ASKS`). No line is laid by
     where a voice is, so this starts no cascade either. The box round
     every place a node's voices looked at is kept (`Projector::looks`),
     and a region, such a text or a line that comes or goes there leans
     that node's voices again, and no other's. A trail may pass behind a
-    node, and may cross a line elsewhere.
+    node, and may cross a line elsewhere, its beats between the line's
+    glyphs.
 
   The words read the other node's text (`Text` of its section), so an
   edit there re-shapes them and nothing else of the map. A far voice

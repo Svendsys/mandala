@@ -1684,12 +1684,13 @@ fn test_the_untangle_ceiling_is_overshot_by_one_lane_at_most() {
     // ceiling, since that is what cuts it. The failing inputs are the
     // ceiling taken from once a round, after every lane of it is sampled,
     // and samples not counted.
-    use crate::projection::geometry::{untangle, Lane, UNTANGLE_SAMPLED};
+    use crate::projection::geometry::{untangle, Lane, Sides, UNTANGLE_SAMPLED};
     use glam::Vec2;
     let lanes: Vec<Lane> = (0..128)
         .map(|k| Lane {
             start: (Vec2::new(k as f32, 0.0), Vec2::Y, 0.0),
             hold: 0.0,
+            sides: Sides::Alike,
             end: (Vec2::new(k as f32, 2000.0), -Vec2::Y, 0.0),
             via: Vec::new(),
             width: 0.01,

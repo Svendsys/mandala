@@ -86,32 +86,54 @@ node to the node it leads to.
   joined without a kink. An end's handle reaches 0.5523 of how far the
   curve's other end lies along it, and at least a third of the curve's
   chord: between facing sides an S as deep as the sides are apart,
-  between a side and one turned a quarter from it a round bend. A
+  between a side and one turned a quarter from it a round bend; where the
+  curve has to come round into such a side, at least 0.6 of the chord.
+  Between
+  two facing sides, where the other lies ahead, a handle takes no more
+  than three quarters of the room between them, whichever way it leaves:
+  a line keeps falling, and never runs back. A
   [`straight`](./schema.md#connector) path is one segment from its
   start's side midpoint to its end's instead; at a shared side it keeps
   the direction that segment leaves in, and its first glyphs are held
   out as any path's are.
 - **Paths that share a side.** The paths that leave one side of a node
   leave its one midpoint, fanned in the order they turn toward their
-  other ends, as seen from where their first two glyphs end. Each two
-  neighbors are apart by the turn at which their first glyphs clear each
-  other by their own gap — the widest any of them needs — and none turns
-  more than 40° from the side's normal: past that the fan is narrowed to
-  hold it, and their first glyphs are held out until they clear. A
-  straight path is not turned: it takes its place in the order by the
-  direction it leaves in, and the others fan round it, as near the even
-  fan as keeps them that far from it (between it and the normal they
-  may turn as far as it does), and the paths between two straight ones
-  share the room between them. Each path is held out as far as the step
-  and its own two neighbors need — further only for a neighbor nearer
-  than the step — but never past a quarter of the straight line to its
-  other end, so it keeps its glyphs whatever its neighbors do. Two
-  straight paths that leave in exactly one direction cannot be told
-  apart, and overlap. Along
-  their whole length no two come nearer each other than their own gap
-  and a glyph: two that would turn toward their other ends sooner, their
-  curves' handles shortened until they keep clear. A path alone on its
-  side leaves along the normal.
+  other ends, as seen from where their first two glyphs end. Those that
+  end on sides facing this one ahead stand among themselves in another
+  order: as they are seen from as far behind the side as the nearest of
+  them lies ahead of it, unless a path beside them is straight. They
+  keep the places that the first view gives them all together. So where
+  a node is dragged until its path comes round into another side, that
+  path takes a new place, and the others keep their order unless its
+  end was the nearest. None leaves away from where it goes: it may turn
+  from the side's normal, over the way to its other end, to the turn
+  from which one arch would take it there. Each two neighbors are apart
+  by the turn at which their first glyphs clear each other by their own
+  gap — the widest any of them needs — and none turns more than 40° from
+  the side's normal: past that the fan is narrowed to hold it. It is
+  narrowed as well as far as gives every path a turn it may leave in, to
+  no less than half, and where even that finds none, each gives way
+  alike; every path stands as near its place in the even fan as this
+  lets it. Their first glyphs are held out until they clear. A straight
+  path is not turned: it takes its place in the order by the direction
+  it leaves in, and the others fan round it, as near the even fan as
+  keeps them that far from it (between it and the normal they may turn
+  as far as it does), and the paths between two straight ones share the
+  room between them. Each path is held out as far as the step and its
+  own two neighbors need — further only for a neighbor nearer than the
+  step — but never past a quarter of the straight line to its other end,
+  nor, toward a side that faces it, past half the room ahead (three
+  quarters beside words), so it keeps its glyphs whatever its neighbors
+  do. Two straight paths that leave in exactly one direction cannot be
+  told apart, and overlap. One that ends deeper than a path nearer the
+  middle, and further to the side, runs over above it and falls to its
+  end from there, so the two cross only where the outer one lies too
+  little further out for a smooth curve to pass above. Along their whole
+  length no two come nearer each other than their own gap and a glyph:
+  two that would turn toward their other ends sooner, their curves'
+  handles shortened until they keep clear. A path alone on its side
+  leaves along the normal, unless its way is a shallow one or it has to
+  come round.
 
   A line of words clears its neighbors by its whole height, not by its
   first letter: where a path of the fan holds letters, each path of the
@@ -124,6 +146,25 @@ node to the node it leads to.
   side only the one on that side turns sooner; the other follows behind
   it. Five or more lines of words that all bend to one side within a few
   words' length may still touch where they turn.
+- **A shallow way.** A path between two facing sides whose other end lies
+  further aside than well ahead leans toward it, at both its ends and
+  alone on its side too, past the 40° if need be: to 22° short of the way
+  there, and never more than 65° from the normal. So it is one long
+  shallow S rather than a drop, a shelf and a drop. The lean sets in as
+  the way passes 34° from the normal and is whole at 74°, so that the
+  lines of a row arrive upright in its middle and lean more by degrees
+  toward its ends; for a line of words alone on its side from 70° to 84°,
+  so that its words stay as level as they can. A fan opens as far as its
+  outermost paths lean, and each of the others asks for the turn of its
+  own way.
+- **Coming round.** A path between a side and one turned a quarter from
+  it arrives square to it where it lies ahead, in one arch. Where the way
+  to a path's other end lies beside or behind the side instead — from a
+  node's foot into the left of a child further left — that end leans
+  toward the other, alone on its side too: from 82° between the way and the
+  side's normal, by 55° at 115°. So it comes round in one wide sweep rather
+  than past the side and back into it with a hook. The lean goes again over
+  the last 15° before the way that leads straight back.
 - **Lines side by side.** Two or more paths between the same two sides of
   the same two nodes, whichever node each starts from, run as one band.
   They leave each node fanned as above, in one order at the one and its
@@ -315,7 +356,9 @@ of 6 degrees either way. Clear is:
 - its words and its label, of every line drawn along its path, wherever
   its ends are: of its glyphs and its label, and of the way between two
   glyphs up to eight of the line's sizes apart, for words with a line
-  through them read as struck out. No line bends for a voice.
+  through them read as struck out. A place that keeps half the size of
+  its letters of air from every line comes before one a line runs close
+  by. No line bends for a voice.
 
 Where no place is clear, it takes the one that meets the least of the
 first two, and of those the one with the fewest texts a line runs
