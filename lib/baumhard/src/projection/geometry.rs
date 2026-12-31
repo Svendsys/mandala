@@ -153,9 +153,10 @@ pub(crate) fn spread(gap: f32, size: f32) -> f32 {
 /// (`spread`), how far apart their first glyphs' centers must be to clear
 /// side by side or across a slope (`clear`), its marks, for one that is no
 /// line of words (`mark`), and, for a straight path, the turn from the
-/// normal its one segment leaves in, which no fan changes (`fixed`); the straight line from its end here to its other end
-/// (`chord`), a quarter of which is as far as it can be held out, as a lead
-/// is ([`path_through`]); the turns that do not lead away from where it goes
+/// normal its one segment leaves in, which no fan changes (`fixed`); the
+/// straight line from its end here to its other end (`chord`), a quarter of
+/// which is as far as it can be held out, as a lead is ([`path_through`]); the
+/// turns that do not lead away from where it goes
 /// (`range`, [`range`]) and the one it asks for (`lean`, [`lean`]); how far
 /// along the normal it can be held out between two facing sides (`room`,
 /// [`hold_room`]); and the band it is in (`band`, #438), whose paths stand
