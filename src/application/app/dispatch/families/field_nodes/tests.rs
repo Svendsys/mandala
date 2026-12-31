@@ -424,6 +424,12 @@ const CASES: &[Case] = &[
         edits: &[(N3_ZOOM, "      \"zoom\": {\"min\": 0.25, \"max\": 4.0},\n")],
     },
     Case {
+        name: "zoom unset takes a bound away",
+        select: N3,
+        input: Input::Line("zoom min=unset max=3"),
+        edits: &[(N3_ZOOM, "      \"zoom\": {\"max\": 3.0},\n")],
+    },
+    Case {
         name: "zoom clear",
         select: N3,
         input: Input::Line("zoom clear"),

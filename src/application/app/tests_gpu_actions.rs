@@ -504,6 +504,16 @@ fn test_each_console_line_that_opens_an_editor_opens_it() {
     assert_eq!(open(init), ["color_picker"]);
     console(init, "color picker off");
     assert_eq!(open(init), Vec::<String>::new());
+
+    // The wheel on the selection, for each word that names it. The other
+    // two set a color through it as the wheel's own tests do.
+    select(init, &[1]);
+    for line in ["color pick", "color text", "color border"] {
+        console(init, line);
+        assert_eq!(open(init), ["color_picker"], "{line}");
+        run(init, json!("CloseColorPicker"));
+        assert_eq!(open(init), Vec::<String>::new(), "{line} is over");
+    }
 }
 
 /// `scene.hit_test` names what is drawn at the point it was asked
