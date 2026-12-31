@@ -3,7 +3,7 @@
 //! Where the lines drawn whole are (#427): what the texts of the voices
 //! of far lines (`projection::voice`) are not laid over,
 //! wherever those lines' ends are, for text with a line through it reads
-//! as struck out.
+//! as struck out, nor their beats over a glyph of (#450).
 //!
 //! A line is where it was laid, what a node hides of it included: a
 //! voice's texts keep clear of that node first. No line is laid by where a
@@ -163,6 +163,19 @@ impl WholeLines {
     /// finds again); a text of more cells than hold a line scans those
     /// instead.
     pub(crate) fn through(&self, text: Rect) -> (bool, usize) {
+        self.meets(text, |_| true)
+    }
+
+    /// Whether a glyph of a line, or a line's label, lies over `mark`, a
+    /// glyph's ink, where one that passes between two of them does not
+    /// (#450); and what asking costs, as for [`Self::through`].
+    pub(crate) fn over(&self, mark: Rect) -> (bool, usize) {
+        self.meets(mark, |[from, to]| from == to)
+    }
+
+    /// Whether `text` meets a box of a line whose glyphs are `of` those
+    /// asked for; and what asking costs. Cost: [`Self::through`].
+    fn meets(&self, text: Rect, of: impl Fn(Glyphs) -> bool) -> (bool, usize) {
         let (mut met, mut held) = (false, 0);
         let mut ask = |(id, strip): (&NodeId, &Strip)| {
             #[cfg(test)]
@@ -179,7 +192,9 @@ impl WholeLines {
                 };
                 for part in &strip.of {
                     let run = &line.runs[part.run];
-                    run_boxes(run, line.points, Some(part.glyphs), |_, b| met |= meet(&b, &text));
+                    run_boxes(run, line.points, Some(part.glyphs), |g, b| {
+                        met |= of(g) && meet(&b, &text);
+                    });
                 }
             }
         };

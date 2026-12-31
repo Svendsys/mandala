@@ -383,6 +383,9 @@ pub(crate) struct Fanned {
     /// smaller of its two ends'. All of it for a line of a band, which eases
     /// by its room.
     pub(crate) handles: f32,
+    /// How much of the room ahead of it it leaves to the path's other end, as
+    /// [`shorts`](super::geometry::shorts) says.
+    pub(crate) short: f32,
     /// Whether a line of words leaves the junction, this path or another:
     /// what is not laid as whole glyphs is then held out as they are (#431).
     pub(crate) worded: bool,
@@ -419,6 +422,7 @@ impl Default for Fanned {
             turn: 0.0,
             hold: 0.0,
             handles: 1.0,
+            short: 0.0,
             worded: false,
             band: None,
         }
@@ -453,10 +457,12 @@ pub(crate) struct Attach {
     /// How far apart this path's first glyph's center and a neighbor's
     /// must be to clear each other by this path's own gap, side by side
     /// or across a slope: the gap and the glyph's diagonal, what
-    /// [`spread`](Self::spread) is reckoned for, and what a fan at its cap
-    /// holds its first glyphs out to. For a line of words, the room the
+    /// [`spread`](Self::spread) is reckoned for. For a line of words, the room the
     /// whole line takes across itself ([`EndAir::across`]).
     pub(crate) clear: f32,
+    /// Its marks, which a fan holds its first glyphs out to clear; `None` for
+    /// a line of words.
+    pub(crate) mark: Option<super::geometry::Mark>,
     /// How far the path runs straight from the side before it bends: its
     /// first two glyphs' reach.
     pub(crate) lead: f32,

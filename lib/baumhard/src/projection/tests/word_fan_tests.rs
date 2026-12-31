@@ -275,13 +275,14 @@ fn test_projection_a_fan_of_words_edited_in_place_is_as_laid_whole() {
         };
         let mut p = Projected::new(load_map(fan.map()));
         let five = starts(&p, &fan, 0..5);
-        let last = ident(&p.doc, 14);
-        let steps = compose::delete(&p.doc, &[last]).unwrap();
+        let middle = ident(&p.doc, 12);
+        let steps = compose::delete(&p.doc, &[middle]).unwrap();
         p.apply(EditRequest::new(steps, "delete a line's node")).unwrap();
         p.check().unwrap();
-        let four = starts(&p, &fan, 0..4);
+        let others = [0, 1, 3, 4];
+        let four = starts(&p, &fan, others.into_iter());
         assert!(
-            four.iter().zip(&five).all(|(a, b)| a.0 < b.0 - 1.0),
+            four.iter().zip(others).all(|(a, k)| a.0 < five[k].0 - 1.0),
             "{fan:?}: with fewer neighbors each is held out less"
         );
         assert!(p.doc.undo().is_some(), "the deletion is undone");
