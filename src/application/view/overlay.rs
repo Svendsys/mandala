@@ -40,12 +40,10 @@
 //! and its label. A
 //! selected node is tinted where its text and its frame are drawn, and a
 //! selected path where it is. A target may also be a part of one that
-//! owns runs of its own — a section, a ring: while a contextual color
-//! picker is open, the selection tint stands down where the picker's axis
-//! colors its targets and stays on the rest (`MapView::follow_picker`),
-//! so a picked node keeps it on its ring and not on its text. A run the
-//! projector rewrites is stamped again for the nearest target on its way
-//! up to its owner.
+//! owns runs of its own, as a selected section is. While a contextual
+//! color picker is open, its targets wear no selection tint
+//! (`MapView::follow_picker`). A run the projector rewrites is stamped
+//! again for the nearest target on its way up to its owner.
 
 use baumhard::arena::NodeId;
 use baumhard::document::element::DocKind;
@@ -267,10 +265,9 @@ fn write(
 /// The target of `targets` a run belongs to: its element, or the first
 /// element above it up to its owner ([`owner_of`]) that is one — so a
 /// target may be a node or a path, or a part of one that owns runs of its
-/// own (a section, a ring: what the selection tint stands on while the
-/// color picker stands it down on the rest, `MapView::follow_picker`).
-/// `None` for a group, and for a run no target holds. O(the depth to the
-/// owner, at most three, times the targets).
+/// own, as a selected section is. `None` for a group, and for a run no
+/// target holds. O(the depth to the owner, at most three, times the
+/// targets).
 fn target_of(
     doc: &Document,
     projector: &Projector,

@@ -409,47 +409,37 @@ fn framed() -> MindMapDocument {
     .expect("the map loads")
 }
 
-/// **While a contextual picker is open, the selection tint stands down
-/// where the picker's axis colors its targets** (#248's ruling on the
-/// picker's preview), so the color it stages is what is drawn:
+/// **While a contextual picker is open, its targets wear no selection
+/// tint** (B72.1 on #445): a node and a path being colored are drawn in
+/// their own colors altogether, whatever part of them the picker colors.
 ///
-/// - picking text, a selected node keeps the tint on its frame's ring and
-///   not on its sections, and a selected path stands down whole;
-/// - picking the frame color, the node keeps it on its sections and not
-///   on its ring;
-/// - a ring rewritten by the projector while it stands is drawn in the
-///   tint again (the overlay re-stamps a part of a node, not only a node);
+/// - picked, the node's frame, its text and the path all stand down;
+/// - another selected element, here a section of another node, keeps the
+///   tint, and is drawn in it again once the projector has rewritten its
+///   run (the overlay re-stamps a part of a node, not only a node);
 /// - with the picker gone the tint is back where it was.
 ///
-/// Control, seen red: the picker followed and nothing stood down
-/// (`stand_down` returning its targets), and the re-stamp matching owners
-/// only (`overlay::target_of` replaced by `owner_of`).
+/// Control, seen red: the picker followed and nothing stood down, and the
+/// re-stamp matching owners only (`overlay::target_of` replaced by
+/// `owner_of`).
 #[test]
-fn test_the_tint_stands_down_where_the_picker_colors() {
-    use crate::application::keybinds::ColorAxis;
-    use baumhard::document::mutation::ops::{RingOp, TextOp};
+fn test_the_tint_stands_down_on_what_the_picker_colors() {
+    use baumhard::document::mutation::ops::{SectionOp, TextOp};
     use baumhard::document::values::{ColorRef, Rgba};
     let mut doc = framed();
     let mut view = MapView::for_test(&doc);
     let n1 = node(&doc, 1);
     let n2 = node(&doc, 2);
-    let connector = children_of_kind(doc.doc(), n2, DocKind::Connector)
-        .next()
-        .expect("a connector");
-    let frame = children_of_kind(doc.doc(), n1, DocKind::Frame)
-        .next()
-        .expect("a frame");
-    let ring = children_of_kind(doc.doc(), frame, DocKind::Ring)
-        .next()
-        .expect("a ring");
-    let sections: Vec<NodeId> = children_of_kind(doc.doc(), n1, DocKind::Section).collect();
-    doc.selection.set([n1, connector]);
+    let child = |doc: &MindMapDocument, of: NodeId, kind: DocKind| {
+        children_of_kind(doc.doc(), of, kind).next().expect("a child")
+    };
+    let connector = child(&doc, n2, DocKind::Connector);
+    let section = child(&doc, n2, DocKind::Section);
+    child(&doc, child(&doc, n1, DocKind::Frame), DocKind::Ring);
+    let selected = [n1, connector, section];
+    doc.selection.set(selected);
     view.sync_for_test(&mut doc).expect("the selection is tinted");
-    assert_eq!(
-        view.tinted(),
-        &[n1, connector],
-        "control: the whole node and the path wear the tint"
-    );
+    assert_eq!(view.tinted(), &selected, "control: all of it wears the tint");
     let runs = |view: &MapView, doc: &MindMapDocument, of: &[NodeId]| {
         let mut all: Vec<_> = of
             .iter()
@@ -460,7 +450,7 @@ fn test_the_tint_stands_down_where_the_picker_colors() {
     };
     // The runs drawn in the tint, read off the layers: what a projector
     // rewrite wipes, not the overlay's own record of what it stamped.
-    let everything = runs(&view, &doc, &[n1, connector]);
+    let everything = runs(&view, &doc, &selected);
     let stamped = |view: &MapView| {
         everything
             .iter()
@@ -468,56 +458,39 @@ fn test_the_tint_stands_down_where_the_picker_colors() {
             .filter(|&(layer, glyph)| view.run_is_tinted(layer, glyph))
             .collect::<Vec<_>>()
     };
-    let picked = [n1, connector];
+    assert_eq!(stamped(&view), everything, "control: and every run is stamped");
 
-    view.follow_picker(Some((ColorAxis::Text, &picked)));
+    view.follow_picker(Some(&[n1, connector]));
     view.sync_for_test(&mut doc).expect("the tint stands down");
-    assert_eq!(
-        view.tinted(),
-        &[ring],
-        "picking text: the ring keeps the tint, the rest stands down"
-    );
-    assert_eq!(
-        stamped(&view),
-        runs(&view, &doc, &[ring]),
-        "and only the ring's runs are stamped"
-    );
-    assert!(!runs(&view, &doc, &sections).is_empty());
+    assert_eq!(view.tinted(), &[section], "what the picker does not color");
+    let kept = runs(&view, &doc, &[section]);
+    assert!(!kept.is_empty(), "precondition: the section draws a run");
+    assert_eq!(stamped(&view), kept, "and only its runs are stamped");
 
-    // A rewrite of the ring's run keeps its stamp.
+    // A rewrite of the section's run keeps its stamp.
     let steps = baumhard::document::mutation::compose::set(
         doc.doc(),
-        DocKind::Ring,
-        vec![DocMutation::Ring(RingOp::Text(TextOp::SetColor(Some(
+        DocKind::Section,
+        vec![DocMutation::Section(SectionOp::Text(TextOp::SetColor(Some(
             ColorRef::Rgba(Rgba::opaque(1, 2, 3)),
         ))))],
-        &[ring],
+        &[section],
     )
     .expect("composes");
-    doc.apply(EditRequest::new(steps, "test: ring color"), ChangeSource::Action)
-        .expect("applies");
-    let report = view.sync_for_test(&mut doc).expect("the ring is rewritten");
+    doc.apply(
+        EditRequest::new(steps, "test: section color"),
+        ChangeSource::Action,
+    )
+    .expect("applies");
+    let report = view.sync_for_test(&mut doc).expect("the section is rewritten");
     assert!(
         !report.rewritten.is_empty(),
         "precondition: the projector rewrote runs"
     );
-    assert_eq!(
-        stamped(&view),
-        runs(&view, &doc, &[ring]),
-        "the rewritten ring is stamped again"
-    );
-
-    view.follow_picker(Some((ColorAxis::Border, &picked)));
-    view.sync_for_test(&mut doc).expect("the tint moves");
-    assert_eq!(
-        view.tinted(),
-        sections.as_slice(),
-        "picking the frame color: the sections keep the tint"
-    );
-    assert_eq!(stamped(&view), runs(&view, &doc, &sections));
+    assert_eq!(stamped(&view), kept, "the rewritten section is stamped again");
 
     view.follow_picker(None);
     view.sync_for_test(&mut doc).expect("the tint is back");
-    assert_eq!(view.tinted(), &[n1, connector]);
-    assert_eq!(stamped(&view), runs(&view, &doc, &[n1, connector]));
+    assert_eq!(view.tinted(), &selected);
+    assert_eq!(stamped(&view), everything);
 }

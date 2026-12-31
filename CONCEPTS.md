@@ -2455,9 +2455,9 @@ through the projector's inverse of where it draws it
 (`Projector::label_place_at`). The contextual picker begins at its opening, stages
 the color it shows once a frame and commits on `☸`; the standalone
 palette (`color picker on`, `OpenColorPicker`) holds none. While a
-contextual picker is open, the selection tint stands down where its axis
-colors its targets (`MapView::follow_picker`), so the staged color is
-what the map draws, and the [hush](#the-hush) leaves its targets lit. A
+contextual picker is open, the selection tint stands down on its targets
+(`MapView::follow_picker`), so the map draws them in their own colors,
+the staged one beside the rest, and the [hush](#the-hush) leaves its targets lit. A
 stage a frame owes — a move or a hover not yet
 staged, or held back by the throttle — keeps the loop running. There is
 no preview mechanism: what a drag shows is the document, through the
