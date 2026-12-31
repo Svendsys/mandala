@@ -19,7 +19,8 @@ It is patched because of V1-B14 (#304). One 262 KB span took 596 s to
 project (#243). The cost was cosmic-text's font fallback, and 0.19.0 is
 its latest release. And because of V1-B54 (#402): which of two installed
 faces that match alike draws a character was decided by the order they
-were loaded in.
+were loaded in. And because of V1-B62 (#424): a line of many short spans
+was read whole for each of its words.
 
 **Provenance.** The published crate is `cosmic-text-0.19.0.crate`, with
 sha256 `be17b688510d934ce13f48a2beba700e11583e281e0fda99c22bb256a14eda73`:
@@ -59,6 +60,7 @@ docs list the changes too.
 | `src/shape.rs` | **Work counters, per thread** (`ShapeWork`, `shape_work`), and **`set_reference_merge`**, which selects the published merge on a thread. | Tests show cost by counting, never by timing, and hold the patch to the published merge glyph for glyph. |
 | `src/shape.rs` | **`mandala_test_hooks`** (`#[doc(hidden)]`): one merge round, and the early stop's question, on glyphs a test builds. | Some guards decide cases no shaping makes, so only a built fixture can show a test needs them. |
 | `src/shape.rs` | **`ShapeWork::last_pass`** (V1-B54, #402): the runs that looked for a glyph past the span's own face and the fallback lists. | A rescan that changes the installed faces can change those runs' glyphs and no others', so the projection lays only the text that made one again. |
+| `src/shape.rs` | **A word and a bidi run read the attribute spans they cover** (`covering`, V1-B62, #424), looked up in the line's range map, and **`ShapeWork::attr_spans`** counts them. | The published `ShapeWord::build` reads every span of the line to tell whether an ASCII word is of one style, and `ShapeSpan::build` every span of the line for its decorations, so a line of many short spans cost work in the square of their number. The spans passed over are the ones that do not overlap, so the answers are the published ones. |
 | `src/shape.rs` | `ShapeBuffer::forget_faces`. | `set_face_ranks` lets go of the shape plans kept for a face that is gone. |
 | `src/buffer_line.rs` | **`BufferLine::adopt_shape`**: take another line's shaping, sizes rewritten, when the text and shaping strategy match. | `Fit` and R27 rescale whole runs at each probe size. Shaping is in units of the em, so only layout needs to run again. |
 | `src/font/fallback/mod.rs` | `FontFallbackIter::font_system`. | `drawn_by_no_face` asks the font system between two steps of the iterator. |

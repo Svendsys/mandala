@@ -39,6 +39,13 @@
 //!   (`ShapeBuffer::forget_faces`, V1-B54, #402), as the font system lets
 //!   go of all it keeps for one, and a test can count those left
 //!   (`ShapeBuffer::plans_of`).
+//! - **A word and a bidi run read the attribute spans they cover, not
+//!   the line's** ([`covering`], V1-B62, #424). The published
+//!   [`ShapeWord::build`] walks every span of the line to ask whether an
+//!   ASCII word is of one style, and [`ShapeSpan::build`] walks them all
+//!   to find the decorations over it, so a line of `n` short spans cost
+//!   O(n²). The spans read here are looked up in the line's range map;
+//!   they are the ones the published walks do not pass over.
 //! - **The published merge stays selectable per thread**
 //!   ([`set_reference_merge`]), so a test can hold the linear merge, and
 //!   the early stop, to the same glyphs and see the counted work they
@@ -48,7 +55,7 @@
 
 use crate::fallback::FontFallbackIter;
 use crate::{
-    math, Align, Attrs, AttrsList, CacheKeyFlags, Color, DecorationMetrics, DecorationSpan,
+    math, Align, Attrs, AttrsList, AttrsOwned, CacheKeyFlags, Color, DecorationMetrics, DecorationSpan,
     Ellipsize, EllipsizeHeightLimit, Family, Font, FontSystem, GlyphDecorationData, Hinting,
     LayoutGlyph, LayoutLine, Metrics, Wrap,
 };
@@ -162,6 +169,11 @@ pub struct ShapeWork {
     /// every face the font system holds; what any other is, on the span's
     /// own face and the listed ones alone.
     pub last_pass: u64,
+    /// Attribute spans read to tell a word's one style and a bidi run's
+    /// decorations ([`covering`]; V1-B62, #424). Each word and each run
+    /// reads the ones it overlaps, so a line's words read O(words +
+    /// spans) of them in all.
+    pub attr_spans: u64,
 }
 
 impl ShapeWork {
@@ -175,6 +187,7 @@ impl ShapeWork {
             merge_steps: self.merge_steps - before.merge_steps,
             coverage_probes: self.coverage_probes - before.coverage_probes,
             last_pass: self.last_pass - before.last_pass,
+            attr_spans: self.attr_spans - before.attr_spans,
         }
     }
 
@@ -186,6 +199,7 @@ impl ShapeWork {
         self.merge_steps += other.merge_steps;
         self.coverage_probes += other.coverage_probes;
         self.last_pass += other.last_pass;
+        self.attr_spans += other.attr_spans;
     }
 }
 
@@ -200,6 +214,7 @@ std::thread_local! {
             merge_steps: 0,
             coverage_probes: 0,
             last_pass: 0,
+            attr_spans: 0,
         })
     };
 }
@@ -229,6 +244,25 @@ fn count(work: &ShapeWork) {
     });
     #[cfg(not(feature = "std"))]
     let _ = work;
+}
+
+/// MANDALA PATCH (V1-B62, #424): the spans of `attrs_list` that overlap
+/// `range`, in order, each counted as it is read
+/// ([`ShapeWork::attr_spans`]). None that only touches `range` is among
+/// them.
+///
+/// Cost: one lookup in the list's range map, O(log spans), and one step
+/// a span returned.
+fn covering<'a>(
+    attrs_list: &'a AttrsList,
+    range: &'a Range<usize>,
+) -> impl Iterator<Item = (&'a Range<usize>, &'a AttrsOwned)> + 'a {
+    attrs_list.spans.overlapping(range).inspect(|_| {
+        count(&ShapeWork {
+            attr_spans: 1,
+            ..ShapeWork::default()
+        });
+    })
 }
 
 /// A set of buffers containing allocations for shaped text.
@@ -1476,11 +1510,9 @@ impl ShapeWord {
 
         if is_simple_ascii && !word.is_empty() && {
             let attrs_start = attrs_list.get_span(word_range.start);
-            attrs_list.spans_iter().all(|(other_range, other_attrs)| {
-                word_range.end <= other_range.start
-                    || other_range.end <= word_range.start
-                    || attrs_start.compatible(&other_attrs.as_attrs())
-            })
+            // MANDALA PATCH: of the spans over the word, not of the line's.
+            covering(attrs_list, &word_range)
+                .all(|(_, other_attrs)| attrs_start.compatible(&other_attrs.as_attrs()))
         } {
             shaping.run(
                 &mut glyphs,
@@ -1756,11 +1788,9 @@ impl ShapeSpan {
         // Early-out: skip font lookup and span iteration when no decorations exist.
         // For plain text (the common case) this is a single bool check.
         let any_decoration = attrs_list.defaults().text_decoration.has_decoration()
-            || attrs_list.spans_iter().any(|(range, attr_owned)| {
-                let start = range.start.max(span_range.start);
-                let end = range.end.min(span_range.end);
-                start < end && attr_owned.as_attrs().text_decoration.has_decoration()
-            });
+            // MANDALA PATCH: of the spans over this one, not of the line's.
+            || covering(attrs_list, &span_range)
+                .any(|(_, attr_owned)| attr_owned.text_decoration.has_decoration());
 
         if any_decoration {
             // Get font metrics once from the primary glyph of this shape span
@@ -1779,7 +1809,8 @@ impl ShapeSpan {
                 // Track which sub-ranges of span_range are covered by explicit spans
                 let mut covered_end = span_range.start;
 
-                for (range, attr_owned) in attrs_list.spans_iter() {
+                // MANDALA PATCH: of the spans over this one, as above.
+                for (range, attr_owned) in covering(attrs_list, &span_range) {
                     // Compute intersection with our shape span's byte range
                     let start = range.start.max(span_range.start);
                     let end = range.end.min(span_range.end);
