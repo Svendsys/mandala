@@ -43,9 +43,10 @@
 //!   keeps for the families laid before it (the order, what is kept and
 //!   the bounds are on [`flower`](crate::edit_handlers::flower)); only
 //!   when no such arrangement is clear does each petal move outward
-//!   along its own ray. A cascade row moves down as a whole, keeping its
-//!   spacing, trying at each depth straight below, then right and left
-//!   by growing steps
+//!   along its own ray. A cascade is laid as one tree, every family
+//!   below its own parent, and what is below its anchor moves down as a
+//!   whole, keeping its shape, trying at each depth straight below, then
+//!   right and left by growing steps
 //!   ([`MAX_SIDE_STEPS`](crate::edit_handlers::MAX_SIDE_STEPS)). The
 //!   distances tried are [`probes`](crate::edit_handlers::probes):
 //!   [`MAX_CLEAR_STEPS`](crate::edit_handlers::MAX_CLEAR_STEPS) steps of
@@ -59,7 +60,7 @@
 //!   where it is put.
 //! - A child with no rectangle has no size to lay out by (D5), so it
 //!   takes no slot: one hidden child of twelve makes an eleven-petal
-//!   flower, and a cascade row without it. `main` gave it one.
+//!   flower, and a cascade without it. `main` gave it one.
 //!
 //! Each placement is emitted as one `NodeOp::SetPosition` per node, each
 //! its own walk: a walk applies one mutator per sibling key, and sibling
@@ -129,34 +130,71 @@ pub const START_ANGLE: f32 = -std::f32::consts::FRAC_PI_2;
 
 /// The least space left between what two nodes a layout sets apart draw,
 /// rings included: beside a ring wider than [`RADIAL_PADDING`] or
-/// [`SIBLING_GAP`] leaves room for. A cascade's rows stand farther apart
-/// ([`row_gap`]), for the lines between them.
+/// [`SIBLING_GAP`] leaves room for. A cascade's families
+/// ([`FAMILY_RING_GAP`]) and its generations ([`row_gap`]) stand farther
+/// apart.
 pub const RING_GAP: f32 = 20.0;
 
-/// The space between a cascade's rows, where the lower one draws nothing
-/// outside its rectangles.
+/// The space between two generations of a cascade, where the lower one draws
+/// nothing outside its rectangles and its families are not wide
+/// ([`line_drop`]).
 pub const ROW_GAP: f32 = 80.0;
 
-/// The clear space a cascade leaves above a row with rings, from the lowest
-/// its parent draws to the highest the row draws: room for the parent's
-/// lines, which are hidden behind a ring. A line runs straight on for up to
-/// a quarter of its length before it turns, so one to the end of a row dips
-/// deepest. At 120 the lines to a row of up to four such nodes as people
-/// draw stay clear of every sibling's rings (#339).
+/// The clear space a cascade leaves at the least above a generation with
+/// rings, from the lowest the one above draws to the highest it draws: room
+/// for the lines, which are hidden behind a ring. A line runs straight on
+/// for up to a quarter of its length before it turns, so one to the end of a
+/// row dips deepest. At 120 the lines to a row of up to four such nodes as
+/// people draw stay clear of every sibling's rings (#339); a wider family
+/// has [`line_drop`].
 pub const LINE_CHANNEL: f32 = 120.0;
+
+/// How far a cascade's family stands below its parent at the least, as a
+/// share of how far to the side its farthest child is ([`line_drop`]). A
+/// line has to come down steeply enough to pass above its siblings' rings,
+/// for which a third is enough; a little under a half has it come down in one
+/// sweep instead of along a flat shelf.
+///
+/// It, [`LINE_SPREAD`] and [`LINE_TURN`] are measured on the lines as they
+/// are drawn today: when their shape changes (#450), measure them again.
+pub const LINE_SLOPE: f32 = 0.45;
+
+/// How far to the side the outer lines of a family run on their first
+/// stretch, as a share of how far they come down from their parent's
+/// center: a node beside the parent that hangs lower stands clear of that.
+/// Lines leave a parent turned by at most this however far the row below
+/// is, so no drop clears such a node; only space beside it does.
+pub const LINE_SPREAD: f32 = 1.0;
+
+/// How far below the lowest node of its generation the next one stands at
+/// the least, as a share of how much lower that hangs than a node with a
+/// family.
+pub const LINE_TURN: f32 = 1.25;
+
+/// The most children a cascade of one generation without rings keeps
+/// [`ROW_GAP`] above, whatever their size.
+pub const PLAIN_ROW: usize = 4;
 
 /// The space between siblings in a cascade's row.
 pub const SIBLING_GAP: f32 = 40.0;
 
+/// The space between two families of one generation of a cascade: twice
+/// that between siblings, so that each reads as one.
+pub const FAMILY_GAP: f32 = 80.0;
+
+/// The least space between what two families of one generation of a cascade
+/// draw, rings included ([`RING_GAP`] between siblings).
+pub const FAMILY_RING_GAP: f32 = 40.0;
+
 /// How far a layout moves a node at a time while it looks for a place
-/// clear of every other drawn node: a petal outward along its ray, a
-/// cascade row downward, and a row sideways.
+/// clear of every other drawn node: a petal outward along its ray, and what
+/// is below a cascade's anchor downward and sideways.
 pub const CLEAR_STEP: f32 = 40.0;
 
 /// How many [`CLEAR_STEP`]s a layout tries before its steps double.
 pub const MAX_CLEAR_STEPS: u32 = 64;
 
-/// The distances a layout tries a node or a row at, from where it
+/// The distances a layout tries a node or a tree at, from where it
 /// belongs, in order: [`MAX_CLEAR_STEPS`] steps of [`CLEAR_STEP`] from
 /// `0`, then doubling from twice the last, out to twice the canvas bound
 /// (about nineteen more). Past the drawn nodes a probe meets nothing, so
@@ -171,7 +209,7 @@ pub fn probes() -> impl Iterator<Item = f32> {
         }))
 }
 
-/// How many [`CLEAR_STEP`]s a cascade row tries to each side, at each
+/// How many [`CLEAR_STEP`]s a cascade's tree tries to each side, at each
 /// depth, before it steps down again.
 pub const MAX_SIDE_STEPS: u32 = 16;
 
@@ -307,7 +345,13 @@ pub fn flower(doc: &Document, geometry: &dyn Geometry, nodes: &[NodeId]) -> Resu
             (!children.is_empty()).then_some((parent, drawn, children))
         })
         .collect();
-    let mut clear = Clear::new(geometry, families.iter().flat_map(|(_, _, row)| row));
+    let mut clear = Clear::new(
+        geometry,
+        families
+            .iter()
+            .flat_map(|(_, _, row)| row)
+            .map(|(petal, _)| *petal),
+    );
     let mut planned: Vec<(NodeId, Vec2)> = Vec::new();
     // Where each node is drawn once placed: its new rectangle's origin.
     let mut placed: FxHashMap<NodeId, Vec2> = FxHashMap::default();
@@ -530,7 +574,7 @@ fn reach(node: &Footprint) -> f32 {
 }
 
 /// The space a cascade leaves between a parent's rectangle and that of the
-/// child of its row that draws highest above its own: `below` is how far
+/// child of the row below that draws highest above its own: `below` is how far
 /// the parent draws below its rectangle, `above` how far that child draws
 /// above its own. A row that draws something there has [`LINE_CHANNEL`]
 /// clear above it; one that does not hides no line, and keeps [`ROW_GAP`],
@@ -543,84 +587,413 @@ pub fn row_gap(below: f32, above: f32) -> f32 {
     }
 }
 
-/// `cascade`: each node's descendants as a top-down tree — each row
-/// [`ROW_GAP`] below its parent, siblings [`SIBLING_GAP`] apart and
-/// centered under it, each level placed from its parent's new place.
-/// Where rings or text outside a rectangle leave less than [`RING_GAP`]
-/// between two siblings, they stand as much farther apart as leaves that.
-/// A row's nodes have the tops of what they draw, rings included, on one
-/// line, and a row with rings has a clear channel above that line
-/// ([`row_gap`]), so the parent's lines cross above the row and not behind
-/// a sibling's rings (#339). A row that would overlap another drawn node —
-/// a row already placed, the anchor, anything else on the map — moves as a
-/// whole, keeping its spacing, until it is clear (see `Clear`). It tries,
-/// in this order, each depth from where it belongs down by
-/// [`CLEAR_STEP`]s, at most
+/// The least space between the box a line leaves at a parent and the one it
+/// ends at `aside` to the left or right, for it to come down clear of the
+/// child's siblings and the parent's: [`LINE_SLOPE`] of the way aside, and as
+/// much as has it leave the parent's bottom and enter the child's top. A line
+/// attaches to the left or right of a box whose center it leaves flatter than
+/// the box's diagonal, and there it runs behind the nodes beside it. A
+/// hundredth and a unit over that keep a rounding from turning it there: a
+/// ring's box differs by a fraction of a unit from place to place.
+/// `parent` and `child` are the sizes of the two boxes, `parent`
+/// `None` for one with nothing beside it, whose sides are free.
+///
+/// Measured on the lines as they are drawn today, like [`LINE_SLOPE`]. O(1).
+pub fn line_drop(aside: f32, parent: Option<Vec2>, child: Vec2) -> f32 {
+    let between = |size: Vec2| match size.x > 0.0 {
+        true => aside * size.y / size.x,
+        false => 0.0,
+    };
+    let halves = (parent.map_or(0.0, |size| size.y) + child.y) / 2.0;
+    let steep = 1.01 * between(child).max(parent.map_or(0.0, between)) - halves + 1.0;
+    (aside * LINE_SLOPE).max(steep)
+}
+
+/// The box a node's lines attach to: the one round its rings, or its
+/// rectangle. O(1).
+fn ends_of(node: &Footprint) -> Rect {
+    node.rings.map_or(node.rect, |(rings, _)| rings)
+}
+
+/// A drawn node of a tree a cascade lays out.
+struct Member {
+    /// The node.
+    node: NodeId,
+    /// What it takes up where it is drawn now.
+    drawn: Footprint,
+    /// Where its parent stands in the tree; the anchor's own is itself.
+    parent: usize,
+    /// Where its children stand in the tree, in sibling order.
+    children: std::ops::Range<usize>,
+    /// How far its center is to the right of its parent's.
+    aside: f32,
+}
+
+impl Member {
+    /// The box its lines attach to: the one round its rings, or its
+    /// rectangle. O(1).
+    fn ends(&self) -> Rect {
+        ends_of(&self.drawn)
+    }
+
+    /// Whether it draws nothing outside its rectangle. O(1).
+    fn is_plain(&self) -> bool {
+        self.drawn.bounds() == self.drawn.rect
+    }
+}
+
+/// How far one generation of a subtree reaches to the left and to the right
+/// of a center line, each outward: `[left, right]`.
+#[derive(Clone, Copy)]
+struct Reach {
+    /// With its rectangles.
+    rects: [f32; 2],
+    /// With all it draws.
+    drawn: [f32; 2],
+    /// With the lines that fan out from its families' parents, traced back
+    /// at [`LINE_SPREAD`] to the generation's top line.
+    lines: [f32; 2],
+    /// With all it draws, and past each node the room that a line of
+    /// `lines` beside it takes by the time it is below that node.
+    under: [f32; 2],
+}
+
+impl Reach {
+    /// What reaches nowhere.
+    const NONE: Reach = Reach {
+        rects: [f32::NEG_INFINITY; 2],
+        drawn: [f32::NEG_INFINITY; 2],
+        lines: [f32::NEG_INFINITY; 2],
+        under: [f32::NEG_INFINITY; 2],
+    };
+
+    /// Of a node alone, from its center. O(1).
+    fn of(member: &Member) -> Self {
+        let (rect, bounds) = (member.drawn.rect, member.drawn.bounds());
+        let (before, after) = member.drawn.overhang();
+        let half = rect.size.x / 2.0;
+        let drawn = [half + before.x, half + after.x];
+        // One child stands straight below: its line fans out to neither side.
+        let lines = match member.children.len() {
+            0 | 1 => f32::NEG_INFINITY,
+            _ => (bounds.origin.y - rect.center().y) * LINE_SPREAD,
+        };
+        Reach {
+            rects: [half; 2],
+            drawn,
+            lines: [lines; 2],
+            under: drawn.map(|x| x + bounds.size.y * LINE_SPREAD),
+        }
+    }
+
+    /// Each of what it reaches with, and of what `other` does, by `f`. O(1).
+    fn with(&self, other: &Reach, f: impl Fn([f32; 2], [f32; 2]) -> [f32; 2]) -> Self {
+        #[cfg(test)]
+        REACHED.set(REACHED.get() + 1);
+        Reach {
+            rects: f(self.rects, other.rects),
+            drawn: f(self.drawn, other.drawn),
+            lines: f(self.lines, other.lines),
+            under: f(self.under, other.under),
+        }
+    }
+
+    /// It from a center line `right` farther to the left. O(1).
+    fn shifted(&self, right: f32) -> Self {
+        self.with(self, |ends, _| [ends[0] - right, ends[1] + right])
+    }
+
+    /// The two together. O(1).
+    fn union(&self, other: &Reach) -> Self {
+        self.with(other, |a, b| [a[0].max(b[0]), a[1].max(b[1])])
+    }
+
+    /// How far to its `side` (0 left, 1 right) the center line of `next` is
+    /// at the least, for the two generations, `depth` below neighboring
+    /// siblings, to stand clear. The siblings themselves are set
+    /// [`SIBLING_GAP`] apart, and the families below them [`FAMILY_GAP`];
+    /// neither has a node in the way of the other's lines. O(1).
+    fn apart(&self, side: usize, next: &Reach, depth: usize) -> f32 {
+        let (rects, drawn) = match depth {
+            0 => (SIBLING_GAP, RING_GAP),
+            _ => (FAMILY_GAP, FAMILY_RING_GAP),
+        };
+        let other = 1 - side;
+        (self.rects[side] + next.rects[other] + rects)
+            .max(self.drawn[side] + next.drawn[other] + drawn)
+            .max(self.lines[side] + next.under[other] + RING_GAP / 2.0)
+            .max(self.under[side] + next.lines[other] + RING_GAP / 2.0)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many [`Reach`]es this thread has made of others: the work of
+    /// setting subtrees apart, which a test bounds.
+    pub(crate) static REACHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A subtree's outline: what each of its generations reaches to, from its
+/// root's center.
+#[derive(Default)]
+struct Outline {
+    /// Each generation, the deepest first, so that a root is pushed on.
+    generations: Vec<Reach>,
+    /// How far to the right the generations stand of where they were put
+    /// in: a whole outline moves in O(1).
+    shift: f32,
+}
+
+impl Outline {
+    /// How many generations it has. O(1).
+    fn depth(&self) -> usize {
+        self.generations.len()
+    }
+
+    /// Its generation `depth` below its root's. O(1).
+    fn at(&self, depth: usize) -> Reach {
+        self.generations[self.depth() - 1 - depth].shifted(self.shift)
+    }
+
+    /// Take in `other`, no deeper than it, from the same center line.
+    /// O(`other`'s generations).
+    fn take_in(&mut self, other: &Outline) {
+        let last = self.depth() - 1;
+        for depth in 0..other.depth() {
+            let theirs = other.at(depth).shifted(-self.shift);
+            let ours = &mut self.generations[last - depth];
+            *ours = ours.union(&theirs);
+        }
+    }
+
+    /// Put `root` above it, on its center line. O(1).
+    fn push(&mut self, root: &Member) {
+        self.generations.push(Reach::of(root).shifted(-self.shift));
+    }
+}
+
+/// How far from the first of `row` each stands when every subtree is moved
+/// as close to that one as the ones before it let it, counted from the left
+/// for `side` 1 and from the right for `side` 0. `shared` is how many
+/// generations at least two of them have. O(the generations of all but the
+/// deepest, and the row).
+fn packed(row: &[Outline], side: usize, shared: usize) -> Vec<f32> {
+    let mut at = vec![0.0; row.len()];
+    // What those laid reach to in each generation, from the first's center.
+    let mut front = vec![Reach::NONE; shared];
+    let outward = if side == 1 { 1.0 } else { -1.0 };
+    for k in 0..row.len() {
+        let next = if side == 1 { k } else { row.len() - 1 - k };
+        let facing = |front: &[Reach]| {
+            let clear = front.iter().enumerate().take(row[next].depth());
+            clear
+                .map(|(depth, laid)| laid.apart(side, &row[next].at(depth), depth))
+                .fold(f32::NEG_INFINITY, f32::max)
+        };
+        at[next] = if k == 0 { 0.0 } else { facing(&front) };
+        for (depth, laid) in front.iter_mut().enumerate().take(row[next].depth()) {
+            *laid = laid.union(&row[next].at(depth).shifted(at[next] * outward));
+        }
+    }
+    at
+}
+
+/// Where each subtree of a row stands from the center of the row, and the
+/// outline of them all from there. Each keeps clear of the ones beside it
+/// in every generation they share ([`Reach::apart`]), and small ones between
+/// two large ones stand evenly: the mean of the row packed from the left and
+/// packed from the right, which keeps every space both keep. O(the
+/// generations of all but the deepest, and the row).
+fn row_of(mut row: Vec<Outline>) -> (Vec<f32>, Outline) {
+    let mut depths: Vec<usize> = row.iter().map(Outline::depth).collect();
+    let shared = match depths.len() {
+        0 | 1 => 0,
+        rows => *depths.select_nth_unstable(rows - 2).1,
+    };
+    let (left, right) = (packed(&row, 1, shared), packed(&row, 0, shared));
+    let width = left.last().copied().unwrap_or(0.0);
+    let mut at: Vec<f32> = left
+        .iter()
+        .zip(&right)
+        .map(|(l, r)| (l + width - r) / 2.0)
+        .collect();
+    let end = |i: usize, side: usize| row[i].at(0).rects[side] + if side == 1 { at[i] } else { -at[i] };
+    let ends = |side| {
+        (0..row.len())
+            .map(|i| end(i, side))
+            .fold(f32::NEG_INFINITY, f32::max)
+    };
+    let middle = (ends(1) - ends(0)) / 2.0;
+    for (at, outline) in at.iter_mut().zip(&mut row) {
+        *at -= middle;
+        outline.shift += *at;
+    }
+    let deepest = (0..row.len()).rev().max_by_key(|&i| row[i].depth());
+    let mut all = deepest.map(|i| std::mem::take(&mut row[i])).unwrap_or_default();
+    for outline in &row {
+        all.take_in(outline);
+    }
+    (at, all)
+}
+
+/// The drawn tree below `anchor`, breadth first, `anchor` first; the drawn
+/// nodes whose parent is not drawn go to `loose`, each the anchor of a tree
+/// of its own. `seen` keeps a node out of a second tree. O(the subtree).
+fn tree_of(
+    doc: &Document,
+    geometry: &dyn Geometry,
+    anchor: NodeId,
+    seen: &mut FxHashSet<NodeId>,
+    loose: &mut VecDeque<NodeId>,
+) -> Vec<Member> {
+    let mut tree: Vec<Member> = Vec::new();
+    let member = |node, drawn, parent| Member {
+        node,
+        drawn,
+        parent,
+        children: 0..0,
+        aside: 0.0,
+    };
+    let Some(drawn) = geometry.footprint(anchor) else {
+        loose.extend(child_nodes(doc, anchor).filter(|&child| seen.insert(child)));
+        return tree;
+    };
+    tree.push(member(anchor, drawn, 0));
+    let mut parent = 0;
+    while parent < tree.len() {
+        let first = tree.len();
+        for child in child_nodes(doc, tree[parent].node) {
+            if !seen.insert(child) {
+                continue;
+            }
+            match geometry.footprint(child) {
+                Some(drawn) => tree.push(member(child, drawn, parent)),
+                None => loose.push_back(child),
+            }
+        }
+        tree[parent].children = first..tree.len();
+        parent += 1;
+    }
+    tree
+}
+
+/// Where every node of `tree` is laid, its anchor where it is: across, each
+/// family below its parent's center and the subtrees as close as
+/// [`row_of`] sets them; down, each generation with the tops of what it
+/// draws on one line, below all that the one above draws by [`row_gap`], and
+/// far enough for every line's [`line_drop`] and for its turn below the lowest
+/// of the generation above ([`LINE_TURN`]). One plain row of at most
+/// [`PLAIN_ROW`] keeps [`ROW_GAP`] alone. O(the tree): a node's outline is
+/// that of its deepest child, and only the others' generations are read.
+fn laid_tree(tree: &mut [Member]) -> Vec<Footprint> {
+    // Bottom up: the outlines of a node's children become its own.
+    let mut outlines: Vec<Outline> = Vec::new();
+    outlines.resize_with(tree.len(), Outline::default);
+    for i in (0..tree.len()).rev() {
+        let children = tree[i].children.clone();
+        let row = outlines[children.clone()]
+            .iter_mut()
+            .map(std::mem::take)
+            .collect();
+        let (at, mut outline) = row_of(row);
+        for (child, at) in tree[children].iter_mut().zip(at) {
+            child.aside = at;
+        }
+        outline.push(&tree[i]);
+        outlines[i] = outline;
+    }
+    let plain_row = tree.len() <= PLAIN_ROW + 1
+        && tree[0].children.len() + 1 == tree.len()
+        && tree.iter().all(Member::is_plain);
+    // Top down, a generation at a time: it is the children of the last.
+    let mut laid: Vec<Footprint> = tree[..1].iter().map(|anchor| anchor.drawn).collect();
+    let mut above = 0..1;
+    while let (Some(first), Some(last)) = (tree[above.clone()].first(), tree[above.clone()].last()) {
+        let row = first.children.start..last.children.end;
+        let highest = tree[row.clone()]
+            .iter()
+            .map(|m| m.drawn.overhang().0.y)
+            .fold(0.0_f32, f32::max);
+        // The line the tops of what the row draws stand on.
+        let mut line = above
+            .clone()
+            .map(|i| laid[i].rect.max().y + row_gap(laid[i].overhang().1.y, highest) - highest)
+            .fold(f32::NEG_INFINITY, f32::max);
+        // The outer lines of a family turn aside about halfway down, below
+        // the lowest of the nodes beside their parent.
+        let ends = |i: usize| laid[i].bounds().max().y;
+        let lowest = above.clone().map(ends).fold(f32::NEG_INFINITY, f32::max);
+        for i in above.filter(|&i| tree[i].children.len() > 1) {
+            line = line.max(lowest + (lowest - ends(i)) * LINE_TURN);
+        }
+        for child in tree[row.clone()].iter().filter(|_| !plain_row) {
+            let beside = (child.parent > 0).then(|| tree[child.parent].ends().size);
+            let ends = child.ends();
+            let drop = line_drop(child.aside.abs(), beside, ends.size);
+            // The box its line ends at may stand lower than what it draws.
+            let below = ends.origin.y - child.drawn.bounds().origin.y;
+            line = line.max(ends_of(&laid[child.parent]).max().y + drop - below);
+        }
+        for child in &tree[row.clone()] {
+            let (parent, size) = (laid[child.parent].rect, child.drawn.rect.size);
+            let left = parent.origin.x + parent.size.x / 2.0 + child.aside - size.x / 2.0;
+            let top = line + child.drawn.overhang().0.y;
+            laid.push(child.drawn.at(Vec2::new(left, top)));
+        }
+        above = row;
+    }
+    laid
+}
+
+/// `cascade`: each node's descendants as a top-down family tree (#339).
+/// Every family stands centered under its own parent, siblings
+/// [`SIBLING_GAP`] apart and families of one generation [`FAMILY_GAP`], so
+/// that none reaches in among or above another's; a wide family may reach
+/// under a parent's sibling that has none. Where rings or text outside a
+/// rectangle leave less than [`RING_GAP`] between siblings, or
+/// [`FAMILY_RING_GAP`] between families, they stand as much farther apart
+/// as leaves that; and where a node hangs lower than one with a family
+/// beside it, as leaves that family's outer lines clear of it
+/// ([`LINE_SPREAD`]). A generation has the tops of what it draws, rings
+/// included, on one line, as far below the last as its lines need to come
+/// down clear of the tree's rings, farther the wider its widest family is
+/// ([`row_gap`], [`line_drop`]).
+///
+/// The anchor stays where it is, and what is below it is one shape
+/// (`laid_tree`). Where that would overlap a drawn node outside it —
+/// another tree of this run, anything else on the map — it moves as a whole
+/// until it is clear (see `Clear`). It tries, in this order, each depth
+/// from where it belongs down by [`CLEAR_STEP`]s, at most
 /// [`MAX_CLEAR_STEPS`] of them, and at each depth first straight below,
 /// then shifted right and then left by one [`CLEAR_STEP`], by two, and
 /// so on to [`MAX_SIDE_STEPS`]; the depths beyond are the doubling
-/// [`probes`], each tried the same way. A single node is never moved
-/// out of its row. A node nested under another of `nodes` is laid out
-/// as part of the outer one's tree, so the walk starts from the
-/// outermost. Breadth first and iterative.
+/// [`probes`], each tried the same way. A node nested under another of
+/// `nodes` is laid out as part of the outer one's tree, so the walk starts
+/// from the outermost. A drawn node whose parent is not drawn stays, the
+/// anchor of a tree of its own. Iterative.
 ///
-/// Cost: the subtrees, then per row at most the [`probes`] × (2 ×
-/// [`MAX_SIDE_STEPS`] + 1) tries, each a query of the projector's
-/// indices, a `footprint` per node it finds and a lookup of this run's
-/// placements, per node of the row.
-/// Nothing is proportional to the map.
+/// Cost: O(the subtrees) to lay them, then per tree at most the [`probes`] × (2 ×
+/// [`MAX_SIDE_STEPS`] + 1) tries. A try asks per node of the tree a query
+/// of the projector's indices, a `footprint` per node it finds and a lookup
+/// of this run's placements, the node that was in the way last time first,
+/// and stops at one that is. Nothing is proportional to the map.
 pub fn cascade(doc: &Document, geometry: &dyn Geometry, nodes: &[NodeId]) -> Result<Walks, String> {
-    // The rows, breadth first: which does not depend on where they go.
-    let mut rows: Vec<Family> = Vec::new();
+    // The trees, which do not depend on where they go.
+    let mut trees: Vec<Vec<Member>> = Vec::new();
     let outermost = in_tree_order(doc.tree(), nodes, true);
     let mut seen: FxHashSet<NodeId> = outermost.iter().copied().collect();
-    let mut queue: VecDeque<NodeId> = outermost.into();
-    while let Some(parent) = queue.pop_front() {
-        for child in child_nodes(doc, parent) {
-            if seen.insert(child) {
-                queue.push_back(child);
-            }
-        }
-        if let Some(drawn) = geometry.footprint(parent) {
-            let row = drawn_children(doc, geometry, parent);
-            if !row.is_empty() {
-                rows.push((parent, drawn, row));
-            }
+    let mut anchors: VecDeque<NodeId> = outermost.into();
+    while let Some(anchor) = anchors.pop_front() {
+        let tree = tree_of(doc, geometry, anchor, &mut seen, &mut anchors);
+        if tree.len() > 1 {
+            trees.push(tree);
         }
     }
-    let mut clear = Clear::new(geometry, rows.iter().flat_map(|(_, _, row)| row));
+    let mut clear = Clear::new(geometry, trees.iter().flat_map(|tree| &tree[1..]).map(|m| m.node));
     let mut planned: Vec<(NodeId, Vec2)> = Vec::new();
-    // Where each node is drawn once placed: its new rectangle's origin.
-    let mut placed: FxHashMap<NodeId, Vec2> = FxHashMap::default();
-    for (parent, drawn, row) in rows {
-        let rect = drawn.rect;
-        let origin = placed.get(&parent).copied().unwrap_or(rect.origin);
-        // The space after each of the row, and none after the last.
-        let gaps: Vec<f32> = row
-            .windows(2)
-            .map(|pair| {
-                let (right, left) = (pair[0].1.overhang().1.x, pair[1].1.overhang().0.x);
-                SIBLING_GAP.max(right + left + RING_GAP)
-            })
-            .chain([0.0])
-            .collect();
-        let width = row.iter().map(|(_, f)| f.rect.size.x).sum::<f32>() + gaps.iter().sum::<f32>();
-        let left = origin.x + rect.size.x / 2.0 - width / 2.0;
-        // The row with the top of what it draws at `y`, shifted right by
-        // `dx`.
-        let at = |dx: f32, y: f32| {
-            let mut x = left + dx;
-            row.iter()
-                .zip(&gaps)
-                .map(|((_, f), gap)| {
-                    let laid = f.at(Vec2::new(x, y + f.overhang().0.y));
-                    x += f.rect.size.x + gap;
-                    laid
-                })
-                .collect::<Vec<Footprint>>()
-        };
-        let above = row.iter().map(|(_, f)| f.overhang().0.y).fold(0.0_f32, f32::max);
-        let top = origin.y + rect.size.y + row_gap(drawn.overhang().1.y, above) - above;
+    for mut tree in trees {
+        let laid = laid_tree(&mut tree);
+        let by = |laid: &Footprint, d: Vec2| laid.at(laid.rect.origin + d);
         // Straight below first, then right and left, one step further each.
         let sideways = || {
             std::iter::once(0.0).chain((1..=MAX_SIDE_STEPS).flat_map(|j| {
@@ -628,14 +1001,23 @@ pub fn cascade(doc: &Document, geometry: &dyn Geometry, nodes: &[NodeId]) -> Res
                 [d, -d]
             }))
         };
-        let (dx, y) = probes()
-            .flat_map(|d| sideways().map(move |dx| (dx, top + d)))
-            .find(|&(dx, y)| at(dx, y).iter().all(|laid| clear.met(laid) == Met::Nothing))
-            .unwrap_or((0.0, top));
-        for ((child, drawn), laid) in row.iter().zip(at(dx, y)) {
-            clear.add(*child, laid);
-            placed.insert(*child, laid.rect.origin);
-            planned.push((*child, position_for(doc, *child, drawn.rect, laid.rect.origin)));
+        let mut in_the_way = 1;
+        let moved = probes()
+            .flat_map(|down| sideways().map(move |right| Vec2::new(right, down)))
+            .find(|&d| {
+                let blocked = |&i: &usize| clear.met(&by(&laid[i], d)) != Met::Nothing;
+                let met = std::iter::once(in_the_way).chain(1..laid.len()).find(blocked);
+                in_the_way = met.unwrap_or(in_the_way);
+                met.is_none()
+            })
+            .unwrap_or(Vec2::ZERO);
+        for (member, laid) in tree.iter().zip(&laid).skip(1) {
+            let laid = by(laid, moved);
+            clear.add(member.node, laid);
+            planned.push((
+                member.node,
+                position_for(doc, member.node, member.drawn.rect, laid.rect.origin),
+            ));
         }
     }
     Ok(positions(planned))
@@ -794,13 +1176,10 @@ fn cells_of(rect: Rect) -> Option<impl Iterator<Item = (i32, i32)>> {
 impl<'g> Clear<'g> {
     /// Nothing placed yet; the nodes of `moved` are skipped where the
     /// projector has them. O(moved).
-    pub(crate) fn new<'a>(
-        geometry: &'g dyn Geometry,
-        moved: impl Iterator<Item = &'a (NodeId, Footprint)>,
-    ) -> Self {
+    pub(crate) fn new(geometry: &'g dyn Geometry, moved: impl Iterator<Item = NodeId>) -> Self {
         Clear {
             geometry,
-            moved: moved.map(|(node, _)| *node).collect(),
+            moved: moved.collect(),
             cells: FxHashMap::default(),
             placed: Vec::new(),
             segment_cells: FxHashMap::default(),

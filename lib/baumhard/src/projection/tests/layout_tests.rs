@@ -46,7 +46,7 @@ impl Geometry for Rectangles<'_> {
 }
 
 /// A view in which each node draws what it is given.
-struct Given(FxHashMap<NodeId, Footprint>);
+pub(super) struct Given(pub(super) FxHashMap<NodeId, Footprint>);
 
 impl Geometry for Given {
     fn node_rect(&self, node: NodeId) -> Option<Rect> {
@@ -72,7 +72,7 @@ impl Geometry for Given {
 }
 
 /// The request `handler` makes at node `at` of `doc`, over `geometry`.
-fn asked(doc: &Document, geometry: &dyn Geometry, handler: &str, at: u32) -> EditRequest {
+pub(super) fn asked(doc: &Document, geometry: &dyn Geometry, handler: &str, at: u32) -> EditRequest {
     let file = format!(
         r#"{{"edits":[{{"id":"e","name":"E","reach":"self","target":"node","handler":"{handler}"}}]}}"#
     );
@@ -83,7 +83,7 @@ fn asked(doc: &Document, geometry: &dyn Geometry, handler: &str, at: u32) -> Edi
 
 /// Run `handler` at node `at` over `geometry`, or over the projection
 /// itself, and project what it wrote.
-fn lay(p: &mut Projected, handler: &str, at: u32, rectangles: bool) {
+pub(super) fn lay(p: &mut Projected, handler: &str, at: u32, rectangles: bool) {
     let request = if rectangles {
         asked(&p.doc, &Rectangles(&p.projector), handler, at)
     } else {
@@ -93,7 +93,7 @@ fn lay(p: &mut Projected, handler: &str, at: u32, rectangles: bool) {
 }
 
 /// What node `i` takes up as `p` draws it.
-fn drawn(p: &Projected, i: u32) -> Footprint {
+pub(super) fn drawn(p: &Projected, i: u32) -> Footprint {
     p.projector.footprint(ident(&p.doc, i)).expect("drawn")
 }
 
@@ -122,7 +122,7 @@ fn wide(inset: f32) -> Value {
 }
 
 /// Node `i`, `size` at `at`, with `more` of its fields.
-fn sized(i: u32, parent: Option<u32>, at: [f32; 2], size: [f32; 2], more: Value) -> Value {
+pub(super) fn sized(i: u32, parent: Option<u32>, at: [f32; 2], size: [f32; 2], more: Value) -> Value {
     let mut fields = json!({"position": at, "min_size": size});
     for (key, value) in more.as_object().expect("fields") {
         fields[key] = value.clone();
@@ -328,13 +328,15 @@ fn test_a_flower_turns_its_lines_off_a_ring() {
 /// **A cascade keeps its rows and its siblings clear of each other's
 /// rings** (#339): node 1 and its son 3 have wide rings; the tops of what
 /// the row under node 1 draws are at one height, every node of the map is
-/// clear of every other, and siblings that draw nothing outside their
-/// rectangles keep the old gap.
+/// clear of every other, siblings that draw nothing outside their
+/// rectangles keep the old gap, and 3 stands farther from 2, whose lines
+/// turn aside beside it.
 ///
 /// Controls: by rectangles alone, run here, the rings overlap the sons
 /// and the parent; with the sibling gap left as it was, 3's rings meet its
-/// neighbors wherever the row is tried; with the row gap left, they meet
-/// node 1's.
+/// neighbor's; with no room for the lines beside a node, 3 stands as near to
+/// 2 as to 4; with the tops of rectangles instead of rings in one line, the
+/// row is uneven.
 #[test]
 fn test_a_cascade_keeps_clear_of_rings() {
     let _faces = any_face();
@@ -378,22 +380,20 @@ fn test_a_cascade_keeps_clear_of_rings() {
         (gap - SIBLING_GAP).abs() < 0.01,
         "ring-less siblings keep their gap: {gap}"
     );
-    let under = three.bounds().origin.y - drawn(&p, 1).bounds().max().y;
-    assert!((under - LINE_CHANNEL).abs() < 0.01, "ring under ring: {under}");
-    let ring = three.bounds().origin.x - two.bounds().max().x;
+    let ring = four.bounds().origin.x - three.bounds().max().x;
     assert!((ring - RING_GAP).abs() < 0.01, "the ring keeps its own: {ring}");
-    let row = drawn(&p, 6).rect.origin.y - two.rect.max().y;
-    assert!(row >= ROW_GAP - 0.01, "the next row: {row}");
+    let turn = three.bounds().origin.x - two.bounds().max().x;
+    assert!(turn > 2.0 * RING_GAP, "and more beside 2's lines: {turn}");
     p.check().unwrap();
 }
 
 /// The stars round a lightly ringed node, as in the sample of #339.
-fn stars() -> Value {
+pub(super) fn stars() -> Value {
     json!({"fit": "repeat", "rings": [{"size": 0.2, "spans": [{"text": "✦ "}]}]})
 }
 
 /// The three rings round a widely ringed node of that sample.
-fn verses() -> Value {
+pub(super) fn verses() -> Value {
     json!({"fit": "fit", "gap": 9.0, "rings": [
         {"size": 0.13, "sides": {"content": "✦"}, "spans": [
             {"text": "To every thing there is a season, and a time to every purpose under the heaven "}]},
@@ -433,9 +433,10 @@ fn cascaded(parent: [f32; 2], more: Value, sons: u32, heavy: Option<u32>) -> (Pr
 /// ringed or one, in every place, under a parent with wide, light or no
 /// rings. A row without rings keeps the old gap, under light rings too.
 ///
-/// Controls: with the gap that only keeps the rings apart, and with the
-/// sons' rectangles instead of their rings in one line, lines run behind a
-/// sibling's rings; with every row given the channel, the last rows move.
+/// Controls: with the gap that only keeps the rings apart, the channel is
+/// too narrow, and with a drop that does not grow with the spread either,
+/// lines run behind a sibling's rings; with every row given the channel, the
+/// last rows move.
 #[test]
 fn test_a_cascades_lines_keep_clear_of_the_rows_rings() {
     let _faces = any_face();
@@ -459,9 +460,11 @@ fn test_a_cascades_lines_keep_clear_of_the_rows_rings() {
         }
     }
     assert!(behind.is_empty(), "lines run behind rings: {behind:?}");
+    // A widely ringed son sets the others farther aside, so their lines
+    // need more.
     assert!(
-        channels.iter().all(|c| (c - LINE_CHANNEL).abs() < 0.01),
-        "one channel: {channels:?}"
+        channels.iter().all(|c| *c > LINE_CHANNEL - 0.01),
+        "the channel at least: {channels:?}"
     );
 
     let plain = |i| sized(i, Some(1), [-900.0, 100.0 * i as f32], [120.0, 40.0], json!({}));

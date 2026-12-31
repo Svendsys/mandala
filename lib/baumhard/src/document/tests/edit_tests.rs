@@ -1213,7 +1213,7 @@ fn test_a_long_kept_segment_is_kept_only_at_its_ends() {
         ),
         (20_000.0, &[(-10_000.0, false)][..]),
     ] {
-        let mut clear = Clear::new(&geometry, sons.iter());
+        let mut clear = Clear::new(&geometry, sons.iter().map(|(node, _)| *node));
         let (a, b) = (Vec2::new(50.0, -length), Vec2::new(50.0, 0.0));
         clear.keep_segment(a, b);
         for &(y, taken) in petals {
@@ -1338,7 +1338,7 @@ fn test_an_oversized_petal_keeps_clear_of_kept_segments() {
         }
     };
     for (crossing, far_too, taken) in [(true, false, false), (true, true, false), (false, true, true)] {
-        let mut clear = Clear::new(&geometry, sons.iter());
+        let mut clear = Clear::new(&geometry, sons.iter().map(|(node, _)| *node));
         if crossing {
             clear.keep_segment(Vec2::new(50.0, -12_000.0), Vec2::new(50.0, -500.0));
         }
@@ -1422,7 +1422,7 @@ fn test_a_petals_line_must_not_cross_its_own_siblings() {
     let sons = [wide(2), wide(3)];
     // Node 4, FAMILY's third son, sits on node 1; it moves with the others.
     let moved = [wide(2), wide(3), wide(4)];
-    let clear = Clear::new(&geometry, moved.iter());
+    let clear = Clear::new(&geometry, moved.iter().map(|(node, _)| *node));
     let parent = (n(&doc, 1), Rect::new(Vec2::ZERO, Vec2::new(100.0, 40.0)));
     let center = Vec2::new(50.0, 20.0);
     let up = -std::f32::consts::FRAC_PI_2;
@@ -1504,7 +1504,7 @@ fn test_a_flower_takes_the_smallest_radius_first() {
         .iter()
         .map(|&i| (n(&doc, i), Rect::new(Vec2::ZERO, Vec2::new(100.0, 40.0)).into()))
         .collect();
-    let clear = Clear::new(&geometry, sons.iter());
+    let clear = Clear::new(&geometry, sons.iter().map(|(node, _)| *node));
     let parent = (n(&doc, 1), Rect::new(Vec2::ZERO, Vec2::new(100.0, 40.0)));
     let center = Vec2::new(50.0, 20.0);
     let circle = |r: f32, turn: f32| {
@@ -1882,7 +1882,7 @@ fn test_a_line_is_read_in_at_most_64_pieces_and_a_longer_one_not_at_all() {
     let sons = [(n(&doc, 2), Rect::new(Vec2::ZERO, size).into())];
     // Node 1's other sons sit on it; they are not what is measured.
     let moved = [sons[0], (n(&doc, 3), sons[0].1), (n(&doc, 4), sons[0].1)];
-    let clear = Clear::new(&geometry, moved.iter());
+    let clear = Clear::new(&geometry, moved.iter().map(|(node, _)| *node));
     let parent = (n(&doc, 1), Rect::new(Vec2::ZERO, size));
     let center = Vec2::new(50.0, 20.0);
     let up = -std::f32::consts::FRAC_PI_2;

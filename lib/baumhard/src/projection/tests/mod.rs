@@ -3,6 +3,9 @@
 //! The projection's tests: the oracle, the dependency kinds, reshaping
 //! against re-placing, hit testing, depth, and the bench bodies.
 
+/// `cascade` lays out family trees (#339).
+#[cfg(test)]
+mod cascade_tests;
 /// Connector geometry: sides, curves, fans and a junction's paths held
 /// clear of each other.
 #[cfg(test)]
