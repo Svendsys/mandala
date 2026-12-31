@@ -2168,10 +2168,11 @@ fn test_the_wheel_opens_beside_the_node_it_colors_and_picks_where_it_is() {
 }
 
 /// **An open picker's target draws the color it stages** (#248's ruling on
-/// the picker's preview): with node 2 still selected, the selection tint
-/// stands down on its text while the picker is open, so a hovered color is
-/// what node 2 is drawn in — its runs carry no tint, and the document holds
-/// the hovered color — and the tint is back once the picker closes.
+/// the picker's preview, B72.1 on #445): with node 2 still selected, the
+/// selection tint stands down on it while the picker is open, on whichever
+/// axis, so a hovered color is what node 2 is drawn in — its runs carry no
+/// tint, and the document holds the hovered color — and the tint is back
+/// once the picker closes.
 ///
 /// Control: before the picker opens, node 2 wears the tint (the stand-down
 /// is the picker's doing, not a selection that tints nothing).

@@ -93,7 +93,6 @@ use baumhard::projection::{GlyphLayers, Hit, LayerChanges, Projector};
 use glam::Vec2;
 
 use crate::application::document::MindMapDocument;
-use crate::application::keybinds::ColorAxis;
 use crate::application::renderer::{LayerRenderer, Renderer};
 use baumhard::document::ids::Document;
 
@@ -221,12 +220,11 @@ pub(crate) struct MapView {
     /// builds only.
     #[cfg(test)]
     place_lines: u64,
-    /// The contextual color picker's axis and targets while one is open
-    /// (`MapView::follow_picker`): on those targets the selection tint
-    /// stands down on what the axis colors, so the color the picker
-    /// stages shows. Native, with the picker; always `None` in the
-    /// browser.
-    picking: Option<(ColorAxis, Vec<NodeId>)>,
+    /// The contextual color picker's targets while one is open
+    /// (`MapView::follow_picker`): the selection tint stands down on
+    /// them, so the color the picker stages shows beside the element's
+    /// own others. Native, with the picker; always `None` in the browser.
+    picking: Option<Vec<NodeId>>,
     /// What a rubber band covers while one is out — the highlight's
     /// targets, not a preview of any document change: the highlight
     /// follows them instead of the selection, whose highlight stands down
@@ -426,7 +424,7 @@ impl MapView {
     fn light(&self, doc: &MindMapDocument, renderer: &mut Renderer) {
         let selected: Vec<NodeId>;
         let colored = match &self.picking {
-            Some((_, targets)) => targets,
+            Some(targets) => targets,
             None => {
                 selected = doc.selection.iter().collect();
                 &selected
@@ -816,8 +814,8 @@ impl MapView {
             None => doc.selection.iter().collect(),
         };
         targets.retain(|target| !source_targets.contains(target));
-        if let Some((axis, picked)) = picking {
-            targets = stand_down(doc.doc(), targets, *axis, picked);
+        if let Some(picked) = picking {
+            targets.retain(|target| !picked.contains(target));
         }
         // What an open editor edits shows its caret and its selected
         // range, not the selection's tint.
@@ -942,21 +940,16 @@ impl MapView {
         }
     }
 
-    /// Follow the contextual color picker: while one is open on
-    /// `picking`'s targets, the selection tint stands down on what its
-    /// axis colors there ([`stand_down`]), so the staged color is what is
-    /// drawn; with `None` — no picker, or the standalone palette — the
-    /// tint is back. Takes effect at the next [`Self::sync`]. O(the
-    /// targets) to compare. Native, with the picker.
+    /// Follow the contextual color picker: while one is open on `picked`,
+    /// the selection tint stands down on those elements altogether, so
+    /// they are drawn in their own colors, the staged one beside the rest
+    /// (B72.1 on #445); with `None` — no picker, or the standalone
+    /// palette — the tint is back. Takes effect at the next
+    /// [`Self::sync`]. O(the targets) to compare. Native, with the picker.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn follow_picker(&mut self, picking: Option<(ColorAxis, &[NodeId])>) {
-        let same = match (&self.picking, picking) {
-            (None, None) => true,
-            (Some((axis, targets)), Some((now, picked))) => *axis == now && targets.as_slice() == picked,
-            _ => false,
-        };
-        if !same {
-            self.picking = picking.map(|(axis, picked)| (axis, picked.to_vec()));
+    pub(crate) fn follow_picker(&mut self, picked: Option<&[NodeId]>) {
+        if self.picking.as_deref() != picked {
+            self.picking = picked.map(<[NodeId]>::to_vec);
         }
     }
 
@@ -1347,44 +1340,6 @@ pub(crate) struct SyncReport {
     /// The chrome elements the pass's chrome journal touched: the
     /// handles', the caret's and the section frames'.
     pub(crate) chrome: Vec<NodeId>,
-}
-
-/// The selection tint's targets with a contextual color picker on
-/// `picked`, picking `axis`: a picked element keeps its tint only where
-/// the axis does not color it, so the staged color shows (#248's ruling on
-/// the picker's preview). A node picked for its text keeps the tint on its
-/// frame's rings; picked for its frame or its rings, on its sections; a
-/// section picked for its text, and a path picked for its one color, stand
-/// down whole. Every other target is kept as it is. O(the targets and the
-/// picked nodes' children).
-fn stand_down(doc: &Document, targets: Vec<NodeId>, axis: ColorAxis, picked: &[NodeId]) -> Vec<NodeId> {
-    use crate::application::fields::style::frame_of;
-    use crate::application::view::inspect::children_of_kind;
-    use baumhard::document::element::DocKind;
-    let mut out = Vec::with_capacity(targets.len());
-    for target in targets {
-        if !picked.contains(&target) {
-            out.push(target);
-            continue;
-        }
-        match (
-            crate::application::document::selection::kind_of(doc, target),
-            axis,
-        ) {
-            (Some(DocKind::Node), ColorAxis::Text) => {
-                if let Some(frame) = frame_of(doc, target) {
-                    out.extend(children_of_kind(doc, frame, DocKind::Ring));
-                }
-            }
-            (Some(DocKind::Node), ColorAxis::Border | ColorAxis::Ring) => {
-                out.extend(children_of_kind(doc, target, DocKind::Section));
-            }
-            (Some(DocKind::Section), ColorAxis::Text)
-            | (Some(DocKind::Connector | DocKind::Link), ColorAxis::Text | ColorAxis::Border) => {}
-            _ => out.push(target),
-        }
-    }
-    out
 }
 
 /// An empty chrome layer: a `Void` root, drawn after the five glyph
