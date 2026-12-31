@@ -37,7 +37,7 @@
 //! A line of words that repeats is not cut by a label (#443): it is laid
 //! clear of its own and of those of the lines beside it, open between two
 //! words as it is at a crossing
-//! ([`Clearings`](crate::flow::place::Clearings)), so only a node leaves out
+//! ([`Clearings`](crate::flow::Clearings)), so only a node leaves out
 //! glyphs of its body. Its opening stays where a node hides the label:
 //! nothing is laid here.
 //!
@@ -454,9 +454,10 @@ impl Projector {
     /// too (#340), a cap's as its body's, so the path stops one gap short
     /// of its label on each side; a label hidden hides nothing of its
     /// path. The body of a line of words laid clear of the labels
-    /// ([`LineState::opens`]) loses glyphs to nodes alone. Sets where
-    /// its glyphs and its label are, drawn or not, by which a node that
-    /// changes finds it again ([`Self::rehide`]), and records no reads. A path not drawn has nothing hidden, and leaves
+    /// (`LineState::opens`) loses glyphs to nodes alone. Sets where its
+    /// glyphs and its label are, drawn or not, by which a node that
+    /// changes finds it again ([`Self::rehide`]), and records no reads. A
+    /// path not drawn has nothing hidden, and leaves
     /// the paths' index. Every path laid again is hidden again, so `id` is
     /// noted as one whose curve the update may have moved
     /// ([`Projector::geometry_moved`]). A far line (#421) has

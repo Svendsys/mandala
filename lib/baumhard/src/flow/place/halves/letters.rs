@@ -1133,10 +1133,10 @@ pub(in crate::flow::place) fn place_letter_line(
         loss: line.loss.get(),
         capped: line.capped.get(),
     };
-    let trace = trace.map(|trace| {
+    let mut trace = trace;
+    if let Some(trace) = trace.as_deref_mut() {
         trace.seat = seat.map(|s| mirrored(ahead.at(s).0));
-        trace
-    });
+    }
     told(&line.work, how, &placed, trace);
     Some(placed)
 }
