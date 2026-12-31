@@ -148,8 +148,8 @@ pub(crate) enum Geometry {
     /// points.
     Curve,
     /// Every field it inherits inherited again, its geometry the default
-    /// curve that crosses none beside it, and both anchors `auto`; its text's words, its caps, label,
-    /// `visible`, `far` and zoom kept.
+    /// curve that crosses none beside it, and both anchors `auto`; its
+    /// text's words, its caps, label, `visible`, `far` and zoom kept.
     Reset,
 }
 
