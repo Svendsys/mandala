@@ -38,9 +38,13 @@
 //! **Its cap.** The most glyphs the ring lays is an argument of its
 //! placement (ruling B17.2a): [`MAX_PLACED_GLYPHS`] in a map, as for any
 //! placement, and the estimate is capped by it, so the budget is too. A
-//! ring far from the origin, whose glyphs read its path a thousand times
-//! each, runs to that budget — 196,608,000 steps at the cap's 65,536
-//! glyphs — and stops, as a frame of that many glyphs would. The flow
+//! ring round an outline has a bound of its own besides
+//! ([`MOST_RING_STEPS`], #410): a ring far from the origin, whose glyphs
+//! read its path a thousand times each, ran to the 196,608,000 steps a
+//! frame of the cap's 65,536 glyphs may take, and a map of one node took
+//! minutes to load. It stops at 26,214,400, [`RING_STEPS_PER_GLYPH`] a
+//! glyph of the cap, which every ordinary ring of the cap's glyphs is
+//! under. The flow
 //! fuzzers pass the cap that fits what an input may take, so the same
 //! ring, its whole text and path, lays a few glyphs there and is short.
 //! Its first walk stops at the cap: a ring the cap stops is short
@@ -104,12 +108,13 @@
 use std::cell::Cell;
 
 use super::halves::{frame_budget, table_steps};
-use super::{ArcPath, GlyphMetrics, CHORD_ROUNDS, INK_ROUNDS, INK_STRIDES, INK_TURNS, MAX_RUN_ON_STEPS};
+use super::{
+    ArcPath, GlyphMetrics, CHORD_ROUNDS, INK_ROUNDS, INK_STRIDES, INK_TURNS, MAX_PLACED_GLYPHS,
+    MAX_RUN_ON_STEPS,
+};
 
 #[cfg(doc)]
 use super::halves::{STEPS_PER_GLYPH, TRACK_BUDGET};
-#[cfg(doc)]
-use super::MAX_PLACED_GLYPHS;
 
 // What a ring's work is counted as, in glyph steps (#310, rulings R46.1,
 // R47.3): a frame's unit, about 16 µs of the ASan fuzz build, the most a
@@ -352,11 +357,40 @@ pub(crate) fn ring_overshoot(glyphs: usize, tables: usize, setup: usize) -> usiz
         .saturating_add(cluster_steps(glyphs))
 }
 
+/// The glyph steps a ring round an outline may take a glyph of the most a
+/// placement lays, which bounds its work whatever its size and place
+/// (#410, [`MOST_RING_STEPS`]): the most any ordinary ring takes a glyph,
+/// 351.9, and an eighth as much again
+/// (`test_flow_ring_budget_ordinary_rings_close_within_a_fifth_of_their_budget_a_glyph`).
+pub(crate) const RING_STEPS_PER_GLYPH: usize = 400;
+
+/// The most glyph steps a ring round an outline is budgeted, and the most
+/// its lays in search of its push take before the search ends
+/// (`clear::place_ring_clear`, #410): 26,214,400. Below 8,739 glyphs its
+/// budget is a frame's of as many.
+pub(crate) const MOST_RING_STEPS: usize = RING_STEPS_PER_GLYPH * MAX_PLACED_GLYPHS;
+
+/// [`MOST_RING_STEPS`]; in a test, its seam's where one is set.
+pub(super) fn most_ring_steps() -> usize {
+    #[cfg(test)]
+    if let Some(most) = MOST_RING_STEPS_OVERRIDE.with(Cell::get) {
+        return most;
+    }
+    MOST_RING_STEPS
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam (#410): the most steps a ring round an outline is laid
+    /// with in place of [`MOST_RING_STEPS`], so a test can spend them.
+    pub(crate) static MOST_RING_STEPS_OVERRIDE: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
 /// The most glyph steps a ring of `copy` glyphs a copy, its budget scaled
 /// by `glyphs` ([`ring_glyphs`]), its path's table of `tables` samples, a
 /// directional one's reshape and inking `setup` steps (nothing for any
-/// other), may take in all: its budget ([`frame_budget`]) and the most
-/// past it ([`ring_overshoot`]). What the flow fuzzers hold an input's
+/// other), may take in all: its budget ([`frame_budget`], round an outline
+/// at most [`MOST_RING_STEPS`]) and the most past it ([`ring_overshoot`]). What the flow fuzzers hold an input's
 /// ring to (ruling R45.1), its glyphs at most the cap they lay it with
 /// (ruling B17.2b).
 pub(crate) fn ring_work_steps(glyphs: usize, copy: usize, tables: usize, setup: usize) -> usize {
@@ -516,6 +550,13 @@ impl RingWork {
             #[cfg(test)]
             was_closed: Cell::new(false),
         }
+    }
+
+    /// Hold its budget to what a ring round an outline may take
+    /// ([`MOST_RING_STEPS`], #410).
+    pub(crate) fn round_an_outline(self) -> Self {
+        self.budget.set(self.budget.get().min(most_ring_steps()));
+        self
     }
 
     /// Note that a walk stopped at the cap, with more glyphs to lay.

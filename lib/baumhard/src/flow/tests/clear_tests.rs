@@ -7,12 +7,18 @@
 
 use glam::Vec2;
 
+#[cfg(test)]
+use super::halves_tests::with_seam;
 use super::halves_tests::{clearance, REACH_TOLERANCE};
 use super::support::{real_run, style, with_fonts};
 use crate::document::values::{Direction, Edge, FitMode, Percent, Shape, StartPoint};
 use crate::flow::place::clear::CLOSE;
 #[cfg(test)]
 use crate::flow::place::clear::{least_clear, short_of, sure_push, LAYS};
+#[cfg(test)]
+use crate::flow::place::ring::MOST_RING_STEPS_OVERRIDE;
+#[cfg(test)]
+use crate::flow::place::{LAST_RING, MOST_RING_SEARCH};
 use crate::flow::{
     inked, offset, outline, place_on_closed, place_ring_clear, placed_inks, Outline, PlacedRun, Rect,
     RingLayout, ShapedRun,
@@ -279,5 +285,93 @@ fn test_flow_clear_a_ring_at_the_sure_push_clears() {
                 assert!(off >= 0.0, "{text:?} round {path:?}: {off}");
             });
         }
+    }
+}
+
+/// `text` at `size` laid clear of `path` ([`place_ring_clear`]), with its
+/// inks and the glyph steps its lays took together ([`MOST_RING_SEARCH`]).
+#[cfg(test)]
+fn searched(text: &str, size: f32, path: &Outline) -> (ShapedRun, PlacedRun, usize) {
+    with_fonts(|fs| {
+        let flow = style(size);
+        let run = real_run(text, &flow, fs);
+        let inks = inked(&run, fs.fonts());
+        MOST_RING_SEARCH.with(|most| most.set(0));
+        let whole = RingLayout::whole();
+        let (_, placed) = place_ring_clear(&run, &inks, path, TOP, Direction::Clockwise, &whole, &flow, fs);
+        (inks, placed, MOST_RING_SEARCH.with(std::cell::Cell::get))
+    })
+}
+
+/// #410: the lays of one ring in search of its push share what one ring may
+/// take ([`MOST_RING_STEPS`](crate::flow::place::ring::MOST_RING_STEPS)):
+/// with that set at 1 to 9 times what one lay of the ring takes, they take
+/// less than three times it together, and the ring clears its outline
+/// still, laid at the sure push where the search ended before it did. With
+/// no bound the same rings take more than it. Counted in steps.
+///
+/// Control: the steps before not counted against the bound, red (`─` round
+/// the sharp 260 × 60: 5,944 steps where a lay is 1,948).
+#[test]
+fn test_flow_clear_the_lays_of_one_ring_share_its_bound() {
+    let mut cut = 0;
+    for text in ["─", "● ", "✦·"] {
+        for path in &outlines() {
+            let (_, _, free) = searched(text, 27.0, path);
+            let one = LAST_RING
+                .with(std::cell::Cell::get)
+                .expect("a ring is laid")
+                .spent;
+            for lays in [1, 2, 3, 5, 9] {
+                let most = one * lays;
+                let (inks, placed, spent) =
+                    with_seam(&MOST_RING_STEPS_OVERRIDE, most, || searched(text, 27.0, path));
+                let what = format!("{text:?} round {path:?}, {lays} lays' {most} steps");
+                assert!(spent <= 3 * most, "{what}: {spent}");
+                assert!(
+                    nearest(&inks, &placed, path) >= -REACH_TOLERANCE,
+                    "{what}: crosses"
+                );
+                cut += usize::from(spent < free);
+            }
+        }
+    }
+    assert!(cut > 20, "precondition: the bound ends {cut} searches");
+}
+
+/// #410: a ring so far out that the floats of its outline are coarser than
+/// the push that surely clears it is laid once, at that push: what an ink
+/// is short by there is the rounding of its place, not its distance. A
+/// ring of `─` round a node of 90 points 10⁹ from the origin, which was
+/// laid twice; and the ring of the map that took six minutes to load, `·`
+/// 10⁹ out from a node of a point, laid eleven times (seed
+/// `ring_a_billion_out`), here with the most a ring may take set at 300,000
+/// steps. Nearer the origin the ring is searched for as before.
+///
+/// Control: every ring searched for, red.
+#[test]
+fn test_flow_clear_a_ring_its_floats_cannot_measure_is_laid_once() {
+    const MOST: usize = 300_000;
+    let sharp = Shape::Rectangle {
+        radius: Percent::new(0),
+    };
+    let node = |at: f32, across: f32| outline(Rect::new(Vec2::splat(at), Vec2::splat(across)), sharp);
+    let rings = [
+        ("─", 8.0, node(1e9, 90.0), true),
+        ("·", 0.2, offset(&node(0.0, 1.0), 1e9), true),
+        ("─", 8.0, node(1e6, 90.0), false),
+        ("─", 8.0, node(0.0, 90.0), false),
+    ];
+    for (text, size, path, once) in rings {
+        let (inks, placed, spent) =
+            with_seam(&MOST_RING_STEPS_OVERRIDE, MOST, || searched(text, size, &path));
+        let last = LAST_RING
+            .with(std::cell::Cell::get)
+            .expect("a ring is laid")
+            .spent;
+        let what = format!("{text:?} round {path:?}: {spent} steps, {last} the last lay's");
+        assert_eq!(spent == last, once, "{what}");
+        assert_eq!(placed.pushed == sure_push(&inks, &path), once, "{what}");
+        assert!(spent <= 2 * MOST, "{what}");
     }
 }

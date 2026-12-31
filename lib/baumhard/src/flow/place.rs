@@ -3785,6 +3785,7 @@ fn place(
     let ornament = !run.glyphs.iter().any(|glyph| glyph.letter);
     let letters = !closed && !ornament;
     let work = RingWork::new(path, copy, letters, run.line_height, glyphs, cap);
+    let work = if closed { work.round_an_outline() } else { work };
     let walk = |run: &ShapedRun| PathWalk {
         path,
         memo: Some(&memo),

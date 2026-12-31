@@ -14,6 +14,17 @@
 //! [`place_on_closed`](crate::flow::place_on_closed) and one O(1) test an
 //! ink. A ring that clears where it was to run, as most rings of text do,
 //! is laid once.
+//!
+//! **Its bound** (#410): the lays share the most a ring round an outline is
+//! budgeted, [`MOST_RING_STEPS`](super::ring::MOST_RING_STEPS): once another lay like the last would pass
+//! it, the search ends as one whose lay was stopped does. So whatever the
+//! ring's size and place, its lays take two of it and the last's: less than
+//! three times it, and each what it runs past its budget. Before, each of
+//! the eleven had a budget of its own, and a map of one ring 10⁹ out took
+//! six minutes to load. And where the floats of the outline are coarser
+//! than the push that surely clears, no push is measured and the ring is
+//! laid once, at that push: that far out what an ink is short by is the
+//! rounding of its place, not its distance.
 
 use glam::Vec2;
 
@@ -21,8 +32,8 @@ use crate::document::resolve::ResolvedText;
 use crate::document::values::{Direction, FitMode, StartPoint};
 use crate::flow::outline::{offset, Outline, Rect};
 use crate::flow::path::direction_of;
-use crate::flow::place::halves::clears_at;
-use crate::flow::place::ring::RingLoss;
+use crate::flow::place::halves::{clears_at, resolved};
+use crate::flow::place::ring::{most_ring_steps, RingLoss};
 use crate::flow::place::{place_on_closed_traced, PlacedRun, RingLayout, Trace};
 #[cfg(any(test, fuzzing))]
 use crate::flow::place::{CLOSED_STEPS, MOST_RING_SEARCH};
@@ -87,7 +98,9 @@ pub(crate) fn place_ring_clear(
 ) -> (Option<ShapedRun>, PlacedRun) {
     #[cfg(any(test, fuzzing))]
     let before = CLOSED_STEPS.with(std::cell::Cell::get);
-    let laid = least_clear(sure_push(inked, path), |pushed| {
+    let sure = sure_push(inked, path);
+    let mut spent = 0_usize;
+    let lay = |pushed| {
         let mut trace = Trace::default();
         let (replaced, mut placed) = place_on_closed_traced(
             run,
@@ -107,15 +120,32 @@ pub(crate) fn place_ring_clear(
             .fold(f32::NEG_INFINITY, f32::max);
         // Laid whole, its seam uneven at most, or a bound stopped it. One
         // cut because its path has no room for a copy reports no loss.
-        let cut = trace.ring > Some(RingLoss::Uneven);
+        spent = spent.saturating_add(trace.spent);
+        let last = spent.saturating_add(trace.spent) > most_ring_steps();
+        let cut = trace.ring > Some(RingLoss::Uneven) || last;
         ((replaced, placed), short, cut)
-    });
+    };
+    let laid = if measures(path, sure) {
+        least_clear(sure, lay)
+    } else {
+        let mut lay = lay;
+        lay(sure).0
+    };
     #[cfg(any(test, fuzzing))]
     {
         let spent = CLOSED_STEPS.with(std::cell::Cell::get) - before;
         MOST_RING_SEARCH.with(|most| most.set(most.get().max(spent)));
     }
     laid
+}
+
+/// Whether the floats of `path`'s points tell how far an ink is from it to
+/// within `sure`, the push at which it surely clears: whether a push short
+/// of that can be told from none.
+fn measures(path: &Outline, sure: f32) -> bool {
+    let rect = path.rect();
+    let furthest = rect.origin.abs().max(rect.max().abs()).max_element();
+    resolved(0.0, furthest) < sure
 }
 
 /// What `lay` lays at the least push at which it clears. `lay` answers for

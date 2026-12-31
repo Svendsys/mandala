@@ -62,8 +62,8 @@
 //! frame's outermost outline grown from it, as it holds every coordinate
 //! (`drawn_bound`, `outline_reach`). The cap of a placement (R41) bounds
 //! its glyphs, not their work: a ring's work is its glyphs times its
-//! path's reads a glyph, and its budget bounds that, 196,608,000 glyph
-//! steps at the cap (ruling B17.2c), far past the timeout. Inside the
+//! path's reads a glyph, and its budget bounds that, 26,214,400 glyph
+//! steps at the most (ruling B17.2c, #410), far past the timeout. Inside the
 //! extent an `f32` point is a thousandth of a unit or finer, and a glyph's
 //! ink is set apart from the last in a few reads; 10¹⁰ out a point is a
 //! thousand units from the next, and each glyph of a ring of dots read its

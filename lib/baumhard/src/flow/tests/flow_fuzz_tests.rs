@@ -4719,7 +4719,8 @@ fn test_the_flow_properties_find_an_input_past_the_timeout() {
 /// cap's budget and its overshoot, its path lookups within what they read
 /// as, and the replay is quick — a few hundredths of the 15 s an input may
 /// take. **In a map**, at [`MAX_PLACED_GLYPHS`], the path holds the
-/// cap's glyphs of its copy, so its budget is 196,608,000 steps: by the
+/// cap's glyphs of its copy, so its budget is the most a ring's is,
+/// 26,214,400 steps (#410; 196,608,000 before): by the
 /// estimate the engine scales it by, computed from what the replay's ring
 /// estimated from, not by laying it there, which would take some 20 s.
 ///
@@ -4746,7 +4747,7 @@ fn test_the_flow_properties_find_an_input_past_the_timeout() {
 fn test_flow_structured_finding_a_ring_whose_inks_its_floats_cannot_part_replays_short_at_its_cap() {
     use crate::flow::path::PATH_LOOKUPS;
     use crate::flow::place::halves::frame_budget;
-    use crate::flow::place::ring::{ring_glyphs, ring_work_steps, RingLoss, READS_A_STEP};
+    use crate::flow::place::ring::{ring_glyphs, ring_work_steps, RingLoss, MOST_RING_STEPS, READS_A_STEP};
     use crate::flow::place::{LAST_RING, LAST_RING_ESTIMATE, RINGS_STOPPED, RING_CROSSED};
     use crate::flow::tests::flow_fuzz::{ring_cap, MAX_RING_GLYPHS};
     use crate::flow::MAX_PLACED_GLYPHS;
@@ -4807,9 +4808,9 @@ fn test_flow_structured_finding_a_ring_whose_inks_its_floats_cannot_part_replays
     };
     let glyphs = ring_glyphs(copy, advance, length, MAX_PLACED_GLYPHS);
     assert_eq!(
-        (glyphs, frame_budget(glyphs)),
-        (MAX_PLACED_GLYPHS, 196_608_000),
-        "in a map the ring's estimate is the cap, its budget 196,608,000 glyph steps ({copy} glyphs a copy, {advance} along a path {length} long)"
+        (glyphs, frame_budget(glyphs).min(MOST_RING_STEPS)),
+        (MAX_PLACED_GLYPHS, 26_214_400),
+        "in a map the ring's estimate is the cap, its budget 26,214,400 glyph steps ({copy} glyphs a copy, {advance} along a path {length} long)"
     );
     if let Err(why) = check_flow_structured_as_found(found) {
         panic!("as found: {why}");
