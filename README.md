@@ -23,11 +23,29 @@ Genesis 1:1 in Hebrew, which runs from right to left.*
 line fades out into a name: "Rachel" beside Jacob, "Jacob" beside
 Rachel. Around David: the opening of Psalm 23, in English and in Hebrew.*
 
-![The Orchard house: a mind map of a house, those who lived there, its rooms, its garden, the year, and what was hidden, with fifteen links that fade into the name of the place they lead to](docs/images/demo-orchard.png)
+![The Orchard house: a mind map of a house, those who lived there, its rooms, its garden, the year, and what was hidden, with eight links that fade into the name of the place they lead to](docs/images/demo-orchard.png)
 
 *The Orchard house. Every branch has a border and a color of its own, and
 the fading lines tie them together: the clockmaker to the study, a brass
 key to the cellar, a name in the bark to the pear tree.*
+
+![Heaven, earth, Jacob and dust at the corners of a frame made of verses that cross each other: Psalm 19:1 between heaven and earth, Genesis 28:14 as a plait of three lines between Jacob and dust, and chains of stars and dots down both sides. In the middle the sower and the reaper are joined by John 4:36 in the shape of an infinity sign](docs/images/demo-cords.png)
+
+*Lines between the same two nodes flow side by side, and cross where the
+map asks them to. Heaven and earth: Psalm 19:1. The sower and the reaper:
+John 4:36. Jacob and the dust of the earth: Genesis 28:14 (King James
+Version).*
+
+![Three braids: "a threefold cord", "is not quickly broken" and "two are better than one" plaited between the words two and one, a braid of three rows of dots between "these three" and "are one", and a braid of four rows of dots between "the four" and "winds"](docs/images/demo-braids.png)
+
+*Three lines or more are braided. "Two are better than one ... and a
+threefold cord is not quickly broken": Ecclesiastes 4:9 and 4:12.*
+
+![An animation of the color wheel: a mandala of leaves and stars in every color, ringed by letters of several scripts, opens beside the node "In the beginning". The rings of scripture around the node brighten from gray to white, turn violet, blue and green with the pointer, and stay gold when the wheel closes](docs/images/demo-wheel.gif)
+
+*The color wheel is a mandala too. What it colors changes as the pointer
+moves, and the rest of the map dims meanwhile: here, "Let there be
+light".*
 
 Every mark in these images is a font glyph: the words, the borders, and
 the lines between them. Glyphs are never rotated. Curves are made by
@@ -36,7 +54,7 @@ text that runs around a node still reads forward: the first line goes
 over the top and down one side, the second down the other side and along
 the bottom.
 
-These three are screenshots of the V1 work in progress
+All of these come from the V1 work in progress
 ([#230](https://github.com/Svendsys/mandala/issues/230)), each rendered
 by the app from a map file. The app on this branch does not draw this way
 yet; it will once V1 lands.
