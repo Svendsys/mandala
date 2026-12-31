@@ -464,6 +464,12 @@ fn struck(p: &Projected, whole: &[NodeId], boxes: &[Rect]) -> bool {
     })
 }
 
+/// Whether a glyph of `whole` lies on a beat of `voice`'s trail.
+fn dotted(p: &Projected, whole: NodeId, voice: &Voice) -> bool {
+    let dots = drawn(p, whole);
+    voice.beats.iter().any(|(b, _)| dots.iter().any(|d| meet(d, b)))
+}
+
 /// The ink of each glyph the line `path`, drawn whole, has laid.
 fn drawn(p: &Projected, path: NodeId) -> Vec<Rect> {
     let laid = &line(p, path).laid;
@@ -494,11 +500,10 @@ fn crossed() -> Value {
 /// of node 1's voice and slanted across them, runs through neither, nor
 /// between two of its dots over either, nor, but for a place looked for in
 /// vain, nearer than their air (#450), and both are whole; it is where it
-/// was with no voice there. Over the voice's trail it moves nothing, and
-/// once it is gone the voice is where it was.
+/// was with no voice there, but for a dot on a beat of its trail.
 ///
 /// Controls, each seen red: the lines not asked for; only the dots' own
-/// ink asked for; the trail's beats asked for too; no air asked for.
+/// ink asked for; no air asked for.
 #[test]
 fn test_voice_no_line_runs_through_its_words() {
     let mut p = Projected::new(load_map(crossed()));
@@ -523,7 +528,10 @@ fn test_voice_no_line_runs_through_its_words() {
             assert!(!struck(&p, &[whole], &texts(&now)), "{name}: struck out");
             close += usize::from(struck(&p, &[whole], &near));
             let was = struck(&p, &[whole], &aired(&own));
-            assert!(was || !aside(&p, path, 0), "{name}: moved for nothing");
+            assert!(
+                was || dotted(&p, whole, &alone) || !aside(&p, path, 0),
+                "{name}: moved for nothing"
+            );
             (turned, stood) = (turned + usize::from(was), stood + usize::from(!was));
         }
     }
@@ -533,16 +541,38 @@ fn test_voice_no_line_runs_through_its_words() {
     );
     // The air is a wish: one place of all may be looked for in vain.
     assert!(close <= 1, "nearer than their air: {close} times");
-    let first = alone.beats[2].0;
-    put(&mut p, 8, first.center() - Vec2::new(0.0, 300.0));
-    put(&mut p, 9, first.center() + Vec2::new(0.0, 300.0));
-    let label = texts(&alone)[1];
-    assert!(
-        !struck(&p, &[whole], &[label]),
-        "precondition: over the trail alone"
-    );
-    assert!(struck(&p, &[whole], &[first]), "precondition: over the trail");
-    assert_eq!(voices(&p, path)[0].beats, alone.beats, "a trail may cross it");
+}
+
+/// **A trail crosses a line between its glyphs** (#450): a line of dots
+/// drawn whole, moved along itself under a voice's trail in small steps,
+/// has none of its dots on a beat: the voice gives way by no more than a
+/// glyph's size for one, and is where it was where the beats pass between.
+///
+/// Controls, each seen red: the beats not asked for (a dot on a dot, as
+/// `family` had where Ruth's voice to Boaz crosses Benjamin's line); the way
+/// between two dots counted as a dot.
+#[test]
+fn test_voice_trail_crosses_a_line_between_its_glyphs() {
+    let mut p = Projected::new(load_map(crossed()));
+    let (path, whole) = (link(&p), link_of(&p, 8));
+    let alone = voices(&p, path)[0].clone();
+    let beat = alone.beats[2].0.center();
+    let mut met = 0;
+    for step in 0..24 {
+        let along = Vec2::new(0.0, step as f32);
+        put(&mut p, 8, beat - Vec2::new(0.0, 300.0) + along);
+        put(&mut p, 9, beat + Vec2::new(0.0, 300.0) + along);
+        let now = voices(&p, path)[0].clone();
+        assert!(!dotted(&p, whole, &now), "{step}: a dot on a dot");
+        let moved = now.beats[0].0.center().distance(alone.beats[0].0.center());
+        if dotted(&p, whole, &alone) {
+            assert!(moved <= SIZE, "{step}: {moved} aside");
+            met += 1;
+        } else {
+            assert_eq!(now.beats, alone.beats, "{step}: a trail may cross it");
+        }
+    }
+    assert!((4..20).contains(&met), "precondition: {met} times in its way");
 }
 
 /// **It is the weakest of what words keep clear of** (B64.7): with lines
@@ -650,7 +680,7 @@ fn test_voice_follows_a_line_that_changes_elsewhere() {
 
 /// **A voice in a crowd of lines asks no more than it is let**: with 3,000
 /// lines through every place of its words it tries no more of them than
-/// with 1,500, some 40,000 boxes, where every way it has would be more than
+/// with 1,500, some 64,000 boxes, where every way it has would be more than
 /// that many times over; and a line far from it moved asks nothing.
 ///
 /// Control, seen red: what is held at the texts asked about not charged.
@@ -677,7 +707,7 @@ fn test_voice_in_a_crowd_of_lines_asks_within_its_bound() {
     for lines in [1_500, 3_000] {
         let tried = crowd(lines);
         assert!(tried > 0, "it asks");
-        assert!(tried < 60_000, "{lines} lines, {tried} tried");
+        assert!(tried < 80_000, "{lines} lines, {tried} tried");
     }
 }
 

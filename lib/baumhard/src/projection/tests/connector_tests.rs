@@ -1178,7 +1178,7 @@ fn row_lanes(count: usize, wide: f32, straight: impl Fn(usize) -> bool) -> Vec<L
         .map(|k| Lane {
             start: (Vec2::ZERO, Vec2::Y, 4.0),
             hold: 0.0,
-            sides: Sides::Facing(Vec2::Y),
+            sides: Sides::Facing(Vec2::Y, [0.0; 2]),
             end: (
                 Vec2::new(k as f32 * wide / count as f32 - 0.5 * wide, 400.0),
                 -Vec2::Y,
@@ -1225,7 +1225,7 @@ fn test_projection_untangle_answers_as_measuring_every_pair_each_round() {
                 Lane {
                     start: (Vec2::ZERO, leaves, 4.0),
                     hold: 0.0,
-                    sides: Sides::Facing(Vec2::Y),
+                    sides: Sides::Facing(Vec2::Y, [0.0; 2]),
                     end: (end, -Vec2::Y, 4.0),
                     via: if next() < 80.0 {
                         vec![Vec2::new((next() - 50.0) * 2.0, next() - 50.0)]
@@ -1590,7 +1590,7 @@ fn test_projection_untangle_stops_when_no_round_can_part_its_paths() {
                 Lane {
                     start: (Vec2::ZERO, leaves, 4.0),
                     hold: 0.0,
-                    sides: Sides::Facing(Vec2::Y),
+                    sides: Sides::Facing(Vec2::Y, [0.0; 2]),
                     end: (end, -Vec2::Y, 4.0),
                     via: if next() < 80.0 {
                         vec![Vec2::new((next() - 50.0) * 2.0, next() - 50.0)]
@@ -2655,12 +2655,12 @@ fn lines(p: &Projected) -> Vec<&LineState> {
 /// A connector leaves its frame where its hold puts it, not points past it
 /// (#358, review 6518108571's map): two children of one node, the one's
 /// connector a line of `─` 984 long that leaves beside the other's. The
-/// other is why it is held 33.8 out, where its gap is more than its own; it
-/// started 42.3 along, 8.5 past that, and said nothing.
+/// other is why it is held 34.1 out, where its gap is more than its own.
 ///
-/// Controls: an end found as it was, by the refinement alone, red ("its
-/// first ink lies 42.33896 along, held 33.847794 out"); a held end taken
-/// for one off its gap, red ("the other says nothing").
+/// Control: a held end taken for one off its gap, red ("the other says
+/// nothing"). An end found by the refinement alone, which once started a
+/// line points past its hold here, turns
+/// `test_flow_pitched_calls_no_long_line_uneven_for_its_rounding` red.
 ///
 /// Not a `do_*` body: it reads what the lay says through a test-only
 /// record (`flow::LAST_PITCHED`).
@@ -2680,7 +2680,7 @@ fn test_projection_a_held_connector_starts_at_its_hold() {
         }))),
         node(3, Some(1), with(framed("·", 132.0, 40.0), json!({
             "position": [264.0, -218.0],
-            "connector": {"content": "· ─", "fit": "repeat", "size": 40.0}
+            "connector": {"content": "· ✦", "fit": "repeat", "size": 52.0}
         }))),
     ]})));
     let connector = kid(&p.doc, ident(&p.doc, 2), DocKind::Connector);
@@ -2705,9 +2705,9 @@ fn test_projection_a_held_connector_starts_at_its_hold() {
     let Some(UnitBody::Line(state)) = p.projector.units.get(&other).map(|u| &u.body) else {
         panic!("the other connector is a drawn line");
     };
-    let ([start, _], uneven) = ends_read(&p, state, 8).expect("a connector of eight inks");
+    let ([start, _], uneven) = ends_read(&p, state, 4).expect("a connector of four inks");
     assert!(
-        start.gap > start.own + 5.0,
+        start.gap > start.own + 1.5,
         "precondition: the other is held out, further than its gap asks: {start:?}"
     );
     assert!(!uneven, "the other says nothing");

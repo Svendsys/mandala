@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use glam::Vec2;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::arena::NodeId;
 use crate::document::element::DocKind;
@@ -499,4 +499,124 @@ fn test_projection_a_control_point_orders_its_line_the_same_anywhere() {
         let near = here.iter().zip(&there).all(|(a, b)| (a - b).abs() < 1e-2);
         assert!(near, "{here:?} here, {there:?} at {far}");
     }
+}
+
+/// One draw after the other of `0.0..1.0`, from `seed`.
+fn draws(mut seed: u32) -> impl FnMut(f32, f32) -> f32 {
+    move |least, most| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        least + (most - least) * ((seed >> 12) as f32 / (1 << 20) as f32)
+    }
+}
+
+/// A parent with a row of two to seven children as people make them: of
+/// mixed widths, 24 to 70 between two, the row's middle up to 100 aside of
+/// the parent's, and their tops 100 below its foot or up to `uneven` further.
+/// The connectors draw `content` from its bottom to each top.
+fn mixed(seed: u32, uneven: f32, content: &str) -> (Projected, usize) {
+    let mut draw = draws(seed.wrapping_mul(7919));
+    let count = 2 + (draw(0.0, 5.999) as usize);
+    let sizes: Vec<[f32; 2]> = (0..count)
+        .map(|_| [draw(60.0, 200.0), draw(44.0, 64.0)])
+        .collect();
+    let gaps: Vec<f32> = (0..count).map(|_| draw(24.0, 70.0)).collect();
+    let wide: f32 = sizes.iter().map(|s| s[0]).sum::<f32>() + gaps[1..].iter().sum::<f32>();
+    let (own, mut x) = (draw(100.0, 240.0), draw(-100.0, 100.0) - 0.5 * wide);
+    let blank = |of: Value| merged(json!({"sections": []}), of);
+    let at = json!({"position": [-0.5 * own, -50.0], "min_size": [own, 50.0]});
+    let mut nodes = vec![node(1, None, blank(at))];
+    for (k, size) in sizes.iter().enumerate() {
+        let y = 100.0 + draw(0.0, uneven);
+        let line = json!({"size": 14.0, "content": content, "anchors": ["bottom", "top"]});
+        let own = json!({"position": [x, y], "min_size": size, "connector": line});
+        nodes.push(node(10 + k as u32, Some(1), blank(own)));
+        x += size[0] + gaps.get(k + 1).unwrap_or(&0.0);
+    }
+    (Projected::new(load_map(json!({ "nodes": nodes }))), count)
+}
+
+/// The lines of rows of mixed widths, from each seed of `seeds`, that have a
+/// fault ([`faults`]), as `seed: fault`; rows of more than `most` children are
+/// left out.
+fn mixed_faults(
+    seeds: std::ops::RangeInclusive<u32>,
+    uneven: f32,
+    content: &str,
+    most: usize,
+) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for seed in seeds {
+        let (p, count) = mixed(seed, uneven, content);
+        if count <= most {
+            wrong.extend(
+                faults(&p, count)
+                    .into_iter()
+                    .map(|fault| format!("{seed}: {fault}")),
+            );
+        }
+    }
+    wrong
+}
+
+/// In rows of mixed widths, lines of marks and lines of words alike are each
+/// one gesture, and none crosses its sibling: what the hold of a fan takes of
+/// the room ahead leaves the bend its own.
+#[test]
+fn test_projection_the_lines_of_a_row_of_mixed_widths_stand_clear() {
+    assert_eq!(mixed_faults(1..=150, 0.0, "\u{2726} \u{b7} ", 7), [""; 0]);
+    assert_eq!(mixed_faults(1..=150, 0.0, "a time to plant ", 5), [""; 0]);
+}
+
+/// Four children whose tops stand 36 apart at most, the outermost deeper than
+/// the one beside it: no line crosses another.
+#[test]
+fn test_projection_a_line_to_a_deeper_top_passes_its_sibling() {
+    let blank =
+        |x: f32, y: f32, w: f32, h: f32| json!({"sections": [], "position": [x, y], "min_size": [w, h]});
+    let line =
+        json!({"connector": {"size": 14.0, "content": "\u{2726} \u{b7} ", "anchors": ["bottom", "top"]}});
+    let mut nodes = vec![node(1, None, blank(-70.0, -25.0, 140.0, 50.0))];
+    let children = [
+        blank(-380.0, 132.0, 173.0, 60.0),
+        blank(-167.0, 143.0, 190.0, 47.0),
+        blank(63.0, 107.0, 77.0, 51.0),
+        blank(180.0, 125.0, 170.0, 67.0),
+    ];
+    for (k, child) in children.into_iter().enumerate() {
+        nodes.push(node(10 + k as u32, Some(1), merged(child, line.clone())));
+    }
+    let p = Projected::new(load_map(json!({ "nodes": nodes })));
+    assert_eq!(faults(&p, 4), [""; 0]);
+}
+
+/// Where the tops of a row stand uneven, by up to 40 and by up to 120, each
+/// line is still one gesture, and none crosses its sibling but in the rows
+/// named here. In each of those the outer child of two lies so much deeper, or
+/// so little further out, that the straight way to it runs through the top of
+/// the nearer or right at it: to go round below runs through the nearer child,
+/// and to go round above takes a line laid flat and then dropped.
+#[test]
+fn test_projection_the_lines_of_a_row_of_uneven_tops_stand_clear() {
+    let (marks, words) = ("\u{2726} \u{b7} ", "a time to plant ");
+    let up_to_40 = [
+        mixed_faults(1..=300, 40.0, marks, 7),
+        mixed_faults(1..=150, 40.0, words, 5),
+    ];
+    let up_to_120 = [
+        mixed_faults(1..=300, 120.0, marks, 7),
+        mixed_faults(1..=300, 120.0, words, 5),
+    ];
+    let marked = vec![
+        "125: 5 crosses 6",
+        "141: 0 crosses 1",
+        "153: 0 crosses 1",
+        "212: 0 crosses 1",
+        "228: 4 crosses 6",
+        "252: 3 crosses 4",
+        "256: 1 crosses 2",
+        "257: 1 crosses 2",
+        "298: 0 crosses 1",
+    ];
+    assert_eq!(up_to_40, [vec!["228: 5 crosses 6"], vec![]]);
+    assert_eq!(up_to_120, [marked, vec!["5: 1 crosses 2"]]);
 }

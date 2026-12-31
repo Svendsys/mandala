@@ -2031,13 +2031,15 @@ the layers to learn what the document is, and nothing flows back.
     (`Projector::whole`, `projection/whole.rs`: the ink of its glyphs,
     its label, and the way between glyphs, on the same grid), for words
     with a line through them read as struck out: of the ways that meet
-    the least of all else, the one with the fewest texts struck, looked
+    the least of all else, the one with the fewest texts struck and, less
+    of a flaw, with the fewest of its beats on a glyph of a line, looked
     for within a budget of its own (`MOST_ASKS`). No line is laid by
     where a voice is, so this starts no cascade either. The box round
     every place a node's voices looked at is kept (`Projector::looks`),
     and a region, such a text or a line that comes or goes there leans
     that node's voices again, and no other's. A trail may pass behind a
-    node, and may cross a line elsewhere.
+    node, and may cross a line elsewhere, its beats between the line's
+    glyphs.
 
   The words read the other node's text (`Text` of its section), so an
   edit there re-shapes them and nothing else of the map. A far voice

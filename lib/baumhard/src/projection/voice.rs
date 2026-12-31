@@ -701,8 +701,8 @@ pub(crate) const FREE_OTHERS: usize = 16_384;
 
 /// What one node's voices spend between them, at most, to keep clear of
 /// lines drawn whole: one for each way tried past one clear of all else,
-/// and one for every [`BOXES_AN_ASK`] boxes held at the texts asked about.
-/// Past it they are laid over what lines there are.
+/// and one for every [`BOXES_AN_ASK`] boxes held at the texts and the beats
+/// asked about. Past it they are laid over what lines there are.
 pub(crate) const MOST_ASKS: usize = 4096;
 
 /// How many boxes of lines at a text cost a voice as much as one way tried.

@@ -1285,7 +1285,8 @@ impl Projector {
         // How far apart two paths' first glyphs must leave one point to
         // clear each other by this one's own gap, and how far its first two
         // glyphs reach, which leave along its side before it bends.
-        let (gap, size) = gap_and_size(line);
+        let (gap, ink) = gap_and_ink(line);
+        let size = ink.max_element();
         // Two first glyphs leave the point side by side or across a slope,
         // where an upright box reaches as far as its diagonal. Words are
         // held out to where the whole line clears its neighbors (#431).
@@ -1331,6 +1332,11 @@ impl Projector {
                 normal,
                 spread,
                 clear,
+                mark: air.is_none().then(|| geometry::Mark {
+                    gap,
+                    across: normal.perp().abs().dot(ink),
+                    ahead: normal.abs().dot(ink),
+                }),
                 lead,
                 tall,
                 strand: repeats.then(|| strand(normal)),
@@ -1646,14 +1652,14 @@ impl Projector {
                 let sides = |m: &FanEnd| m.4.is_empty().then(|| Sides::of(m.2.normal, m.3.normal));
                 // How far ahead of its side a fan may hold a path out that goes
                 // on to a side facing it.
-                let room = |m: &FanEnd| {
-                    let Some(Sides::Facing(across)) = sides(m) else {
+                let room = |m: &FanEnd, short: f32| {
+                    let Some(Sides::Facing(across, _)) = sides(m) else {
                         return None;
                     };
                     let way = m.3.point - m.2.point;
                     Some(geometry::hold_room(
                         way.length(),
-                        way.dot(across) - m.2.lead - m.3.lead,
+                        way.dot(across) - m.2.lead - m.3.lead - short,
                         worded,
                     ))
                 };
@@ -1662,22 +1668,23 @@ impl Projector {
                     let to = m.3.point + m.3.normal * m.3.lead - m.2.point - m.2.normal * m.2.lead;
                     let (ahead, aside) = (to.dot(m.2.normal), m.2.normal.perp_dot(to));
                     match sides(m) {
-                        Some(Sides::Facing(_)) => geometry::lean(ahead, aside, alone && worded),
+                        Some(Sides::Facing(..)) => geometry::lean(ahead, aside, alone && worded),
                         Some(Sides::Round(..)) => geometry::lean_round(ahead, aside),
                         Some(Sides::Alike) | None => 0.0,
                     }
                 };
-                let member = |m: &FanEnd| geometry::FanMember {
+                let member = |(m, &short): (&FanEnd, &f32)| geometry::FanMember {
                     spread: m.2.spread,
                     clear: m.2.clear,
+                    mark: m.2.mark,
                     fixed: m.5.then(|| geometry::turn_to(m.2.normal, m.3.point - m.2.point)),
                     chord: m.2.point.distance(m.3.point),
                     range: ranged(m),
                     lean: lean(m),
-                    room: room(m),
+                    room: room(m, short),
                     band: band_of(m),
                 };
-                let hold = geometry::fan_hold(&fan.iter().map(member).collect::<Vec<_>>());
+                let hold = geometry::fan_hold(&fan.iter().map(|m| member((m, &0.0))).collect::<Vec<_>>());
                 // In the order each turns toward its other end's lead, seen
                 // from where the fan's leads end: the way their curves run;
                 // a straight path by the turn it leaves in.
@@ -1698,7 +1705,7 @@ impl Projector {
                 // Nor from past where a path between facing sides is held to.
                 let reach = fan
                     .iter()
-                    .filter_map(room)
+                    .filter_map(|m| room(m, 0.0))
                     .fold(reach, |r, room| r.min(lead + room));
                 // The lines between the same two sides, in the band or not, turn
                 // toward the other by one lead, the longest of theirs; which
@@ -1709,13 +1716,36 @@ impl Projector {
                     let (first, lead) = mates.entry(far_side(&m.3)).or_insert((m.0, m.3.lead));
                     (*first, *lead) = (m.0.min(*first), m.3.lead.max(*lead));
                 }
+                // Lines to facing sides ahead are seen from as far behind the
+                // fan as the nearest of them lies ahead of it: from the fan
+                // itself two at different depths tell as they start, from far
+                // behind as they end, and neither alone keeps them apart. A
+                // straight one runs as it is seen from the fan itself, and so
+                // are those beside it.
+                let faces = |m: &FanEnd| matches!(Sides::of(m.2.normal, m.3.normal), Sides::Facing(..));
+                let back = match fan.iter().any(|m| m.5) {
+                    true => 0.0,
+                    false => fan
+                        .iter()
+                        .filter(|m| faces(m))
+                        .map(|m| (m.3.point - m.2.point).dot(m.2.normal))
+                        .filter(|&ahead| ahead > 0.0)
+                        .fold(f32::INFINITY, f32::min),
+                };
+                let reached = |m: &FanEnd| {
+                    let (_, ends) = mates[&far_side(&m.3)];
+                    let to = m.3.point + m.3.normal * ends - m.2.point;
+                    geometry::turn_to(m.2.normal, to - m.2.normal * reach)
+                };
                 let order = |m: &FanEnd| {
-                    if m.5 {
-                        return geometry::turn_to(m.2.normal, m.3.point - m.2.point);
+                    let (_, ends) = mates[&far_side(&m.3)];
+                    let to = m.3.point - m.2.point;
+                    let past = (to + m.3.normal * ends).dot(m.2.normal) > lead;
+                    match m.5 {
+                        true => geometry::turn_to(m.2.normal, to),
+                        false if past && faces(m) => geometry::turn_to(m.2.normal, to + m.2.normal * back),
+                        false => reached(m),
                     }
-                    let from = m.2.point + m.2.normal * reach;
-                    let (_, lead) = mates[&far_side(&m.3)];
-                    geometry::turn_to(m.2.normal, m.3.point + m.3.normal * lead - from)
                 };
                 // One with control points of its own goes to the side of them
                 // that it bends to. Which of two such sets of lines comes
@@ -1727,7 +1757,10 @@ impl Projector {
                 fan.sort_by(|a, b| {
                     let (x, y) = (order(a), order(b));
                     let group = |m: &FanEnd| mates[&far_side(&m.3)].0;
-                    let bent = || lean(a).unwrap_or(x).total_cmp(&lean(b).unwrap_or(y));
+                    let bent = || {
+                        let lean = |m| lean(m).unwrap_or_else(|| reached(m));
+                        lean(a).total_cmp(&lean(b))
+                    };
                     // Lines that cross an odd number of times end in the
                     // other order than they begin (#443).
                     let turns = band_of(a).is_some_and(|b| bands[b].turns());
@@ -1738,7 +1771,18 @@ impl Projector {
                     let between = || group(a).cmp(&group(b)).then_with(bent).then_with(ids);
                     x.total_cmp(&y).then_with(between)
                 });
-                let turns = geometry::fan(&fan.iter().map(member).collect::<Vec<_>>(), worded);
+                let ways: Vec<Option<[f32; 2]>> = fan
+                    .iter()
+                    .map(|m| {
+                        let Some(Sides::Facing(across, _)) = sides(m).filter(|_| !m.5) else {
+                            return None;
+                        };
+                        let way = m.3.point - m.2.point;
+                        Some([way.dot(across) - m.2.lead - m.3.lead, across.perp_dot(way)])
+                    })
+                    .collect();
+                let shorts = geometry::shorts(&ways, worded);
+                let turns = geometry::fan(&fan.iter().zip(&shorts).map(member).collect::<Vec<_>>(), worded);
                 // Each band leaves midway between its first and its last.
                 let places: Vec<Option<(usize, [f32; 2])>> = fan
                     .iter()
@@ -1755,7 +1799,8 @@ impl Projector {
                     .iter()
                     .zip(&turns)
                     .zip(&places)
-                    .map(|((m, &(turn, hold)), place)| geometry::Lane {
+                    .zip(&shorts)
+                    .map(|(((m, &(turn, hold)), place), &short)| geometry::Lane {
                         start: (
                             m.2.point,
                             Vec2::from_angle(turn).rotate(m.2.normal),
@@ -1764,7 +1809,7 @@ impl Projector {
                         hold,
                         end: (m.3.point, m.3.normal, m.3.lead),
                         via: onward(m),
-                        sides: Sides::of(m.2.normal, m.3.normal),
+                        sides: Sides::of(m.2.normal, m.3.normal).short([short, 0.0]),
                         width: match words(&m.0) {
                             true => m.2.clear / geometry::CLEARANCE,
                             false => 0.5 * m.2.lead,
@@ -1795,8 +1840,8 @@ impl Projector {
                         band.lines.iter().enumerate().filter_map(of).collect()
                     })
                     .collect();
-                for (((m, &(turn, hold)), &handles), place) in
-                    fan.iter().zip(&turns).zip(&untangled).zip(&places)
+                for ((((m, &(turn, hold)), &handles), place), &short) in
+                    fan.iter().zip(&turns).zip(&untangled).zip(&places).zip(&shorts)
                 {
                     if let Some(UnitBody::Line(line)) = self.units.get_mut(&m.0).map(|u| &mut u.body) {
                         // Its room is settled once all sides are fanned.
@@ -1805,6 +1850,7 @@ impl Projector {
                             turn,
                             hold,
                             handles,
+                            short,
                             worded,
                             band: place.map(|(b, aside)| Banded {
                                 aside,
@@ -2762,7 +2808,9 @@ impl Projector {
     /// as the weakest wish, of the lines drawn whole, wherever their ends
     /// are ([`Projector::whole`]): of the ways that meet the least of all
     /// else, the first with the fewest texts a line runs through or, less
-    /// of a flaw, runs close by ([`voice::LINE_AIR`], #450). Those
+    /// of a flaw, runs close by ([`voice::LINE_AIR`], #450), or a beat
+    /// of its trail lies on a glyph of, for a trail crosses a line between
+    /// its glyphs. Those
     /// lines are laid by nothing leaned here either.
     ///
     /// The ways past the first the node's voices try are bounded together
@@ -2848,7 +2896,8 @@ impl Projector {
                 taken.add_voice(&voice.covers(), 0.3 * line_points(line));
             }
         }
-        let mut looked: Option<Rect> = None;
+        let looked: std::cell::Cell<Option<Rect>> = std::cell::Cell::new(None);
+        let look = |at: &Rect| looked.set(Some(looked.get().map_or(*at, |l| l.union(at))));
         let mut leans = Vec::new();
         let mut tries = voice::MOST_TRIES;
         #[cfg(test)]
@@ -2859,10 +2908,10 @@ impl Projector {
             let air = gap_and_size(line).0.max(0.5 * points);
             // How much of what is not the node's its texts would be read
             // against. A change there leans the node's voices again.
-            let mut against = |covers: &[voice::Cover]| {
+            let against = |covers: &[voice::Cover]| {
                 let texts = covers.iter().filter(|c| c.text).map(|c| c.rect.grown(air));
                 let met = texts.filter(|text| {
-                    looked = Some(looked.map_or(*text, |l| l.union(text)));
+                    look(text);
                     let elsewhere = |i: usize, id: NodeId| {
                         let at = self.line(id).and_then(|line| line.attach[i / 2]);
                         at.is_none_or(|a| a.node != node)
@@ -2873,19 +2922,28 @@ impl Projector {
                 });
                 voice::TEXT_MET * met.count()
             };
-            // How its texts stand to the lines drawn whole, and what asking
-            // costs: for each, two where a line runs through it, one where
-            // one only comes nearer than [`voice::LINE_AIR`] (#450). Each
-            // lies in what was looked at above.
+            // How it stands to the lines drawn whole, and what asking
+            // costs: for each text, two [`voice::TEXT_MET`] where a line
+            // runs through it, one where one only comes nearer than
+            // [`voice::LINE_AIR`]; and one for each beat over a glyph of a
+            // line, where others pass between them (#450). A text lies in
+            // what was looked at above.
             let struck = |covers: &[voice::Cover]| {
-                let texts = covers.iter().filter(|c| c.text);
-                texts.fold((0, 0), |(struck, held), text| {
+                covers.iter().fold((0, 0), |(struck, held), text| {
+                    if !text.text {
+                        look(&text.rect);
+                        let (over, more) = self.whole.over(text.rect);
+                        return (struck + usize::from(over), held + more);
+                    }
                     let (near, looked) = self.whole.through(text.rect.grown(voice::LINE_AIR * points));
                     if !near {
                         return (struck, held + looked);
                     }
                     let (through, more) = self.whole.through(text.rect);
-                    (struck + 1 + usize::from(through), held + looked + more)
+                    (
+                        struck + voice::TEXT_MET * (1 + usize::from(through)),
+                        held + looked + more,
+                    )
                 })
             };
             // With no try left it goes its own way, whatever is there.
@@ -2974,7 +3032,7 @@ impl Projector {
         }
         #[cfg(test)]
         voice::MOST_LOOKED.with(|most| most.set(most.get().max(all_looks)));
-        (leans, looked)
+        (leans, looked.get())
     }
 }
 
@@ -3106,7 +3164,7 @@ fn line_way(
         (end.point, ways[1], end.lead + fans[1].hold),
         via,
         fans[0].handles.min(fans[1].handles),
-        Sides::of(start.normal, end.normal),
+        Sides::of(start.normal, end.normal).short([fans[0].short, fans[1].short]),
     );
     (curves, Vec::new())
 }
@@ -3374,9 +3432,15 @@ pub(crate) fn laid_pitched(input: &ShapedRun, resolved: &crate::document::resolv
 /// ornament's, or its `spacing` and line height for a text it cannot
 /// measure. `(0, 0)` before its body is shaped. O(1).
 pub(crate) fn gap_and_size(line: &LineState) -> (f32, f32) {
-    line.flows[0].flow.as_ref().map_or((0.0, 0.0), |f| {
+    let (gap, ink) = gap_and_ink(line);
+    (gap, ink.max_element())
+}
+
+/// [`gap_and_size`], with how wide and how tall its ink is.
+fn gap_and_ink(line: &LineState) -> (f32, Vec2) {
+    line.flows[0].flow.as_ref().map_or((0.0, Vec2::ZERO), |f| {
         let spacing = line.resolved.as_ref().map_or(0.0, |(r, _)| r.spacing);
-        pattern_gap(&f.shaped, spacing).unwrap_or((spacing, f.shaped.line_height))
+        pattern_gap(&f.shaped, spacing).unwrap_or((spacing, Vec2::splat(f.shaped.line_height)))
     })
 }
 

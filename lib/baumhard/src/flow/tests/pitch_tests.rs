@@ -1462,7 +1462,7 @@ pub fn do_flow_pitched_lays_gaps_that_sum_past_the_largest_f32_by_their_mean() {
     assert_even("along the line", &gaps, 0.5 * spacing, 1e-5);
     assert_eq!(
         pattern_gap(&run, spacing),
-        Some((gap, INK)),
+        Some((gap, Vec2::splat(INK))),
         "the pattern's own gap is the mean of its three, and its size its ink's"
     );
 }

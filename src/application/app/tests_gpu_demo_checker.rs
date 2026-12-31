@@ -822,21 +822,25 @@ struct End {
 ///
 /// - **(a)** both end gaps, from the end glyph's ink to the nearest ink of
 ///   its node's frame (or its drawn rectangle, for a node with none), are
-///   0.8–1.2× the path's own median gap between inks — but where the
-///   paths that share the side are fanned to the 40° cap, whose first
-///   glyphs are held out until they clear each other (rule 4: "no glyph
-///   overlaps"), and are measured by (h) instead, as is a side that a
-///   line of words shares, held out whatever its turn (B66.1). A line of
-///   words keeps the air between its words (`words_air`), measured from the
-///   side's line: the frame's nearest ink may be a low letter of its ring;
+///   0.8–1.2× the path's own median gap between inks — but where paths
+///   share the side, whose first glyphs are held out until they clear each
+///   other (rule 4: "no glyph overlaps"). One held out further than that is
+///   held to what holds it: as far out as its end glyph, the nearest
+///   neighbor's would stand at most ×1.35 the gap the two need from it, so
+///   that no line hangs further from its node than its neighbors ask (#450).
+///   A side that a line of words shares, held out whatever its turn (B66.1),
+///   is measured by (h) instead. A line of words keeps the air between its
+///   words (`words_air`), measured from the side's line: the frame's
+///   nearest ink may be a low letter of its ring;
 /// - **(g)** each end glyph sits off its side's midpoint by at most half a
 ///   step and its last step runs within 10° of the side's normal — or,
 ///   where the paths that share the side are fanned, the path starts on
 ///   the midpoint, within half a pixel, and its end glyph lies in the cone
-///   between the normal and its turn, which is at most 40°. The last two
-///   letters of a line of words sit off the midpoint by at most half a step
-///   each, in place of the step's direction, and a fanned one's end letter
-///   off its cone by as much: no two letters are as tall;
+///   between the normal and its turn, which is at most 65° (#450): an end
+///   that turns toward where its line goes is so fanned, alone or not. The
+///   last two letters of a line of words sit off the midpoint by at most
+///   half a step each, in place of the step's direction, and a fanned one's
+///   end letter off its cone by as much: no two letters are as tall;
 /// - **(h)** where paths share a side, no glyph of one comes nearer a
 ///   glyph of another than ×0.8 their own gap, anywhere along either
 ///   (rule 4: "no glyph overlaps", ruled on #326 to hold over the whole
@@ -867,8 +871,13 @@ struct End {
 /// 16 units low (`InkLay::cluster`), red on (g) at the fanned ends too.
 #[test]
 fn test_maps_hold_the_connector_rules() {
+    /// The furthest a curve turns from its side's normal, in degrees (#450).
+    const TURN_CAP: f32 = 65.0;
+    /// The furthest the end glyph of a path held out stands from a glyph of
+    /// its nearest neighbor as far out, as a share of the gap they need.
+    const HELD_BESIDE: f32 = 1.35;
     let mut faults: Vec<String> = Vec::new();
-    let (mut measured, mut fanned, mut held, mut worded, mut crossed) = (0, 0, 0, 0, 0);
+    let (mut measured, mut fanned, mut held, mut held_words, mut worded, mut crossed) = (0, 0, 0, 0, 0, 0);
     // Which `UNROUTED` entries a pair of paths that share a side met.
     let mut visited = vec![false; UNROUTED.len()];
     for (name, path) in connector_maps() {
@@ -940,14 +949,44 @@ fn test_maps_hold_the_connector_rules() {
                 });
             }
         }
-        // A fan at the cap holds its first glyphs out (rule 4), and so does
-        // one with a line of words in it.
-        let mut capped = vec![false; ends.len()];
-        for members in sides.values() {
-            let widest = members.iter().map(|&e| ends[e].turn).fold(0.0_f32, f32::max);
+        // The end glyph of an end's path as it would stand `reach` along the
+        // path from the end.
+        let ink_at = |end: &End, reach: f32| -> Option<Ink> {
+            let p = &paths[end.path];
+            let ink = end_ink(p, end.k);
+            let (count, steps) = (p.curves.len(), 64);
+            let at = (0..=count * steps).find_map(|s| {
+                let s = if end.k == 0 { s } else { count * steps - s };
+                let curve = (s / steps).min(count - 1);
+                let point = p.curves[curve].point((s - curve * steps) as f32 / steps as f32);
+                (point.distance(end.start) >= reach).then_some(point)
+            })?;
+            let off = at - ink.center();
+            Some(Ink {
+                min: ink.min + off,
+                max: ink.max + off,
+            })
+        };
+        // Whether a line of words shares each end's side, and how near its
+        // end glyph a glyph of another path there would come that stood as
+        // far out, as a share of the wider of their two gaps: what it is
+        // held out for.
+        let mut with_words = vec![false; ends.len()];
+        let mut beside = vec![f32::INFINITY; ends.len()];
+        for members in sides.values().filter(|m| m.len() > 1) {
+            let words = members.iter().any(|&e| paths[ends[e].path].words);
             for &e in members {
-                let words = members.iter().any(|&e| paths[ends[e].path].words);
-                capped[e] = members.len() > 1 && ((widest - 40.0).abs() < 0.05 || words);
+                with_words[e] = words;
+                let ink = end_ink(&paths[ends[e].path], ends[e].k);
+                let reach = ink.center().distance(ends[e].start);
+                beside[e] = members
+                    .iter()
+                    .filter(|&&o| ends[o].path != ends[e].path)
+                    .filter_map(|&o| {
+                        let gap = own[ends[e].path].max(own[ends[o].path]);
+                        Some(ink.gap(&ink_at(&ends[o], reach)?) / gap)
+                    })
+                    .fold(f32::INFINITY, f32::min);
             }
         }
         for (e, end) in ends.iter().enumerate() {
@@ -961,8 +1000,8 @@ fn test_maps_hold_the_connector_rules() {
                 .map(|f| ink.gap(f))
                 .fold(f32::INFINITY, f32::min);
             let ratio = near / own[end.path];
-            if capped[e] {
-                held += 1;
+            if with_words[e] {
+                held_words += 1;
             } else if p.words {
                 worded += 1;
                 let half = (ink.max - ink.min) * 0.5;
@@ -971,6 +1010,14 @@ fn test_maps_hold_the_connector_rules() {
                 if !(least..=most).contains(&air) {
                     faults.push(format!(
                         "(a) {tag}: {air:.2} from its frame's side, a line of words that owes it {least:.2} to {most:.2} (canvas units)"
+                    ));
+                }
+            } else if ratio > 1.2 && beside[e].is_finite() {
+                held += 1;
+                if beside[e] > HELD_BESIDE {
+                    faults.push(format!(
+                        "(a) {tag}: {near:.2} from its frame, ×{ratio:.2} its own gap {:.2}, and its nearest neighbor ×{:.2} from it as far out (canvas units)",
+                        own[end.path], beside[e]
                     ));
                 }
             } else if !(0.8..=1.2).contains(&ratio) {
@@ -1002,7 +1049,10 @@ fn test_maps_hold_the_connector_rules() {
                 if p.words {
                     slack += (0.5 * pitch[end.path]).atan2(reach.length()).to_degrees();
                 }
-                if off > 0.5 || cone > end.turn + slack || end.turn > 40.01 {
+                // One within half a step of the point, where a letter of its
+                // ring stands above the rest, has no way to speak of.
+                let astray = cone > end.turn + slack && reach.length() > 0.5 * pitch[end.path];
+                if off > 0.5 || astray || end.turn > TURN_CAP + 0.01 {
                     faults.push(format!(
                         "(g) {tag}: fanned {:.1}°, starts {off:.2}px off its side's midpoint, its end glyph {cone:.1}° off the normal",
                         end.turn
@@ -1109,8 +1159,8 @@ fn test_maps_hold_the_connector_rules() {
         ));
     }
     assert!(
-        measured > 0 && fanned > 0 && held > 0 && worded > 0 && crossed > 0,
-        "precondition: ends are measured ({measured}), some fanned ({fanned}), some held out ({held}), some a line of words' ({worded}) and some lines cross ({crossed})"
+        measured > 0 && fanned > 0 && held > 0 && held_words > 0 && worded > 0 && crossed > 0,
+        "precondition: ends are measured ({measured}), some fanned ({fanned}), some held out ({held}), some beside a line of words ({held_words}), some a line of words' ({worded}) and some lines cross ({crossed})"
     );
     faults.sort();
     assert!(
