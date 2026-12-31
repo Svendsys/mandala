@@ -302,6 +302,7 @@ impl Projector {
             if let Some(at) = node.units.iter().position(|&u| u == id) {
                 node.units.swap_remove(at);
             }
+            node.rings.take();
         }
         self.mark(work, ProjectionInput::Geometry(id));
         // A ring or a section that left no longer makes its node's region

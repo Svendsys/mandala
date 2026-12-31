@@ -296,17 +296,48 @@ fn head(chars: impl Iterator<Item = char>) -> String {
     head
 }
 
-/// The words that name `node` at the far end of a line whose glyphs there
-/// are in `own`: its first text's first words, in its font and the line's
-/// color. `None` for a node with no text. Records what it reads: the
-/// node's row and its text, and the style of the span their font is.
+/// What names a node at the far end of its lines ([`name`]).
+pub(crate) struct Name {
+    /// Its first text's first words, and the style of the span they begin
+    /// in; `None` for a node with no text.
+    text: Option<(String, ResolvedText)>,
+    /// What it was found from: the node's row and its text, and that style.
+    pub(crate) reads: Vec<ProjectionInput>,
+}
+
+impl Name {
+    /// The words at the far end of a line whose glyphs there are in `own`:
+    /// in the node's font and the line's color. `None` for a node with no
+    /// text. O(the words).
+    pub(crate) fn words(&self, own: &ResolvedText) -> Option<(String, ResolvedText)> {
+        let (words, font) = self.text.clone()?;
+        let line = dimmed(own, WORDS_SIZE, WORDS_ALPHA);
+        let style = ResolvedText {
+            size: line.size,
+            color: line.color,
+            ..font
+        };
+        Some((words, style))
+    }
+}
+
+/// What names `node`: the same for every line that leads to it.
 ///
 /// Cost: O(the node's blank sections, and their spans; and of the first
 /// with a text its spans and characters as far as the words are decided).
-pub(crate) fn words(
+pub(crate) fn name(tree: &Tree<DocElement>, node: NodeId) -> Name {
+    #[cfg(test)]
+    crate::projection::stages::NODE_READS.with(|reads| reads.set(reads.get() + 1));
+    let mut reads = Vec::new();
+    let text = first_words(tree, node, &mut reads);
+    Name { text, reads }
+}
+
+/// The first words of `node` and the style of the span they begin in, with
+/// what they are read from in `reads`: [`name`]'s, at its cost.
+fn first_words(
     tree: &Tree<DocElement>,
     node: NodeId,
-    own: &ResolvedText,
     reads: &mut Vec<ProjectionInput>,
 ) -> Option<(String, ResolvedText)> {
     let arena = tree.arena();
@@ -332,13 +363,7 @@ pub(crate) fn words(
             continue;
         };
         let font = resolve_text_in(tree, first?, Binding::Climb, &mut Reads(reads));
-        let line = dimmed(own, WORDS_SIZE, WORDS_ALPHA);
-        let style = ResolvedText {
-            size: line.size,
-            color: line.color,
-            ..font
-        };
-        return Some((words, style));
+        return Some((words, font));
     }
     None
 }

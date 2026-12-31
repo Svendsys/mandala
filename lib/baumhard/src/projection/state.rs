@@ -4,6 +4,7 @@
 //! projected document element, so an update recomputes only what
 //! changed and compares against what it wrote, never against a layer.
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use glam::Vec2;
@@ -14,6 +15,17 @@ use crate::document::values::{Align, Shape, ZoomWindow};
 use crate::flow::{Curve, EndAir, Outline, PlacedRun, Reading, Rect, ShapedBox, ShapedRun, TrailEnd};
 use crate::gfx_structs::run::GlyphRunData;
 use crate::projection::layers::Layer;
+
+/// What a node's drawn rings take, gathered from all of them (#436): read
+/// for every end of every line there, so it is kept with the node
+/// ([`NodeState::rings`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct RingInks {
+    /// The box round all of them; `None` where it draws no ring.
+    pub(crate) reach: Option<Rect>,
+    /// Every one.
+    pub(crate) inks: Arc<[Rect]>,
+}
 
 /// What the projector keeps for a visible node: the facts it carries
 /// down to its subtree, and where it is drawn.
@@ -48,6 +60,10 @@ pub(crate) struct NodeState {
     pub(crate) shape: Shape,
     /// The outline its rings run around.
     pub(crate) outline: Outline,
+    /// What its rings take, gathered by the first that reads it
+    /// ([`Projector::ring_inks`](crate::projection::Projector::rings_of))
+    /// after one of them is placed elsewhere or leaves, which empties it.
+    pub(crate) rings: OnceCell<RingInks>,
 }
 
 impl NodeState {
@@ -68,6 +84,7 @@ impl NodeState {
             rect,
             shape,
             outline: crate::flow::outline(rect, shape),
+            rings: OnceCell::new(),
         }
     }
 }

@@ -19,7 +19,7 @@ use crate::document::mutation::ops::{DefaultsOp, DocMutation, NodeOp, PathOp};
 use crate::document::tests::writer_support::{request, single};
 use crate::document::writer::EditRequest;
 use crate::flow::MAX_LINE_GLYPHS;
-use crate::projection::stages::{LINE_LAYS, VOICE_LAYS};
+use crate::projection::stages::{LINE_LAYS, NODE_READS, VOICE_LAYS};
 use crate::projection::state::{LineState, UnitBody};
 use crate::projection::tests::maps::{ident, kid, kids, load_map, merged, node, text_section};
 use crate::projection::tests::projection_fuzz::{check_projects, projection_counts};
@@ -644,6 +644,68 @@ fn test_far_line_voices_are_laid_once_and_trails_shared() {
                 p.check().unwrap();
                 VOICE_LAYS.set(0);
             }
+        }
+    }
+}
+
+/// **A node its lines read is gone through once** (#436). A map from the
+/// structured loader's fuzz job has 1,521 far lines between two nodes, one
+/// of them of 51 empty sections and 53 rings, and every end of every line
+/// went through them all: for the box round the rings, for each ring's
+/// inks, and for the words that name the node. Counted over few lines and
+/// twice as many, the counts are the same.
+///
+/// Controls, each run and seen red: `rings_of` gathering them each time;
+/// `go_far` naming a node anew for each line; and a ring placed elsewhere,
+/// or one that left, not emptying
+/// [`NodeState::rings`](crate::projection::state::NodeState::rings).
+#[test]
+fn test_a_node_is_gone_through_once_however_many_lines_read_it() {
+    use crate::document::mutation::ops::{DocMutatorTree, SpanOp};
+    use crate::engine::key::BranchKey;
+    use crate::engine::mutator::Mutator;
+    use crate::engine::structure::StructOp;
+    let ring = |text: &str| json!({"fit": "repeat", "size": 0.25, "spans": [{"text": text}]});
+    for lines in [4, 8] {
+        let links: Vec<Value> = (0..lines).map(|_| json!({"to": 2, "far": true})).collect();
+        let at = |id: u32, x: f32, links: &[Value]| {
+            let fields = json!({
+                "min_size": [100.0, 50.0],
+                "position": [x, 0.0],
+                "sections": [text_section(""), text_section("word")],
+                "frame": {"inset": 4.0, "rings": [ring("·"), ring("=")]},
+                "links": links,
+            });
+            node(id, None, fields)
+        };
+        NODE_READS.set(0);
+        let nodes = [at(1, 0.0, &links), at(2, 4_000.0, &[])];
+        let mut p = Projected::new(load_map(json!({"nodes": nodes})));
+        // The inks and the words of each.
+        assert_eq!(NODE_READS.replace(0), 4, "{lines} lines: in full");
+        let nudge = |by: f32| DocMutation::Node(NodeOp::Nudge(Vec2::new(by, 0.0)));
+        let rings = kids(
+            &p.doc,
+            kid(&p.doc, ident(&p.doc, 1), DocKind::Frame),
+            DocKind::Ring,
+        );
+        let say = DocMutation::Span(SpanOp::SetText("<>".into()));
+        let remove = BranchKey::new(DocKind::Ring, 0);
+        let remove = DocMutatorTree::new_with(Mutator::new_structure(StructOp::Remove, remove));
+        for (edit, at, step) in [
+            // The inks of the one that changed, and the words of both.
+            (single(DocKind::Node, nudge(10.0)), ident(&p.doc, 1), "one moved"),
+            (
+                single(DocKind::Span, say),
+                kid(&p.doc, rings[0], DocKind::Span),
+                "a ring's text",
+            ),
+            (remove, rings[1], "a ring removed"),
+        ] {
+            NODE_READS.set(0);
+            p.apply(request(edit, vec![at], step)).unwrap();
+            assert_eq!(NODE_READS.get(), 3, "{lines} lines: {step}");
+            p.check().unwrap();
         }
     }
 }

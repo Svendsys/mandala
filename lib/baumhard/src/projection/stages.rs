@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
 use glam::Vec2;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::arena::NodeId;
 use crate::document::element::{DocElement, DocKind};
@@ -35,8 +35,8 @@ use crate::projection::input::{Dependent, ProjectionInput, Reads, Stage};
 use crate::projection::shapes::ShapeCache;
 use crate::projection::state::{
     Attach, Banded, BoxFlow, BoxKey, EndState, Fanned, FarState, JunctionKey, LabelState, Lean, LineState,
-    OwnFields, PathFlow, Placed, ProjectedUnit, RingResolved, RunFlow, RunKey, TrailFlow, UnitBody, Voice,
-    LINE_SLOTS,
+    NodeState, OwnFields, PathFlow, Placed, ProjectedUnit, RingInks, RingResolved, RunFlow, RunKey,
+    TrailFlow, UnitBody, Voice, LINE_SLOTS,
 };
 use crate::projection::structure::element;
 use crate::projection::trails::TrailWay;
@@ -99,6 +99,9 @@ pub(crate) struct PhaseWork {
     /// ([`Projector::whole`]): what the voices look at there (#427).
     unsettled: Vec<Rect>,
     hide: Vec<NodeId>,
+    /// The first words of each node a far line of this update leads to,
+    /// however many do (#436): the tree does not change while it runs.
+    names: FxHashMap<NodeId, voice::Name>,
     /// The phase running.
     phase: u8,
     /// The nodes this update created state for.
@@ -1011,6 +1014,9 @@ impl Projector {
             self.mark(work, ProjectionInput::Geometry(id));
         }
         if reach_changed {
+            if let Some(node) = self.nodes.get_mut(&node) {
+                node.rings.take();
+            }
             self.mark(work, ProjectionInput::Reach(node));
         }
     }
@@ -1349,22 +1355,37 @@ impl Projector {
 
     /// The box `node`'s paths attach to (#296): the box round its drawn
     /// rings' inks, or its drawn rectangle where it draws no ring. `None`
-    /// for a node not drawn. O(its units).
+    /// for a node not drawn. O(1), but for [`Self::rings_of`]' first look.
     pub(crate) fn reach(&self, node: NodeId) -> Option<Rect> {
         let n = self.nodes.get(&node)?;
-        let rings = n
-            .units
-            .iter()
-            .filter_map(|u| match self.units.get(u).map(|u| &u.body) {
-                Some(UnitBody::Ring(ring)) => ring.ink,
-                _ => None,
-            });
-        Some(rings.reduce(|a, b| a.union(&b)).unwrap_or(n.rect))
+        Some(self.rings_of(n).reach.unwrap_or(n.rect))
+    }
+
+    /// What the rings of `node` take. O(1) once it is gathered, which is
+    /// O(its units, and its rings' glyphs) after a ring of it changed: a
+    /// hub's lines read it at every end (#436).
+    fn rings_of<'a>(&self, node: &'a NodeState) -> &'a RingInks {
+        node.rings.get_or_init(|| {
+            #[cfg(test)]
+            NODE_READS.set(NODE_READS.get() + 1);
+            let rings = || {
+                let bodies = node.units.iter().filter_map(|u| self.units.get(u));
+                bodies.filter_map(|u| match &u.body {
+                    UnitBody::Ring(ring) => Some(ring),
+                    _ => None,
+                })
+            };
+            RingInks {
+                reach: rings().filter_map(|r| r.ink).reduce(|a, b| a.union(&b)),
+                inks: rings().flat_map(|r| r.inks.iter().copied()).collect(),
+            }
+        })
     }
 
     /// The outline of `node` and how far its rings stand out past it: what
     /// a voice bound to none of its sides starts from (#427). `None` for a
-    /// node not drawn. O(its units), and an ellipse's arc-length table.
+    /// node not drawn. O(1), but for [`Self::rings_of`]' first look and an
+    /// ellipse's arc-length table.
     fn rim(&self, node: NodeId) -> Option<geometry::Rim<'_>> {
         let reach = self.reach(node)?;
         Some(geometry::Rim::new(&self.nodes.get(&node)?.outline, reach))
@@ -1395,21 +1416,15 @@ impl Projector {
 
     /// The boxes a path's end glyph at `node` keeps its gap from: every
     /// drawn ring's inks, or its drawn rectangle where it draws no ring.
-    /// O(its rings' glyphs).
-    fn reach_inks(&self, node: NodeId) -> Vec<Rect> {
+    /// O(1), but for [`Self::rings_of`]' first look.
+    fn reach_inks(&self, node: NodeId) -> Arc<[Rect]> {
         let Some(n) = self.nodes.get(&node) else {
-            return Vec::new();
+            return Arc::default();
         };
-        let mut inks = Vec::new();
-        for u in &n.units {
-            if let Some(UnitBody::Ring(ring)) = self.units.get(u).map(|u| &u.body) {
-                inks.extend_from_slice(&ring.inks);
-            }
+        match &self.rings_of(n).inks {
+            inks if inks.is_empty() => Arc::new([n.rect]),
+            inks => inks.clone(),
         }
-        if inks.is_empty() {
-            inks.push(n.rect);
-        }
-        inks
     }
 
     /// How far a path's end glyph at `attach` may move back past the
@@ -1940,8 +1955,8 @@ impl Projector {
     /// glyphs alone are too many: the lines drawn along their paths there
     /// fan without it, and its voices take the room they leave ([`Self::lean`]).
     /// Queues its voices' placement, after those at its nodes are leaned
-    /// apart. Cost: O(the texts [`voice::words`] reads, and its nodes'
-    /// rings' glyphs) and [`Self::face`]'s; no shaping of a trail or of
+    /// apart. Cost: O(what naming its nodes reads), and once an
+    /// update for each node [`voice::name`]'s; and [`Self::face`]'s; no shaping of a trail or of
     /// words that a far line of this pass, or of the last that drew one,
     /// has already.
     fn go_far(
@@ -1991,7 +2006,10 @@ impl Projector {
         let mut reads = Vec::new();
         for (k, (end, own)) in far.end.iter_mut().zip(styles).enumerate() {
             end.words.id = Some(id);
-            match voice::words(tree, [to, from][k], own, &mut reads) {
+            let node = [to, from][k];
+            let named = work.names.entry(node).or_insert_with(|| voice::name(tree, node));
+            reads.extend_from_slice(&named.reads);
+            match named.words(own) {
                 Some(words) => {
                     let key = RunKey { spans: vec![words] };
                     shaped_run(&mut end.words.flow, key, &mut self.shapes, fonts);
@@ -2349,7 +2367,7 @@ impl Projector {
             }
             _ => None,
         };
-        let inks = attach.map(|a| a.map_or_else(Vec::new, |a| self.reach_inks(a.node)));
+        let inks = attach.map(|a| a.map_or_else(Arc::default, |a| self.reach_inks(a.node)));
         let shape = |me: &mut Self, far: &mut FarState, counts: [usize; 2], fonts: &mut FontSystemLease| {
             let (letters, nested) = air.map_or((false, false), |air| (true, air.nested));
             for (k, count) in counts.into_iter().enumerate() {
@@ -2450,7 +2468,7 @@ impl Projector {
         &self,
         id: NodeId,
         far: &FarState,
-        inks: &[Vec<Rect>; 2],
+        inks: &[Arc<[Rect]>; 2],
     ) -> ([f32; 2], f32, [Option<Voice>; 2]) {
         let Some(line) = self.line(id) else {
             return ([0.0; 2], 0.0, [None, None]);
@@ -2551,7 +2569,7 @@ impl Projector {
             // Its rings' inks and what they are round, not the box round
             // them: the corners an ellipse leaves are free.
             if let Some(reach) = self.reach(other).filter(|r| overlap(r, &around)) {
-                for ink in self.reach_inks(other) {
+                for &ink in &*self.reach_inks(other) {
                     taken.add(ink, 0.0, true);
                 }
                 taken.add(reach.grown(-0.15 * reach.size.min_element()), 0.0, true);
@@ -2899,6 +2917,9 @@ thread_local! {
     pub(crate) static LINE_LAYS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
     /// Test counter (#436): the voices of far lines laid on this thread.
     pub(crate) static VOICE_LAYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test counter (#436): the times all of a node was gone through on this
+    /// thread for what lines read of it, its rings' inks and its first words.
+    pub(crate) static NODE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl LineState {
