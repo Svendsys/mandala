@@ -61,7 +61,7 @@ pub(crate) struct NodeState {
     /// The outline its rings run around.
     pub(crate) outline: Outline,
     /// What its rings take, gathered by the first that reads it
-    /// ([`Projector::ring_inks`](crate::projection::Projector::rings_of))
+    /// ([`Projector::rings_of`](crate::projection::Projector::rings_of))
     /// after one of them is placed elsewhere or leaves, which empties it.
     pub(crate) rings: OnceCell<RingInks>,
 }

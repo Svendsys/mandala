@@ -528,6 +528,37 @@ struct Obstacle {
     air: f32,
     /// Whether a trail too keeps its own air from it.
     wide: bool,
+    /// Whether a voice placed before draws it.
+    voice: bool,
+}
+
+/// How many boxes a way tried looked at: those of the voices placed
+/// before it, and all others, what near lines draw above all.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Looks {
+    voices: usize,
+    others: usize,
+}
+
+impl Looks {
+    /// How many ways more it is paid for as: one for every
+    /// [`LOOKS_A_TRY`] past [`FREE_VOICES`] and [`FREE_OTHERS`]. O(1).
+    pub(crate) fn dear(self) -> usize {
+        let past = self.voices.saturating_sub(FREE_VOICES) + self.others.saturating_sub(FREE_OTHERS);
+        past / LOOKS_A_TRY
+    }
+
+    #[cfg(test)]
+    pub(crate) fn all(self) -> usize {
+        self.voices + self.others
+    }
+
+    /// Count `held` among them. O(those).
+    fn add(&mut self, held: &[Obstacle]) {
+        let voices = held.iter().filter(|o| o.voice).count();
+        self.voices += voices;
+        self.others += held.len() - voices;
+    }
 }
 
 /// The most cells one box is held in, and the most a query looks in.
@@ -554,8 +585,29 @@ impl Taken {
     /// Hold `rect`, with `air` round it, or, `wide`, the air of what comes
     /// near. O(its cells, [`TAKEN_CELLS`] at most).
     pub(crate) fn add(&mut self, rect: Rect, air: f32, wide: bool) {
-        let obstacle = Obstacle { rect, air, wide };
-        let [low, high] = self.span(&rect);
+        self.hold(Obstacle {
+            rect,
+            air,
+            wide,
+            voice: false,
+        });
+    }
+
+    /// Hold what a voice covers, with `air` round each. O([`Self::add`]
+    /// of each).
+    pub(crate) fn add_voice(&mut self, covers: &[Cover], air: f32) {
+        for &Cover { rect, text } in covers {
+            self.hold(Obstacle {
+                rect,
+                air,
+                wide: text,
+                voice: true,
+            });
+        }
+    }
+
+    fn hold(&mut self, obstacle: Obstacle) {
+        let [low, high] = self.span(&obstacle.rect);
         let across = i64::from(high.0) - i64::from(low.0) + 1;
         let down = i64::from(high.1) - i64::from(low.1) + 1;
         if across.saturating_mul(down) > TAKEN_CELLS {
@@ -571,12 +623,12 @@ impl Taken {
 
     /// How often `covers` comes nearer than it may to what is held: a
     /// text nearer than `air`, a beat nearer than that to a wide one, and
-    /// than what any other asks for. No further than `stop`. With it, how
-    /// many boxes were looked at to say so, which its caller pays for
-    /// ([`LOOKS_A_TRY`]). O(the boxes in the cells of `covers`, and the
+    /// than what any other asks for. No further than `stop`. With it, the
+    /// boxes looked at to say so, which its caller pays for
+    /// ([`Looks::dear`]). O(the boxes in the cells of `covers`, and the
     /// large ones).
-    pub(crate) fn hits(&self, covers: &[Cover], air: f32, stop: usize) -> (usize, usize) {
-        let (mut hits, mut looks) = (0, 0);
+    pub(crate) fn hits(&self, covers: &[Cover], air: f32, stop: usize) -> (usize, Looks) {
+        let (mut hits, mut looks) = (0, Looks::default());
         for cover in covers {
             let near = |o: &Obstacle| {
                 let air = if o.wide || cover.text {
@@ -588,7 +640,7 @@ impl Taken {
                 let end = o.rect.max();
                 low.x < end.x && o.rect.origin.x < high.x && low.y < end.y && o.rect.origin.y < high.y
             };
-            looks += self.large.len();
+            looks.add(&self.large);
             hits += self.large.iter().filter(|o| near(o)).count();
             // The air an obstacle asks for is less than half a cell.
             let [low, high] = self.span(&cover.rect.grown(air.max(0.5 * self.cell)));
@@ -608,7 +660,7 @@ impl Taken {
                         (own.0.max(low.0), own.1.max(low.1)) == (x, y)
                     };
                     let held = self.cells.get(&(x, y)).map_or(&[][..], |held| held);
-                    looks += held.len();
+                    looks.add(held);
                     #[cfg(test)]
                     LOOKED.with(|n| n.set(n.get() + held.len()));
                     hits += held.iter().filter(first).filter(|o| near(o)).count();
@@ -621,15 +673,26 @@ impl Taken {
 
 /// The most trails one node's voices try between them past the first of
 /// each: past it, the rest go their own way. One that looks at many boxes
-/// counts as more than one ([`LOOKS_A_TRY`]).
+/// counts as more than one ([`Looks::dear`]).
 pub(crate) const MOST_TRIES: usize = 4096;
 
-/// How many boxes looked at round a voice cost its node's as much as one
-/// more way tried, of [`MOST_TRIES`] and of [`MOST_ASKS`] alike (#436).
-/// Voices that find no room lie one over the other, and each way the next
-/// one tries there looks at all of them again. A way tried round a node
-/// with room looks at some hundreds, and costs nothing more.
+/// How many boxes a way tried looks at, past those it has for nothing,
+/// cost as much as one way more, of [`MOST_TRIES`] and of [`MOST_ASKS`]
+/// alike (#436).
 pub(crate) const LOOKS_A_TRY: usize = 1024;
+
+/// How many boxes of the voices placed before it a way tried looks at for
+/// nothing: more than twice what the fullest hub of a map as it is drawn
+/// was seen to hold there, so its voices lean as they would without a
+/// price. Voices that find no room lie one over the other, some fifteen
+/// thousand boxes deep, and each way the next one tries there looks at all
+/// of them again.
+pub(crate) const FREE_VOICES: usize = 4096;
+
+/// How many boxes of all else it looks at for nothing. The near lines of
+/// a map as it is drawn hold some thousands where a voice tries, and there
+/// is no end to those of small glyphs beside far lines of large ones.
+pub(crate) const FREE_OTHERS: usize = 16_384;
 
 /// What one node's voices spend between them, at most, to keep clear of
 /// lines drawn whole: one for each way tried past one clear of all else,
@@ -647,6 +710,11 @@ thread_local! {
     /// The most boxes one node's voices have looked at on this thread,
     /// each time they were leaned apart.
     pub(crate) static MOST_LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The most boxes one way tried has looked at on this thread.
+    pub(crate) static MOST_A_WAY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// What ways were paid for as past the one they are, on this thread
+    /// ([`Looks::dear`]).
+    pub(crate) static DEAR: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

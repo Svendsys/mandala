@@ -2512,7 +2512,7 @@ impl Projector {
     /// number of near lines makes more than that place has room for, and
     /// the nodes and texts tried where its own texts lie, none after the
     /// first of each. Voices with no room pile up there, so a way that
-    /// looks at many boxes counts as several, [`voice::LOOKS_A_TRY`]).
+    /// looks at many boxes counts as several, [`voice::Looks::dear`]).
     fn lean(&self, node: NodeId, paths: &[geometry::Leaving]) -> (Vec<(NodeId, usize, Lean)>, Option<Rect>) {
         let (Some(own), Some(rim)) = (self.reach(node), self.rim(node)) else {
             return (Vec::new(), None);
@@ -2581,9 +2581,7 @@ impl Projector {
         // The one mark of a line whose nodes nearly touch goes nowhere else.
         for (_, line, far) in lines().filter(|(_, _, far)| far.shared) {
             if let Some(voice) = &far.voices[0] {
-                for cover in voice.covers() {
-                    taken.add(cover.rect, 0.3 * line_points(line), cover.text);
-                }
+                taken.add_voice(&voice.covers(), 0.3 * line_points(line));
             }
         }
         let mut looked: Option<Rect> = None;
@@ -2672,12 +2670,14 @@ impl Projector {
                     if hits < stop {
                         hits += against(&covers);
                     }
+                    // One that looks at much is paid for as several.
+                    let dear = looks.dear();
                     #[cfg(test)]
                     {
-                        all_looks += looks;
+                        all_looks += looks.all();
+                        voice::MOST_A_WAY.with(|most| most.set(most.get().max(looks.all())));
+                        voice::DEAR.with(|paid| paid.set(paid.get() + dear));
                     }
-                    // One that looks at much is paid for as several.
-                    let dear = looks / voice::LOOKS_A_TRY;
                     (tries, asks) = (tries.saturating_sub(dear), asks.saturating_sub(dear));
                     lines = usize::MAX;
                     if hits < stop && asks > 0 {
@@ -2697,9 +2697,9 @@ impl Projector {
                 continue;
             };
             leans.push((id, k, lean));
-            for cover in covers.into_iter().filter(|_| !spent) {
+            if !spent {
                 // The next keep a little further off than its inks.
-                taken.add(cover.rect, 0.3 * points, cover.text);
+                taken.add_voice(&covers, 0.3 * points);
             }
         }
         #[cfg(test)]

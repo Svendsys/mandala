@@ -25,7 +25,9 @@ use crate::projection::stages::glyph_ink;
 use crate::projection::state::{Lean, LineState, UnitBody, LINE_SLOTS};
 use crate::projection::tests::maps::{ident, kid, load_map, merged, node, text_section};
 use crate::projection::tests::support::Projected;
-use crate::projection::voice::{FACING_AIR, LOOKED, MOST_TRIES};
+use crate::projection::voice::{
+    DEAR, FACING_AIR, FREE_OTHERS, LOOKED, LOOKS_A_TRY, MOST_A_WAY, MOST_LOOKED, MOST_TRIES,
+};
 
 /// One end of a far line, as its runs draw it.
 #[derive(Clone, Debug)]
@@ -1042,6 +1044,70 @@ fn test_voice_a_crowd_is_bounded() {
     assert!(turned > 0, "the first keep apart");
     // A voice that turns tries one turn at least, one among many most.
     assert!(turned < MOST_TRIES / 8, "the rest go their own way: {turned}");
+}
+
+/// A node `far` far lines leave all round, of letters `size` high, and
+/// `near` lines of letters `small` high to nodes some 330 away.
+fn hub(far: u32, size: f32, near: u32, small: f32) -> Projected {
+    let round = |k: u32, of: u32, r: f32| {
+        let (sin, cos) = (std::f32::consts::TAU * k as f32 / of as f32).sin_cos();
+        json!([r * cos, r * sin])
+    };
+    let mut links = vec![];
+    let mut others = vec![];
+    for k in 0..far {
+        links.push(json!({"to": 10_000 + k, "size": size}));
+        let words = text_section("a time to every purpose");
+        let fields = json!({"position": round(k, far, 9_000.0), "sections": [words]});
+        others.push(node(10_000 + k, None, fields));
+    }
+    for k in 0..near {
+        links.push(json!({"to": 10 + k, "size": small}));
+        let fields = json!({"position": round(k, near, 330.0), "sections": [text_section("near")]});
+        others.push(node(10 + k, None, fields));
+    }
+    let mut nodes = vec![node(
+        1,
+        None,
+        json!({"links": links, "sections": [text_section("hub")]}),
+    )];
+    nodes.extend(others);
+    let map = json!({"defaults": {"far_beyond": 1_500.0}, "nodes": nodes});
+    for count in [&DEAR, &MOST_A_WAY, &MOST_LOOKED] {
+        count.set(0);
+    }
+    Projected::new(load_map(map))
+}
+
+/// **The voices of a hub as it is drawn pay nothing for the lines round
+/// it** (#436): with some dozens of far lines, and near lines among them,
+/// or with hundreds, each tries as many ways as it would without any
+/// price on what it looks at.
+///
+/// Controls, each seen red: nothing free of all else than voices, and
+/// nothing free of voices.
+#[test]
+fn test_near_lines_cost_the_voices_of_a_hub_nothing() {
+    for (far, near) in [(12, 5), (36, 11), (200, 11)] {
+        hub(far, 20.0, near, 14.0);
+        let most = MOST_A_WAY.get();
+        assert!(most > LOOKS_A_TRY, "precondition: {far} and {near}: {most}");
+        assert_eq!(DEAR.get(), 0, "{far} far lines, {near} near");
+    }
+}
+
+/// **Many near lines beside many far ones are paid for** (#436): where a
+/// way looks at more of their boxes than [`FREE_OTHERS`], it counts as
+/// several, so the node's voices look at no more than their tries pay for.
+///
+/// Control, seen red: near lines' boxes never priced.
+#[test]
+fn test_voices_among_many_near_lines_look_at_what_their_tries_pay_for() {
+    hub(60, 120.0, 250, 1.0);
+    let (way, all) = (MOST_A_WAY.get(), MOST_LOOKED.get());
+    assert!(way > 2 * FREE_OTHERS, "precondition: {way} boxes a way");
+    // What a way has for nothing, and what it is paid for past that.
+    assert!(all <= MOST_TRIES * (FREE_OTHERS + LOOKS_A_TRY), "{all} boxes");
 }
 
 /// **What the lines at a node hold clear of its voices is bounded by the

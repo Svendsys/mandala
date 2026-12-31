@@ -1789,7 +1789,7 @@ fn test_both_seeds_of_the_far_lines_timeout_lay_one_voice_a_line() {
 #[test]
 fn test_voices_with_no_room_look_at_what_their_tries_pay_for() {
     use crate::document::tests::format_fuzz::check_structured;
-    use crate::projection::voice::{LOOKS_A_TRY, MOST_LOOKED, MOST_TRIES};
+    use crate::projection::voice::{FREE_VOICES, LOOKS_A_TRY, MOST_LOOKED, MOST_TRIES};
     let path = crate::util::doc_fixtures::repo_path("fuzz/seeds/load_structured/many_far_lines_3");
     let (projected, skipped, cut) = projection_counts();
     MOST_LOOKED.set(0);
@@ -1797,8 +1797,8 @@ fn test_voices_with_no_room_look_at_what_their_tries_pay_for() {
     assert_eq!(projection_counts(), (projected + 1, skipped, cut));
     let most = MOST_LOOKED.get();
     assert!(most > 1_000_000, "precondition: they lie over each other: {most}");
-    // What the ways they try pay for, and as much for the first of each.
-    assert!(most <= 2 * MOST_TRIES * LOOKS_A_TRY, "{most} boxes");
+    // What a way has for nothing, and what it is paid for past that.
+    assert!(most <= MOST_TRIES * (FREE_VOICES + LOOKS_A_TRY), "{most} boxes");
 }
 
 /// **A connector's body that reshapes is held to its bound, its reshape
