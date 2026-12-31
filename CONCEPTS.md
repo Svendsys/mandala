@@ -2004,7 +2004,8 @@ the layers to learn what the document is, and nothing flows back.
     clear of the node, its lines, the voices before it and their texts,
     and never reaches past its half of the way to the line's other
     voice; a budget shared by the node (`MOST_TRIES`) bounds how many
-    are tried, and the voices past it go their own way and look at
+    are tried, a try that looks at very much counting as several
+    (`LOOKS_A_TRY`), and the voices past it go their own way and look at
     nothing.
   - *What its texts keep clear of elsewhere.* The regions of other
     nodes, rings included, and the texts of other nodes' voices — each

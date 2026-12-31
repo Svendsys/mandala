@@ -2493,7 +2493,8 @@ impl Projector {
     /// beats; and for each tried, what is held where it lies, which no
     /// number of near lines makes more than that place has room for, and
     /// the nodes and texts tried where its own texts lie, none after the
-    /// first of each).
+    /// first of each. Voices with no room pile up there, so a way that
+    /// looks at many boxes counts as several, [`voice::LOOKS_A_TRY`]).
     fn lean(&self, node: NodeId, paths: &[geometry::Leaving]) -> (Vec<(NodeId, usize, Lean)>, Option<Rect>) {
         let (Some(own), Some(rim)) = (self.reach(node), self.rim(node)) else {
             return (Vec::new(), None);
@@ -2570,6 +2571,8 @@ impl Projector {
         let mut looked: Option<Rect> = None;
         let mut leans = Vec::new();
         let mut tries = voice::MOST_TRIES;
+        #[cfg(test)]
+        let mut all_looks = 0;
         let mut asks = voice::MOST_ASKS;
         for (aside, id, k, line, far) in ends {
             let points = line_points(line);
@@ -2646,10 +2649,18 @@ impl Projector {
                 let stop = most.saturating_add(usize::from(through > 0 && asks > 0));
                 let (mut hits, mut lines) = (0, 0);
                 if !spent {
-                    hits = over + taken.hits(&covers, air, stop);
+                    let (near, looks) = taken.hits(&covers, air, stop);
+                    hits = over + near;
                     if hits < stop {
                         hits += against(&covers);
                     }
+                    #[cfg(test)]
+                    {
+                        all_looks += looks;
+                    }
+                    // One that looks at much is paid for as several.
+                    let dear = looks / voice::LOOKS_A_TRY;
+                    (tries, asks) = (tries.saturating_sub(dear), asks.saturating_sub(dear));
                     lines = usize::MAX;
                     if hits < stop && asks > 0 {
                         let held;
@@ -2673,6 +2684,8 @@ impl Projector {
                 taken.add(cover.rect, 0.3 * points, cover.text);
             }
         }
+        #[cfg(test)]
+        voice::MOST_LOOKED.with(|most| most.set(most.get().max(all_looks)));
         (leans, looked)
     }
 }
