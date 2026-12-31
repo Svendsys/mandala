@@ -355,18 +355,25 @@ impl ShapedBox {
         out
     }
 
-    /// The box round its letters: [`Self::text_box`] less the air a line's
-    /// height holds over its first line and under its last, a sixth of the
-    /// height each. O(its glyphs).
-    pub(crate) fn letter_box(&self) -> Option<Rect> {
-        let text = self.text_box()?;
-        let air = |line: Option<cosmic_text::LayoutRun<'_>>| line.map_or(0.0, |l| l.line_height / 6.0);
-        let (over, under) = (
-            air(self.buffer.layout_runs().next()),
-            air(self.buffer.layout_runs().last()),
-        );
-        let size = Vec2::new(text.size.x, (text.size.y - over - under).max(0.0));
-        Some(Rect::new(text.origin + Vec2::new(0.0, over), size))
+    /// The box round what its glyphs ink ([`laid_ink`]), from the box's
+    /// top-left. `None` for a box that draws none.
+    ///
+    /// Cost: O(its glyphs) lookups in the caches of what glyphs ink.
+    pub(crate) fn ink_box(&self, fs: &mut FontSystem) -> Option<Rect> {
+        let mut cache = SwashCache::new();
+        let mut out: Option<Rect> = None;
+        for line in self.buffer.layout_runs() {
+            let cell = (line.line_y - line.line_top, line.line_height);
+            for glyph in line.glyphs {
+                let Some(ink) = laid_ink(fs, &mut cache, glyph, cell) else {
+                    continue;
+                };
+                let at = Vec2::new(glyph.x, line.line_y);
+                let ink = Rect::new(at + ink.min, ink.max - ink.min);
+                out = Some(out.map_or(ink, |r| r.union(&ink)));
+            }
+        }
+        out
     }
 }
 

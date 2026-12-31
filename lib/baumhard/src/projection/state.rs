@@ -182,6 +182,9 @@ pub(crate) struct LabelState {
     pub(crate) offset: f32,
     /// Its shaping.
     pub(crate) flow: Option<BoxFlow>,
+    /// For the label of a path, its shaping and the box of the letters of
+    /// it ([`ShapedBox::ink_box`]), read of that: what words keep clear of.
+    pub(crate) letters: Option<(Arc<ShapedBox>, Option<Rect>)>,
     /// Where its box centers, once placed.
     pub(crate) center: Option<Vec2>,
 }

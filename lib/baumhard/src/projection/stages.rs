@@ -26,8 +26,8 @@ use crate::flow::inked as inked_run;
 use crate::flow::{
     chain_point, offset as offset_outline, offset_keeping_corners, outline, pattern_gap, place_at_point,
     place_on_closed, place_on_open_parted, place_pitched_capped, place_ring_clear, placed_inks, shape_box,
-    shape_run, Curve, EndAir, FlowSpan, PathEnd, PlacedGlyph, PlacedRun, Rect, RingLayout, ShapedRun, Trace,
-    MAX_LINE_GLYPHS,
+    shape_run, Clearings, Curve, EndAir, FlowSpan, PathEnd, PlacedGlyph, PlacedRun, Rect, RingLayout,
+    ShapedRun, Trace, MAX_LINE_GLYPHS,
 };
 use crate::font::fonts::FontSystemLease;
 use crate::gfx_structs::run::{GlyphOverrides, GlyphRunData, RunShape};
@@ -483,7 +483,8 @@ impl Projector {
             if was != now {
                 // The lines beside it in its band stop short of its label:
                 // lines of words are laid again, once every label stands.
-                // No label's place hangs on how a line's text is laid.
+                // A label's place hangs on how its own line's text is laid
+                // at the most, and only where no other label is in the band.
                 let tags = self.line(id).map_or(&[][..], |l| &l.tags);
                 beside.extend(tags.iter().map(|tag| tag.line).filter(|&line| line != id));
                 labels.extend(was.into_iter().chain(now).map(|label| label.text));
@@ -1213,6 +1214,7 @@ impl Projector {
                     &mut self.shapes,
                     fonts,
                 );
+                line.label.read_letters(fonts);
                 unit.slots[3].element = Some(label);
                 unit.slots[3].spans = ids;
             }
@@ -1402,7 +1404,7 @@ impl Projector {
         let at = |rect: Rect| Rect::new(run.origin() + rect.origin, rect.size);
         Some(BandLabel {
             text: at(label.text_box()?),
-            letters: at(label.letter_box()?),
+            letters: at(line.label.letters()?),
             zoom: run.zoom(),
         })
     }
@@ -1923,6 +1925,7 @@ impl Projector {
             .label
             .id
             .map(|label| resolve_label(tree, label, &mut Reads(&mut reads)));
+        let label_free = label_at.as_ref().is_some_and(|label| label.t.is_none());
         let label_at = label_at.map(|label| {
             let free = || match label.t {
                 None => label_stand(id, &start, &end, fans, &line.tags, &curves),
@@ -1940,7 +1943,8 @@ impl Projector {
             .flow
             .as_ref()
             .map(|f| (f.shaped.clone(), f.shaped.size));
-        let label_center_at = label_at.map(|(t, offset)| label_center(&curves, t, offset));
+        let mut label_at = label_at;
+        let mut label_center_at = label_at.map(|(t, offset)| label_center(&curves, t, offset));
         let mut placed: [Option<Placed>; 3] = [None, None, None];
         if let Some(input) = flows[0].flow.as_ref().filter(|_| !far).map(|f| f.shaped.clone()) {
             let mut trace = Trace {
@@ -1948,7 +1952,7 @@ impl Projector {
                 ..Trace::default()
             };
             let pitched = laid_pitched(&input, &resolved);
-            let (replaced, p, last_pass, long) = if pitched {
+            let (replaced, p, last_pass, long, seat) = if pitched {
                 let inks = [self.reach_inks(from), self.reach_inks(to)];
                 let backs = [self.back(&start), self.back(&end)];
                 let params = (&curves, &openings, resolved.spacing, &inks, backs, fans);
@@ -1985,7 +1989,7 @@ impl Projector {
                         capped |= trace.capped;
                         from = openings.get(k).map_or(to, |o| o.end);
                     }
-                    (None, placed, capped)
+                    (None, placed, capped, None)
                 })
             } else {
                 // Where a line of words leaves the side too, what is laid
@@ -2001,11 +2005,11 @@ impl Projector {
                     true => fans[k].hold - own(k, a.normal),
                     false => 0.0,
                 });
-                let curves = &geometry::cut_back(&curves, held);
+                let laid_along = &geometry::cut_back(&curves, held);
                 let own = label_center_at
                     .zip(label_size.as_ref())
-                    .and_then(|(center, (shaped, size))| {
-                        let letters = shaped.letter_box()?;
+                    .and_then(|(center, (_, size))| {
+                        let letters = line.label.letters()?;
                         Some(Rect::new(center - *size * 0.5 + letters.origin, letters.size))
                     });
                 // The labels its words stand clear of: its own, and those of
@@ -2021,15 +2025,28 @@ impl Projector {
                     )
                     .filter(|_| line.opens())
                     .collect();
-                let clear = (&openings[..], &labels[..]);
-                let params = (curves, clear, &resolved.fit, resolved.spacing, &text);
+                // Its own is free to move along it where the map gives it no
+                // place and it has the band to itself: no other label's seat
+                // is counted from there, nor an eye's.
+                let alone = line.tags.len() <= 1 && fans[0].band.is_none_or(|band| band.weave.is_none());
+                let free = label_at.zip(label_center_at).filter(|_| label_free && alone);
+                let free = free.map(|((t, _), center)| {
+                    let on = label_center(&curves, t, 0.0);
+                    (on, center - on)
+                });
+                let clear = Clearings {
+                    openings: &openings,
+                    labels: &labels,
+                    free,
+                };
+                let params = (laid_along, clear, &resolved.fit, resolved.spacing, &text);
                 memo::laid(&input, &params, || {
                     let (fit, spacing, cap) = (&resolved.fit, resolved.spacing, MAX_LINE_GLYPHS);
                     let trace_in = Some(&mut trace);
                     let (replaced, placed) = place_on_open_parted(
-                        &input, curves, clear, fit, spacing, &text, fonts, cap, trace_in,
+                        &input, laid_along, clear, fit, spacing, &text, fonts, cap, trace_in,
                     );
-                    (replaced, placed, trace.capped)
+                    (replaced, placed, trace.capped, trace.seat)
                 })
             };
             if last_pass {
@@ -2041,6 +2058,10 @@ impl Projector {
                 let (count, glyphs) = lays.get();
                 lays.set((count + 1, glyphs + p.glyphs.len()));
             });
+            if let (Some(on), Some((t, offset))) = (seat, &mut label_at) {
+                *t = geometry::label_at(&curves, on).0;
+                label_center_at = Some(label_center(&curves, *t, *offset));
+            }
             far = long;
             placed[0] = Some(settle(flows[0].placed.as_ref(), &input, replaced, p));
         }
@@ -3156,6 +3177,25 @@ thread_local! {
     pub(crate) static LINE_LAYS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
+impl LabelState {
+    /// Read the box of its letters, once it is shaped. O(its glyphs) where
+    /// its shaping is new.
+    fn read_letters(&mut self, fonts: &mut FontSystemLease) {
+        let Some(shaped) = self.flow.as_ref().map(|flow| &flow.shaped) else {
+            self.letters = None;
+            return;
+        };
+        if !(self.letters.as_ref()).is_some_and(|(of, _)| Arc::ptr_eq(of, shaped)) {
+            self.letters = Some((shaped.clone(), shaped.ink_box(fonts.fonts())));
+        }
+    }
+
+    /// The box of its letters, from its own box's top-left. O(1).
+    fn letters(&self) -> Option<Rect> {
+        self.letters.as_ref().and_then(|(_, letters)| *letters)
+    }
+}
+
 impl LineState {
     /// Read what a line of its body keeps clear, where that holds letters,
     /// once its body is shaped. An inking of a body whose shaping is new.
@@ -3291,7 +3331,9 @@ fn clearance(inset: f32, gap: f32, (heights, rings): (f32, u32)) -> f32 {
 pub(crate) mod memo {
     use std::sync::Arc;
 
-    use crate::flow::{ShapedBox, ShapedRun};
+    use glam::Vec2;
+
+    use crate::flow::{PlacedRun, ShapedBox, ShapedRun};
     use crate::font::fonts::shapings_in_every_face;
     use crate::projection::state::{BoxKey, RunKey};
 
@@ -3331,24 +3373,27 @@ pub(crate) mod memo {
         params: &P,
         place: impl FnOnce() -> (Option<ShapedRun>, crate::flow::PlacedRun),
     ) -> (Option<ShapedRun>, crate::flow::PlacedRun, bool) {
-        let (run, placed, last_pass, _) = laid(input, params, || {
+        let (run, placed, last_pass, ..) = laid(input, params, || {
             let (run, placed) = place();
-            (run, placed, false)
+            (run, placed, false, None)
         });
         (run, placed, last_pass)
     }
 
-    /// [`placed`], and whether the placement is too long to lay, as `place`
-    /// says.
+    /// What [`laid`] answers.
+    pub(crate) type Laid = (Option<ShapedRun>, PlacedRun, bool, bool, Option<Vec2>);
+
+    /// [`placed`], whether the placement is too long to lay, and where on
+    /// its path its label stands, if it moved it, as `place` says.
     pub(crate) fn laid<P: std::fmt::Debug>(
         input: &Arc<ShapedRun>,
         params: &P,
-        place: impl FnOnce() -> (Option<ShapedRun>, crate::flow::PlacedRun, bool),
-    ) -> (Option<ShapedRun>, crate::flow::PlacedRun, bool, bool) {
+        place: impl FnOnce() -> (Option<ShapedRun>, PlacedRun, bool, Option<Vec2>),
+    ) -> Laid {
         let place = || {
             let before = shapings_in_every_face();
-            let (run, placed, too_long) = place();
-            (run, placed, shapings_in_every_face() != before, too_long)
+            let (run, placed, too_long, seat) = place();
+            (run, placed, shapings_in_every_face() != before, too_long, seat)
         };
         #[cfg(test)]
         if shared::ON.with(|on| on.get()) {
@@ -3398,11 +3443,11 @@ pub(crate) mod memo {
 
         use rustc_hash::FxHashMap;
 
-        use crate::flow::{PlacedRun, ShapedBox, ShapedRun};
+        use crate::flow::{ShapedBox, ShapedRun};
 
         /// A placement kept: the shaping it was of, and what [`super::laid`]
         /// answered for it.
-        type Kept = (Arc<ShapedRun>, (Option<ShapedRun>, PlacedRun, bool, bool));
+        type Kept = (Arc<ShapedRun>, super::Laid);
 
         thread_local! {
             pub(super) static ON: Cell<bool> = const { Cell::new(false) };
