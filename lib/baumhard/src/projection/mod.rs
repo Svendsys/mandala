@@ -93,6 +93,8 @@ mod stages;
 mod state;
 /// The structural step: what is visible, and what is a unit.
 mod structure;
+/// The trails far lines share (#436).
+mod trails;
 /// What a far line, too long to follow or far by choice, draws at each end
 /// (#421, #427).
 mod voice;
@@ -184,6 +186,9 @@ pub struct Projector {
     /// One shaping per key, for every unit whose key is equal
     /// ([`shapes`]).
     pub(crate) shapes: shapes::ShapeCache,
+    /// The trails and words the last pass over far lines used, each made
+    /// once however many lines draw it ([`trails`]).
+    pub(crate) trails: trails::TrailCache,
     /// The elements whose drawn geometry the last update may have moved
     /// ([`Projector::geometry_moved`]): each element phase D found again —
     /// a node, a section or a ring whose geometry or reach was marked, a

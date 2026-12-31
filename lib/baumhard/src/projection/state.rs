@@ -4,6 +4,7 @@
 //! projected document element, so an update recomputes only what
 //! changed and compares against what it wrote, never against a layer.
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use glam::Vec2;
@@ -11,9 +12,20 @@ use glam::Vec2;
 use crate::arena::NodeId;
 use crate::document::resolve::{CarriedBinding, ResolvedText};
 use crate::document::values::{Align, Shape, ZoomWindow};
-use crate::flow::{Curve, EndAir, Outline, PlacedRun, Reading, Rect, ShapedBox, ShapedRun};
+use crate::flow::{Curve, EndAir, Outline, PlacedRun, Reading, Rect, ShapedBox, ShapedRun, TrailEnd};
 use crate::gfx_structs::run::GlyphRunData;
 use crate::projection::layers::Layer;
+
+/// What a node's drawn rings take, gathered from all of them (#436): read
+/// for every end of every line there, so it is kept with the node
+/// ([`NodeState::rings`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct RingInks {
+    /// The box round all of them; `None` where it draws no ring.
+    pub(crate) reach: Option<Rect>,
+    /// Every one.
+    pub(crate) inks: Arc<[Rect]>,
+}
 
 /// What the projector keeps for a visible node: the facts it carries
 /// down to its subtree, and where it is drawn.
@@ -48,6 +60,10 @@ pub(crate) struct NodeState {
     pub(crate) shape: Shape,
     /// The outline its rings run around.
     pub(crate) outline: Outline,
+    /// What its rings take, gathered by the first that reads it
+    /// ([`Projector::rings_of`](crate::projection::Projector::rings_of))
+    /// after one of them is placed elsewhere or leaves, which empties it.
+    pub(crate) rings: OnceCell<RingInks>,
 }
 
 impl NodeState {
@@ -68,6 +84,7 @@ impl NodeState {
             rect,
             shape,
             outline: crate::flow::outline(rect, shape),
+            rings: OnceCell::new(),
         }
     }
 }
@@ -462,6 +479,12 @@ pub(crate) struct FarState {
     /// Where each end's trail starts and how far it turns, to keep clear of
     /// what is there.
     pub(crate) lean: [Lean; 2],
+    /// What each end draws with nothing in its way, as laid when the two
+    /// were measured against each other (#436): what [`Self::still`] is of,
+    /// what its node's voices are leaned from, and what is drawn of one
+    /// that leans nowhere. The first alone of a line whose ends share one.
+    /// `None` for one that draws nothing.
+    pub(crate) voices: [Option<Voice>; 2],
     /// The place its texts would take with nothing in their way — the
     /// words at its start, the label there, and those at its end — which
     /// the voices at other nodes keep their texts clear of (#427), as
@@ -477,6 +500,26 @@ pub(crate) struct FarState {
     /// leaves its glyphs behind other nodes out of, as it does of
     /// [`LineState::laid`].
     pub(crate) laid: [Option<GlyphRunData>; 6],
+}
+
+impl FarState {
+    /// Whether the voice at its end `k` goes its own way as `lean` says, so
+    /// [`Self::voices`] holds it. O(1).
+    pub(crate) fn unleaned(&self, k: usize, lean: Lean) -> bool {
+        lean.turn == 0.0 && lean.stand == self.own[k]
+    }
+}
+
+/// What a far line draws at one of its ends, as it lies (#421).
+#[derive(Clone, Debug)]
+pub(crate) struct Voice {
+    /// What its trail is laid of, the trail, and where that ends.
+    pub(crate) run: Arc<ShapedRun>,
+    pub(crate) trail: PlacedRun,
+    pub(crate) end: TrailEnd,
+    /// The boxes of its words, and of its label.
+    pub(crate) words: Option<Rect>,
+    pub(crate) label: Option<Rect>,
 }
 
 /// What a unit is, and what it keeps.
@@ -537,6 +580,9 @@ impl UnitBody {
                     flow.flow = None;
                 }
                 line.label.flow = None;
+                if let Some(far) = &mut line.far {
+                    far.voices = [None, None];
+                }
                 for end in line.far.iter_mut().flat_map(|far| &mut far.end) {
                     for trail in &mut end.trails {
                         trail.flow = None;

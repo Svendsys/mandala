@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
 use glam::Vec2;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::arena::NodeId;
 use crate::document::element::{DocElement, DocKind};
@@ -35,10 +35,11 @@ use crate::projection::input::{Dependent, ProjectionInput, Reads, Stage};
 use crate::projection::shapes::ShapeCache;
 use crate::projection::state::{
     Attach, Banded, BoxFlow, BoxKey, EndState, Fanned, FarState, JunctionKey, LabelState, Lean, LineState,
-    OwnFields, PathFlow, Placed, ProjectedUnit, RingResolved, RunFlow, RunKey, TrailFlow, UnitBody,
-    LINE_SLOTS,
+    NodeState, OwnFields, PathFlow, Placed, ProjectedUnit, RingInks, RingResolved, RunFlow, RunKey,
+    TrailFlow, UnitBody, Voice, LINE_SLOTS,
 };
 use crate::projection::structure::element;
+use crate::projection::trails::TrailWay;
 use crate::projection::voice;
 use crate::projection::Projector;
 
@@ -98,6 +99,9 @@ pub(crate) struct PhaseWork {
     /// ([`Projector::whole`]): what the voices look at there (#427).
     unsettled: Vec<Rect>,
     hide: Vec<NodeId>,
+    /// The first words of each node a far line of this update leads to,
+    /// however many do (#436): the tree does not change while it runs.
+    names: FxHashMap<NodeId, voice::Name>,
     /// The phase running.
     phase: u8,
     /// The nodes this update created state for.
@@ -172,7 +176,7 @@ fn flow_spans(spans: &[(String, ResolvedText)]) -> Vec<FlowSpan<'_>> {
 /// of an equal key another unit holds (`shapes`); otherwise `key` shaped
 /// now. Kept either way. Cost: nothing for an unchanged key; a hash of
 /// the key for one another unit shaped; one shaping otherwise.
-fn shaped_run(
+pub(crate) fn shaped_run(
     cache: &mut Option<RunFlow>,
     key: RunKey,
     shapes: &mut ShapeCache,
@@ -523,6 +527,7 @@ impl Projector {
             }
         }
         work.phase = DONE;
+        self.trails.settle();
     }
 
     /// Phase A0 for a node: its palette binding, effective opacity and
@@ -1009,6 +1014,9 @@ impl Projector {
             self.mark(work, ProjectionInput::Geometry(id));
         }
         if reach_changed {
+            if let Some(node) = self.nodes.get_mut(&node) {
+                node.rings.take();
+            }
             self.mark(work, ProjectionInput::Reach(node));
         }
     }
@@ -1347,22 +1355,37 @@ impl Projector {
 
     /// The box `node`'s paths attach to (#296): the box round its drawn
     /// rings' inks, or its drawn rectangle where it draws no ring. `None`
-    /// for a node not drawn. O(its units).
+    /// for a node not drawn. O(1), but for [`Self::rings_of`]' first look.
     pub(crate) fn reach(&self, node: NodeId) -> Option<Rect> {
         let n = self.nodes.get(&node)?;
-        let rings = n
-            .units
-            .iter()
-            .filter_map(|u| match self.units.get(u).map(|u| &u.body) {
-                Some(UnitBody::Ring(ring)) => ring.ink,
-                _ => None,
-            });
-        Some(rings.reduce(|a, b| a.union(&b)).unwrap_or(n.rect))
+        Some(self.rings_of(n).reach.unwrap_or(n.rect))
+    }
+
+    /// What the rings of `node` take. O(1) once it is gathered, which is
+    /// O(its units, and its rings' glyphs) after a ring of it changed: a
+    /// hub's lines read it at every end (#436).
+    fn rings_of<'a>(&self, node: &'a NodeState) -> &'a RingInks {
+        node.rings.get_or_init(|| {
+            #[cfg(test)]
+            NODE_READS.set(NODE_READS.get() + 1);
+            let rings = || {
+                let bodies = node.units.iter().filter_map(|u| self.units.get(u));
+                bodies.filter_map(|u| match &u.body {
+                    UnitBody::Ring(ring) => Some(ring),
+                    _ => None,
+                })
+            };
+            RingInks {
+                reach: rings().filter_map(|r| r.ink).reduce(|a, b| a.union(&b)),
+                inks: rings().flat_map(|r| r.inks.iter().copied()).collect(),
+            }
+        })
     }
 
     /// The outline of `node` and how far its rings stand out past it: what
     /// a voice bound to none of its sides starts from (#427). `None` for a
-    /// node not drawn. O(its units), and an ellipse's arc-length table.
+    /// node not drawn. O(1), but for [`Self::rings_of`]' first look and an
+    /// ellipse's arc-length table.
     fn rim(&self, node: NodeId) -> Option<geometry::Rim<'_>> {
         let reach = self.reach(node)?;
         Some(geometry::Rim::new(&self.nodes.get(&node)?.outline, reach))
@@ -1393,21 +1416,15 @@ impl Projector {
 
     /// The boxes a path's end glyph at `node` keeps its gap from: every
     /// drawn ring's inks, or its drawn rectangle where it draws no ring.
-    /// O(its rings' glyphs).
-    fn reach_inks(&self, node: NodeId) -> Vec<Rect> {
+    /// O(1), but for [`Self::rings_of`]' first look.
+    fn reach_inks(&self, node: NodeId) -> Arc<[Rect]> {
         let Some(n) = self.nodes.get(&node) else {
-            return Vec::new();
+            return Arc::default();
         };
-        let mut inks = Vec::new();
-        for u in &n.units {
-            if let Some(UnitBody::Ring(ring)) = self.units.get(u).map(|u| &u.body) {
-                inks.extend_from_slice(&ring.inks);
-            }
+        match &self.rings_of(n).inks {
+            inks if inks.is_empty() => Arc::new([n.rect]),
+            inks => inks.clone(),
         }
-        if inks.is_empty() {
-            inks.push(n.rect);
-        }
-        inks
     }
 
     /// How far a path's end glyph at `attach` may move back past the
@@ -1938,11 +1955,10 @@ impl Projector {
     /// glyphs alone are too many: the lines drawn along their paths there
     /// fan without it, and its voices take the room they leave ([`Self::lean`]).
     /// Queues its voices' placement, after those at its nodes are leaned
-    /// apart. Cost: O(its trails' beats, and the texts [`voice::words`]
-    /// reads), a constant number of both, and its nodes' rings' glyphs, a
-    /// constant number of times; no shaping where its trails' and its
-    /// words' texts and styles are what they were, but for a line too
-    /// short for its whole trails.
+    /// apart. Cost: O(what naming its nodes reads), and once an
+    /// update for each node [`voice::name`]'s; and [`Self::face`]'s; no shaping of a trail or of
+    /// words that a far line of this pass, or of the last that drew one,
+    /// has already.
     fn go_far(
         &mut self,
         tree: &Tree<DocElement>,
@@ -1971,8 +1987,8 @@ impl Projector {
         line.label.center = None;
         line.laid = Default::default();
         self.whole.set(id, Vec::new(), 0.0, &mut work.unsettled);
-        let key = line.flows[0].flow.as_ref().map(|f| f.key.clone());
-        let spans = key.as_ref().map_or(&[][..], |key| &key.spans);
+        let body = line.flows[0].flow.as_ref().map(|f| f.key.clone());
+        let spans = body.as_ref().map_or(&[][..], |key| &key.spans);
         let styles = [spans.first(), spans.last()].map(|span| span.map_or(text, |(_, style)| style));
         let spacing = line.resolved.as_ref().map_or(0.0, |(r, _)| r.spacing);
         let points = line_points(line);
@@ -1990,10 +2006,14 @@ impl Projector {
         let mut reads = Vec::new();
         for (k, (end, own)) in far.end.iter_mut().zip(styles).enumerate() {
             end.words.id = Some(id);
-            match voice::words(tree, [to, from][k], own, &mut reads) {
+            let node = [to, from][k];
+            let named = work.names.entry(node).or_insert_with(|| voice::name(tree, node));
+            reads.extend_from_slice(&named.reads);
+            match named.words(own) {
                 Some(words) => {
                     let key = RunKey { spans: vec![words] };
                     shaped_run(&mut end.words.flow, key, &mut self.shapes, fonts);
+                    end.words.flow.iter().for_each(|flow| self.trails.hold(flow));
                 }
                 None => end.words.flow = None,
             }
@@ -2011,7 +2031,7 @@ impl Projector {
             let stand = far.own[k];
             far.lean[k] = Lean { stand, turn: 0.0 };
         }
-        self.face(id, &mut far, spans, count, fonts);
+        self.face(id, &mut far, body.as_ref(), count, fonts);
         let still = self.still(id, &far);
         self.settle_still(id, std::mem::replace(&mut far.still, still), still, work);
         let Some(unit) = self.units.get_mut(&id) else {
@@ -2080,17 +2100,14 @@ impl Projector {
 
     /// Where the texts of the line `id`, `far`, are with nothing in their
     /// way ([`FarState::still`]): none, for one drawn at an opacity of 0.
-    /// O(its voices' beats, and its nodes' rings' glyphs).
+    /// O(1).
     fn still(&self, id: NodeId, far: &FarState) -> [Option<Rect>; 4] {
         let mut still = [None; 4];
         let shown = |u: &ProjectedUnit| self.nodes.get(&u.node).is_some_and(|n| n.opacity > 0.0);
-        let Some(line) = self.line(id).filter(|_| self.units.get(&id).is_some_and(shown)) else {
-            return still;
-        };
-        for k in 0..2 {
-            let inks = line.attach[k].map_or_else(Vec::new, |a| self.reach_inks(a.node));
-            if let Some(voice) = self.voice(line, far, k, far.lean[k], &inks) {
-                (still[2 * k], still[2 * k + 1]) = (voice.words, voice.label);
+        if self.units.get(&id).is_some_and(shown) {
+            for (k, voice) in far.voices.iter().enumerate() {
+                (still[2 * k], still[2 * k + 1]) =
+                    voice.as_ref().map_or((None, None), |v| (v.words, v.label));
             }
         }
         still
@@ -2124,7 +2141,8 @@ impl Projector {
     /// ([`Self::face`]). As laid: its hide stage draws them, less
     /// what a node is in front of. In the line's own zoom window; what it
     /// reads its `Place` and `Geometry` read, so it records nothing.
-    /// O(its trails' beats).
+    /// O(its trails' beats): one that leans nowhere is drawn as it was laid
+    /// ([`FarState::voices`]), and one that leans is laid once more.
     fn voices_place(&mut self, tree: &Tree<DocElement>, id: NodeId) {
         let Some(unit) = self.units.get(&id) else {
             return;
@@ -2147,8 +2165,12 @@ impl Projector {
             let Some(at) = line.attach[k] else {
                 continue;
             };
-            let inks = self.reach_inks(at.node);
-            let Some(voice) = self.voice(line, far, k, far.lean[k], &inks) else {
+            let voice = if far.unleaned(k, far.lean[k]) {
+                far.voices[k].clone()
+            } else {
+                self.voice(line, far, k, far.lean[k], &self.reach_inks(at.node))
+            };
+            let Some(voice) = voice else {
                 continue;
             };
             if !voice.trail.glyphs.is_empty() {
@@ -2220,6 +2242,8 @@ impl Projector {
     /// run as its line does, from its start to its end. O(its beats, and
     /// `inks`).
     fn voice(&self, line: &LineState, far: &FarState, k: usize, lean: Lean, inks: &[Rect]) -> Option<Voice> {
+        #[cfg(test)]
+        VOICE_LAYS.set(VOICE_LAYS.get() + 1);
         let (end, other) = (&far.end[k], line.attach[1 - k]?);
         let (fit, spacing) = line
             .resolved
@@ -2302,33 +2326,37 @@ impl Projector {
         })
     }
 
-    /// Decide what the two voices of the line `id`, `far`, draw, whose body
-    /// is of `spans` and whose trails are of `count` beats whole (#421,
-    /// #427): all of both, where that leaves [`voice::FACING_AIR`] between
-    /// them. Else their trails shorten, as much the one as the other, to no
-    /// less than [`voice::SHORTEST`] beats; else the end goes without the
-    /// label the start has too; else both go without their words, which are
-    /// the message, and the trails take what room that leaves. Where not
-    /// one beat of each fits, they share one, in the middle between them.
+    /// Decide what the two voices of the line `id`, `far`, draw, whose
+    /// body's key is `body` and whose trails are of `count` beats whole
+    /// (#421, #427): all of both, where that leaves [`voice::FACING_AIR`]
+    /// between them. Else their trails shorten, as much the one as the
+    /// other, to no less than [`voice::SHORTEST`] beats; else the end goes
+    /// without the label the start has too; else both go without their
+    /// words, which are the message, and the trails take what room that
+    /// leaves. Where not one beat of each fits, they share one, in the
+    /// middle between them.
     ///
     /// Each is measured as it lies, on the way between where the two start
     /// ([`FarState::own`]), before it is leaned to keep clear of what is
-    /// round it. What air is left past what they keep is halved between
+    /// round it, and is kept as it was measured ([`FarState::voices`]).
+    /// What air is left past what they keep is halved between
     /// them ([`FarState::room`]), and neither leans to where it would
     /// reach further, so they never meet, whichever way each turns.
     ///
-    /// Cost: a constant number of its voices' placements, and a shaping of
-    /// each whole trail whose text and styles are new; for one that is
-    /// shortened, a few more, one a halving of `count`.
+    /// Cost: each of its voices laid once where all of both fits; one lay,
+    /// where its nodes leave less than the air alone (#436); for one that is
+    /// shortened, both laid a few times more, one for each halving of
+    /// `count`. A trail that no far line of this pass had yet is made
+    /// ([`TrailCache`](crate::projection::trails::TrailCache)).
     fn face(
         &mut self,
         id: NodeId,
         far: &mut FarState,
-        spans: &[(String, ResolvedText)],
+        body: Option<&Arc<RunKey>>,
         count: usize,
         fonts: &mut FontSystemLease,
     ) {
-        let Some(UnitBody::Line(line)) = self.units.get(&id).map(|u| &u.body) else {
+        let Some(line) = self.line(id) else {
             return;
         };
         let (attach, air) = (line.attach, line.end_air());
@@ -2339,7 +2367,7 @@ impl Projector {
             }
             _ => None,
         };
-        let inks = attach.map(|a| a.map_or_else(Vec::new, |a| self.reach_inks(a.node)));
+        let inks = attach.map(|a| a.map_or_else(Arc::default, |a| self.reach_inks(a.node)));
         let shape = |me: &mut Self, far: &mut FarState, counts: [usize; 2], fonts: &mut FontSystemLease| {
             let (letters, nested) = air.map_or((false, false), |air| (true, air.nested));
             for (k, count) in counts.into_iter().enumerate() {
@@ -2349,88 +2377,106 @@ impl Projector {
                 }
                 for (at, trail) in end.trails.iter_mut().enumerate() {
                     let (back, steep) = (at % 2 == 1, at >= 2);
-                    if count == 0 || !letters && (steep || back != (k == 1)) || steep && !nested {
-                        *trail = TrailFlow::default();
-                        continue;
+                    *trail = if count == 0 || !letters && (steep || back != (k == 1)) || steep && !nested {
+                        TrailFlow::default()
+                    } else {
+                        let way = TrailWay { count, back, steep };
+                        me.trails.trail(body, way, trail, &mut me.shapes, fonts)
+                    };
+                }
+            }
+        };
+        (far.shared, far.voices) = (false, [None, None]);
+        let mut best = ([0.0; 2], 0.0);
+        let mut fits = false;
+        if self.apart(id, far) >= 0.0 {
+            // Whether both fit with as many beats as do, and no fewer than
+            // `least`.
+            let mut shorten = |me: &mut Self, far: &mut FarState, least: usize| {
+                shape(me, far, [least; 2], fonts);
+                let (reach, left, voices) = me.facing(id, far, &inks);
+                if left < 0.0 {
+                    return false;
+                }
+                (best, far.voices) = ((reach, left), voices);
+                let (mut fits, mut over) = (least, count + 1);
+                while over - fits > 1 {
+                    let n = (fits + over) / 2;
+                    shape(me, far, [n; 2], fonts);
+                    let (reach, left, voices) = me.facing(id, far, &inks);
+                    if left >= 0.0 {
+                        (fits, best, far.voices) = (n, (reach, left), voices);
+                    } else {
+                        over = n;
                     }
-                    let was = trail.flow.as_ref().map(|f| f.shaped.clone());
-                    let was = was.zip(trail.inked.take());
-                    let voice::TrailSpans { spans, last, read } =
-                        voice::trail_spans(spans, count, back, steep);
-                    (trail.last, trail.read) = (last, read);
-                    let run = shaped_run(&mut trail.flow, RunKey { spans }, &mut me.shapes, fonts);
-                    trail.inked = Some(ring_inked(&run, true, was, fonts));
                 }
+                shape(me, far, [fits; 2], fonts);
+                true
+            };
+            let least = voice::SHORTEST.min(count);
+            fits = shorten(self, far, count) || least < count && shorten(self, far, least);
+            if !fits && far.end[0].label.flow.is_some() {
+                far.end[1].label.flow = None;
+                fits = shorten(self, far, least);
             }
-        };
-        far.shared = false;
-        shape(self, far, [count; 2], fonts);
-        let (mut reach, mut left) = self.facing(id, far, &inks);
-        let whole = left >= 0.0;
-        // Whether both fit with as many beats as do, and no fewer than
-        // `least`.
-        let mut shorten = |me: &mut Self, far: &mut FarState, least: usize| {
-            shape(me, far, [least; 2], fonts);
-            (reach, left) = me.facing(id, far, &inks);
-            if left < 0.0 {
-                return false;
-            }
-            let (mut fits, mut over) = (least, count + 1);
-            while over - fits > 1 {
-                let n = (fits + over) / 2;
-                shape(me, far, [n; 2], fonts);
-                let (at, air) = me.facing(id, far, &inks);
-                if air >= 0.0 {
-                    (fits, reach, left) = (n, at, air);
-                } else {
-                    over = n;
+            if !fits {
+                for end in &mut far.end {
+                    end.words.flow = None;
                 }
+                fits = shorten(self, far, 1);
             }
-            shape(me, far, [fits; 2], fonts);
-            true
-        };
-        let least = voice::SHORTEST.min(count);
-        let mut fits = whole || shorten(self, far, least);
-        if !fits && far.end[0].label.flow.is_some() {
-            far.end[1].label.flow = None;
-            fits = shorten(self, far, least);
         }
         if !fits {
             for end in &mut far.end {
                 end.words.flow = None;
             }
-            fits = shorten(self, far, 1);
-        }
-        if !fits {
             shape(self, far, [1, 0], fonts);
             far.shared = true;
+            let mark = self
+                .line(id)
+                .and_then(|line| self.voice(line, far, 0, far.lean[0], &inks[0]));
+            far.voices = [mark, None];
         }
+        let (reach, left) = best;
         far.room = reach.map(|r| r + 0.5 * left.max(0.0));
     }
 
-    /// How far each voice of the line `id`, `far`, reaches from where it
-    /// starts on the way to where the other does, as they lie unleaned; and
-    /// how much more than [`voice::FACING_AIR`] that leaves between them,
-    /// less than nothing for too little — and for two bound to no side that
-    /// start past each other, as those of nodes that lie over each other
-    /// do. `inks` are its nodes' rings'. O(its voices' beats, and `inks`).
-    fn facing(&self, id: NodeId, far: &FarState, inks: &[Vec<Rect>; 2]) -> ([f32; 2], f32) {
+    /// How much more than [`voice::FACING_AIR`] there is on the way between
+    /// where the two voices of the line `id`, `far`, start: less than
+    /// nothing for too little, and for two bound to no side that start past
+    /// each other, as those of nodes that lie over each other do. O(1).
+    fn apart(&self, id: NodeId, far: &FarState) -> f32 {
         let Some(line) = self.line(id) else {
-            return ([0.0; 2], 0.0);
+            return 0.0;
         };
         let [Some(a), Some(b)] = line.attach else {
-            return ([0.0; 2], 0.0);
+            return 0.0;
         };
-        let reach = [0, 1].map(|k| {
-            let voice = self.voice(line, far, k, far.lean[k], &inks[k]);
-            voice.map_or(0.0, |v| v.along(far, k))
-        });
         let way = far.own[1].point - far.own[0].point;
         let [from, to] = [a, b].map(|at| self.nodes.get(&at.node).map_or(at.point, |n| n.rect.center()));
         let past = a.free && b.free && way.dot(to - from) < 0.0;
         let distance = if past { -way.length() } else { way.length() };
-        let left = distance - voice::FACING_AIR * line_points(line) - reach[0] - reach[1];
-        (reach, left)
+        distance - voice::FACING_AIR * line_points(line)
+    }
+
+    /// The two voices of the line `id`, `far`, as they lie unleaned; how far
+    /// each reaches from where it starts on the way to where the other does;
+    /// and how much more than the air between them that leaves
+    /// ([`Self::apart`]), less than nothing for too little. `inks` are its
+    /// nodes' rings'. O(its voices' beats, and `inks`).
+    fn facing(
+        &self,
+        id: NodeId,
+        far: &FarState,
+        inks: &[Arc<[Rect]>; 2],
+    ) -> ([f32; 2], f32, [Option<Voice>; 2]) {
+        let Some(line) = self.line(id) else {
+            return ([0.0; 2], 0.0, [None, None]);
+        };
+        let voices = [0, 1].map(|k| self.voice(line, far, k, far.lean[k], &inks[k]));
+        let reach = [0, 1].map(|k| voices[k].as_ref().map_or(0.0, |v| v.along(far, k)));
+        let left = self.apart(id, far) - reach[0] - reach[1];
+        (reach, left, voices)
     }
 
     /// How the trail of each far line at `node` leaves it, to keep clear of
@@ -2456,7 +2502,8 @@ impl Projector {
     /// lines are laid by nothing leaned here either.
     ///
     /// The ways past the first the node's voices try are bounded together
-    /// ([`voice::MOST_TRIES`]); the voices after the last of them go their
+    /// ([`voice::MOST_TRIES`]), and the first way of each is as it was laid
+    /// already ([`FarState::voices`]); the voices after the last of them go their
     /// own way, and look at nothing round them. What they spend to come
     /// clear of lines is bounded beside that ([`voice::MOST_ASKS`]); past
     /// it they lie over what lines there are. Cost: O(the lines at the
@@ -2464,7 +2511,8 @@ impl Projector {
     /// beats; and for each tried, what is held where it lies, which no
     /// number of near lines makes more than that place has room for, and
     /// the nodes and texts tried where its own texts lie, none after the
-    /// first of each).
+    /// first of each. Voices with no room pile up there, so a way that
+    /// looks at many boxes counts as several, [`voice::Looks::dear`]).
     fn lean(&self, node: NodeId, paths: &[geometry::Leaving]) -> (Vec<(NodeId, usize, Lean)>, Option<Rect>) {
         let (Some(own), Some(rim)) = (self.reach(node), self.rim(node)) else {
             return (Vec::new(), None);
@@ -2496,12 +2544,15 @@ impl Projector {
         // and none where it would reach past its half of the way to the
         // other.
         let covers = |line: &LineState, far: &FarState, k: usize, lean: Lean| {
-            let voice = self.voice(line, far, k, lean, &inks)?;
-            let turned = lean.turn != 0.0 || lean.stand != far.own[k];
-            if turned && voice.along(far, k) > far.room[k] {
-                return Some(None);
-            }
-            let covers = voice.covers();
+            let covers = if far.unleaned(k, lean) {
+                far.voices[k].as_ref()?.covers()
+            } else {
+                let voice = self.voice(line, far, k, lean, &inks)?;
+                if voice.along(far, k) > far.room[k] {
+                    return Some(None);
+                }
+                voice.covers()
+            };
             // Its first two are over what its rings run round where that
             // is wider than their ink.
             let over = |c: &&voice::Cover| {
@@ -2518,7 +2569,7 @@ impl Projector {
             // Its rings' inks and what they are round, not the box round
             // them: the corners an ellipse leaves are free.
             if let Some(reach) = self.reach(other).filter(|r| overlap(r, &around)) {
-                for ink in self.reach_inks(other) {
+                for &ink in &*self.reach_inks(other) {
                     taken.add(ink, 0.0, true);
                 }
                 taken.add(reach.grown(-0.15 * reach.size.min_element()), 0.0, true);
@@ -2529,16 +2580,15 @@ impl Projector {
         }
         // The one mark of a line whose nodes nearly touch goes nowhere else.
         for (_, line, far) in lines().filter(|(_, _, far)| far.shared) {
-            let from = line.attach[0].map_or_else(Vec::new, |a| self.reach_inks(a.node));
-            if let Some(voice) = self.voice(line, far, 0, far.lean[0], &from) {
-                for cover in voice.covers() {
-                    taken.add(cover.rect, 0.3 * line_points(line), cover.text);
-                }
+            if let Some(voice) = &far.voices[0] {
+                taken.add_voice(&voice.covers(), 0.3 * line_points(line));
             }
         }
         let mut looked: Option<Rect> = None;
         let mut leans = Vec::new();
         let mut tries = voice::MOST_TRIES;
+        #[cfg(test)]
+        let mut all_looks = 0;
         let mut asks = voice::MOST_ASKS;
         for (aside, id, k, line, far) in ends {
             let points = line_points(line);
@@ -2615,10 +2665,20 @@ impl Projector {
                 let stop = most.saturating_add(usize::from(through > 0 && asks > 0));
                 let (mut hits, mut lines) = (0, 0);
                 if !spent {
-                    hits = over + taken.hits(&covers, air, stop);
+                    let (near, looks) = taken.hits(&covers, air, stop);
+                    hits = over + near;
                     if hits < stop {
                         hits += against(&covers);
                     }
+                    // One that looks at much is paid for as several.
+                    let dear = looks.dear();
+                    #[cfg(test)]
+                    {
+                        all_looks += looks.all();
+                        voice::MOST_A_WAY.with(|most| most.set(most.get().max(looks.all())));
+                        voice::DEAR.with(|paid| paid.set(paid.get() + dear));
+                    }
+                    (tries, asks) = (tries.saturating_sub(dear), asks.saturating_sub(dear));
                     lines = usize::MAX;
                     if hits < stop && asks > 0 {
                         let held;
@@ -2637,11 +2697,13 @@ impl Projector {
                 continue;
             };
             leans.push((id, k, lean));
-            for cover in covers.into_iter().filter(|_| !spent) {
+            if !spent {
                 // The next keep a little further off than its inks.
-                taken.add(cover.rect, 0.3 * points, cover.text);
+                taken.add_voice(&covers, 0.3 * points);
             }
         }
+        #[cfg(test)]
+        voice::MOST_LOOKED.with(|most| most.set(most.get().max(all_looks)));
         (leans, looked)
     }
 }
@@ -2669,18 +2731,6 @@ fn path_shape(p: &Placed) -> RunShape {
         run: p.run.clone(),
         placed: p.placed.clone(),
     }
-}
-
-/// What a far line draws at one of its ends, as it lies
-/// (#421).
-struct Voice {
-    /// What its trail is laid of, the trail, and where that ends.
-    run: Arc<ShapedRun>,
-    trail: PlacedRun,
-    end: crate::flow::TrailEnd,
-    /// The boxes of its words, and of its label.
-    words: Option<Rect>,
-    label: Option<Rect>,
 }
 
 impl Voice {
@@ -2865,6 +2915,11 @@ thread_local! {
     /// the glyphs they placed, a line's that then drew as a far line counted
     /// with the rest.
     pub(crate) static LINE_LAYS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    /// Test counter (#436): the voices of far lines laid on this thread.
+    pub(crate) static VOICE_LAYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test counter (#436): the times all of a node was gone through on this
+    /// thread for what lines read of it, its rings' inks and its first words.
+    pub(crate) static NODE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl LineState {
@@ -2927,7 +2982,7 @@ pub(crate) fn own_opacity(opacity: f32) -> f32 {
 /// nothing (#333); any other run — a text ring's, which carries none, or
 /// one placement returned — is inked once a shaping, `was` holding the
 /// last run inked and its inks.
-fn ring_inked(
+pub(crate) fn ring_inked(
     run: &Arc<ShapedRun>,
     as_shaped: bool,
     was: Option<(Arc<ShapedRun>, Arc<ShapedRun>)>,
