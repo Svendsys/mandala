@@ -301,7 +301,7 @@ fn test_a_ring_unspaced_too_far_out_to_project_in_time_is_skipped() {
 /// The finding of the review of #378 (verification review 5997246699, a
 /// timeout under ASan, 26.6 s): a map the bound admits — a ring of `·`
 /// laid `fit`, by default, 1,300 out round a node 1 across, its frame
-/// laid by halves within `FRAME_STEPS_A_LAY` — and 1,200 bare nodes, which
+/// laid by halves within `FRAME_STEPS_A_LAY` — and 1,186 bare nodes, which
 /// set the arena's length the check's choices are seeded by. Those draw a
 /// transaction whose first stage is `Ring::SetFit(Repeat)`: the ring laid
 /// so is the review's "dots 1,300 out", 52,210 glyphs at 1,907,788 steps a
