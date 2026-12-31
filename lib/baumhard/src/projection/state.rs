@@ -406,11 +406,9 @@ pub(crate) struct Attach {
     /// How tall its glyphs stand, which the air between the lines of a band
     /// is measured by (#438).
     pub(crate) tall: f32,
-    /// The box round the largest of its glyphs, and the gap between two of
-    /// its marks, none for a line of words: what one that crosses it opens
-    /// by (#443).
-    pub(crate) ink: Vec2,
-    pub(crate) gap: f32,
+    /// What it is made of where the lines beside it cross it (#443); `None`
+    /// for one whose text is not repeated, which none crosses.
+    pub(crate) strand: Option<super::geometry::Strand>,
 }
 
 /// One end of a far line (#421): a voice.

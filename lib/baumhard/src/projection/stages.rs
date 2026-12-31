@@ -1270,7 +1270,25 @@ impl Projector {
         };
         let lead = 2.0 * (gap + size);
         let tall = air.map_or(size, |air| air.tall());
-        let (ink, gap) = air.map_or((Vec2::splat(size), gap), |air| (air.ink(), 0.0));
+        // One whose text is not repeated has nothing to go on with after an
+        // opening: it is crossed by none.
+        let repeats = line
+            .resolved
+            .as_ref()
+            .is_some_and(|(r, _)| r.fit == FitMode::Repeat);
+        let strand = |normal: Vec2| match air {
+            Some(air) => geometry::Strand {
+                ink: air.ink(),
+                gap: 0.0,
+                word: air.word,
+                air: air.at(normal),
+            },
+            None => geometry::Strand {
+                ink: Vec2::splat(size),
+                gap,
+                ..Default::default()
+            },
+        };
         let ends = [(from, a, anchors.0, b), (to, b, anchors.1, a)];
         let attach = ends.map(|(node, own, anchor, other)| {
             let side = geometry::side_toward(own, anchor, other.center());
@@ -1286,8 +1304,7 @@ impl Projector {
                 clear,
                 lead,
                 tall,
-                ink,
-                gap,
+                strand: repeats.then(|| strand(normal)),
             }
         });
         let Some(UnitBody::Line(line)) = self.units.get_mut(&id).map(|u| &mut u.body) else {
@@ -2876,8 +2893,7 @@ impl BandAt {
     /// How the path `m`, one of the band's, is woven. O(log lines).
     fn weave(&self, m: &FanEnd) -> Option<geometry::Weave> {
         let line = self.lines.binary_search_by(|l| l.0.cmp(&m.0)).ok()?;
-        let gap = m.2.gap;
-        self.woven.map(|weave| geometry::Weave { line, gap, ..weave })
+        self.woven.map(|weave| geometry::Weave { line, ..weave })
     }
 
     /// Where `line` runs, if it is one of the band's: a line between the
@@ -2931,19 +2947,21 @@ fn bands_of(node: NodeId, fan: &[FanEnd]) -> Vec<BandAt> {
             }
             let (first, last) = (band[0], band[band.len() - 1]);
             let unit = band.iter().map(|m| clear(m).max(m.2.tall)).fold(0.0, f32::max);
-            let chord = first.2.point.distance(first.3.point);
-            let asked = band.iter().map(|m| m.6).max().unwrap_or(0);
-            let crossings = geometry::Weave::fitting(asked, band.len(), unit, chord);
-            let mut inks = [Vec2::ZERO; geometry::MAX_WOVEN];
-            inks.iter_mut().zip(band).for_each(|(ink, m)| *ink = m.2.ink);
-            let woven = (crossings > 0).then_some(geometry::Weave {
+            let mut strands = [geometry::Strand::default(); geometry::MAX_WOVEN];
+            let (asked, repeats) = strands.iter_mut().zip(band).fold((0, true), |all, (strand, m)| {
+                *strand = m.2.strand.unwrap_or_default();
+                (all.0.max(m.6), all.1 && m.2.strand.is_some())
+            });
+            let weave = geometry::Weave {
                 line: 0,
                 of: band.len(),
-                crossings,
+                crossings: usize::from(asked),
                 unit,
-                inks,
-                gap: 0.0,
-            });
+                strands,
+            };
+            let woven = (repeats && asked > 0)
+                .then(|| weave.fitting([first.2.point, first.3.point]))
+                .flatten();
             let middle = at[at.len() - 1].map(|at| 0.5 * (at + 0.5 * (last.2.tall - first.2.tall)));
             BandAt {
                 far: far_side(&first.3),

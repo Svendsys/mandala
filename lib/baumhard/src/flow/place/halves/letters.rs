@@ -189,6 +189,40 @@ impl Pattern {
         })
     }
 
+    /// The furthest a line that goes on with any of its words runs before it
+    /// has set a whole one of more than one letter, or its longest where
+    /// none has two, along a level line and an upright one, `wanted` between
+    /// two letters. O(its clusters).
+    fn word(&self, wanted: f32) -> Vec2 {
+        let copy = self.copy();
+        // Where each word begins and ends, and how many letters it has.
+        let mut words: Vec<([Vec2; 2], usize)> = Vec::new();
+        let (mut at, mut goes_on) = (Vec2::ZERO, false);
+        for (k, cluster) in copy.iter().chain(&copy).enumerate() {
+            let tall = cluster.ink.map_or(cluster.advance, |ink| ink.max.y - ink.min.y);
+            let to = at + Vec2::new(cluster.advance, tall) + wanted;
+            if !cluster.blank {
+                if !goes_on || k == copy.len() {
+                    words.push(([at, to], 0));
+                }
+                if let Some((ends, letters)) = words.last_mut() {
+                    ends[1] = to;
+                    *letters += usize::from(cluster.letter);
+                }
+            }
+            (at, goes_on) = (to, !cluster.blank);
+        }
+        let most = words.iter().map(|word| word.1).max().unwrap_or(0).min(2);
+        let mut whole = None;
+        words
+            .iter()
+            .rev()
+            .fold(Vec2::ZERO, |furthest, &([from, to], letters)| {
+                whole = if letters >= most { Some(to) } else { whole };
+                furthest.max(whole.map_or(Vec2::ZERO, |to| to - from))
+            })
+    }
+
     /// The width of its widest ink and the height of its tallest.
     fn ink(&self) -> Vec2 {
         let inks = self.words.iter().filter_map(|c| c.ink);
@@ -756,6 +790,9 @@ pub(crate) struct EndAir {
     /// How far its tallest and its lowest letter reach from the path, the
     /// further of the two.
     tall: f32,
+    /// The furthest a line runs before it has set a whole word
+    /// ([`Pattern::word`]).
+    pub(crate) word: Vec2,
 }
 
 impl EndAir {
@@ -769,6 +806,7 @@ impl EndAir {
             leftward: pattern.leftward,
             nested: false,
             tall: 0.0,
+            word: Vec2::ZERO,
         }
     }
 
@@ -793,6 +831,7 @@ impl EndAir {
             leftward: leftward::is_leftward(run),
             nested: leftward::is_nested(run),
             tall: drawn.glyphs.iter().filter_map(reach).fold(0.0, f32::max),
+            word: pattern.word(wanted),
             ..EndAir::of(&pattern, wanted)
         })
     }

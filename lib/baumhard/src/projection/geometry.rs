@@ -547,10 +547,29 @@ pub(crate) struct Weave {
     /// What the eyes between them are measured by: how far apart two of the
     /// lines clear each other.
     pub(crate) unit: f32,
-    /// The box round the largest glyph of each, and the gap between two of
-    /// this line's marks ([`Attach::ink`](super::state::Attach::ink)).
-    pub(crate) inks: [Vec2; MAX_WOVEN],
+    /// What each of them is made of.
+    pub(crate) strands: [Strand; MAX_WOVEN],
+}
+
+/// What a line that others cross is made of (#443): what it opens by.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Strand {
+    /// The box round the largest of its glyphs.
+    pub(crate) ink: Vec2,
+    /// The gap between two of its marks.
     pub(crate) gap: f32,
+    /// For a line of words, how far it runs, level and upright, before it
+    /// has set a whole word of more than one letter, wherever in its text it
+    /// goes on; nothing for one of marks.
+    pub(crate) word: Vec2,
+    /// How far from its node its first letter stands.
+    pub(crate) air: f32,
+}
+
+impl Strand {
+    fn worded(&self) -> bool {
+        self.word != Vec2::ZERO
+    }
 }
 
 /// The least length of an eye, and its least and its most height, in
@@ -570,15 +589,53 @@ const WEAVE_STEEP: f32 = 0.58;
 const EYE_KNOTS: f32 = 6.0;
 
 impl Weave {
-    /// How often each two of `of` lines, `unit` apart at the least, cross
-    /// between two sides `chord` apart that ask for `asked`: as often as
-    /// leaves the eyes between them open, none where they are side by side.
-    pub(crate) fn fitting(asked: u8, of: usize, unit: f32, chord: f32) -> usize {
-        if !(2..=MAX_WOVEN).contains(&of) {
-            return 0;
+    /// It, crossing as often between the two `points` as it can of the times
+    /// it asks to: as often as leaves the eyes open and
+    /// [`the words room`](Self::holds_words); `None` where its lines run
+    /// side by side. It reads nothing but the two points and what the lines
+    /// are made of, and each number has the one distance from which on it is
+    /// drawn, so that none comes and goes as a node is dragged.
+    ///
+    /// Cost: at most the crossings asked for times [`Self::holds_words`].
+    pub(crate) fn fitting(self, points: [Vec2; 2]) -> Option<Weave> {
+        if !(2..=MAX_WOVEN).contains(&self.of) {
+            return None;
         }
-        let open = |n: &usize| Weave::eyes(of, *n) * LEAST_EYE * unit <= chord;
-        (1..=usize::from(asked)).rev().find(open).unwrap_or(0)
+        let chord = points[0].distance(points[1]);
+        let straight = [Curve::Line(points[0], points[1])];
+        let arc = ArcPath::open(&straight, chord.max(1e-2));
+        let fits = |weave: &Weave| {
+            let open = Weave::eyes(weave.of, weave.crossings) * LEAST_EYE * weave.unit <= chord;
+            open && weave.holds_words(&arc)
+        };
+        (1..=self.crossings)
+            .rev()
+            .map(|crossings| Weave { crossings, ..self })
+            .find(fits)
+    }
+
+    /// Whether every part of a line of words between two openings, or an
+    /// opening and a node, holds a whole word of more than one letter, its
+    /// eyes at their least height along `arc`.
+    ///
+    /// Cost: O(lines² × crossings), at most `8 × 7 × 12 / 2` openings.
+    fn holds_words(&self, arc: &ArcPath) -> bool {
+        let wave = Wave::new(self, arc, 0.0);
+        (0..self.of)
+            .filter(|&line| self.strands[line].worded())
+            .all(|line| {
+                let own = self.strands[line];
+                let opens = wave.opens(line);
+                let starts = opens.iter().map(|open| open.start);
+                let ends = opens.iter().map(|open| open.end);
+                let parts = std::iter::once(own.air)
+                    .chain(ends)
+                    .zip(starts.chain([arc.length() - own.air]));
+                parts.into_iter().all(|(from, to)| {
+                    let (_, way) = wave.at(line, 0.5 * (from + to));
+                    to - from >= own.word.dot(way.abs())
+                })
+            })
     }
 
     /// How many eyes long a weave of `of` lines that cross `n` times is,
@@ -620,16 +677,16 @@ impl Weave {
         phases[line]
     }
 
-    /// The phases at which it crosses each other line, with which line that
-    /// is, and whether it runs on over it there: by turns along it, and by
-    /// turns across the weave.
-    fn crossed(&self) -> Vec<(f32, usize, bool)> {
+    /// The phases at which `line` crosses each other, with which that is,
+    /// and whether it runs on over it there: by turns along it, and by turns
+    /// across the weave.
+    fn crossed(&self, line: usize) -> Vec<(f32, usize, bool)> {
         use std::f32::consts::{FRAC_PI_2, PI};
         let phases: Vec<f32> = (0..self.of).map(|k| self.phase(k)).collect();
-        let own = phases[self.line];
+        let own = phases[line];
         let from = 0.5 * self.first();
         let mut out = Vec::new();
-        for (other, phase) in phases.iter().enumerate().filter(|o| o.0 != self.line) {
+        for (other, phase) in phases.iter().enumerate().filter(|o| o.0 != line) {
             let first = (FRAC_PI_2 - 0.5 * (own + phase) - from).rem_euclid(PI) + from;
             for k in 0..self.crossings {
                 let at = first + k as f32 * PI;
@@ -660,51 +717,8 @@ impl Weave {
         let chord = points[0].distance(points[1]);
         let arc = ArcPath::open(middle, (chord / BESIDE_READS).max(1e-2));
         let length = arc.length();
-        let eye = length / Weave::eyes(self.of, self.crossings);
-        // How high the wave is for an eye of so many units, and for so steep
-        // a line.
-        let of = |units: f32| 0.5 * units * self.unit / (0.5 * self.eye()).sin();
-        let most = (WEAVE_STEEP * eye / self.eye()).min(of(EYE_HEIGHT[1]));
-        let least = of(EYE_HEIGHT[0]).min(most);
-        let high = least + (most - least) * air;
-        // Where along the middle a phase is, and the point of a line there.
-        let along = |phase: f32| eye * (1.0 + (phase - self.first()) / self.eye());
-        let phase_at = |s: f32| self.first() + (s / eye - 1.0) * self.eye();
-        let point = |phase: f32, s: f32| {
-            let (point, way) = arc.at(s);
-            point + way.perp() * (high * (phase_at(s) + phase).sin())
-        };
-        let nudge = 1e-3 * length;
-        let at = |phase: f32, s: f32| {
-            let way = point(phase, s + nudge) - point(phase, s - nudge);
-            (point(phase, s), way.normalize_or(arc.at(s).1))
-        };
-        let own = self.phase(self.line);
-        // Where it opens: to either side of the crossing until its glyphs
-        // are clear of a straight as wide as the other's.
-        let ink = self.inks[self.line];
-        let mut opens: Vec<Range<f32>> = Vec::new();
-        for (phase, other, _) in self.crossed().into_iter().filter(|c| !c.2) {
-            let middle = along(phase);
-            let (cross, way) = at(self.phase(other), middle);
-            let across = way.perp();
-            let air = if self.gap > 0.0 { 0.0 } else { OPENING_AIR * ink.y };
-            let clear = across.abs().dot(0.5 * (ink + self.inks[other]) + air);
-            let edge = |sign: f32| {
-                let step = 0.02 * eye;
-                let far = (1..=30).map(|k| k as f32 * step);
-                let there = |by: &f32| (point(own, middle + sign * by) - cross).dot(across).abs() >= clear;
-                let by = far.clone().find(there).unwrap_or(0.6 * eye);
-                let (_, way) = at(own, middle + sign * by);
-                let reach = 0.5 * ink.dot(way.abs()) + self.gap;
-                middle + sign * (by - reach).max(0.02 * eye)
-            };
-            let open = edge(-1.0)..edge(1.0);
-            match opens.last_mut() {
-                Some(last) if last.end >= open.start => last.end = open.end,
-                _ => opens.push(open),
-            }
-        }
+        let wave = Wave::new(self, &arc, air);
+        let (eye, opens) = (wave.eye, wave.opens(self.line));
         // It leaves each node as the fan has it, and comes to its wave half
         // an eye before it first crosses, or a quarter where three do.
         let before = if self.of == 2 { 0.5 } else { 0.75 } * eye;
@@ -740,7 +754,7 @@ impl Weave {
         let mut here = (from[0], ends[0].0);
         let mut edges = Vec::new();
         for (s, edge) in knots {
-            let there = at(own, s);
+            let there = wave.at(self.line, s);
             curves.push(bend(here, there));
             here = there;
             if edge {
@@ -752,6 +766,90 @@ impl Weave {
             curves.push(Curve::Line(from[1], points[1]));
         }
         (curves, edges.chunks(2).map(|o| o[0]..o[1]).collect())
+    }
+}
+
+/// A weave drawn about a middle.
+struct Wave<'a> {
+    weave: &'a Weave,
+    arc: &'a ArcPath,
+    /// How long an eye is along the middle.
+    eye: f32,
+    /// How far the lines swing out to either side.
+    high: f32,
+    phases: [f32; MAX_WOVEN],
+}
+
+impl Wave<'_> {
+    /// Its eyes as high as `air`, a share of the room for them, leaves.
+    fn new<'a>(weave: &'a Weave, arc: &'a ArcPath, air: f32) -> Wave<'a> {
+        let eye = arc.length() / Weave::eyes(weave.of, weave.crossings);
+        // How high the wave is for an eye of so many units, and for so steep
+        // a line.
+        let of = |units: f32| 0.5 * units * weave.unit / (0.5 * weave.eye()).sin();
+        let most = (WEAVE_STEEP * eye / weave.eye()).min(of(EYE_HEIGHT[1]));
+        let least = of(EYE_HEIGHT[0]).min(most);
+        let mut phases = [0.0; MAX_WOVEN];
+        (0..weave.of).for_each(|line| phases[line] = weave.phase(line));
+        Wave {
+            weave,
+            arc,
+            eye,
+            high: least + (most - least) * air,
+            phases,
+        }
+    }
+
+    /// The point of `line` beside the middle's `s`. O(log its samples).
+    fn point(&self, line: usize, s: f32) -> Vec2 {
+        let weave = self.weave;
+        let phase = weave.first() + (s / self.eye - 1.0) * weave.eye();
+        let (point, way) = self.arc.at(s);
+        point + way.perp() * (self.high * (phase + self.phases[line]).sin())
+    }
+
+    /// The same, and which way it runs on there.
+    fn at(&self, line: usize, s: f32) -> (Vec2, Vec2) {
+        let nudge = 1e-3 * self.arc.length();
+        let way = self.point(line, s + nudge) - self.point(line, s - nudge);
+        (self.point(line, s), way.normalize_or(self.arc.at(s).1))
+    }
+
+    /// Where along the middle `line` opens for the lines that run on over
+    /// it: to either side of the crossing until its glyphs are clear of a
+    /// straight as wide as the other's. O(its crossings).
+    fn opens(&self, line: usize) -> Vec<Range<f32>> {
+        let (weave, eye) = (self.weave, self.eye);
+        let own = weave.strands[line];
+        let mut opens: Vec<Range<f32>> = Vec::new();
+        for (phase, other, _) in weave.crossed(line).into_iter().filter(|c| !c.2) {
+            let middle = eye * (1.0 + (phase - weave.first()) / weave.eye());
+            let (cross, way) = self.at(other, middle);
+            let across = way.perp();
+            let air = if own.worded() {
+                OPENING_AIR * own.ink.y
+            } else {
+                0.0
+            };
+            let clear = across.abs().dot(0.5 * (own.ink + weave.strands[other].ink) + air);
+            let edge = |sign: f32| {
+                let there = |by: &f32| {
+                    let point = self.point(line, middle + sign * by);
+                    (point - cross).dot(across).abs() >= clear
+                };
+                let mut far = (1..=30).map(|k| 0.02 * k as f32 * eye);
+                let by = far.find(there).unwrap_or(0.6 * eye);
+                let (_, way) = self.at(line, middle + sign * by);
+                let reach = 0.5 * own.ink.dot(way.abs()) + own.gap;
+                middle + sign * (by - reach).max(0.02 * eye)
+            };
+            let open = edge(-1.0)..edge(1.0);
+            match opens.last_mut() {
+                Some(last) if last.end >= open.start => last.end = open.end,
+                _ => opens.push(open),
+            }
+        }
+        opens
     }
 }
 
