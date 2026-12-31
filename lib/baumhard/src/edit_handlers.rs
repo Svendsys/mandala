@@ -128,12 +128,22 @@ pub const RADIAL_PADDING: f32 = 40.0;
 pub const START_ANGLE: f32 = -std::f32::consts::FRAC_PI_2;
 
 /// The least space left between what two nodes a layout sets apart draw,
-/// rings included: beside a ring wider than [`RADIAL_PADDING`],
-/// [`ROW_GAP`] or [`SIBLING_GAP`] leaves room for.
+/// rings included: beside a ring wider than [`RADIAL_PADDING`] or
+/// [`SIBLING_GAP`] leaves room for. A cascade's rows stand farther apart
+/// ([`row_gap`]), for the lines between them.
 pub const RING_GAP: f32 = 20.0;
 
-/// The space between a cascade's rows.
+/// The space between a cascade's rows, where the lower one draws nothing
+/// outside its rectangles.
 pub const ROW_GAP: f32 = 80.0;
+
+/// The clear space a cascade leaves above a row with rings, from the lowest
+/// its parent draws to the highest the row draws: room for the parent's
+/// lines, which are hidden behind a ring. A line runs straight on for up to
+/// a quarter of its length before it turns, so one to the end of a row dips
+/// deepest. At 120 the lines to a row of up to four such nodes as people
+/// draw stay clear of every sibling's rings (#339).
+pub const LINE_CHANNEL: f32 = 120.0;
 
 /// The space between siblings in a cascade's row.
 pub const SIBLING_GAP: f32 = 40.0;
@@ -519,15 +529,33 @@ fn reach(node: &Footprint) -> f32 {
     (node.rect.size / 2.0 + before.max(after)).max_element()
 }
 
+/// The space a cascade leaves between a parent's rectangle and that of the
+/// child of its row that draws highest above its own: `below` is how far
+/// the parent draws below its rectangle, `above` how far that child draws
+/// above its own. A row that draws something there has [`LINE_CHANNEL`]
+/// clear above it; one that does not hides no line, and keeps [`ROW_GAP`],
+/// or [`RING_GAP`] from a parent whose rings reach farther. O(1).
+pub fn row_gap(below: f32, above: f32) -> f32 {
+    if above > 0.0 {
+        below + LINE_CHANNEL + above
+    } else {
+        ROW_GAP.max(below + RING_GAP)
+    }
+}
+
 /// `cascade`: each node's descendants as a top-down tree — each row
 /// [`ROW_GAP`] below its parent, siblings [`SIBLING_GAP`] apart and
 /// centered under it, each level placed from its parent's new place.
 /// Where rings or text outside a rectangle leave less than [`RING_GAP`]
-/// in one of those spaces, it is as much wider as leaves that (#339). A
-/// row that would overlap another drawn node — a row already placed,
-/// the anchor, anything else on the map — moves as a whole, keeping its
-/// spacing, until it is clear (see `Clear`). It tries, in this order,
-/// each depth from where it belongs down by [`CLEAR_STEP`]s, at most
+/// between two siblings, they stand as much farther apart as leaves that.
+/// A row's nodes have the tops of what they draw, rings included, on one
+/// line, and a row with rings has a clear channel above that line
+/// ([`row_gap`]), so the parent's lines cross above the row and not behind
+/// a sibling's rings (#339). A row that would overlap another drawn node —
+/// a row already placed, the anchor, anything else on the map — moves as a
+/// whole, keeping its spacing, until it is clear (see `Clear`). It tries,
+/// in this order, each depth from where it belongs down by
+/// [`CLEAR_STEP`]s, at most
 /// [`MAX_CLEAR_STEPS`] of them, and at each depth first straight below,
 /// then shifted right and then left by one [`CLEAR_STEP`], by two, and
 /// so on to [`MAX_SIDE_STEPS`]; the depths beyond are the doubling
@@ -578,21 +606,21 @@ pub fn cascade(doc: &Document, geometry: &dyn Geometry, nodes: &[NodeId]) -> Res
             .collect();
         let width = row.iter().map(|(_, f)| f.rect.size.x).sum::<f32>() + gaps.iter().sum::<f32>();
         let left = origin.x + rect.size.x / 2.0 - width / 2.0;
-        // The row with its rectangles' top at `y`, shifted right by `dx`.
+        // The row with the top of what it draws at `y`, shifted right by
+        // `dx`.
         let at = |dx: f32, y: f32| {
             let mut x = left + dx;
             row.iter()
                 .zip(&gaps)
                 .map(|((_, f), gap)| {
-                    let laid = f.at(Vec2::new(x, y));
+                    let laid = f.at(Vec2::new(x, y + f.overhang().0.y));
                     x += f.rect.size.x + gap;
                     laid
                 })
                 .collect::<Vec<Footprint>>()
         };
         let above = row.iter().map(|(_, f)| f.overhang().0.y).fold(0.0_f32, f32::max);
-        let gap = ROW_GAP.max(drawn.overhang().1.y + above + RING_GAP);
-        let top = origin.y + rect.size.y + gap;
+        let top = origin.y + rect.size.y + row_gap(drawn.overhang().1.y, above) - above;
         // Straight below first, then right and left, one step further each.
         let sideways = || {
             std::iter::once(0.0).chain((1..=MAX_SIDE_STEPS).flat_map(|j| {

@@ -301,9 +301,14 @@ across all of them; then the node stays where it belongs.
   of those depths below where it belongs. At each depth it tries
   straight below first, then 40 units right, 40 left, 80 right, 80
   left, and so on to 16 steps each way. A single node never leaves its
-  row. Rows are 80 units apart and siblings 40; where rings leave less
-  than 20 units between two of them, they stand as much farther apart as
-  leaves 20.
+  row. Siblings are 40 units apart; where rings leave less than 20 units
+  between two of them, they stand as much farther apart as leaves 20. The
+  tops of what a row's nodes draw, rings included, are on one line. A row
+  that draws nothing above its nodes' rectangles is 80 units below its
+  parent, or 20 below its parent's rings where those reach farther. Any
+  other row leaves 120 units clear between the lowest its parent draws
+  and the highest the row draws, so the parent's lines pass above the
+  row's rings, not behind them.
 
 What is drawn is asked of the projector's indices of drawn rectangles and
 regions, a query at a time. A run keeps only the nodes it moves, what

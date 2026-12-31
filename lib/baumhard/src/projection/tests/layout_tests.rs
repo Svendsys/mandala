@@ -14,9 +14,10 @@ use crate::document::ids::Document;
 use crate::document::tests::format_support::node as element;
 use crate::document::tests::writer_support::place;
 use crate::document::writer::{ChangeSource, EditRequest};
-use crate::edit_handlers::{registry, RADIAL_PADDING, RING_GAP, ROW_GAP, SIBLING_GAP};
+use crate::edit_handlers::{registry, LINE_CHANNEL, RADIAL_PADDING, RING_GAP, ROW_GAP, SIBLING_GAP};
 use crate::flow::{Curve, Rect, ShapedBox};
 use crate::gfx_structs::shape::NodeShape;
+use crate::projection::tests::hide_tests::{left_out, path_of};
 use crate::projection::tests::maps::{ident, load_map, node};
 use crate::projection::tests::support::Projected;
 use crate::projection::{Footprint, Geometry};
@@ -325,9 +326,10 @@ fn test_a_flower_turns_its_lines_off_a_ring() {
 }
 
 /// **A cascade keeps its rows and its siblings clear of each other's
-/// rings** (#339): node 1 and its son 3 have wide rings; the row under
-/// node 1 keeps one height, every node of the map is clear of every
-/// other, and what draws nothing outside its rectangle keeps the old gap.
+/// rings** (#339): node 1 and its son 3 have wide rings; the tops of what
+/// the row under node 1 draws are at one height, every node of the map is
+/// clear of every other, and siblings that draw nothing outside their
+/// rectangles keep the old gap.
 ///
 /// Controls: by rectangles alone, run here, the rings overlap the sons
 /// and the parent; with the sibling gap left as it was, 3's rings meet its
@@ -368,7 +370,8 @@ fn test_a_cascade_keeps_clear_of_rings() {
     assert_eq!(meeting(&p, &all), [], "nothing meets");
     let [two, three, four, five] = [2, 3, 4, 5].map(|i| drawn(&p, i));
     for other in [three, four, five] {
-        assert_eq!(other.rect.origin.y, two.rect.origin.y, "one row");
+        let level = other.bounds().origin.y - two.bounds().origin.y;
+        assert!(level.abs() < 0.01, "one row: {level}");
     }
     let gap = five.rect.origin.x - four.rect.max().x;
     assert!(
@@ -376,12 +379,103 @@ fn test_a_cascade_keeps_clear_of_rings() {
         "ring-less siblings keep their gap: {gap}"
     );
     let under = three.bounds().origin.y - drawn(&p, 1).bounds().max().y;
-    assert!((under - RING_GAP).abs() < 0.01, "ring under ring: {under}");
+    assert!((under - LINE_CHANNEL).abs() < 0.01, "ring under ring: {under}");
     let ring = three.bounds().origin.x - two.bounds().max().x;
     assert!((ring - RING_GAP).abs() < 0.01, "the ring keeps its own: {ring}");
     let row = drawn(&p, 6).rect.origin.y - two.rect.max().y;
     assert!(row >= ROW_GAP - 0.01, "the next row: {row}");
     p.check().unwrap();
+}
+
+/// The stars round a lightly ringed node, as in the sample of #339.
+fn stars() -> Value {
+    json!({"fit": "repeat", "rings": [{"size": 0.2, "spans": [{"text": "✦ "}]}]})
+}
+
+/// The three rings round a widely ringed node of that sample.
+fn verses() -> Value {
+    json!({"fit": "fit", "gap": 9.0, "rings": [
+        {"size": 0.13, "sides": {"content": "✦"}, "spans": [
+            {"text": "To every thing there is a season, and a time to every purpose under the heaven "}]},
+        {"fit": "repeat", "size": 0.12, "spans": [{"text": "a time to plant, and a time to pluck up "}]},
+        {"fit": "repeat", "spacing": 9.0, "size": 0.07, "spans": [{"text": "✦ "}]},
+    ]})
+}
+
+/// Node 1, of size `parent` and with `more` of its fields, over a row of
+/// `sons` lightly ringed sons, the one at `heavy` widely ringed, cascaded;
+/// and how many glyphs of each son's line are hidden.
+fn cascaded(parent: [f32; 2], more: Value, sons: u32, heavy: Option<u32>) -> (Projected, Vec<usize>) {
+    let mut nodes = vec![sized(1, None, [0.0, 0.0], parent, more)];
+    for k in 0..sons {
+        let (size, frame) = match heavy == Some(k) {
+            true => ([240.0, 120.0], verses()),
+            false => ([180.0, 64.0], stars()),
+        };
+        let line = json!({"fit": "repeat", "size": 15.0, "spans": [{"text": "✦ · "}]});
+        let more = json!({"shape": "ellipse", "frame": frame, "connector": line});
+        nodes.push(sized(
+            2 + k,
+            Some(1),
+            [-900.0 + 30.0 * k as f32, 400.0],
+            size,
+            more,
+        ));
+    }
+    let mut p = Projected::new(load_map(json!({ "nodes": nodes })));
+    lay(&mut p, "cascade", 1, false);
+    let hidden = (2..2 + sons).map(|i| left_out(&p, path_of(&p, i))).collect();
+    (p, hidden)
+}
+
+/// **No line from a parent to its row is hidden behind a sibling's rings**
+/// (#339): rows of three and four lightly ringed sons, none of them widely
+/// ringed or one, in every place, under a parent with wide, light or no
+/// rings. A row without rings keeps the old gap, under light rings too.
+///
+/// Controls: with the gap that only keeps the rings apart, and with the
+/// sons' rectangles instead of their rings in one line, lines run behind a
+/// sibling's rings; with every row given the channel, the last rows move.
+#[test]
+fn test_a_cascades_lines_keep_clear_of_the_rows_rings() {
+    let _faces = any_face();
+    let ringed = |rings: Value| json!({"shape": "ellipse", "frame": rings});
+    let parents = [
+        ("wide", [360.0, 200.0], ringed(verses())),
+        ("light", [200.0, 80.0], ringed(stars())),
+        ("bare", [200.0, 80.0], json!({"shape": "ellipse"})),
+    ];
+    let (mut behind, mut channels) = (Vec::new(), Vec::new());
+    for (name, size, more) in &parents {
+        for sons in 3..=4 {
+            for heavy in std::iter::once(None).chain((0..sons).map(Some)) {
+                let (p, hidden) = cascaded(*size, more.clone(), sons, heavy);
+                if hidden.iter().any(|&n| n > 0) {
+                    behind.push((*name, sons, heavy, hidden));
+                }
+                let [parent, first] = [1, 2].map(|i| drawn(&p, i).bounds());
+                channels.push(first.origin.y - parent.max().y);
+            }
+        }
+    }
+    assert!(behind.is_empty(), "lines run behind rings: {behind:?}");
+    assert!(
+        channels.iter().all(|c| (c - LINE_CHANNEL).abs() < 0.01),
+        "one channel: {channels:?}"
+    );
+
+    let plain = |i| sized(i, Some(1), [-900.0, 100.0 * i as f32], [120.0, 40.0], json!({}));
+    for (_, size, more) in &parents[1..] {
+        let nodes = json!([
+            sized(1, None, [0.0, 0.0], *size, more.clone()),
+            plain(2),
+            plain(3)
+        ]);
+        let mut p = Projected::new(load_map(json!({ "nodes": nodes })));
+        lay(&mut p, "cascade", 1, false);
+        let gap = drawn(&p, 2).rect.origin.y - drawn(&p, 1).rect.max().y;
+        assert!((gap - ROW_GAP).abs() < 0.01, "a row without rings: {gap}");
+    }
 }
 
 /// **What a layout gives hangs on the map alone** (#339): laid on a map
