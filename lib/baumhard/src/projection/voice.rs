@@ -296,17 +296,48 @@ fn head(chars: impl Iterator<Item = char>) -> String {
     head
 }
 
-/// The words that name `node` at the far end of a line whose glyphs there
-/// are in `own`: its first text's first words, in its font and the line's
-/// color. `None` for a node with no text. Records what it reads: the
-/// node's row and its text, and the style of the span their font is.
+/// What names a node at the far end of its lines ([`name`]).
+pub(crate) struct Name {
+    /// Its first text's first words, and the style of the span they begin
+    /// in; `None` for a node with no text.
+    text: Option<(String, ResolvedText)>,
+    /// What it was found from: the node's row and its text, and that style.
+    pub(crate) reads: Vec<ProjectionInput>,
+}
+
+impl Name {
+    /// The words at the far end of a line whose glyphs there are in `own`:
+    /// in the node's font and the line's color. `None` for a node with no
+    /// text. O(the words).
+    pub(crate) fn words(&self, own: &ResolvedText) -> Option<(String, ResolvedText)> {
+        let (words, font) = self.text.clone()?;
+        let line = dimmed(own, WORDS_SIZE, WORDS_ALPHA);
+        let style = ResolvedText {
+            size: line.size,
+            color: line.color,
+            ..font
+        };
+        Some((words, style))
+    }
+}
+
+/// What names `node`: the same for every line that leads to it.
 ///
 /// Cost: O(the node's blank sections, and their spans; and of the first
 /// with a text its spans and characters as far as the words are decided).
-pub(crate) fn words(
+pub(crate) fn name(tree: &Tree<DocElement>, node: NodeId) -> Name {
+    #[cfg(test)]
+    crate::projection::stages::NODE_READS.with(|reads| reads.set(reads.get() + 1));
+    let mut reads = Vec::new();
+    let text = first_words(tree, node, &mut reads);
+    Name { text, reads }
+}
+
+/// The first words of `node` and the style of the span they begin in, with
+/// what they are read from in `reads`: [`name`]'s, at its cost.
+fn first_words(
     tree: &Tree<DocElement>,
     node: NodeId,
-    own: &ResolvedText,
     reads: &mut Vec<ProjectionInput>,
 ) -> Option<(String, ResolvedText)> {
     let arena = tree.arena();
@@ -332,13 +363,7 @@ pub(crate) fn words(
             continue;
         };
         let font = resolve_text_in(tree, first?, Binding::Climb, &mut Reads(reads));
-        let line = dimmed(own, WORDS_SIZE, WORDS_ALPHA);
-        let style = ResolvedText {
-            size: line.size,
-            color: line.color,
-            ..font
-        };
-        return Some((words, style));
+        return Some((words, font));
     }
     None
 }
@@ -503,6 +528,37 @@ struct Obstacle {
     air: f32,
     /// Whether a trail too keeps its own air from it.
     wide: bool,
+    /// Whether a voice placed before draws it.
+    voice: bool,
+}
+
+/// How many boxes a way tried looked at: those of the voices placed
+/// before it, and all others, what near lines draw above all.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Looks {
+    voices: usize,
+    others: usize,
+}
+
+impl Looks {
+    /// How many ways more it is paid for as: one for every
+    /// [`LOOKS_A_TRY`] past [`FREE_VOICES`] and [`FREE_OTHERS`]. O(1).
+    pub(crate) fn dear(self) -> usize {
+        let past = self.voices.saturating_sub(FREE_VOICES) + self.others.saturating_sub(FREE_OTHERS);
+        past / LOOKS_A_TRY
+    }
+
+    #[cfg(test)]
+    pub(crate) fn all(self) -> usize {
+        self.voices + self.others
+    }
+
+    /// Count `held` among them. O(those).
+    fn add(&mut self, held: &[Obstacle]) {
+        let voices = held.iter().filter(|o| o.voice).count();
+        self.voices += voices;
+        self.others += held.len() - voices;
+    }
 }
 
 /// The most cells one box is held in, and the most a query looks in.
@@ -529,8 +585,29 @@ impl Taken {
     /// Hold `rect`, with `air` round it, or, `wide`, the air of what comes
     /// near. O(its cells, [`TAKEN_CELLS`] at most).
     pub(crate) fn add(&mut self, rect: Rect, air: f32, wide: bool) {
-        let obstacle = Obstacle { rect, air, wide };
-        let [low, high] = self.span(&rect);
+        self.hold(Obstacle {
+            rect,
+            air,
+            wide,
+            voice: false,
+        });
+    }
+
+    /// Hold what a voice covers, with `air` round each. O([`Self::add`]
+    /// of each).
+    pub(crate) fn add_voice(&mut self, covers: &[Cover], air: f32) {
+        for &Cover { rect, text } in covers {
+            self.hold(Obstacle {
+                rect,
+                air,
+                wide: text,
+                voice: true,
+            });
+        }
+    }
+
+    fn hold(&mut self, obstacle: Obstacle) {
+        let [low, high] = self.span(&obstacle.rect);
         let across = i64::from(high.0) - i64::from(low.0) + 1;
         let down = i64::from(high.1) - i64::from(low.1) + 1;
         if across.saturating_mul(down) > TAKEN_CELLS {
@@ -546,10 +623,12 @@ impl Taken {
 
     /// How often `covers` comes nearer than it may to what is held: a
     /// text nearer than `air`, a beat nearer than that to a wide one, and
-    /// than what any other asks for. No further than `stop`. O(the boxes
-    /// in the cells of `covers`, and the large ones).
-    pub(crate) fn hits(&self, covers: &[Cover], air: f32, stop: usize) -> usize {
-        let mut hits = 0;
+    /// than what any other asks for. No further than `stop`. With it, the
+    /// boxes looked at to say so, which its caller pays for
+    /// ([`Looks::dear`]). O(the boxes in the cells of `covers`, and the
+    /// large ones).
+    pub(crate) fn hits(&self, covers: &[Cover], air: f32, stop: usize) -> (usize, Looks) {
+        let (mut hits, mut looks) = (0, Looks::default());
         for cover in covers {
             let near = |o: &Obstacle| {
                 let air = if o.wide || cover.text {
@@ -561,6 +640,7 @@ impl Taken {
                 let end = o.rect.max();
                 low.x < end.x && o.rect.origin.x < high.x && low.y < end.y && o.rect.origin.y < high.y
             };
+            looks.add(&self.large);
             hits += self.large.iter().filter(|o| near(o)).count();
             // The air an obstacle asks for is less than half a cell.
             let [low, high] = self.span(&cover.rect.grown(air.max(0.5 * self.cell)));
@@ -568,7 +648,7 @@ impl Taken {
             'cells: for x in low.0..=high.0 {
                 for y in low.1..=high.1 {
                     if hits >= stop {
-                        return stop;
+                        return (stop, looks);
                     }
                     looked += 1;
                     if looked > TAKEN_CELLS {
@@ -579,20 +659,40 @@ impl Taken {
                         let [own, _] = self.span(&o.rect);
                         (own.0.max(low.0), own.1.max(low.1)) == (x, y)
                     };
-                    let held = self.cells.get(&(x, y)).into_iter().flatten();
+                    let held = self.cells.get(&(x, y)).map_or(&[][..], |held| held);
+                    looks.add(held);
                     #[cfg(test)]
-                    LOOKED.with(|n| n.set(n.get() + held.clone().count()));
-                    hits += held.filter(first).filter(|o| near(o)).count();
+                    LOOKED.with(|n| n.set(n.get() + held.len()));
+                    hits += held.iter().filter(first).filter(|o| near(o)).count();
                 }
             }
         }
-        hits.min(stop)
+        (hits.min(stop), looks)
     }
 }
 
 /// The most trails one node's voices try between them past the first of
-/// each: past it, the rest go their own way.
+/// each: past it, the rest go their own way. One that looks at many boxes
+/// counts as more than one ([`Looks::dear`]).
 pub(crate) const MOST_TRIES: usize = 4096;
+
+/// How many boxes a way tried looks at, past those it has for nothing,
+/// cost as much as one way more, of [`MOST_TRIES`] and of [`MOST_ASKS`]
+/// alike (#436).
+pub(crate) const LOOKS_A_TRY: usize = 128;
+
+/// How many boxes of the voices placed before it a way tried looks at for
+/// nothing: more than twice what the fullest hub of a map as it is drawn
+/// was seen to hold there, so its voices lean as they would without a
+/// price. Voices that find no room lie one over the other, some fifteen
+/// thousand boxes deep, and each way the next one tries there looks at all
+/// of them again.
+pub(crate) const FREE_VOICES: usize = 4096;
+
+/// How many boxes of all else it looks at for nothing. The near lines of
+/// a map as it is drawn hold some thousands where a voice tries, and there
+/// is no end to those of small glyphs beside far lines of large ones.
+pub(crate) const FREE_OTHERS: usize = 16_384;
 
 /// What one node's voices spend between them, at most, to keep clear of
 /// lines drawn whole: one for each way tried past one clear of all else,
@@ -607,6 +707,14 @@ pub(crate) const BOXES_AN_ASK: usize = 64;
 thread_local! {
     /// How many boxes [`Taken::hits`] has looked at on this thread.
     pub(crate) static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The most boxes one node's voices have looked at on this thread,
+    /// each time they were leaned apart.
+    pub(crate) static MOST_LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The most boxes one way tried has looked at on this thread.
+    pub(crate) static MOST_A_WAY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// What ways were paid for as past the one they are, on this thread
+    /// ([`Looks::dear`]).
+    pub(crate) static DEAR: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

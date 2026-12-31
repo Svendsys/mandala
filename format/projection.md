@@ -269,8 +269,10 @@ words, and are not left out for either. A trail may pass behind another
 node, and may cross a line that belongs elsewhere.
 
 The voices round one node try 4,096 places between them at most, past
-the first of each: those after that, in their order round the node, keep
-to their own way, and what they draw may overlap. To come clear of lines
+the first of each (one less for every 128 boxes a place is held
+against past 4,096 of the voices placed before it and 16,384 of all else
+drawn there): those after that, in their order round the node, keep to
+their own way, and what they draw may overlap. To come clear of lines
 they try another 4,096 at most, fewer where many lines run through the
 places they try (one less for every 64 of the boxes that hold a line
 there): after that they lie over what lines there are.
