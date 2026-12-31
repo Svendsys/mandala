@@ -244,6 +244,50 @@ fn test_a_deep_cascade_reads_as_a_family_tree() {
     ]);
 }
 
+/// **The outer lines of a wide family pass below a node beside its parent
+/// that hangs lower than it** (the review of #452): a short parent with two
+/// tall childless siblings, to its right and then to its left, its family
+/// reaching under them.
+///
+/// Controls: without the room for the line below that node, 9, 13, 5 and 1 of
+/// its glyphs are behind it; with room for it to come just to the node's corner,
+/// and not [`RING_GAP`] short of it, the 1 still is; with the families' right
+/// lines alone given it, the 9 to the left are.
+#[test]
+fn test_a_line_passes_below_a_node_beside_its_parent() {
+    let _faces = any_face();
+    let line = json!({"fit": "repeat", "size": 15.0, "spans": [{"text": "✦ · "}]});
+    let made = |i: u32, parent: Option<u32>, size: [f32; 2], frame: Value| {
+        let mut more = json!({"shape": "ellipse", "frame": frame});
+        if parent.is_some() {
+            more["connector"] = line.clone();
+        }
+        sized(i, parent, [40.0 * i as f32, 3.0 * i as f32], size, more)
+    };
+    let cases = [
+        ([173.0, 51.0], [90.0, 182.0], verses(), 6, [250.0, 60.0]),
+        ([173.0, 51.0], [180.0, 180.0], stars(), 8, [250.0, 60.0]),
+        ([90.0, 40.0], [90.0, 182.0], stars(), 7, [160.0, 60.0]),
+        ([240.0, 60.0], [90.0, 182.0], stars(), 3, [250.0, 60.0]),
+    ];
+    for (short, tall, ring, sons, son) in cases {
+        for before in [false, true] {
+            let mut family = vec![made(2, Some(1), short, stars())];
+            family.extend((0..sons).map(|k| made(10 + k, Some(2), son, stars())));
+            let beside = [3, 4].map(|i| made(i, Some(1), tall, ring.clone()));
+            family.splice(if before { 0..0 } else { family.len()..family.len() }, beside);
+            family.insert(0, made(1, None, [180.0, 60.0], stars()));
+            let mut p = Projected::new(load_map(json!({ "nodes": family })));
+            lay(&mut p, "cascade", 1, false);
+            let found = flaws(&p);
+            assert!(
+                found.is_empty(),
+                "{sons} under {short:?} by {tall:?}, {before}: {found:#?}"
+            );
+        }
+    }
+}
+
 /// **The demo map `orchard`, cascaded from its house** (the review of
 /// #449): its five families stood stacked under each other.
 ///

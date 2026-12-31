@@ -316,7 +316,10 @@ across all of them; then the node stays where it belongs.
   above its rings, not behind them. The space grows with the widest
   family: its outermost child is at least 35 units down for every 100 it
   is to the side, and far enough for its line to leave the bottom of its
-  parent and enter its own top. That is enough for lines that choose
+  parent and enter its own top. Where the family reaches under a node
+  beside its parent that hangs lower than it, the row also stands as far
+  down as lets the outer lines pass below that node, 20 units clear of
+  its corner. That is enough for lines that choose
   their own sides; one whose `anchors` the map sets may still pass behind
   a sibling. Only a tree of one generation, of at most four nodes that
   draw nothing outside their rectangles, keeps the 80 units however wide
