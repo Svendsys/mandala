@@ -415,6 +415,21 @@ fn test_the_file_actions_and_quit() {
     assert!(init.quit_requested);
 }
 
+/// The reply to `act.console` for `line`, with a frame run after it.
+fn console_reply(init: &mut InitState, line: &str) -> Value {
+    let request = json!({"id": 1, "cmd": "act.console", "line": line}).to_string();
+    let reply = run_attached(&request, &mut IpcCommandTarget::new(init)).0;
+    init.input_context().drain_frame(Beat::Loop);
+    reply
+}
+
+/// As [`console_reply`], for a line that succeeds.
+fn console(init: &mut InitState, line: &str) -> Value {
+    let reply = console_reply(init, line);
+    assert_eq!(reply["ok"], true, "{line}: {reply}");
+    reply
+}
+
 /// **Each console line that opens an editor or the picker opens the one
 /// it names**, and `query.editors` reports it while it is open: the
 /// section editor, the line editor on a path's content and on its label,
@@ -431,13 +446,6 @@ fn test_each_console_line_that_opens_an_editor_opens_it() {
     let query = |init: &mut InitState, cmd: &str| {
         let request = json!({"id": 1, "cmd": cmd}).to_string();
         run_attached(&request, &mut IpcCommandTarget::new(init)).0["result"].clone()
-    };
-    let console = |init: &mut InitState, line: &str| {
-        let request = json!({"id": 1, "cmd": "act.console", "line": line}).to_string();
-        let reply = run_attached(&request, &mut IpcCommandTarget::new(init)).0;
-        assert_eq!(reply["ok"], true, "{line}: {reply}");
-        init.input_context().drain_frame(Beat::Loop);
-        reply
     };
     let open = |init: &mut InitState| {
         let editors = query(init, "query.editors");
@@ -559,4 +567,38 @@ fn test_scene_hit_test_answers_in_either_space() {
     );
     assert_eq!(off["click_hit"], json!({"kind": "Empty"}));
     assert_eq!(off["hit"], Value::Null);
+}
+
+/// `edit list` names every edit there is with its tier, and `edit help`
+/// says what one does.
+#[test]
+fn test_the_edit_verb_lists_the_edits_and_explains_one() {
+    let Some(mut app) = headless_app(&fixture()) else {
+        return;
+    };
+    let init = &mut app.init;
+    let listed = console(init, "edit list").to_string();
+    for id in [
+        "grow-font-2pt",
+        "shrink-font-2pt",
+        "nudge-right-50",
+        "flower",
+        "cascade",
+    ] {
+        assert!(listed.contains(&format!("\"{id}  ")), "{id}: {listed}");
+    }
+    assert!(listed.contains("Grow font 2pt  (app)"), "{listed}");
+    let explained = console(init, "edit help grow-font-2pt").to_string();
+    for says in [
+        "grow-font-2pt \u{2014} Grow font 2pt",
+        "from the app tier",
+        "subtree",
+        "spans",
+        "2 points larger",
+        "200 ms",
+    ] {
+        assert!(explained.contains(says), "{says}: {explained}");
+    }
+    let refused = console_reply(init, "edit help spiral").to_string();
+    assert!(refused.contains("no edit is called `spiral`"), "{refused}");
 }
