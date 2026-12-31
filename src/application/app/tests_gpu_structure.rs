@@ -27,7 +27,7 @@
 //! ```
 
 use baumhard::arena::NodeId;
-use baumhard::document::element::DocKind;
+use baumhard::document::element::{DocElement, DocKind};
 use baumhard::document::format;
 use baumhard::document::ids::NodeIdent;
 use serde_json::{json, Value};
@@ -426,6 +426,53 @@ fn test_reparent_mode_refuses_a_descendant_and_takes_a_sibling() {
         None,
         "the tint left with the mode"
     );
+}
+
+/// The links out of `node`.
+fn links_of(init: &InitState, node: NodeId) -> Vec<NodeId> {
+    children_of_kind(document(init).doc(), node, DocKind::Link).collect()
+}
+
+/// **`link <node>` links the selected node to the one it names**, whole
+/// or as a far line, in one entry, and selects the link it made. A word
+/// that is no node of the map makes nothing and says so.
+#[test]
+fn test_the_link_verb_links_the_selection_to_the_node_it_names() {
+    let Some(mut app) = headless_app(&fixture("structure")) else {
+        return;
+    };
+    let init = &mut app.init;
+    frame(init);
+    let line = |line: &str| json!({"id": 1, "cmd": "act.console", "line": line});
+    for (words, far) in [("link 6", false), ("link 6 far", true)] {
+        let (n5, n6) = (node(init, 5), node(init, 6));
+        let links = links_of(init, n5);
+        let before = entries(init);
+        select(init, vec![n5]);
+        let reply = ipc(init, line(words));
+        assert_eq!(reply["ok"], true, "{words}: {reply}");
+        assert_eq!(entries(init), before + 1, "{words} is one entry");
+        let made: Vec<NodeId> = links_of(init, n5)
+            .into_iter()
+            .filter(|link| !links.contains(link))
+            .collect();
+        assert_eq!(selection(init), made, "{words} selects the link it made");
+        let [link] = made[..] else {
+            panic!("{words} makes one link: {made:?}");
+        };
+        let Some(DocElement::Link(data)) = document(init).doc().get(link) else {
+            panic!("{words} makes a link");
+        };
+        assert_eq!((data.to, data.path.far), (n6, far), "{words}");
+        assert_eq!(act(init, json!("Undo")), "handled");
+    }
+
+    let n5 = node(init, 5);
+    select(init, vec![n5]);
+    let before = bytes(init);
+    let reply = ipc(init, line("link 999"));
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(bytes(init), before);
 }
 
 /// **Connect adds no second link of the same kind and direction.** 5

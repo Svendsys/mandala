@@ -776,6 +776,9 @@ mod gpu_harness;
 mod tests_gpu;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
+mod tests_gpu_actions;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests_gpu_background;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]

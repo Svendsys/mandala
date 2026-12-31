@@ -210,6 +210,12 @@ const CASES: &[Case] = &[
         input: Input::Line("node radius=25"),
         edits: &[(N1_COLOR, "      \"shape\": {\"rectangle\": {\"radius\": 25}},\n      \"color\": \"var(fg)\",\n")],
     },
+    Case {
+        name: "node channel",
+        select: N3,
+        input: Input::Line("node channel=3"),
+        edits: &[("\"id\": 3,\n", "\"id\": 3,\n      \"channel\": 3,\n")],
+    },
     // ── section ──
     Case {
         name: "section move by a delta",
