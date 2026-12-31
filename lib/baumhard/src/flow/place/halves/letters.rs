@@ -25,6 +25,13 @@ const MOST_OPENED: f32 = 0.33;
 /// opening.
 const PART_OPENED: f32 = 0.16;
 
+/// How much air a line of words keeps to a label on it, a point of its
+/// size: about the height of a letter.
+const LABEL_AIR: f32 = 0.5;
+
+/// The most steps a line is followed by to find where it passes a label.
+const PASS_STEPS: usize = 2048;
+
 /// The most copies of a line a ring tries for the gap nearest the one it
 /// asks for.
 const COUNTS_TRIED: usize = 6;
@@ -909,13 +916,17 @@ impl EndAir {
 /// longest words for each stretch that may turn, and O(glyphs laid) a lay:
 /// one to find how many a stretch holds, and a gap's solve or two.
 ///
-/// It lays nothing along the curves of each of `openings`, in their order:
-/// the text goes on after them with the word that comes next.
+/// It lays nothing along the curves of each of `openings`, in their order,
+/// nor where it passes one of `labels`, the boxes of labels' letters: the
+/// text goes on after them with the word that comes next. The words before
+/// and after a label stand as near to it, about a letter's height
+/// ([`LetterLine::passes`]).
 #[allow(clippy::too_many_arguments)] // The placement's inputs, the cap and the trace.
 pub(in crate::flow::place) fn place_letter_line(
     run: &ShapedRun,
     curves: &[Curve],
     openings: &[Range<usize>],
+    labels: &[Rect],
     spacing: f32,
     flow: &ResolvedText,
     fs: &mut FontSystemLease,
@@ -939,10 +950,10 @@ pub(in crate::flow::place) fn place_letter_line(
     let back = ahead.reversed();
     let wanted = pattern.wanted(spacing);
     let length = ahead.length();
-    let openings: Vec<Range<f32>> = openings
-        .iter()
-        .map(|o| ahead.begins(curves, o.start)..ahead.begins(curves, o.end))
-        .collect();
+    let crossed = openings.iter().map(|o| Opening {
+        range: ahead.begins(curves, o.start)..ahead.begins(curves, o.end),
+        labels: [false; 2],
+    });
     let line = LetterLine {
         run: &drawn,
         copy: pattern.copy(),
@@ -963,13 +974,16 @@ pub(in crate::flow::place) fn place_letter_line(
     };
     let glyphs = fs.unlocked(|| {
         let turned = |stretch: &Stretch| {
-            let Stretch { range, turns, .. } = stretch.clone();
+            let Stretch {
+                range, turns, labels, ..
+            } = stretch.clone();
             if !stretch.backward {
                 return (&ahead, stretch.clone());
             }
             let there = Stretch {
                 range: length - range.end..length - range.start,
                 turns: [turns[1], turns[0]],
+                labels: [labels[1], labels[0]],
                 ..stretch.clone()
             };
             (&back, there)
@@ -981,6 +995,16 @@ pub(in crate::flow::place) fn place_letter_line(
         let (mut placed, mut words) = (Vec::new(), Vec::new());
         let mut next = 0;
         let walk = line_walk(&ahead, &drawn, false);
+        let labels = labels.iter().flat_map(|label| {
+            let mirrored = Vec2::new(-label.max().x, label.origin.y);
+            let origin = if line.pattern.leftward {
+                mirrored
+            } else {
+                label.origin
+            };
+            line.passes(&walk, Rect::new(origin, label.size))
+        });
+        let openings = Opening::merged(crossed.chain(labels).collect());
         let stretches = line.stretches(&walk, run.line_height, spare);
         for stretch in stretches.iter().flat_map(|s| s.parted(&openings)) {
             let (path, stretch) = turned(&stretch);
@@ -1087,6 +1111,34 @@ fn courses(on: &[f32], least: f32) -> Vec<Course> {
     courses
 }
 
+/// Where a line lays nothing: for a line that crosses it, or for a label.
+#[derive(Clone)]
+struct Opening {
+    range: Range<f32>,
+    /// Whether a label is what ends the text before it, and what the text
+    /// after it begins from.
+    labels: [bool; 2],
+}
+
+impl Opening {
+    /// `openings` in their order along the line, those that meet as one.
+    fn merged(mut openings: Vec<Opening>) -> Vec<Opening> {
+        openings.sort_by(|a, b| a.range.start.total_cmp(&b.range.start));
+        let mut merged: Vec<Opening> = Vec::with_capacity(openings.len());
+        for open in openings {
+            match merged.last_mut() {
+                Some(last) if open.range.start <= last.range.end => {
+                    if open.range.end > last.range.end {
+                        (last.range.end, last.labels[1]) = (open.range.end, open.labels[1]);
+                    }
+                }
+                _ => merged.push(open),
+            }
+        }
+        merged
+    }
+}
+
 /// A stretch of a line that is read one way.
 #[derive(Clone)]
 struct Stretch {
@@ -1097,7 +1149,10 @@ struct Stretch {
     /// its end, and goes on there: how far from the turn its letters keep
     /// ([`LetterLine::clear`]).
     turns: [Option<f32>; 2],
-    /// Whether it is a part of a line that opens for another (#443): it
+    /// Whether it starts and ends at a label, which its words stand close
+    /// to: what it has left over is air at its other end.
+    labels: [bool; 2],
+    /// Whether it is a part of a line that opens on its way (#443): it
     /// holds whole words, in their order, or nothing.
     parted: bool,
 }
@@ -1105,16 +1160,16 @@ struct Stretch {
 impl Stretch {
     /// What of it lies between `openings`, in the order it is read: itself,
     /// where none of them is on it. O(`openings`).
-    fn parted(&self, openings: &[Range<f32>]) -> Vec<Stretch> {
+    fn parted(&self, openings: &[Opening]) -> Vec<Stretch> {
         let mut parts = vec![self.clone()];
-        for open in openings {
+        for Opening { range: open, labels } in openings {
             let Some(last) = parts.last_mut() else { break };
             if open.end <= last.range.start || open.start >= last.range.end {
                 continue;
             }
             let mut after = last.clone();
-            (last.range.end, last.turns[1]) = (open.start, Some(0.0));
-            (after.range.start, after.turns[0]) = (open.end, Some(0.0));
+            (last.range.end, last.turns[1], last.labels[1]) = (open.start, Some(0.0), labels[0]);
+            (after.range.start, after.turns[0], after.labels[0]) = (open.end, Some(0.0), labels[1]);
             (last.parted, after.parted) = (true, true);
             parts.push(after);
         }
@@ -1279,6 +1334,7 @@ impl LetterLine<'_> {
                     range: 0.0..length,
                     backward,
                     turns: [None; 2],
+                    labels: [false; 2],
                     parted: false,
                 }]
             })
@@ -1352,6 +1408,7 @@ impl LetterLine<'_> {
                     range: at(start)..at(end),
                     backward: course.backward,
                     turns: [(start > 0).then_some(0.0), (end < steps.len()).then_some(0.0)],
+                    labels: [false; 2],
                     parted: false,
                 })
                 .collect();
@@ -1481,6 +1538,74 @@ impl LetterLine<'_> {
     /// keep: a space and a letter's gap.
     fn air(&self, walk: &PathWalk<'_>, s: f32) -> f32 {
         EndAir::of(&self.pattern, self.wanted).at(walk.path.at(s).1)
+    }
+
+    /// Where a line passes `label`, the box of a label's letters: from
+    /// where its words keep a letter's height of air to it until they do
+    /// again, wherever one of its letters would touch it.
+    ///
+    /// Cost: at most [`PASS_STEPS`] path lookups and a few more for each
+    /// passage: far from the label, a step is as long as the way to it.
+    fn passes(&self, walk: &PathWalk<'_>, label: Rect) -> Vec<Opening> {
+        let (path, size) = (walk.path, self.pattern.size);
+        let air = LABEL_AIR * size;
+        let half = 0.5 * (label.size + self.ink);
+        let from = |s: f32| {
+            self.work.track_read(1);
+            ((path.at(s).0 - label.center()).abs() - half).max_element()
+        };
+        let length = path.length();
+        let least = (0.125 * size).max(2.0 * length / PASS_STEPS as f32);
+        // Where between `clear` and `within` the air begins.
+        let edge = |(mut clear, mut within): (f32, f32)| {
+            for _ in 0..12 {
+                let middle = 0.5 * (clear + within);
+                *(if from(middle) >= air {
+                    &mut clear
+                } else {
+                    &mut within
+                }) = middle;
+            }
+            clear
+        };
+        let mut passes = Vec::new();
+        // Where the passage begins, and whether a letter meets the label.
+        let mut within: Option<(f32, bool)> = None;
+        let mut s = 0.0;
+        for _ in 0..PASS_STEPS {
+            let off = from(s);
+            // Past a step it is nearer than `least`, and may be clear again.
+            let step = if off >= air { (off - air).max(least) } else { least };
+            let there = (s + step).min(length);
+            match &mut within {
+                None if off < air => within = Some((s, off < 0.0)),
+                Some((_, meets)) => *meets |= off < 0.0,
+                None => {}
+            }
+            let clear = from(there) >= air;
+            if within.is_none() && !clear {
+                within = Some((edge((s, there)), false));
+            } else if let Some((start, meets)) = within.filter(|_| clear) {
+                let end = edge((there, s));
+                let ink = |s: f32| along(walk, self.ink, s);
+                if meets {
+                    passes.push((start + ink(start))..(end - ink(end)));
+                }
+                within = None;
+            }
+            s = there;
+            if s >= length {
+                break;
+            }
+        }
+        if let Some((start, true)) = within {
+            passes.push((start + along(walk, self.ink, start))..length);
+        }
+        let open = |range| Opening {
+            range,
+            labels: [true; 2],
+        };
+        passes.into_iter().map(open).collect()
     }
 
     /// The gap wanted between two letters at `s`.
@@ -1746,11 +1871,13 @@ impl LetterLine<'_> {
         // that takes: in its middle, at the widest, where that is wider.
         let opens = if stretch.parted { PART_OPENED } else { MOST_OPENED };
         let widest = self.wanted + opens * self.pattern.size;
-        // Of what is left over, how much stands before it: none at the end
-        // of the line.
-        let before = match stretch.turns {
-            [None, Some(_)] => 0.0,
-            [Some(_), None] => 1.0,
+        // Of what is left over, how much stands before it: none at a label,
+        // and none at the end of the line.
+        let before = match (stretch.labels, stretch.turns) {
+            ([true, false], _) => 0.0,
+            ([false, true], _) => 1.0,
+            (_, [None, Some(_)]) => 0.0,
+            (_, [Some(_), None]) => 1.0,
             _ => 0.5,
         };
         let opened = |(clusters, short): (usize, f32)| {

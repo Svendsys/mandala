@@ -307,9 +307,20 @@ pub(crate) struct LineState {
     /// Its body's, its caps' and its label's runs as laid, every glyph:
     /// what its slots want but for what its hide stage leaves out — the
     /// glyphs, and the label, whole, the nodes it does not end at hide
-    /// (#332), and the glyphs within its gap of its own drawn label
-    /// (#340).
+    /// (#332), and the glyphs within its gap of a drawn label (#340), its
+    /// own or one beside it in its band. A body of words that repeats is
+    /// laid clear of those already ([`Self::opens`]).
     pub(crate) laid: [Option<GlyphRunData>; 4],
+}
+
+/// The label of a line in a band, as the lines beside it keep clear of it
+/// (#443): the box round its text, the box round its letters, and the zoom
+/// window it is drawn in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BandLabel {
+    pub(crate) text: Rect,
+    pub(crate) letters: Rect,
+    pub(crate) zoom: Option<ZoomWindow>,
 }
 
 /// A label of a line in a band (#443): what the band's labels find room

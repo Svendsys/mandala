@@ -20,7 +20,7 @@ use crate::document::resolve::{
     carry_binding, resolve_far_beyond, resolve_frame, resolve_label, resolve_node, resolve_path,
     resolve_ring_in, resolve_text_in, Binding, Content, Input as DocInput, ResolvedText,
 };
-use crate::document::values::{Align, Anchor, FitMode, FontSize, ZoomWindow};
+use crate::document::values::{Align, Anchor, FitMode, FontSize};
 use crate::engine::tree::Tree;
 use crate::flow::inked as inked_run;
 use crate::flow::{
@@ -32,13 +32,14 @@ use crate::flow::{
 use crate::font::fonts::FontSystemLease;
 use crate::gfx_structs::run::{GlyphOverrides, GlyphRunData, RunShape};
 use crate::gfx_structs::shape::NodeShape;
+use crate::projection::behind::drawn_wherever;
 use crate::projection::geometry::{self, drawn_rect, label_center, points};
 use crate::projection::input::{Dependent, ProjectionInput, Reads, Stage};
 use crate::projection::shapes::ShapeCache;
 use crate::projection::state::{
-    Attach, Banded, BoxFlow, BoxKey, EndState, Fanned, FarState, JunctionKey, LabelState, Lean, LineState,
-    OwnFields, PathFlow, Placed, ProjectedUnit, RingResolved, RunFlow, RunKey, Tag, TrailFlow, UnitBody,
-    LINE_SLOTS,
+    Attach, BandLabel, Banded, BoxFlow, BoxKey, EndState, Fanned, FarState, JunctionKey, LabelState, Lean,
+    LineState, OwnFields, PathFlow, Placed, ProjectedUnit, RingResolved, RunFlow, RunKey, Tag, TrailFlow,
+    UnitBody, LINE_SLOTS,
 };
 use crate::projection::structure::element;
 use crate::projection::voice;
@@ -470,6 +471,7 @@ impl Projector {
         );
         work.phase = LAY;
         let mut labels = Vec::new();
+        let mut beside: BTreeSet<NodeId> = BTreeSet::new();
         while let Some(id) = work.lay.pop() {
             if !work.take(Dependent::new(id, Stage::Place)) {
                 continue;
@@ -477,10 +479,21 @@ impl Projector {
             let was = self.band_label(id);
             self.line_place(tree, id, work, fonts);
             self.queue(work, Dependent::new(id, Stage::Hide));
-            // The lines beside it in its band stop short of its label.
             let now = self.band_label(id);
             if was != now {
-                labels.extend(was.into_iter().chain(now).map(|(text, _)| text));
+                // The lines beside it in its band stop short of its label:
+                // lines of words are laid again, once every label stands.
+                // No label's place hangs on how a line's text is laid.
+                let tags = self.line(id).map_or(&[][..], |l| &l.tags);
+                beside.extend(tags.iter().map(|tag| tag.line).filter(|&line| line != id));
+                labels.extend(was.into_iter().chain(now).map(|label| label.text));
+            }
+            if work.lay.is_empty() {
+                for line in std::mem::take(&mut beside) {
+                    if self.line(line).is_some_and(LineState::opens) {
+                        self.queue(work, Dependent::new(line, Stage::Place));
+                    }
+                }
             }
         }
         self.path_cells.each_meeting(&labels, |path| {
@@ -1380,14 +1393,18 @@ impl Projector {
     /// Where the label of the line `id` stands and in what zoom window,
     /// where it is in a band: what the lines beside it stop short of
     /// (#443). O(its glyphs).
-    pub(crate) fn band_label(&self, id: NodeId) -> Option<(Rect, Option<ZoomWindow>)> {
+    pub(crate) fn band_label(&self, id: NodeId) -> Option<BandLabel> {
         let line = self.line(id).filter(|l| !l.tags.is_empty() && l.far.is_none())?;
         let run = line.laid[3].as_ref().filter(|run| run.opacity() > 0.0)?;
         let RunShape::Box(label) = run.shaped() else {
             return None;
         };
-        let text = label.text_box()?;
-        Some((Rect::new(run.origin() + text.origin, text.size), run.zoom()))
+        let at = |rect: Rect| Rect::new(run.origin() + rect.origin, rect.size);
+        Some(BandLabel {
+            text: at(label.text_box()?),
+            letters: at(label.letter_box()?),
+            zoom: run.zoom(),
+        })
     }
 
     /// Take the path `id` out of every junction it has an end at, each to
@@ -1923,6 +1940,7 @@ impl Projector {
             .flow
             .as_ref()
             .map(|f| (f.shaped.clone(), f.shaped.size));
+        let label_center_at = label_at.map(|(t, offset)| label_center(&curves, t, offset));
         let mut placed: [Option<Placed>; 3] = [None, None, None];
         if let Some(input) = flows[0].flow.as_ref().filter(|_| !far).map(|f| f.shaped.clone()) {
             let mut trace = Trace {
@@ -1984,12 +2002,32 @@ impl Projector {
                     false => 0.0,
                 });
                 let curves = &geometry::cut_back(&curves, held);
-                let params = (curves, &openings, &resolved.fit, resolved.spacing, &text);
+                let own = label_center_at
+                    .zip(label_size.as_ref())
+                    .and_then(|(center, (shaped, size))| {
+                        let letters = shaped.letter_box()?;
+                        Some(Rect::new(center - *size * 0.5 + letters.origin, letters.size))
+                    });
+                // The labels its words stand clear of: its own, and those of
+                // the lines beside it drawn wherever it is.
+                let labels: Vec<Rect> = own
+                    .into_iter()
+                    .chain(
+                        (line.tags.iter())
+                            .filter(|tag| tag.line != id)
+                            .filter_map(|tag| self.band_label(tag.line))
+                            .filter(|label| drawn_wherever(label.zoom, path.zoom))
+                            .map(|label| label.letters),
+                    )
+                    .filter(|_| line.opens())
+                    .collect();
+                let clear = (&openings[..], &labels[..]);
+                let params = (curves, clear, &resolved.fit, resolved.spacing, &text);
                 memo::laid(&input, &params, || {
                     let (fit, spacing, cap) = (&resolved.fit, resolved.spacing, MAX_LINE_GLYPHS);
                     let trace_in = Some(&mut trace);
                     let (replaced, placed) = place_on_open_parted(
-                        &input, curves, &openings, fit, spacing, &text, fonts, cap, trace_in,
+                        &input, curves, clear, fit, spacing, &text, fonts, cap, trace_in,
                     );
                     (replaced, placed, trace.capped)
                 })
@@ -2023,7 +2061,6 @@ impl Projector {
                 placed[k] = Some(settle(flows[k].placed.as_ref(), &input, None, p));
             }
         }
-        let label_center_at = label_at.map(|(t, offset)| label_center(&curves, t, offset));
         let Some(unit) = self.units.get_mut(&id) else {
             return;
         };
@@ -3142,6 +3179,14 @@ impl LineState {
     /// O(1).
     pub(crate) fn end_air(&self) -> Option<EndAir> {
         self.air.as_ref().and_then(|(_, _, air)| *air)
+    }
+
+    /// Whether its body opens for a label between two of its words (#443),
+    /// its words laid clear of it: a text with letters that repeats. Any
+    /// other body leaves out the glyphs a label meets. O(1).
+    pub(crate) fn opens(&self) -> bool {
+        let repeats = (self.resolved.as_ref()).is_some_and(|(r, _)| matches!(r.fit, FitMode::Repeat));
+        repeats && self.end_air().is_some()
     }
 }
 

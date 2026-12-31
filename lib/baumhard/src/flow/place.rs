@@ -132,7 +132,7 @@ use crate::document::resolve::{ResolvedRing, ResolvedText};
 use crate::document::values::{Direction, FitMode, LineSpan, Rgba, StartPoint};
 use crate::flow::curve::Curve;
 use crate::flow::leftward;
-use crate::flow::outline::Outline;
+use crate::flow::outline::{Outline, Rect};
 use crate::flow::path::ArcPath;
 use crate::flow::shape::{reshape, GlyphMetrics, Ink, ShapedRun, FILLER_SPAN};
 use crate::flow::span::{point_size, LINE_HEIGHT_FACTOR};
@@ -3285,17 +3285,18 @@ pub(crate) fn place_on_open_capped(
     cap: usize,
     trace: Option<&mut Trace>,
 ) -> (Option<ShapedRun>, PlacedRun) {
-    place_on_open_parted(run, curve, &[], fit, spacing, flow, fs, cap, trace)
+    place_on_open_parted(run, curve, (&[], &[]), fit, spacing, flow, fs, cap, trace)
 }
 
 /// [`place_on_open_capped`], a line of letters that repeats laying nothing
-/// along the curves of each of `openings`, in their order (#443): it opens
-/// there for a line that crosses it, between two of its words.
+/// along the curves of each of `openings`, in their order (#443), nor where
+/// it passes one of `labels`, the boxes of labels' letters: it opens there
+/// for a line that crosses it or for a label, between two of its words.
 #[allow(clippy::too_many_arguments)] // `place_on_open_capped`'s, and the openings.
 pub(crate) fn place_on_open_parted(
     run: &ShapedRun,
     curve: &(impl AsRef<[Curve]> + ?Sized),
-    openings: &[std::ops::Range<usize>],
+    (openings, labels): (&[std::ops::Range<usize>], &[Rect]),
     fit: &FitMode,
     spacing: f32,
     flow: &ResolvedText,
@@ -3308,7 +3309,8 @@ pub(crate) fn place_on_open_parted(
         let spacing = open_spacing(spacing);
         let cap = cap.min(placed_cap());
         let trace = trace.as_deref_mut();
-        let laid = halves::letters::place_letter_line(run, curves, openings, spacing, flow, fs, cap, trace);
+        let laid =
+            halves::letters::place_letter_line(run, curves, openings, labels, spacing, flow, fs, cap, trace);
         if let Some(laid) = laid {
             let laid = (None, laid);
             #[cfg(test)]

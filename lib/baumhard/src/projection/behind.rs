@@ -86,7 +86,7 @@ use crate::gfx_structs::shape::NodeShape;
 use crate::projection::geometry::node_shape;
 use crate::projection::hit::{cell_count, cells, span, BodyIndex, RectTree};
 use crate::projection::stages::{gap_and_size, glyph_ink, run_data};
-use crate::projection::state::{UnitBody, LINE_SLOTS, TRAIL_SLOTS, VOICE_SLOTS};
+use crate::projection::state::{BandLabel, UnitBody, LINE_SLOTS, TRAIL_SLOTS, VOICE_SLOTS};
 use crate::projection::Projector;
 
 /// A grid cell, as the body index numbers them.
@@ -528,7 +528,7 @@ impl Projector {
             .filter(|tag| tag.line != id && line.far.is_none());
         let mates: Vec<(Rect, bool)> = beside
             .filter_map(|tag| self.band_label(tag.line))
-            .map(|(text, own)| (text, drawn_wherever(own, zoom) && !behind(text, own)))
+            .map(|BandLabel { text, zoom: own, .. }| (text, drawn_wherever(own, zoom) && !behind(text, own)))
             .collect();
         let mut met = vec![false; mates.len()];
         // What each slot held: a run whose glyphs left out are the same as
@@ -537,6 +537,8 @@ impl Projector {
         let slots = self.units.get(&id).map_or(&[][..], |u| &u.slots);
         let before = |k: usize| slots.get(first + k).and_then(|s| s.want.as_ref());
         let far = line.far.is_some();
+        // Its words are laid clear of every label already.
+        let opens = !far && line.opens();
         let shown_of = |(k, run): (usize, Option<GlyphRunData>)| {
             let run = run?;
             let (shaped, placed) = match run.shaped() {
@@ -552,6 +554,12 @@ impl Projector {
                 let grown = ink.grown(gap);
                 boxes.push(grown);
                 let by_node = behind(grown, run.zoom());
+                if opens && k == 0 {
+                    if !by_node {
+                        shown.push(*g);
+                    }
+                    continue;
+                }
                 let by_label = own_labels.iter().flatten().any(|text| meet(&grown, text));
                 let mut by_mate = false;
                 for ((text, hides), met) in mates.iter().zip(&mut met) {

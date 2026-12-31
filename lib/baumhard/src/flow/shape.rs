@@ -354,6 +354,20 @@ impl ShapedBox {
         }
         out
     }
+
+    /// The box round its letters: [`Self::text_box`] less the air a line's
+    /// height holds over its first line and under its last, a sixth of the
+    /// height each. O(its glyphs).
+    pub(crate) fn letter_box(&self) -> Option<Rect> {
+        let text = self.text_box()?;
+        let air = |line: Option<cosmic_text::LayoutRun<'_>>| line.map_or(0.0, |l| l.line_height / 6.0);
+        let (over, under) = (
+            air(self.buffer.layout_runs().next()),
+            air(self.buffer.layout_runs().last()),
+        );
+        let size = Vec2::new(text.size.x, (text.size.y - over - under).max(0.0));
+        Some(Rect::new(text.origin + Vec2::new(0.0, over), size))
+    }
 }
 
 /// What becomes of a flow's paragraph separators
