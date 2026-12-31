@@ -13,7 +13,7 @@ use crate::document::mutation::compose;
 use crate::document::mutation::ops::{DocMutation, LabelOp, PathOp};
 use crate::document::tests::writer_support::{place, request, single};
 use crate::document::writer::EditRequest;
-use crate::flow::{inked, PlacedGlyph, Rect};
+use crate::flow::{inked, Curve, PlacedGlyph, Rect};
 use crate::gfx_structs::run::RunShape;
 use crate::projection::tests::connector_tests::line;
 use crate::projection::tests::hide_tests::{drawn, label_box_of};
@@ -946,6 +946,42 @@ fn test_projection_a_line_of_a_braid_goes_to_its_first_peak_in_one_arch() {
                 ));
             }
             ways.iter_mut().for_each(|way| way.reverse());
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A line of a band that crosses turns no corner: where one curve of its
+/// way ends and the next begins, they run on the same way.
+///
+/// Control: with how even an arch is read without where it meets the lead
+/// and the wave, red: the middle one of three joined the wave at an angle of
+/// up to 30 degrees.
+#[test]
+fn test_projection_a_line_that_crosses_turns_no_corner() {
+    let mut wrong = Vec::new();
+    let bands = (2..=8).flat_map(|count| [1, 2, 5, 11].map(|n| (count, n)));
+    let bands = bands.flat_map(|(count, n)| [500.0, 800.0, 3200.0].map(|long| (count, n, long)));
+    let bands = bands.flat_map(|(count, n, long)| [0.0, 200.0].map(|down| (count, n, long, down)));
+    for (count, crossings, long, down) in bands {
+        let p = woven(facing(long, down), &["• "; 8], count, crossings);
+        for (k, line) in joined(&p).into_iter().enumerate() {
+            // How a curve runs over its first and its last tenth of a unit.
+            let ends = |curve: &Curve| {
+                let step = 0.1 / curve.point(0.0).distance(curve.point(1.0)).max(1.0);
+                let leg = |a: f32, b: f32| curve.point(b) - curve.point(a);
+                [leg(0.0, step), leg(1.0 - step, 1.0)]
+            };
+            let path = &state(&p, line.0).path;
+            for (at, two) in path.windows(2).enumerate() {
+                let turn = ends(&two[0])[1].angle_to(ends(&two[1])[0]).abs();
+                if turn > 0.05 {
+                    wrong.push(format!(
+                        "{count} lines over {long}, {down} down, {crossings} times: line {k} turns {turn} after \
+                         piece {at}"
+                    ));
+                }
+            }
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

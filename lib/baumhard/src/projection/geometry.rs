@@ -808,7 +808,7 @@ impl Weave {
             let sharp = |by: &f32| {
                 let (to, way) = wave.at(self.line, there(*by));
                 let way = if k == 0 { way } else { -way };
-                sharpest(&arch((from, ends[k].0), (to, way), EVEN))
+                sharpest(&arch((from, ends[k].0), (to, way), EVEN), ends[k].0, way)
             };
             let Range { start, end } = joins[k];
             if start == end || several {
@@ -1089,14 +1089,17 @@ fn arch((from, out): (Vec2, Vec2), (to, into): (Vec2, Vec2), share: f32) -> Curv
 }
 
 /// The most `curve` bends anywhere, one over the radius it has there, read
-/// at 16 steps along it. O(1).
-fn sharpest(curve: &Curve) -> f32 {
+/// at 16 steps along it; and where it meets what lies before and after it,
+/// which run `out` to it and `into` what follows: with a handle of no length
+/// it is as good as straight, and turns a corner there. O(1).
+fn sharpest(curve: &Curve, out: Vec2, into: Vec2) -> f32 {
     let points: [Vec2; 17] = std::array::from_fn(|k| curve.point(k as f32 / 16.0));
-    let bend = |w: &[Vec2]| {
-        let (a, b) = (w[1] - w[0], w[2] - w[1]);
-        a.angle_to(b).abs() / (0.5 * (a.length() + b.length())).max(1e-3)
-    };
-    points.windows(3).map(bend).fold(0.0, f32::max)
+    let [first, last] = [points[1] - points[0], points[16] - points[15]].map(Vec2::length);
+    let legs = points.windows(2).map(|w| w[1] - w[0]);
+    let legs = std::iter::once(out * first).chain(legs).chain([into * last]);
+    let legs: Vec<Vec2> = legs.collect();
+    let bend = |w: &[Vec2]| w[0].angle_to(w[1]).abs() / (0.5 * (w[0].length() + w[1].length())).max(1e-3);
+    legs.windows(2).map(bend).fold(0.0, f32::max)
 }
 
 /// `curves` less how far a path is held out at its start and at its end
