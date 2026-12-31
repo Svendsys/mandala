@@ -543,62 +543,92 @@ fn test_layouts_at_every_family_lay_no_node_over_another() {
     }
 }
 
-/// **Over the whole of testament, every cascade row stays whole** (owner,
-/// on #250): with every node that has a child as an anchor, nothing
-/// overlaps, and each row's nodes still sit on one line,
-/// [`SIBLING_GAP`](baumhard::edit_handlers::SIBLING_GAP) apart — a row
-/// that had to move moved as a whole.
+/// **Over the whole of testament, every cascaded tree stays whole** (owner,
+/// on #250; B29.2 on #339): with every node that has a child as an anchor,
+/// nothing overlaps; in each tree the tops of what a generation's nodes draw
+/// sit on one line; every family stands centered under its own parent; and
+/// neighbors keep the space a cascade leaves between siblings or between
+/// families, rings included. A tree that something was in the way of moved
+/// as a whole.
 ///
-/// Control: a search that stepped each node down on its own broke rows.
+/// Controls: with each generation's rectangles' tops on one line instead of
+/// its rings', with rings left out of the space between siblings, and with
+/// families packed by their first generation alone, trees break.
 #[test]
-fn test_cascade_over_testament_keeps_every_row_whole() {
+fn test_cascade_over_testament_keeps_every_tree_whole() {
+    use baumhard::document::ids::Document;
+    use baumhard::edit_handlers::{CLEAR_STEP, FAMILY_GAP, FAMILY_RING_GAP, RING_GAP, SIBLING_GAP};
+    use baumhard::projection::Footprint;
     let (mut doc, mut view) = setup();
     let d = doc.doc();
-    let families: Vec<NodeId> = nodes_of(&doc)
+    let is_node = |d: &Document, node: NodeId| d.get(node).is_some_and(|e| e.kind() == DocKind::Node);
+    let roots: Vec<NodeId> = nodes_of(&doc)
         .into_iter()
         .map(|(node, _)| node)
-        .filter(|&node| {
-            d.children(node)
-                .any(|c| d.get(c).is_some_and(|e| e.kind() == DocKind::Node))
-        })
+        .filter(|&node| d.children(node).any(|c| is_node(d, c)))
+        .filter(|&node| !d.parent(node).is_some_and(|up| is_node(d, up)))
         .collect();
-    let found = overlaps_after(&mut doc, &mut view, "cascade", &families);
+    let found = overlaps_after(&mut doc, &mut view, "cascade", &roots);
     assert!(found.is_empty(), "{} overlaps", found.len());
     let geometry = view.projector();
     let d = doc.doc();
+    let drawn = |node: NodeId| geometry.footprint(node);
+    let children = |up: NodeId| {
+        d.children(up)
+            .filter(|&c| is_node(d, c))
+            .filter_map(move |c| drawn(c).map(|f| (up, c, f)))
+    };
     let mut broken = Vec::new();
-    let mut displaced = 0;
-    for &parent in &families {
-        let row: Vec<baumhard::flow::Rect> = d
-            .children(parent)
-            .filter(|&c| d.get(c).is_some_and(|e| e.kind() == DocKind::Node))
-            .filter_map(|c| baumhard::projection::Geometry::node_rect(geometry, c))
-            .collect();
-        // Where the row belongs: centered under its parent, one gap down.
-        if let (Some(above), Some(first), Some(last)) = (
-            baumhard::projection::Geometry::node_rect(geometry, parent),
-            row.first(),
-            row.last(),
-        ) {
-            let belongs_x = above.center().x - (last.max().x - first.origin.x) / 2.0;
-            let belongs_y = above.max().y + baumhard::edit_handlers::ROW_GAP;
-            if (first.origin.x - belongs_x).abs() > 0.05 || (first.origin.y - belongs_y).abs() > 0.05 {
-                displaced += 1;
+    let (mut displaced, mut ringed, mut trees) = (0, 0, 0);
+    for &root in &roots {
+        trees += 1;
+        let mut above = vec![root];
+        loop {
+            let row: Vec<(NodeId, NodeId, Footprint)> = above.iter().flat_map(|&up| children(up)).collect();
+            if row.is_empty() {
+                break;
             }
-        }
-        for pair in row.windows(2) {
-            let gap = pair[1].origin.x - pair[0].max().x;
-            let level = pair[1].origin.y - pair[0].origin.y;
-            if (gap - baumhard::edit_handlers::SIBLING_GAP).abs() > 0.05 || level.abs() > 0.05 {
-                broken.push((parent, gap, level));
+            for pair in row.windows(2) {
+                let [(up, node, a), (next_up, _, b)] = [pair[0], pair[1]];
+                let (rects, all) = match up == next_up {
+                    true => (SIBLING_GAP, RING_GAP),
+                    false => (FAMILY_GAP, FAMILY_RING_GAP),
+                };
+                let gap = b.rect.origin.x - a.rect.max().x;
+                let rings = a.overhang().1.x + b.overhang().0.x + all;
+                let level = b.bounds().origin.y - a.bounds().origin.y;
+                ringed += usize::from(rings > rects);
+                // A ring's box differs by a fraction of a unit from place to
+                // place.
+                if gap < rects.max(rings) - 1.0 || level.abs() > 1.0 {
+                    broken.push((node, "beside", gap, level));
+                }
             }
+            for family in row.chunk_by(|a, b| a.0 == b.0) {
+                let (up, _, first) = family[0];
+                let last = family[family.len() - 1].2;
+                let center = drawn(up).expect("a parent is drawn").rect.center().x;
+                let aside = (first.rect.origin.x + last.rect.max().x) / 2.0 - center;
+                // What is below the anchor moves as one, a whole step.
+                let off = match up == root {
+                    true => aside - (aside / CLEAR_STEP).round() * CLEAR_STEP,
+                    false => aside,
+                };
+                displaced += usize::from(aside.abs() > 1.0);
+                if off.abs() > 0.5 {
+                    broken.push((up, "off center", aside, 0.0));
+                }
+            }
+            above = row.into_iter().map(|(_, node, _)| node).collect();
         }
     }
     assert!(
         broken.is_empty(),
-        "{} rows broken, first {:?}",
+        "{} places broken, first {:?}",
         broken.len(),
         broken.first()
     );
-    assert!(displaced > 0, "precondition: some row had to move to be clear");
+    assert!(trees > 1, "precondition: more than one tree");
+    assert!(displaced > 0, "precondition: some tree had to move to be clear");
+    assert!(ringed > 0, "precondition: some rings need more than the gap");
 }

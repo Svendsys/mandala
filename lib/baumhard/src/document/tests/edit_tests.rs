@@ -1205,7 +1205,7 @@ fn test_a_long_kept_segment_is_kept_only_at_its_ends() {
     let doc = load(FAMILY).unwrap();
     let geometry = Boxes::of(&doc);
     let size = Vec2::new(100.0, 40.0);
-    let sons = [(n(&doc, 2), Rect::new(Vec2::ZERO, size))];
+    let sons = [(n(&doc, 2), Rect::new(Vec2::ZERO, size).into())];
     for (length, petals) in [
         (
             40_000.0,
@@ -1213,7 +1213,7 @@ fn test_a_long_kept_segment_is_kept_only_at_its_ends() {
         ),
         (20_000.0, &[(-10_000.0, false)][..]),
     ] {
-        let mut clear = Clear::new(&geometry, sons.iter());
+        let mut clear = Clear::new(&geometry, sons.iter().map(|(node, _)| *node));
         let (a, b) = (Vec2::new(50.0, -length), Vec2::new(50.0, 0.0));
         clear.keep_segment(a, b);
         for &(y, taken) in petals {
@@ -1324,7 +1324,7 @@ fn test_an_oversized_petal_keeps_clear_of_kept_segments() {
     use crate::flow::Rect;
     let doc = load(FAMILY).unwrap();
     let geometry = Boxes::of(&doc);
-    let sons = [(n(&doc, 2), Rect::new(Vec2::ZERO, Vec2::splat(5000.0)))];
+    let sons = [(n(&doc, 2), Rect::new(Vec2::ZERO, Vec2::splat(5000.0)).into())];
     let center = Vec2::new(500.0, -3500.0);
     let parent = (
         n(&doc, 1),
@@ -1338,7 +1338,7 @@ fn test_an_oversized_petal_keeps_clear_of_kept_segments() {
         }
     };
     for (crossing, far_too, taken) in [(true, false, false), (true, true, false), (false, true, true)] {
-        let mut clear = Clear::new(&geometry, sons.iter());
+        let mut clear = Clear::new(&geometry, sons.iter().map(|(node, _)| *node));
         if crossing {
             clear.keep_segment(Vec2::new(50.0, -12_000.0), Vec2::new(50.0, -500.0));
         }
@@ -1418,11 +1418,11 @@ fn test_a_petals_line_must_not_cross_its_own_siblings() {
     use crate::flow::Rect;
     let doc = load(FAMILY).unwrap();
     let geometry = Boxes::of(&doc);
-    let wide = |i| (n(&doc, i), Rect::new(Vec2::ZERO, Vec2::new(600.0, 40.0)));
+    let wide = |i| (n(&doc, i), Rect::new(Vec2::ZERO, Vec2::new(600.0, 40.0)).into());
     let sons = [wide(2), wide(3)];
     // Node 4, FAMILY's third son, sits on node 1; it moves with the others.
     let moved = [wide(2), wide(3), wide(4)];
-    let clear = Clear::new(&geometry, moved.iter());
+    let clear = Clear::new(&geometry, moved.iter().map(|(node, _)| *node));
     let parent = (n(&doc, 1), Rect::new(Vec2::ZERO, Vec2::new(100.0, 40.0)));
     let center = Vec2::new(50.0, 20.0);
     let up = -std::f32::consts::FRAC_PI_2;
@@ -1430,7 +1430,7 @@ fn test_a_petals_line_must_not_cross_its_own_siblings() {
     assert!(tight.is_none(), "the line to the first runs through the second");
     let laid = arrangement(&clear, parent, center, 700.0, up, 90f32.to_radians(), &sons)
         .expect("control: 90° apart, nothing crosses");
-    assert_eq!(laid.len(), 2);
+    assert_eq!(laid.0.len(), 2);
 }
 
 /// **A flower tries the circle's rotations before any fan** (review of
@@ -1485,6 +1485,7 @@ fn test_a_flower_turns_the_circle_before_it_fans() {
 fn test_a_flower_takes_the_smallest_radius_first() {
     use crate::edit_handlers::{arrangement, regular_flower, Clear, FLOWER_RADIUS_STEP};
     use crate::flow::Rect;
+    use crate::projection::Footprint;
     let text = format!(
         r#"{},{{"id":7,"channel":1,"position":[0,0]}},{{"id":8,"channel":2,"position":[0,0]}}]}}"#,
         FAMILY.strip_suffix("]}").expect("FAMILY ends its list")
@@ -1499,11 +1500,11 @@ fn test_a_flower_takes_the_smallest_radius_first() {
         n(&doc, 8),
         Rect::new(Vec2::new(0.0, 120.0), Vec2::new(60.0, 20.0)),
     );
-    let sons: Vec<(NodeId, Rect)> = [2, 3, 4]
+    let sons: Vec<(NodeId, Footprint)> = [2, 3, 4]
         .iter()
-        .map(|&i| (n(&doc, i), Rect::new(Vec2::ZERO, Vec2::new(100.0, 40.0))))
+        .map(|&i| (n(&doc, i), Rect::new(Vec2::ZERO, Vec2::new(100.0, 40.0)).into()))
         .collect();
-    let clear = Clear::new(&geometry, sons.iter());
+    let clear = Clear::new(&geometry, sons.iter().map(|(node, _)| *node));
     let parent = (n(&doc, 1), Rect::new(Vec2::ZERO, Vec2::new(100.0, 40.0)));
     let center = Vec2::new(50.0, 20.0);
     let circle = |r: f32, turn: f32| {
@@ -1526,7 +1527,7 @@ fn test_a_flower_takes_the_smallest_radius_first() {
         "precondition: the circle is clear at 160"
     );
     let laid = regular_flower(&clear, parent, center, 140.0, &sons).expect("a clear arrangement");
-    let at: Vec<Vec2> = laid.iter().map(|petal| petal.center()).collect();
+    let at: Vec<Vec2> = laid.iter().map(|petal| petal.rect.center()).collect();
     for petal in &at {
         assert!(
             ((*petal - center).length() - 140.0).abs() < 1e-3,
@@ -1698,36 +1699,35 @@ fn test_a_layout_places_no_node_over_another() {
 /// (owner, on #250). A node sits under the left end of node 1's row:
 /// straight below is blocked, and one [`CLEAR_STEP`] right is clear, so
 /// the row stays at its depth, shifted right, its spacing kept, and the
-/// rows below follow their parents.
+/// rows below follow their parents. The row is two nodes: with a third, the
+/// step right would leave the last one's line too little room above it.
 ///
-/// Control: a search that only stepped down put the row one step lower.
+/// Controls: a search that only stepped down put the row one step lower;
+/// so does one that tries every depth before a step to the side.
 ///
 /// [`CLEAR_STEP`]: crate::edit_handlers::CLEAR_STEP
 #[test]
 fn test_a_blocked_cascade_row_moves_whole_sideways_before_down() {
     use crate::edit_handlers::{CLEAR_STEP, ROW_GAP};
-    let blocked = format!(
-        r#"{},{{"id":9,"channel":1,"position":[-200,120]}}]}}"#,
-        FAMILY.strip_suffix("]}").expect("FAMILY ends its list")
+    let blocked = FAMILY.replace(
+        r#"{"id":4,"parent":1,"channel":2,"position":[10,10]}"#,
+        r#"{"id":9,"channel":1,"position":[-130,120]}"#,
     );
+    assert_ne!(blocked, FAMILY, "precondition: node 9 for node 4");
     let mut doc = load(&blocked).unwrap();
     let one = n(&doc, 1);
     let cascade = edit(r#"{"id":"c","name":"C","reach":"self","target":"node","handler":"cascade"}"#);
     run(&mut doc, &cascade, &[one]).unwrap();
     let at = |i| node(&doc, i).1.position;
     let row = 40.0 + ROW_GAP;
-    let left = 50.0 - (3.0 * 100.0 + 2.0 * 40.0) / 2.0 + CLEAR_STEP;
+    let left = 50.0 - (2.0 * 100.0 + 40.0) / 2.0 + CLEAR_STEP;
     assert_eq!(
-        [at(2), at(3), at(4)],
-        [
-            Vec2::new(left, row),
-            Vec2::new(left + 140.0, row),
-            Vec2::new(left + 280.0, row)
-        ],
+        [at(2), at(3)],
+        [Vec2::new(left, row), Vec2::new(left + 140.0, row)],
         "the whole row, one step right, at its own depth"
     );
     assert_eq!(at(5), Vec2::new(left, 2.0 * row), "node 2's row follows it");
-    let moved: Vec<NodeId> = [2, 3, 4, 5, 6].iter().map(|&i| n(&doc, i)).collect();
+    let moved: Vec<NodeId> = [2, 3, 5, 6].iter().map(|&i| n(&doc, i)).collect();
     assert!(overlaps(&doc, &moved).is_empty());
 }
 
@@ -1739,6 +1739,10 @@ impl crate::projection::Geometry for Counting<'_> {
         self.1.set(self.1.get() + 1);
         self.0.node_rect(node)
     }
+    fn footprint(&self, node: NodeId) -> Option<crate::projection::Footprint> {
+        self.1.set(self.1.get() + 1);
+        self.0.footprint(node)
+    }
     fn section_box(&self, section: NodeId) -> Option<(Vec2, &std::sync::Arc<crate::flow::ShapedBox>)> {
         self.0.section_box(section)
     }
@@ -1748,9 +1752,9 @@ impl crate::projection::Geometry for Counting<'_> {
     fn label_pos(&self, label: NodeId) -> Option<Vec2> {
         self.0.label_pos(label)
     }
-    fn nodes_meeting(&self, rect: crate::flow::Rect) -> Vec<NodeId> {
+    fn footprints_meeting(&self, rect: crate::flow::Rect) -> Vec<NodeId> {
         self.1.set(self.1.get() + 1);
-        self.0.nodes_meeting(rect)
+        self.0.footprints_meeting(rect)
     }
 }
 
@@ -1874,10 +1878,10 @@ fn test_a_line_is_read_in_at_most_64_pieces_and_a_longer_one_not_at_all() {
     let boxes = Boxes::of(&doc);
     let geometry = Counting(&boxes, std::cell::Cell::new(0));
     let size = Vec2::new(100.0, 40.0);
-    let sons = [(n(&doc, 2), Rect::new(Vec2::ZERO, size))];
+    let sons = [(n(&doc, 2), Rect::new(Vec2::ZERO, size).into())];
     // Node 1's other sons sit on it; they are not what is measured.
     let moved = [sons[0], (n(&doc, 3), sons[0].1), (n(&doc, 4), sons[0].1)];
-    let clear = Clear::new(&geometry, moved.iter());
+    let clear = Clear::new(&geometry, moved.iter().map(|(node, _)| *node));
     let parent = (n(&doc, 1), Rect::new(Vec2::ZERO, size));
     let center = Vec2::new(50.0, 20.0);
     let up = -std::f32::consts::FRAC_PI_2;

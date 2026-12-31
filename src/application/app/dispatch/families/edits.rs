@@ -95,7 +95,7 @@ impl Geometry for Undrawn {
     fn label_pos(&self, _: NodeId) -> Option<Vec2> {
         None
     }
-    fn nodes_meeting(&self, _: Rect) -> Vec<NodeId> {
+    fn footprints_meeting(&self, _: Rect) -> Vec<NodeId> {
         Vec::new()
     }
 }

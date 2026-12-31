@@ -165,7 +165,7 @@ fn move_to(p: &mut Projected, id: u32, to: Vec2) {
 }
 
 /// The connector of node `id`.
-fn path_of(p: &Projected, id: u32) -> NodeId {
+pub(super) fn path_of(p: &Projected, id: u32) -> NodeId {
     kid(&p.doc, ident(&p.doc, id), DocKind::Connector)
 }
 
@@ -201,7 +201,7 @@ fn hides_exactly(p: &Projected, path: NodeId, region: Rect) -> usize {
 }
 
 /// How many of `path`'s laid glyphs its layer leaves out.
-fn left_out(p: &Projected, path: NodeId) -> usize {
+pub(super) fn left_out(p: &Projected, path: NodeId) -> usize {
     inks(p.projector.laid(path).expect("laid")).len() - inks(&drawn(p, path)).len()
 }
 
