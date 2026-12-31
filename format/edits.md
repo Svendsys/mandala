@@ -311,10 +311,10 @@ across all of them; then the node stays where it belongs.
 
   A generation that draws nothing above its nodes' rectangles is at least
   80 units below the one above, or 20 below its rings where those reach
-  farther. Any other leaves at least 120 units clear between the lowest
+  farther. Any other leaves at least 80 units clear between the lowest
   the generation above draws and the highest it draws, so the lines pass
   above its rings, not behind them. The space grows with the widest
-  family: its outermost child is at least 45 units down for every 100 it
+  family: its outermost child is at least 35 units down for every 100 it
   is to the side, and far enough for its line to leave the bottom of its
   parent and enter its own top. That is enough for lines that choose
   their own sides; one whose `anchors` the map sets may still pass behind

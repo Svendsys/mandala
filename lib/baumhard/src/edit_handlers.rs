@@ -142,34 +142,32 @@ pub const ROW_GAP: f32 = 80.0;
 
 /// The clear space a cascade leaves at the least above a generation with
 /// rings, from the lowest the one above draws to the highest it draws: room
-/// for the lines, which are hidden behind a ring. A line runs straight on
-/// for up to a quarter of its length before it turns, so one to the end of a
-/// row dips deepest. At 120 the lines to a row of up to four such nodes as
-/// people draw stay clear of every sibling's rings (#339); a wider family
-/// has [`line_drop`].
-pub const LINE_CHANNEL: f32 = 120.0;
+/// for the lines, which are hidden behind a ring. As much as [`ROW_GAP`],
+/// which has a line come down to its child in one sweep; a wider family has
+/// [`line_drop`], which is what keeps its lines clear of the rings.
+pub const LINE_CHANNEL: f32 = 80.0;
 
 /// How far a cascade's family stands below its parent at the least, as a
 /// share of how far to the side its farthest child is ([`line_drop`]). A
-/// line has to come down steeply enough to pass above its siblings' rings,
-/// for which a third is enough; a little under a half has it come down in one
-/// sweep instead of along a flat shelf.
+/// line that comes down much flatter than this lies along a shelf above its
+/// siblings instead of coming down in one sweep.
 ///
-/// It, [`LINE_SPREAD`] and [`LINE_TURN`] are measured on the lines as they
-/// are drawn today: when their shape changes (#450), measure them again.
-pub const LINE_SLOPE: f32 = 0.45;
+/// It, [`LINE_CHANNEL`], [`LINE_SPREAD`] and [`LINE_TURN`] are measured on
+/// the lines as they are drawn, their ends leaning toward where they go
+/// (#450): when their shape changes, measure them again.
+pub const LINE_SLOPE: f32 = 0.35;
 
 /// How far to the side the outer lines of a family run on their first
 /// stretch, as a share of how far they come down from their parent's
 /// center: a node beside the parent that hangs lower stands clear of that.
-/// Lines leave a parent turned by at most this however far the row below
-/// is, so no drop clears such a node; only space beside it does.
+/// How far a line turns as it leaves a parent is bounded however far the row
+/// below is, so no drop clears such a node; only space beside it does.
 pub const LINE_SPREAD: f32 = 1.0;
 
 /// How far below the lowest node of its generation the next one stands at
 /// the least, as a share of how much lower that hangs than a node with a
 /// family.
-pub const LINE_TURN: f32 = 1.25;
+pub const LINE_TURN: f32 = 0.8;
 
 /// The most children a cascade of one generation without rings keeps
 /// [`ROW_GAP`] above, whatever their size.
@@ -598,7 +596,11 @@ pub fn row_gap(below: f32, above: f32) -> f32 {
 /// `parent` and `child` are the sizes of the two boxes, `parent`
 /// `None` for one with nothing beside it, whose sides are free.
 ///
-/// Measured on the lines as they are drawn today, like [`LINE_SLOPE`]. O(1).
+/// The side a line takes goes by the way between the two centers, so an end
+/// that leans changes nothing there, and [`LINE_SLOPE`] is measured with its
+/// ends leaning. For boxes as tall as wide it is the sides that need the
+/// most: a nearer row turns the outer lines into them, whatever their
+/// shape. O(1).
 pub fn line_drop(aside: f32, parent: Option<Vec2>, child: Vec2) -> f32 {
     let between = |size: Vec2| match size.x > 0.0 {
         true => aside * size.y / size.x,
