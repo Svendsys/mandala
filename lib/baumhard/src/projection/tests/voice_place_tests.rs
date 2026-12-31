@@ -22,7 +22,7 @@ use crate::projection::stages::glyph_ink;
 use crate::projection::tests::maps::{ident, kid, kids, load_map, merged, node, text_section};
 use crate::projection::tests::support::Projected;
 use crate::projection::tests::voice_tests::{aside, edit, line, link, nearest, pair, voices, Voice};
-use crate::projection::voice::LOOKED;
+use crate::projection::voice::{LINE_AIR, LOOKED};
 use crate::projection::Layer;
 
 /// The link of the node numbered `id`.
@@ -33,6 +33,15 @@ fn link_of(p: &Projected, id: u32) -> NodeId {
 /// The boxes of the texts `voice` draws.
 fn texts(voice: &Voice) -> Vec<Rect> {
     voice.boxes().split_off(voice.beats.len())
+}
+
+/// The size of the glyphs of [`company`]'s lines.
+const SIZE: f32 = 20.0;
+
+/// `boxes` with the air the texts of [`company`]'s voices wish for from a
+/// line drawn whole.
+fn aired(boxes: &[Rect]) -> Vec<Rect> {
+    boxes.iter().map(|r| r.grown(LINE_AIR * SIZE)).collect()
 }
 
 /// The point where the way from the center of `r` toward `dir`, of length
@@ -106,7 +115,7 @@ fn test_voice_faces_the_node_it_names() {
 /// and node 6, node 3's parent, and node 7, alone.
 fn company() -> Value {
     let far = |to: u32| {
-        json!({"links": [{"to": to, "size": 20.0, "spacing": 4.0, "far": true,
+        json!({"links": [{"to": to, "size": SIZE, "spacing": 4.0, "far": true,
         "label": {"spans": [{"text": "and"}]}}]})
     };
     let ring = json!({"frame": {"fit": "repeat", "rings": [{"size": 0.1, "spans": [{"text": "■ "}]}]}});
@@ -483,12 +492,13 @@ fn crossed() -> Value {
 /// **No line runs through a voice's words** (B64.7): a line of dots drawn
 /// whole between two nodes elsewhere, swept over the words and the label
 /// of node 1's voice and slanted across them, runs through neither, nor
-/// between two of its dots over either, and both are whole; it is where it
+/// between two of its dots over either, nor, but for a place looked for in
+/// vain, nearer than their air (#450), and both are whole; it is where it
 /// was with no voice there. Over the voice's trail it moves nothing, and
 /// once it is gone the voice is where it was.
 ///
 /// Controls, each seen red: the lines not asked for; only the dots' own
-/// ink asked for; the trail's beats asked for too.
+/// ink asked for; the trail's beats asked for too; no air asked for.
 #[test]
 fn test_voice_no_line_runs_through_its_words() {
     let mut p = Projected::new(load_map(crossed()));
@@ -496,7 +506,7 @@ fn test_voice_no_line_runs_through_its_words() {
     let alone = voices(&p, path)[0].clone();
     let own = texts(&alone);
     let words = alone.words.as_ref().expect("its words").1;
-    let (mut turned, mut stood) = (0, 0);
+    let (mut turned, mut stood, mut close) = (0, 0, 0);
     for slant in [0.0, 90.0] {
         for step in -10..=10 {
             let x = words.center().x + 0.12 * step as f32 * words.size.x;
@@ -509,8 +519,10 @@ fn test_voice_no_line_runs_through_its_words() {
                 (2, alone.said()),
                 "{name}: whole"
             );
+            let near = aired(&texts(&now));
             assert!(!struck(&p, &[whole], &texts(&now)), "{name}: struck out");
-            let was = struck(&p, &[whole], &own);
+            close += usize::from(struck(&p, &[whole], &near));
+            let was = struck(&p, &[whole], &aired(&own));
             assert!(was || !aside(&p, path, 0), "{name}: moved for nothing");
             (turned, stood) = (turned + usize::from(was), stood + usize::from(!was));
         }
@@ -519,6 +531,8 @@ fn test_voice_no_line_runs_through_its_words() {
         turned > 15 && stood > 5,
         "precondition: {turned} in the way, {stood} not"
     );
+    // The air is a wish: one place of all may be looked for in vain.
+    assert!(close <= 1, "nearer than their air: {close} times");
     let first = alone.beats[2].0;
     put(&mut p, 8, first.center() - Vec2::new(0.0, 300.0));
     put(&mut p, 9, first.center() + Vec2::new(0.0, 300.0));
@@ -543,9 +557,12 @@ fn test_voice_crosses_a_line_before_a_node_or_other_words() {
     let bare = Projected::new(load_map(company()));
     let own = texts(&voices(&bare, link(&bare))[0]);
     let of = own.iter().skip(1).fold(own[0], |a, b| a.union(b));
-    let free = of.origin.y - 3.0..of.origin.y + of.size.y + 3.0;
+    let air = 3.0 + LINE_AIR * SIZE;
+    let free = of.origin.y - air..of.origin.y + of.size.y + air;
     let mut map = company();
     let nodes = map["nodes"].as_array_mut().unwrap();
+    // Words high enough to fill what the lines leave free.
+    nodes[4]["links"][0]["size"] = json!(60.0);
     let mut rows = Vec::new();
     for i in 0..60 {
         let y = -300.0 + 10.0 * i as f32;

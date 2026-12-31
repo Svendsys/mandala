@@ -144,7 +144,7 @@ fn test_projection_a_path_leaves_and_arrives_square_and_passes_its_points() {
     // through a wave: up 30 a third of the way, down 30 two thirds.
     let (p0, p1) = (Vec2::ZERO, Vec2::new(300.0, 60.0));
     let via = [Vec2::new(0.0, -30.0), Vec2::new(0.0, 30.0)];
-    let curves = path_through((p0, Vec2::X, 0.0), (p1, -Vec2::X, 0.0), &via, 1.0);
+    let curves = path_through((p0, Vec2::X, 0.0), (p1, -Vec2::X, 0.0), &via, 1.0, None);
     assert_eq!(curves.len(), 3, "a cubic from each point to the next");
     assert!(
         degrees(curves[0].derivative(0.0), Vec2::X) < 0.01,
@@ -169,7 +169,7 @@ fn test_projection_a_path_leaves_and_arrives_square_and_passes_its_points() {
     }
     // With none, an S between two facing sides as deep as they are apart:
     // its handles reach 0.5523 of the 300 the far end lies on.
-    let s = path_through((p0, Vec2::X, 0.0), (p1, -Vec2::X, 0.0), &[], 1.0);
+    let s = path_through((p0, Vec2::X, 0.0), (p1, -Vec2::X, 0.0), &[], 1.0, None);
     let Curve::Cubic(_, c1, c2, _) = s[0] else { panic!("one cubic") };
     assert!(
         (c1 - Vec2::new(165.69, 0.0)).length() < 0.01,
@@ -181,7 +181,7 @@ fn test_projection_a_path_leaves_and_arrives_square_and_passes_its_points() {
     );
     // Each end runs straight for its own lead: 20 at the start, which a
     // fan holds out, and none at the end, which no other path shares.
-    let led = path_through((p0, Vec2::X, 20.0), (p1, -Vec2::X, 0.0), &[], 1.0);
+    let led = path_through((p0, Vec2::X, 20.0), (p1, -Vec2::X, 0.0), &[], 1.0, None);
     assert_eq!(
         led.first(),
         Some(&Curve::Line(p0, Vec2::new(20.0, 0.0))),
@@ -1145,7 +1145,7 @@ fn untangle_afresh(lanes: &[Lane]) -> Vec<f32> {
                 let curves = if lane.straight {
                     vec![Curve::Line(lane.start.0, lane.end.0)]
                 } else {
-                    path_through(lane.start, lane.end, &lane.via, h)
+                    path_through(lane.start, lane.end, &lane.via, h, lane.across)
                 };
                 sample(&curves, 0.25 * lane.width, CLEARANCE * lane.hold.max(lane.width))
             })
@@ -1178,6 +1178,7 @@ fn row_lanes(count: usize, wide: f32, straight: impl Fn(usize) -> bool) -> Vec<L
         .map(|k| Lane {
             start: (Vec2::ZERO, Vec2::Y, 4.0),
             hold: 0.0,
+            across: Some(Vec2::Y),
             end: (
                 Vec2::new(k as f32 * wide / count as f32 - 0.5 * wide, 400.0),
                 -Vec2::Y,
@@ -1224,6 +1225,7 @@ fn test_projection_untangle_answers_as_measuring_every_pair_each_round() {
                 Lane {
                     start: (Vec2::ZERO, leaves, 4.0),
                     hold: 0.0,
+                    across: Some(Vec2::Y),
                     end: (end, -Vec2::Y, 4.0),
                     via: if next() < 80.0 {
                         vec![Vec2::new((next() - 50.0) * 2.0, next() - 50.0)]
@@ -1267,6 +1269,7 @@ fn fanned_lanes(count: usize, wide: f32, hold: f32) -> Vec<Lane> {
             Lane {
                 start: (Vec2::ZERO, Vec2::from_angle(-turn).rotate(Vec2::Y), 4.0 + hold),
                 hold,
+                across: None,
                 end: (
                     Vec2::new(k as f32 * wide / (count - 1) as f32 - 0.5 * wide, 600.0),
                     -Vec2::Y,
@@ -1316,7 +1319,7 @@ fn test_projection_untangle_measures_again_only_what_it_moved() {
     let first: usize = lanes[2..]
         .iter()
         .map(|lane| {
-            let curves = path_through(lane.start, lane.end, &lane.via, 1.0);
+            let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.across);
             sample(&curves, 0.25 * lane.width, CLEARANCE * lane.hold.max(lane.width)).len()
         })
         .sum();
@@ -1375,6 +1378,7 @@ fn test_projection_untangle_work_does_not_grow_with_how_thin_a_lane_is() {
             let lane = |x: f32, width: f32| Lane {
                 start: (at(x, 0.0), at(0.0, 1.0), 4.0),
                 hold: 0.0,
+                across: None,
                 end: (at(x, 2000.0), -at(0.0, 1.0), 4.0),
                 via: Vec::new(),
                 width,
@@ -1421,6 +1425,7 @@ fn test_projection_untangle_measures_a_point_only_against_lanes_near_it() {
         let lane = |x: f32, width: f32| Lane {
             start: (Vec2::ZERO, Vec2::Y, 4.0),
             hold: 20.0,
+            across: None,
             end: (Vec2::new(x, 2000.0), -Vec2::Y, 4.0),
             via: Vec::new(),
             width,
@@ -1508,6 +1513,7 @@ fn coincident_lanes() -> Vec<Lane> {
     let lane = |width: f32, lead: f32| Lane {
         start: (Vec2::ZERO, Vec2::Y, lead + 3.2),
         hold: 3.2,
+        across: None,
         end: (Vec2::new(0.0, 5000.0), -Vec2::Y, lead),
         via: Vec::new(),
         width,
@@ -1538,6 +1544,7 @@ fn test_projection_untangle_stops_when_no_round_can_part_its_paths() {
     three.push(Lane {
         start: (Vec2::new(-1000.0, 0.0), Vec2::Y, 4.0),
         hold: 3.2,
+        across: None,
         end: (Vec2::new(-3000.0, 4000.0), -Vec2::Y, 4.0),
         via: Vec::new(),
         width: 3.457,
@@ -1548,7 +1555,7 @@ fn test_projection_untangle_stops_when_no_round_can_part_its_paths() {
         let first: usize = lanes
             .iter()
             .map(|lane| {
-                let curves = path_through(lane.start, lane.end, &lane.via, 1.0);
+                let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.across);
                 sample(&curves, 0.25 * lane.width, CLEARANCE * lane.hold.max(lane.width)).len()
             })
             .sum();
@@ -1583,6 +1590,7 @@ fn test_projection_untangle_stops_when_no_round_can_part_its_paths() {
                 Lane {
                     start: (Vec2::ZERO, leaves, 4.0),
                     hold: 0.0,
+                    across: Some(Vec2::Y),
                     end: (end, -Vec2::Y, 4.0),
                     via: if next() < 80.0 {
                         vec![Vec2::new((next() - 50.0) * 2.0, next() - 50.0)]
@@ -1604,7 +1612,7 @@ fn test_projection_untangle_stops_when_no_round_can_part_its_paths() {
                 let curves = if lane.straight {
                     vec![Curve::Line(lane.start.0, lane.end.0)]
                 } else {
-                    path_through(lane.start, lane.end, &lane.via, h)
+                    path_through(lane.start, lane.end, &lane.via, h, lane.across)
                 };
                 sample(&curves, 0.25 * lane.width, CLEARANCE * lane.hold.max(lane.width))
             })
@@ -1799,6 +1807,7 @@ fn test_projection_a_lanes_fixed_samples_are_in_every_round() {
         let lane = Lane {
             start: (at, turn(next()).rotate(Vec2::Y), next() * length / 100.0),
             hold,
+            across: None,
             end: (
                 at + turn(next()).rotate(Vec2::Y) * length,
                 turn(next()).rotate(-Vec2::Y),
@@ -1810,7 +1819,7 @@ fn test_projection_a_lanes_fixed_samples_are_in_every_round() {
             band: None,
         };
         let fixed = fixed_samples(&lane);
-        let curves = path_through(lane.start, lane.end, &lane.via, 1.0);
+        let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.across);
         let first = match curves.first() {
             Some(lead @ Curve::Line(..)) => sample(&[*lead], 0.25 * width, skip).len(),
             _ => 0,
@@ -1824,7 +1833,7 @@ fn test_projection_a_lanes_fixed_samples_are_in_every_round() {
         }
         for k in 0..=12 {
             let taken: rustc_hash::FxHashSet<(u32, u32)> = sample(
-                &path_through(lane.start, lane.end, &lane.via, 0.5_f32.powi(k)),
+                &path_through(lane.start, lane.end, &lane.via, 0.5_f32.powi(k), None),
                 0.25 * width,
                 skip,
             )
@@ -1878,7 +1887,7 @@ fn test_projection_fixed_samples_keeps_its_rounding_margin_back() {
     let long = 1.345_589_2_f32;
     let taken = |lane: &Lane, k: i32| {
         sample(
-            &path_through(lane.start, lane.end, &lane.via, 0.5_f32.powi(k)),
+            &path_through(lane.start, lane.end, &lane.via, 0.5_f32.powi(k), None),
             step,
             CLEARANCE * lane.hold.max(lane.width),
         )
@@ -1890,13 +1899,14 @@ fn test_projection_fixed_samples_keeps_its_rounding_margin_back() {
         let mut lane = Lane {
             start: (Vec2::ZERO, Vec2::ZERO, 0.0),
             hold: 0.0,
+            across: None,
             end: (Vec2::new(span + long * lead, 0.0), Vec2::new(-long, 0.0), lead),
             via: Vec::new(),
             width,
             straight: false,
             band: None,
         };
-        let curves = path_through(lane.start, lane.end, &lane.via, 1.0);
+        let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.across);
         let [Curve::Cubic(a, b, c, d), last @ Curve::Line(..)] = curves[..] else {
             panic!("precondition: case {case} is one cubic and a last lead: {curves:?}");
         };
@@ -1998,13 +2008,14 @@ fn test_projection_fixed_samples_keeps_a_margin_for_each_curve() {
     let mut lane = Lane {
         start: (Vec2::ZERO, Vec2::X, far),
         hold: 0.0,
+        across: None,
         end: (end, Vec2::new(-3.0, 0.0), far),
         via,
         width,
         straight: false,
         band: None,
     };
-    let curves = path_through(lane.start, lane.end, &lane.via, 1.0);
+    let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.across);
     let Some((last @ Curve::Line(..), before)) = curves.split_last() else {
         panic!("precondition: the lane ends on a last lead");
     };
@@ -2023,7 +2034,7 @@ fn test_projection_fixed_samples_keeps_a_margin_for_each_curve() {
     }
     for k in 1..=12 {
         assert_eq!(
-            path_through(lane.start, lane.end, &lane.via, 0.5_f32.powi(k)),
+            path_through(lane.start, lane.end, &lane.via, 0.5_f32.powi(k), None),
             curves,
             "precondition: the curves are the same at share 2^-{k}"
         );
@@ -2042,7 +2053,7 @@ fn test_projection_fixed_samples_keeps_a_margin_for_each_curve() {
     let allowed = 3.0 * f64::from(far) / 65_536.0 + cubics as f64 * 3.0 * f64::from(step);
     let taken = |lane: &Lane, k: i32| {
         sample(
-            &path_through(lane.start, lane.end, &lane.via, 0.5_f32.powi(k)),
+            &path_through(lane.start, lane.end, &lane.via, 0.5_f32.powi(k), None),
             step,
             CLEARANCE * lane.hold.max(lane.width),
         )
@@ -2080,6 +2091,7 @@ fn test_projection_fixed_samples_keeps_a_margin_for_each_curve() {
     );
     let nearer = Lane {
         hold: hold * (1.0 - 2f32.powi(-12)),
+        across: None,
         ..lane.clone()
     };
     for (lane, clear) in [(&lane, false), (&nearer, true)] {
@@ -2109,6 +2121,7 @@ fn overreaching_lane(across: f32, leaves: Vec2) -> Lane {
     Lane {
         start: (Vec2::ZERO, leaves, 0.5),
         hold: 0.0,
+        across: None,
         end: (Vec2::new(across, 0.0), Vec2::X, 2.0),
         via: Vec::new(),
         width: 1.0,
@@ -2133,14 +2146,14 @@ fn test_projection_fixed_samples_reads_no_last_lead_past_a_skipped_curve() {
     let step = 0.25;
     let taken = |lane: &Lane, k: i32| {
         sample(
-            &path_through(lane.start, lane.end, &lane.via, 0.5_f32.powi(k)),
+            &path_through(lane.start, lane.end, &lane.via, 0.5_f32.powi(k), None),
             step,
             CLEARANCE * lane.hold.max(lane.width),
         )
     };
     let same = |p: &Vec2, q: &Vec2| p.x.to_bits() == q.x.to_bits() && p.y.to_bits() == q.y.to_bits();
     let lane = overreaching_lane(1.2e19, -Vec2::X);
-    let curves = path_through(lane.start, lane.end, &lane.via, 1.0);
+    let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.across);
     let [_, Curve::Cubic(_, b, c, _), last @ Curve::Line(..)] = curves[..] else {
         panic!("precondition: a lead, one cubic and a last lead: {curves:?}");
     };
@@ -2171,7 +2184,7 @@ fn test_projection_fixed_samples_reads_no_last_lead_past_a_skipped_curve() {
     // A lane under half as long, its polygon a hundredth under the bound:
     // every round walks its cubic, and its last lead is read.
     let lane = overreaching_lane(5.7e18, -Vec2::X);
-    let curves = path_through(lane.start, lane.end, &lane.via, 1.0);
+    let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.across);
     let last = curves[2];
     let fixed = fixed_samples(&lane);
     assert!(
@@ -2211,7 +2224,7 @@ fn test_projection_fixed_samples_holds_its_bound_on_a_curves_polygon() {
     let step = 0.25;
     let taken = |lane: &Lane, k: i32| {
         sample(
-            &path_through(lane.start, lane.end, &lane.via, 0.5_f32.powi(k)),
+            &path_through(lane.start, lane.end, &lane.via, 0.5_f32.powi(k), None),
             step,
             CLEARANCE * lane.hold.max(lane.width),
         )
@@ -2220,6 +2233,7 @@ fn test_projection_fixed_samples_holds_its_bound_on_a_curves_polygon() {
     let lane_to = |end: (Vec2, Vec2, f32)| Lane {
         start: (Vec2::ZERO, Vec2::ZERO, 0.0),
         hold: 0.0,
+        across: None,
         end,
         via: Vec::new(),
         width: 1.0,
@@ -2228,7 +2242,7 @@ fn test_projection_fixed_samples_holds_its_bound_on_a_curves_polygon() {
     };
     // The polygon as the stop reckons it.
     let polygon = |lane: &Lane| {
-        let curves = path_through(lane.start, lane.end, &lane.via, 1.0);
+        let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.across);
         let [Curve::Cubic(a, b, c, d), last @ Curve::Line(..)] = curves[..] else {
             panic!("precondition: one cubic and a last lead: {curves:?}");
         };
@@ -2306,6 +2320,7 @@ fn test_projection_untangle_answers_as_its_rounds_beside_a_skipped_curve() {
     let near = |x: f32, turn: f32| Lane {
         start: (Vec2::ZERO, Vec2::from_angle(turn).rotate(Vec2::Y), 4.0),
         hold: 0.0,
+        across: None,
         end: (Vec2::new(x, 20.0), -Vec2::Y, 4.0),
         via: Vec::new(),
         width: 3.0,
@@ -2393,6 +2408,7 @@ fn test_projection_untangle_takes_every_round_on_two_paths_that_meet_along_their
     let lane = |width: f32, end: f32| Lane {
         start: (Vec2::ZERO, Vec2::Y, 44.0),
         hold: 40.0,
+        across: None,
         end: (Vec2::new(0.0, end), -Vec2::Y, 2.0 * width),
         via: Vec::new(),
         width,
@@ -2402,7 +2418,7 @@ fn test_projection_untangle_takes_every_round_on_two_paths_that_meet_along_their
     let lanes = [lane(3.457, 5000.0), lane(0.144, 2500.0)];
     let curves: usize = lanes
         .iter()
-        .map(|l| path_through(l.start, l.end, &l.via, 1.0).len())
+        .map(|l| path_through(l.start, l.end, &l.via, 1.0, None).len())
         .sum();
     let (handles, [rounds, gridded, _, _]) = untangle_counted(&lanes);
     assert_eq!(handles, [1.0, 1.0], "the first round's curves kept");
@@ -2434,6 +2450,7 @@ fn test_projection_untangle_keeps_one_stamp_a_lane_on_a_very_wide_side() {
             Lane {
                 start: (at, Vec2::Y, 4.0),
                 hold: 0.0,
+                across: None,
                 end: (at + Vec2::new(0.0, 30.0), -Vec2::Y, 4.0),
                 via: Vec::new(),
                 width: 3.0,

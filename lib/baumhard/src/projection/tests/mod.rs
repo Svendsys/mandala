@@ -70,6 +70,9 @@ mod side_by_side_tests;
 mod steps_tests;
 /// The projected document and the oracle's check.
 pub mod support;
+/// Lines that leave toward where they go, in one gesture (#450).
+#[cfg(test)]
+mod toward_tests;
 /// Far voices: what a far line draws at its ends (#421).
 #[cfg(test)]
 mod voice_place_tests;

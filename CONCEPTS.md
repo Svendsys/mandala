@@ -1952,7 +1952,12 @@ the layers to learn what the document is, and nothing flows back.
   points, one cubic between each two. The paths that leave one side of
   a node share its midpoint, fanned by the turn that clears their first
   glyphs, at most 40°, and held out past the point where the cap leaves
-  them too close (`Projector::junctions`, keyed by node and side). Along
+  them too close (`Projector::junctions`, keyed by node and side). None
+  leaves away from where it goes (`geometry::range`), one whose way is
+  much further aside than ahead leans toward it at both ends
+  (`geometry::lean`), and between two facing sides a handle stops short
+  of the room ahead, so no line runs back (`geometry::path_through`,
+  #450). Along
   their whole length they keep clear of each other: two that would come
   too near turn toward their other ends sooner (`geometry::untangle`).
   Those between the same two sides of the same two nodes run side by side

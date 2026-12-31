@@ -67,6 +67,11 @@ const WORDS_GAP: f32 = 0.4;
 /// box is mostly leading.
 const WORDS_HIGH: f32 = 0.75;
 
+/// The air a voice's texts wish for from a line drawn whole, as a share of
+/// the size of its glyphs (#450): nearer, the line reads as touching them.
+/// No more than the air they keep from all else, which is at least this.
+pub(crate) const LINE_AIR: f32 = 0.5;
+
 /// The least the way a trail leans to goes outward from its side, as the
 /// cosine of the angle between them.
 const LEAST_OUTWARD: f32 = 0.35;

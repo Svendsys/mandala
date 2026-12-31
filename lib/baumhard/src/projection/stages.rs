@@ -1607,21 +1607,68 @@ impl Projector {
                         _ => None,
                     })
                     .collect();
+                // Its control points, from here on.
+                let onward = |m: &FanEnd| -> Vec<Vec2> {
+                    let mut via = m.4.clone();
+                    if m.1 == 1 {
+                        via.reverse();
+                    }
+                    via
+                };
                 // A straight path leaves in its one segment's direction,
                 // which no fan turns: the others fan round it.
-                let member = |m: &FanEnd| geometry::FanMember {
-                    spread: m.2.spread,
-                    clear: m.2.clear,
-                    fixed: m.5.then(|| geometry::turn_to(m.2.normal, m.3.point - m.2.point)),
-                    chord: m.2.point.distance(m.3.point),
+                let bands = bands_of(key.0, &fan);
+                let band_of = |m: &FanEnd| bands.binary_search_by_key(&far_side(&m.3), |b| b.far).ok();
+                // Where a path goes from here: its other end, or the first of its
+                // own control points; and the turn it runs in there.
+                let next = |m: &FanEnd| -> [Vec2; 2] {
+                    let mut knots = geometry::knots(m.2.point, m.3.point, &onward(m));
+                    knots.push(m.3.point - m.3.normal);
+                    [knots[1], knots[2]]
                 };
-                let hold = geometry::fan_hold(&fan.iter().map(member).collect::<Vec<_>>());
+                let ranged = |m: &FanEnd| {
+                    let ([first, then], from) = (next(m), m.2.point);
+                    let to = |v: Vec2| geometry::turn_to(m.2.normal, v);
+                    geometry::range(
+                        to(first - from),
+                        to(then - if m.4.is_empty() { first } else { from }),
+                    )
+                };
                 // Whether a path is a line of words, and one of them is (#431).
                 let words = |p: &NodeId| match at(p) {
                     Some(UnitBody::Line(line)) => line.end_air().is_some(),
                     _ => false,
                 };
                 let worded = fan.iter().any(|m| words(&m.0));
+                let alone = fan.len() == 1;
+                // How far ahead of its side a fan may hold a path out that goes
+                // on to a side facing it.
+                let room = |m: &FanEnd| {
+                    let way = m.3.point - m.2.point;
+                    let across = facing(&m.2, &m.3).filter(|_| m.4.is_empty())?;
+                    Some(geometry::hold_room(
+                        way.length(),
+                        way.dot(across) - m.2.lead - m.3.lead,
+                        worded,
+                    ))
+                };
+                let member = |m: &FanEnd| geometry::FanMember {
+                    spread: m.2.spread,
+                    clear: m.2.clear,
+                    fixed: m.5.then(|| geometry::turn_to(m.2.normal, m.3.point - m.2.point)),
+                    chord: m.2.point.distance(m.3.point),
+                    range: ranged(m),
+                    lean: match facing(&m.2, &m.3).filter(|_| m.4.is_empty()) {
+                        Some(across) => {
+                            let to = m.3.point + m.3.normal * m.3.lead - m.2.point - m.2.normal * m.2.lead;
+                            geometry::lean(to.dot(across), across.perp_dot(to), alone && worded)
+                        }
+                        None => 0.0,
+                    },
+                    room: room(m),
+                    band: band_of(m),
+                };
+                let hold = geometry::fan_hold(&fan.iter().map(member).collect::<Vec<_>>());
                 // In the order each turns toward its other end's lead, seen
                 // from where the fan's leads end: the way their curves run;
                 // a straight path by the turn it leaves in.
@@ -1639,8 +1686,11 @@ impl Projector {
                 } else {
                     lead + hold
                 };
-                let bands = bands_of(key.0, &fan);
-                let band_of = |m: &FanEnd| bands.binary_search_by_key(&far_side(&m.3), |b| b.far).ok();
+                // Nor from past where a path between facing sides is held to.
+                let reach = fan
+                    .iter()
+                    .filter_map(room)
+                    .fold(reach, |r, room| r.min(lead + room));
                 // The lines between the same two sides, in the band or not, turn
                 // toward the other by one lead, the longest of theirs; which
                 // of them comes first their ids say, the other way round at
@@ -1662,8 +1712,8 @@ impl Projector {
                 // that it bends to. Which of two such sets of lines comes
                 // first where they tie, the first line of each says.
                 let lean = |m: &FanEnd| {
-                    let point = if m.1 == 0 { m.4.first() } else { m.4.last() };
-                    point.map(|p| geometry::turn_to(m.2.normal, *p - (m.2.point + m.2.normal * reach)))
+                    let from = m.2.point + m.2.normal * reach;
+                    (!m.4.is_empty()).then(|| geometry::turn_to(m.2.normal, next(m)[0] - from))
                 };
                 fan.sort_by(|a, b| {
                     let (x, y) = (order(a), order(b));
@@ -1679,7 +1729,7 @@ impl Projector {
                     let between = || group(a).cmp(&group(b)).then_with(bent).then_with(ids);
                     x.total_cmp(&y).then_with(between)
                 });
-                let turns = geometry::fan(&fan.iter().map(member).collect::<Vec<_>>());
+                let turns = geometry::fan(&fan.iter().map(member).collect::<Vec<_>>(), worded);
                 // Each band leaves midway between its first and its last.
                 let places: Vec<Option<(usize, [f32; 2])>> = fan
                     .iter()
@@ -1704,11 +1754,8 @@ impl Projector {
                         ),
                         hold,
                         end: (m.3.point, m.3.normal, m.3.lead),
-                        via: if m.1 == 0 {
-                            m.4.clone()
-                        } else {
-                            m.4.iter().rev().copied().collect()
-                        },
+                        via: onward(m),
+                        across: facing(&m.2, &m.3),
                         width: match words(&m.0) {
                             true => m.2.clear / geometry::CLEARANCE,
                             false => 0.5 * m.2.lead,
@@ -2705,7 +2752,8 @@ impl Projector {
     /// way ([`FarState::still`]), which nothing leaned here changes. And,
     /// as the weakest wish, of the lines drawn whole, wherever their ends
     /// are ([`Projector::whole`]): of the ways that meet the least of all
-    /// else, the first with the fewest texts a line runs through. Those
+    /// else, the first with the fewest texts a line runs through or, less
+    /// of a flaw, runs close by ([`voice::LINE_AIR`], #450). Those
     /// lines are laid by nothing leaned here either.
     ///
     /// The ways past the first the node's voices try are bounded together
@@ -2816,13 +2864,19 @@ impl Projector {
                 });
                 voice::TEXT_MET * met.count()
             };
-            // How many of its texts a line drawn whole runs through, and what
-            // asking costs. Each lies in what was looked at above.
+            // How its texts stand to the lines drawn whole, and what asking
+            // costs: for each, two where a line runs through it, one where
+            // one only comes nearer than [`voice::LINE_AIR`] (#450). Each
+            // lies in what was looked at above.
             let struck = |covers: &[voice::Cover]| {
                 let texts = covers.iter().filter(|c| c.text);
                 texts.fold((0, 0), |(struck, held), text| {
+                    let (near, looked) = self.whole.through(text.rect.grown(voice::LINE_AIR * points));
+                    if !near {
+                        return (struck, held + looked);
+                    }
                     let (through, more) = self.whole.through(text.rect);
-                    (struck + usize::from(through), held + more)
+                    (struck + 1 + usize::from(through), held + looked + more)
                 })
             };
             // With no try left it goes its own way, whatever is there.
@@ -3043,8 +3097,14 @@ fn line_way(
         (end.point, ways[1], end.lead + fans[1].hold),
         via,
         fans[0].handles.min(fans[1].handles),
+        facing(start, end),
     );
     (curves, Vec::new())
+}
+
+/// The normal of `here`'s side, where `there`'s faces it.
+fn facing(here: &Attach, there: &Attach) -> Option<Vec2> {
+    (here.normal.dot(there.normal) < -0.5).then_some(here.normal)
 }
 
 /// The way out of a node where a path attaches, `turn` from the normal.
@@ -3068,6 +3128,7 @@ fn band_middle(
         (end.point, turned(end, b.turn), b.lead),
         &[],
         room.handles * bend,
+        facing(start, end),
     );
     Some((a, middle, room))
 }

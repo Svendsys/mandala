@@ -1690,6 +1690,7 @@ fn test_the_untangle_ceiling_is_overshot_by_one_lane_at_most() {
         .map(|k| Lane {
             start: (Vec2::new(k as f32, 0.0), Vec2::Y, 0.0),
             hold: 0.0,
+            across: None,
             end: (Vec2::new(k as f32, 2000.0), -Vec2::Y, 0.0),
             via: Vec::new(),
             width: 0.01,

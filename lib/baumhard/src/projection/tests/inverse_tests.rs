@@ -94,6 +94,7 @@ fn test_knots_are_the_points_path_through_passes() {
             (end, Vec2::new(-1.0, 0.0), lead),
             &via,
             1.0,
+            None,
         );
         let points = knots(start, end, &via);
         assert_eq!(points.len(), via.len() + 2);

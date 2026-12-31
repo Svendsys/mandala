@@ -67,6 +67,51 @@ const HANDLE_SHARE: f32 = 0.5523;
 /// the other paths that leave the same side (#296, rule 4).
 pub(crate) const SPLAY_CAP: f32 = 40.0 * std::f32::consts::PI / 180.0;
 
+/// The least share of an even fan's step a fan narrows to so that no path
+/// leaves away from where it goes (#450): half, and three quarters where one
+/// of them is a line of words, which a narrower step holds out much farther.
+const NARROWED: f32 = 0.5;
+const NARROWED_WORDS: f32 = 0.75;
+
+/// How a path leans toward its other end, where that lies far aside and
+/// little ahead (#450), all in radians. It leaves [`SHORT_OF_WAY`] short of
+/// the way there, so that its bend is spread over all of it, but never
+/// flatter than [`LEAN_CAP`], so that it still reads as leaving its side.
+/// It starts to lean where the way is [`SHALLOW`]'s first from the normal
+/// and leans in full from its second; past a way that runs level it leans
+/// less again, and no more once the other end lies as far behind as
+/// [`BEHIND`]'s second. A line of words alone on its side starts later, from
+/// [`SHALLOW_WORDS`]: where one of a fan arrives at a slant, it runs closer to
+/// its neighbors than its letters are tall.
+const SHORT_OF_WAY: f32 = 22.0 * std::f32::consts::PI / 180.0;
+const LEAN_CAP: f32 = 65.0 * std::f32::consts::PI / 180.0;
+const SHALLOW: (f32, f32) = (
+    56.0 * std::f32::consts::PI / 180.0,
+    74.0 * std::f32::consts::PI / 180.0,
+);
+const SHALLOW_WORDS: (f32, f32) = (
+    70.0 * std::f32::consts::PI / 180.0,
+    84.0 * std::f32::consts::PI / 180.0,
+);
+const BEHIND: (f32, f32) = (
+    90.0 * std::f32::consts::PI / 180.0,
+    110.0 * std::f32::consts::PI / 180.0,
+);
+
+/// How much of the room ahead, between two facing sides, one end's handle
+/// may take (#450): three quarters, as an S that never runs back can, and
+/// little over half on a shallow way, where more lays the middle of it level
+/// like a shelf. The hold of a fan takes no more than [`HELD_AHEAD`] of it,
+/// or [`HELD_AHEAD_WORDS`] where one of its paths is a line of words, whose
+/// letters need more to clear each other. Each is at least [`LEAST_AHEAD`] of
+/// the way to the other end, so that an end never turns a corner where there
+/// is no room at all.
+const HANDLE_AHEAD: f32 = 0.75;
+const HANDLE_AHEAD_SHALLOW: f32 = 0.55;
+const HELD_AHEAD: f32 = 0.5;
+const HELD_AHEAD_WORDS: f32 = 0.75;
+const LEAST_AHEAD: f32 = 0.05;
+
 /// The turn between two paths that leave one point at which their first
 /// glyphs clear each other by `gap` (#296, rule 4), for glyphs `size`
 /// across whose first sits its end gap, `gap`, from the point: its
@@ -89,15 +134,23 @@ pub(crate) fn spread(gap: f32, size: f32) -> f32 {
 /// (`spread`), how far apart their first glyphs' centers must be to clear
 /// side by side or across a slope (`clear`), and, for a straight path,
 /// the turn from the normal its one segment leaves in, which no fan
-/// changes (`fixed`); and the straight line from its end here to its
-/// other end (`chord`), a quarter of which is as far as it can be held
-/// out, as a lead is ([`path_through`]).
+/// changes (`fixed`); the straight line from its end here to its other end
+/// (`chord`), a quarter of which is as far as it can be held out, as a lead
+/// is ([`path_through`]); the turns that do not lead away from where it goes
+/// (`range`, [`range`]) and the one it asks for (`lean`, [`lean`]); how far
+/// along the normal it can be held out between two facing sides (`room`,
+/// [`hold_room`]); and the band it is in (`band`, #438), whose paths stand
+/// side by side in the order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FanMember {
     pub(crate) spread: f32,
     pub(crate) clear: f32,
     pub(crate) fixed: Option<f32>,
     pub(crate) chord: f32,
+    pub(crate) range: (f32, f32),
+    pub(crate) lean: f32,
+    pub(crate) room: Option<f32>,
+    pub(crate) band: Option<usize>,
 }
 
 /// How far a fan of `members` holds its first glyphs out when none of
@@ -139,17 +192,27 @@ fn held_out(step: f32, widest: f32, clear: f32) -> f32 {
 }
 
 /// The turns and holds of the paths that leave one point of a side, in
-/// order (#296, rule 4): each two neighbors apart by the widest spread
-/// among them, and none more than [`SPLAY_CAP`] from the normal — the
-/// fan narrowed to hold it. Narrowed, its first glyphs are held out from
-/// the point to where neighbors that far apart clear each other: their
+/// order (#296, rule 4; #450). The even fan stands them the widest spread
+/// among them apart, about the normal, and none more than [`SPLAY_CAP`]
+/// from it — the fan narrowed to hold it. No path leaves away from where it
+/// goes: each keeps within its `range`. The step narrows where the even
+/// fan's leaves one of them no turn there, as little as gives each one, and
+/// no further than [`NARROWED`] of it, or [`NARROWED_WORDS`] where `words`
+/// says that one of them is a line of words; where even that finds none, all
+/// ranges give way alike. Within that, each stands as near its place in the
+/// even fan as it can, or its own `lean`, where that is further the way it
+/// goes; where one leans past the cap, the even fan opens on that side as
+/// far, and the paths between with it.
+///
+/// Where neighbors stand nearer than the widest spread, their first glyphs
+/// are held out from the point to where they clear each other: their
 /// centers the widest `clear` apart — the gap and the glyph's diagonal, as
 /// the spread is reckoned, since two neighbors turned off the normal
 /// stand side by side across a slope — so the widest clear over twice
-/// the sine of half the step. A line of words asks for a spread no fan
+/// the sine of half their turn. A line of words asks for a spread no fan
 /// opens to and clears by its whole height, so a fan that holds one is
-/// held out whether narrowed or not (#431). A path alone leaves along the
-/// normal, held nowhere.
+/// held out whether narrowed or not (#431). A path alone leaves at its
+/// lean, held nowhere.
 ///
 /// A straight path keeps the turn its segment leaves in (`fixed`), and
 /// the others fan round it. Those before the first straight path and
@@ -158,13 +221,18 @@ fn held_out(step: f32, widest: f32, clear: f32) -> f32 {
 /// past a straight path, within an even capped fan's step of room for
 /// each path beyond it, where that reaches further. Those between two
 /// straight paths share the room between them, a step apart where it
-/// holds them. Each takes the even fan's turn, as near as that allows.
+/// holds them.
+///
+/// The paths of one band (`band`, #438) stay the even fan's step apart
+/// whatever the others do, and turn as one: the range and the lean are the
+/// band's middle's, and each takes them from its own place beside it.
 ///
 /// Each path is held out as far as its own neighbors need: as far as the
 /// step needs, and further only for a neighbor nearer than the step —
 /// two straight paths may leave nearer each other than that, and the
 /// paths between them are as near as their room makes them — but never
-/// past a quarter of its own `chord`, as far as it can carry. So a path
+/// past a quarter of its own `chord`, as far as it can carry, nor past its
+/// `room` along the normal, where running back would begin. So a path
 /// keeps its glyphs whatever its neighbors do, and its hold grows
 /// continuously as two directions meet. Two straight paths that leave
 /// in exactly one direction cannot be told apart: they overlap.
@@ -172,17 +240,19 @@ fn held_out(step: f32, widest: f32, clear: f32) -> f32 {
 /// Cost: O(members) with no straight path; with one, O(members) for each
 /// of a fixed number of trial steps. One allocation, three with a
 /// straight path.
-pub(crate) fn fan(members: &[FanMember]) -> Vec<(f32, f32)> {
+pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, f32)> {
     if members.len() < 2 {
-        return members.iter().map(|m| (m.fixed.unwrap_or(0.0), 0.0)).collect();
+        let alone = |m: &FanMember| m.fixed.unwrap_or(m.lean);
+        return members.iter().map(|m| (alone(m), 0.0)).collect();
     }
     let last = (members.len() - 1) as f32;
     let (widest, clear) = widest_spread_and_clear(members);
     // The hold that neighbors `gap` apart need, at most a quarter of
     // `chord`: none at the widest spread or wider, without bound as the
     // gap closes — so capped, and the cap reached continuously.
-    let held = |gap: f32, chord: f32| {
-        let cap = (0.25 * chord).max(0.0);
+    let held = |gap: f32, turn: f32, m: &FanMember| {
+        let cap = (0.25 * m.chord).max(0.0);
+        let cap = m.room.map_or(cap, |room| cap.min(room / slant(turn.cos())));
         let need = if gap >= widest {
             0.0
         } else if gap > 0.0 {
@@ -196,31 +266,31 @@ pub(crate) fn fan(members: &[FanMember]) -> Vec<(f32, f32)> {
             need.min(cap)
         }
     };
-    if members.iter().all(|m| m.fixed.is_none()) {
-        let step = widest.min(2.0 * SPLAY_CAP / last);
-        return members
-            .iter()
-            .enumerate()
-            .map(|(rank, m)| ((rank as f32 - 0.5 * last) * step, held(step, m.chord)))
-            .collect();
-    }
     let fixed = |rank: usize| members[rank].fixed.filter(|t| t.is_finite());
+    let pins: Vec<usize> = (0..members.len()).filter(|&r| fixed(r).is_some()).collect();
     // The room the paths that are not straight may turn in: the cap, or
     // past a straight path, as far as an even capped fan's step for each
     // path beyond it reaches, if that is further.
-    let even = 2.0 * SPLAY_CAP / last;
-    let mut low = -SPLAY_CAP;
-    let mut high = SPLAY_CAP;
-    for rank in 0..members.len() {
-        if let Some(turn) = fixed(rank) {
-            low = low.min(turn - rank as f32 * even);
-            high = high.max(turn + (last - rank as f32) * even);
-        }
+    let (mut low, mut high) = (-SPLAY_CAP, SPLAY_CAP);
+    for m in members {
+        (low, high) = (low.min(m.lean), high.max(m.lean));
     }
-    // The step each path keeps from the one before it, at `step`: between
-    // two straight paths, no more than their room shares out.
-    let pins: Vec<usize> = (0..members.len()).filter(|&r| fixed(r).is_some()).collect();
-    let apart = |rank: usize, step: f32| -> f32 {
+    // How much wider the cap's room opens on either side of the normal to
+    // hold the leans there: the even fan opens with it, so that the paths
+    // between spread evenly to the outermost.
+    let opened = [low, high].map(|side| side.abs() / SPLAY_CAP);
+    let even = (high - low) / last;
+    for &rank in &pins {
+        let turn = fixed(rank).unwrap_or(0.0);
+        low = low.min(turn - rank as f32 * even);
+        high = high.max(turn + (last - rank as f32) * even);
+    }
+    // The step each path keeps from the one before it, at `step`, or at
+    // `inner` from one of its own band: between two straight paths, no more
+    // than their room shares out.
+    let apart = |rank: usize, step: f32, inner: f32| -> f32 {
+        let mates = members[rank].band.is_some() && members[rank].band == members[rank - 1].band;
+        let step = if mates { inner } else { step };
         let below = pins.iter().rev().find(|&&p| p < rank);
         let above = pins.iter().find(|&&p| p >= rank);
         match (below, above) {
@@ -231,47 +301,52 @@ pub(crate) fn fan(members: &[FanMember]) -> Vec<(f32, f32)> {
             _ => step,
         }
     };
-    // The turns packed as far toward `low` (`up`) or `high` (`!up`) as
-    // the steps allow, each straight path at its own; `None` where the
+    // How far each path's place in its band is from the band's middle, in
+    // steps.
+    let own: Vec<f32> = (0..members.len())
+        .map(|rank| {
+            let mate = |r: &usize| members[*r].band.is_some() && members[*r].band == members[rank].band;
+            let before = (0..rank).rev().take_while(mate).count() as f32;
+            let after = (rank + 1..members.len()).take_while(mate).count() as f32;
+            0.5 * (before - after)
+        })
+        .collect();
+    // The least and the most each path may turn: packed as far toward `low`
+    // and toward `high` as the steps allow, with the range of each, wider by
+    // `slack` either way, each straight path at its own. `None` where the
     // paths that are not straight do not fit.
-    let packed = |step: f32, up: bool| -> Option<Vec<f32>> {
-        let mut turns = vec![0.0_f32; members.len()];
-        let mut before: Option<(usize, f32)> = None;
-        let ranks: Vec<usize> = if up {
-            (0..members.len()).collect()
-        } else {
-            (0..members.len()).rev().collect()
+    let packed = |step: f32, inner: f32, slack: f32| -> Option<Vec<(f32, f32)>> {
+        let reach = |rank: usize| {
+            let (least, most) = members[rank].turns();
+            let aside = own[rank] * inner;
+            ((least - slack + aside).max(low), (most + slack + aside).min(high))
         };
-        for rank in ranks {
-            let turn = match fixed(rank) {
+        let mut turns = vec![(0.0_f32, 0.0_f32); members.len()];
+        for rank in 0..members.len() {
+            turns[rank].0 = match fixed(rank) {
                 Some(turn) => turn,
-                None if up => {
-                    let turn = before.map_or(low, |(_, b)| (b + apart(rank, step)).max(low));
-                    (turn <= high + 1e-6).then_some(turn)?
-                }
-                None => {
-                    let turn = before.map_or(high, |(b_rank, b)| (b - apart(b_rank, step)).min(high));
-                    (turn >= low - 1e-6).then_some(turn)?
-                }
+                None if rank == 0 => reach(rank).0,
+                None => (turns[rank - 1].0 + apart(rank, step, inner)).max(reach(rank).0),
             };
-            turns[rank] = turn;
-            before = Some((rank, turn));
         }
-        Some(turns)
+        for rank in (0..members.len()).rev() {
+            turns[rank].1 = match fixed(rank) {
+                Some(turn) => turn,
+                None if rank + 1 == members.len() => reach(rank).1,
+                None => (turns[rank + 1].1 - apart(rank + 1, step, inner)).min(reach(rank).1),
+            };
+        }
+        turns
+            .iter()
+            .all(|(least, most)| *least <= *most + 1e-5)
+            .then_some(turns)
     };
-    // The widest step that fits: the widest spread if it does, else found
-    // by halving the interval it lies in.
-    let fits = |step: f32| {
-        let (Some(a), Some(b)) = (packed(step, true), packed(step, false)) else {
-            return false;
-        };
-        // Each path not straight between its two packings.
-        a.iter().zip(&b).all(|(a, b)| *a <= *b + 1e-5)
-    };
-    let step = if fits(widest) {
-        widest
-    } else {
-        let (mut lo, mut hi) = (0.0_f32, widest);
+    // The most of `least..=most` at which `fits` holds, as at `least`.
+    let most = |fits: &dyn Fn(f32) -> bool, least: f32, most: f32| {
+        if fits(most) {
+            return most;
+        }
+        let (mut lo, mut hi) = (least, most);
         for _ in 0..24 {
             let mid = 0.5 * (lo + hi);
             if fits(mid) {
@@ -282,20 +357,43 @@ pub(crate) fn fan(members: &[FanMember]) -> Vec<(f32, f32)> {
         }
         lo
     };
-    let turns: Vec<f32> = match (packed(step, true), packed(step, false)) {
-        // The even fan's turn, held between the two packings: each two
-        // neighbors stay their step apart, both packings being so.
-        (Some(least), Some(most)) => (0..members.len())
-            .map(|rank| {
-                let even = (rank as f32 - 0.5 * last) * step;
-                fixed(rank).unwrap_or(even.clamp(least[rank], most[rank].max(least[rank])))
-            })
-            .collect(),
-        _ => (0..members.len())
-            .map(|rank| fixed(rank).unwrap_or((rank as f32 - 0.5 * last) * step))
-            .collect(),
+    let anywhere = std::f32::consts::TAU;
+    let even = if pins.is_empty() {
+        widest.min(2.0 * SPLAY_CAP / last)
+    } else {
+        most(&|step| packed(step, step, anywhere).is_some(), 0.0, widest)
     };
-    // Each held out as far as the step and its own two neighbors need.
+    // The widest step, up to the even fan's, at which each path has a turn in
+    // its range; where even the narrowest finds none, all ranges give way by
+    // as little as lets it.
+    let floor = even * if words { NARROWED_WORDS } else { NARROWED };
+    let step = most(
+        &|step| step <= floor || packed(step, even, 0.0).is_some(),
+        floor,
+        even,
+    );
+    let tight = most(&|t| packed(step, even, anywhere - t).is_some(), 0.0, anywhere);
+    let Some(room) = packed(step, even, anywhere - tight) else {
+        return members.iter().map(|m| (m.fixed.unwrap_or(0.0), 0.0)).collect();
+    };
+    // The even fan's turn, or further toward where it goes, as near as its
+    // room allows: each two neighbors stay their step apart, both packings
+    // being so.
+    let turns: Vec<f32> = (0..members.len())
+        .map(|rank| {
+            let (least, most) = room[rank];
+            let place = (rank as f32 - 0.5 * last) * even;
+            let place = place * opened[usize::from(place > 0.0)];
+            let lean = members[rank].lean + own[rank] * even;
+            let place = match members[rank].lean {
+                0.0 => place,
+                l if l > 0.0 => place.max(lean),
+                _ => place.min(lean),
+            };
+            fixed(rank).unwrap_or(place.clamp(least, most.max(least)))
+        })
+        .collect();
+    // Each held out as far as its nearer neighbor needs.
     (0..members.len())
         .map(|rank| {
             let gap = |other: usize| (turns[other] - turns[rank]).abs();
@@ -306,10 +404,91 @@ pub(crate) fn fan(members: &[FanMember]) -> Vec<(f32, f32)> {
             .into_iter()
             .flatten()
             .map(gap)
-            .fold(step, f32::min);
-            (turns[rank], held(nearest, members[rank].chord))
+            .fold(f32::INFINITY, f32::min);
+            let nearest = if (nearest - even).abs() < 1e-5 {
+                even
+            } else {
+                nearest
+            };
+            (turns[rank], held(nearest, turns[rank], &members[rank]))
         })
         .collect()
+}
+
+impl FanMember {
+    /// The turns it may leave in, its lean among them.
+    fn turns(&self) -> (f32, f32) {
+        (self.range.0.min(self.lean), self.range.1.max(self.lean))
+    }
+}
+
+/// The turns a path may leave in without leaving away from where it goes
+/// (#450): from its side's normal, over the way to its other end, to the
+/// turn one arch would leave in, the way it arrives mirrored about the way
+/// to its end. `to` is the turn to its other end and `arrives` the turn of
+/// the way it runs in there, both from the normal.
+///
+/// Where the way it arrives is all but the way back, an arch may go round
+/// either way, and the range opens to both as it nears that, so that it
+/// never jumps. O(1).
+pub(crate) fn range(to: f32, arrives: f32) -> (f32, f32) {
+    use std::f32::consts::{FRAC_PI_4, PI, TAU};
+    let by = (to - arrives + PI).rem_euclid(TAU) - PI;
+    let arch = to + by;
+    let other = (arch - TAU.copysign(by)).clamp(-SPLAY_CAP, SPLAY_CAP);
+    let either = ((by.abs() - 3.0 * FRAC_PI_4) / FRAC_PI_4).clamp(0.0, 1.0);
+    let ways = [0.0, to, arch, other * either];
+    let least = ways.into_iter().fold(0.0, f32::min).max(-SPLAY_CAP);
+    let most = ways.into_iter().fold(0.0, f32::max).min(SPLAY_CAP);
+    (least, most)
+}
+
+/// The turn a path between two facing sides asks for (#450): toward its other
+/// end, `ahead` of its lead along the side's normal and `aside` across it, as
+/// [`SHORT_OF_WAY`] and the constants beside it say, and none where that lies
+/// well ahead. So a way with little room ahead is one long shallow S, not a
+/// drop, a shelf and a drop. `words` says that it is a line of words alone on
+/// its side. Continuous. O(1).
+pub(crate) fn lean(ahead: f32, aside: f32, words: bool) -> f32 {
+    let shallow = if words { SHALLOW_WORDS } else { SHALLOW };
+    let way = aside.abs().atan2(ahead);
+    let turn = (way - SHORT_OF_WAY).clamp(0.0, LEAN_CAP);
+    let lean = turn * smoothstep(shallow, way) * (1.0 - smoothstep(BEHIND, way));
+    if lean.is_finite() {
+        lean.copysign(aside)
+    } else {
+        0.0
+    }
+}
+
+/// How shallow a way is that goes `ahead` along a side's normal and `aside`
+/// across it: from none, `0`, to `1`, over [`SHALLOW`]. O(1).
+fn shallow(ahead: f32, aside: f32) -> f32 {
+    smoothstep(SHALLOW, aside.abs().atan2(ahead))
+}
+
+/// From `0` at `from` to `1` at `to`, level at both. O(1).
+fn smoothstep((from, to): (f32, f32), at: f32) -> f32 {
+    let t = ((at - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// How much of a step along a direction goes ahead, `along` the cosine of its
+/// turn from the normal, but no less than at the flattest a path leaves
+/// ([`LEAN_CAP`]). O(1).
+fn slant(along: f32) -> f32 {
+    along.abs().max(LEAN_CAP.cos())
+}
+
+/// How far along the side's normal a fan may hold out a path that goes `way`
+/// from its lead to its other end's, `ahead` of it along the normal (#450):
+/// so far that the rest of the way still goes ahead, never back; where the
+/// other end lies behind, further again the further behind it is, so that
+/// nothing jumps as an end is dragged past the other. `words` says that a path
+/// of the fan is a line of words. O(1).
+pub(crate) fn hold_room(way: f32, ahead: f32, words: bool) -> f32 {
+    let held = if words { HELD_AHEAD_WORDS } else { HELD_AHEAD };
+    (held * ahead.abs()).max(LEAST_AHEAD * way)
 }
 
 /// The side of `rect` a path attaches to: `anchor`'s, or for
@@ -387,7 +566,9 @@ pub(crate) fn turn_to(normal: Vec2, toward: Vec2) -> f32 {
 /// handle between is a third of the tangent. `handles` scales the two
 /// leads' handles, from `1`: less, the path turns toward its other end
 /// sooner after each lead, as the paths of a crowded junction must to
-/// keep clear of each other ([`untangle`]); still C1.
+/// keep clear of each other ([`untangle`]); still C1. `across` is the start
+/// side's normal where the end's faces it: with no points between, no handle
+/// is then longer than the room ahead allows ([`ahead`], #450).
 ///
 /// Cost: O(`via`); one allocation, `via.len() + 3` curves.
 pub(crate) fn path_through(
@@ -395,6 +576,7 @@ pub(crate) fn path_through(
     end: (Vec2, Vec2, f32),
     via: &[Vec2],
     handles: f32,
+    across: Option<Vec2>,
 ) -> Vec<Curve> {
     let handles = if handles.is_finite() {
         handles.clamp(0.0, 1.0)
@@ -415,7 +597,12 @@ pub(crate) fn path_through(
     // A lead's handle: along `dir`, as far as the curve reaches that way.
     let handle = |from: Vec2, dir: Vec2, to: Vec2| {
         let chord = to - from;
-        dir * (handles * HANDLE_SHARE * chord.dot(dir).abs().max(chord.length() / 3.0))
+        let long = HANDLE_SHARE * chord.dot(dir).abs().max(chord.length() / 3.0);
+        let long = match across.filter(|_| via.is_empty()) {
+            Some(across) => long.min(ahead(across, dir, q1 - q0)),
+            None => long,
+        };
+        dir * (handles * long)
     };
     // The tangent at knot `k`, as a handle's reach: out of it for the
     // curve after, into it for the curve before.
@@ -440,6 +627,20 @@ pub(crate) fn path_through(
         curves.push(Curve::Line(q1, p1));
     }
     curves
+}
+
+/// How long a handle along `dir` may be on a path that goes `way`, from lead
+/// to lead, between two sides whose normal is `across`, so that the path
+/// never runs back along it (#450): [`HANDLE_AHEAD`] of the room ahead at the
+/// turn it leaves in, less on a shallow way. Where the other end lies behind
+/// it grows again with how far, so that nothing jumps. O(1).
+fn ahead(across: Vec2, dir: Vec2, way: Vec2) -> f32 {
+    let (room, least) = (way.dot(across), LEAST_AHEAD * way.length());
+    if room < 0.0 {
+        return least - HANDLE_AHEAD * room;
+    }
+    let less = (HANDLE_AHEAD - HANDLE_AHEAD_SHALLOW) * shallow(room, across.perp_dot(way));
+    ((HANDLE_AHEAD - less) * room / slant(dir.dot(across))).max(least)
 }
 
 /// The way of one line of a band (#438), `aside` from its `middle`, to the
@@ -1174,6 +1375,8 @@ pub(crate) struct Lane {
     pub(crate) end: (Vec2, Vec2, f32),
     /// Its through points.
     pub(crate) via: Vec<Vec2>,
+    /// The normal of the side it leaves, where the one it ends at faces it.
+    pub(crate) across: Option<Vec2>,
     /// How near another path's curve may come to its own: its own gap and
     /// a glyph; for a line of words, the room the whole line takes, which
     /// [`Attach::clear`](super::state::Attach::clear) tells, less
@@ -1215,7 +1418,7 @@ impl Lane {
             return vec![Curve::Line(self.start.0, self.end.0)];
         }
         let Some(band) = self.band else {
-            return path_through(self.start, self.end, &self.via, handles);
+            return path_through(self.start, self.end, &self.via, handles, self.across);
         };
         let (start, end) = (self.start, self.end);
         let middle = path_through(
@@ -1223,6 +1426,7 @@ impl Lane {
             (end.0, end.1, band.lead),
             &[],
             handles,
+            self.across,
         );
         path_beside(&middle, band.aside, [(start.1, self.hold), (end.1, 0.0)])
     }
@@ -1715,7 +1919,7 @@ fn always_near(lanes: &[Lane], widths: &[f32], taken: &[Vec<Vec2>]) -> usize {
 /// O(the leads' samples, and the curves).
 pub(crate) fn fixed_samples(lane: &Lane) -> Vec<Vec2> {
     let (step, skip) = (0.25 * lane.width, CLEARANCE * lane.hold.max(lane.width));
-    let curves = path_through(lane.start, lane.end, &lane.via, 1.0);
+    let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.across);
     let mut fixed = Vec::new();
     if let Some(first @ Curve::Line(..)) = curves.first() {
         fixed.extend(sample(&[*first], step, skip));
