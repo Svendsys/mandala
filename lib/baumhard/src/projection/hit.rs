@@ -12,6 +12,7 @@ use crate::arena::NodeId;
 use crate::flow::{Rect, FILLER_SPAN};
 use crate::gfx_structs::run::RunShape;
 use crate::gfx_structs::shape::NodeShape;
+use crate::projection::behind::Footprint;
 use crate::projection::layers::{GlyphLayers, Layer};
 use crate::projection::state::Owner;
 use crate::projection::Projector;
@@ -518,14 +519,30 @@ impl Projector {
         self.bodies.within(rect)
     }
 
-    /// The visible nodes whose drawn rectangles `rect` meets: their
-    /// insides overlap, so a shared edge does not count, and the outline
-    /// shape is not consulted. In ascending node id; a `rect` that is no
-    /// rectangle meets none, as [`Self::nodes_in`]. Cost: the body
-    /// index's cells under `rect`, or every body for a rectangle spanning
-    /// more cells than the index lists per body, as [`Self::nodes_in`].
-    pub fn nodes_meeting(&self, rect: Rect) -> Vec<NodeId> {
-        self.bodies.meeting(rect)
+    /// What `node` takes up on the canvas while visible: its drawn
+    /// rectangle, and the region it hides paths by as the region index
+    /// holds it (#339), never worked out a second time. O(1).
+    pub fn footprint(&self, node: NodeId) -> Option<Footprint> {
+        let (rect, _) = self.bodies.get(node)?;
+        let (text, rings) = self.regions.get(node);
+        Some(Footprint { rect, text, rings })
+    }
+
+    /// The visible nodes a part of whose [`Footprint`] `rect` may meet:
+    /// the insides of `rect` and of the box round that part overlap, so a
+    /// shared edge does not count, and the outline shape is not consulted
+    /// — [`Footprint::meets`] and [`Footprint::crossed_by`] ask that. In
+    /// ascending node id; a `rect` that is no rectangle meets none, as
+    /// [`Self::nodes_in`]. Cost: three indexes' cells under `rect` — the
+    /// drawn rectangles' and the two parts' of the regions — or every body
+    /// for a rectangle spanning more cells than an index lists per body, as
+    /// [`Self::nodes_in`], and a sort of what is found.
+    pub fn footprints_meeting(&self, rect: Rect) -> Vec<NodeId> {
+        let mut found = self.bodies.meeting(rect);
+        found.extend(self.regions.meeting(rect));
+        found.sort_unstable();
+        found.dedup();
+        found
     }
 
     /// The smallest visible node whose body holds `point` by its shape —

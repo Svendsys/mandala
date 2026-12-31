@@ -33,6 +33,9 @@
 //!
 //! - **A placed node never overlaps another drawn node** (owner, on
 //!   #250): not a sibling, not the parent, not anything else on the map.
+//!   A node is its rectangle and the region it hides paths by, its rings
+//!   and text (#339): one region, the projector's
+//!   ([`Footprint`](crate::projection::Footprint)).
 //!   A flower keeps its shape: one radius and one spacing for every
 //!   petal, on the full circle where that is clear and else on the
 //!   widest clear fan, its lines clear of other nodes too, and no petal
@@ -49,9 +52,9 @@
 //!   [`CLEAR_STEP`](crate::edit_handlers::CLEAR_STEP), then doubling
 //!   steps out to twice the canvas bound, where every probe past the
 //!   drawn nodes meets nothing. What is drawn is asked of the projector's
-//!   body index (`Geometry::nodes_meeting`), never scanned: a run keeps
-//!   only the set of nodes it moves, the rectangles it has placed and
-//!   the segments it keeps, so its cost follows the families it moves,
+//!   indices (`Geometry::footprints_meeting`), never scanned: a run keeps
+//!   only the set of nodes it moves, what it has placed and the segments
+//!   it keeps, so its cost follows the families it moves,
 //!   not the map. Only a layout keeps clear: a node moved by hand goes
 //!   where it is put.
 //! - A child with no rectangle has no size to lay out by (D5), so it
@@ -83,7 +86,7 @@ use crate::engine::key::BranchKey;
 use crate::engine::mutator::Mutator;
 use crate::engine::tree::MutatorTree;
 use crate::flow::Rect;
-use crate::projection::Geometry;
+use crate::projection::{Footprint, Geometry};
 use glam::Vec2;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{HashMap, VecDeque};
@@ -123,6 +126,11 @@ pub const RADIAL_PADDING: f32 = 40.0;
 /// Where a flower's first child goes: straight up (`0` is right, `π/2`
 /// down).
 pub const START_ANGLE: f32 = -std::f32::consts::FRAC_PI_2;
+
+/// The least space left between what two nodes a layout sets apart draw,
+/// rings included: beside a ring wider than [`RADIAL_PADDING`],
+/// [`ROW_GAP`] or [`SIBLING_GAP`] leaves room for.
+pub const RING_GAP: f32 = 20.0;
 
 /// The space between a cascade's rows.
 pub const ROW_GAP: f32 = 80.0;
@@ -199,15 +207,18 @@ pub const MAX_LINE_PIECES: u32 = 64;
 /// spaced, clockwise in sibling order — on the full circle, the first at
 /// the top, where that is clear, else on the widest fan that is, the
 /// first at its counter-clockwise end (owner, on #250). The base
-/// radius clears the parent's half-span and the largest child's, plus
-/// [`RADIAL_PADDING`].
+/// radius is the parent's half-span and the largest child's, plus
+/// [`RADIAL_PADDING`]; or, where that is more, how far the parent draws
+/// from its center, rings and text included, and the farthest any child
+/// does, plus [`RING_GAP`] (#339).
 ///
 /// A **regular** arrangement is one radius and one spacing for every
 /// petal. It is taken when no petal overlaps a drawn node, a petal
-/// already placed or another of its own, and no petal's line — the
+/// already placed or another of its own, the rings and the text of either
+/// included ([`Footprint`]), and no petal's line — the
 /// straight line from the parent's center to the petal's, where it runs
-/// outside the two — crosses a drawn node, a placed petal or another of
-/// its own (see `Clear`). Nor does a petal meet its parent's own
+/// outside the two — crosses the rectangle of a drawn node, of a placed
+/// petal or of another of its own (see `Clear`). Nor does a petal meet its parent's own
 /// connector from the grandparent (owner, on #331) — the straight line
 /// from the grandparent's center to the parent's, where it runs outside
 /// the two, the grandparent where this run placed it or else where it is
@@ -231,7 +242,12 @@ pub const MAX_LINE_PIECES: u32 = 64;
 ///    petals evenly from end to end.
 ///
 /// So the smallest radius that has a clear arrangement wins, and at
-/// that radius the full circle, then the widest fan. When none is
+/// that radius the full circle, then the widest fan — except that one
+/// where a line or a kept segment passes through a node's rings, or its
+/// text outside its rectangle, gives way to any at that radius where none
+/// does. It is still taken over a larger radius: the line is drawn behind
+/// the rings, and a flower whose center is inside a neighbor's rings has
+/// no line that is not. When none is
 /// clear, each petal moves outward along its own ray, by [`probes`],
 /// until it is clear of the drawn nodes, the petals before it, its
 /// parent's connector and the segments the run keeps.
@@ -246,18 +262,19 @@ pub const MAX_LINE_PIECES: u32 = 64;
 /// (`arrangement`) costs, at most:
 ///
 /// - O(n²) comparisons of its petals and lines with each other;
-/// - per petal, one query of the projector's body index over the
-///   petal's cells, a test of its parent's connector, and a lookup of
+/// - per petal, one query of the projector's indices (the drawn
+///   rectangles' and the regions' two parts') over the petal's cells, a
+///   `footprint` for each node it finds, a test of its parent's connector, and a lookup of
 ///   this run's placements and kept segment pieces there
-///   (`Clear::is_clear`). A kept segment is at most 2 ×
+///   (`Clear::met`). A kept segment is at most 2 ×
 ///   [`MAX_LINE_PIECES`] pieces of about a [`LINE_PIECE`] (see
 ///   `Clear::keep_segment`), each filed under at most four of `Clear`'s
 ///   512-unit cells, so a petal reads
 ///   only the pieces kept near it — though segments, unlike placed
 ///   rectangles, may overlap, so those converging on one node crowd the
 ///   cells beside it;
-/// - per line, at most [`MAX_LINE_PIECES`] queries of the body index,
-///   each over at most four cells, a `node_rect` for each node one finds,
+/// - per line, at most [`MAX_LINE_PIECES`] queries of the indices,
+///   each over at most four cells, a `footprint` for each node one finds,
 ///   and as many lookups of the placements.
 ///
 /// It stops at the first petal or line that fails. So a family of twelve
@@ -269,29 +286,31 @@ pub const MAX_LINE_PIECES: u32 = 64;
 /// every body (`BodyIndex::any_candidate`), and one larger than `Clear`'s (64
 /// cells of 512 units) reads every placement of this run, and the kept
 /// pieces along its outline or through every cell that holds one,
-/// whichever is fewer (`Clear::meets_segment`). Nothing else is
+/// whichever is fewer (`Clear::segments_met`). Nothing else is
 /// proportional to the map.
 pub fn flower(doc: &Document, geometry: &dyn Geometry, nodes: &[NodeId]) -> Result<Walks, String> {
     let families: Vec<Family> = in_tree_order(doc.tree(), nodes, false)
         .into_iter()
         .filter_map(|parent| {
-            let rect = geometry.node_rect(parent)?;
+            let drawn = geometry.footprint(parent)?;
             let children = drawn_children(doc, geometry, parent);
-            (!children.is_empty()).then_some((parent, rect, children))
+            (!children.is_empty()).then_some((parent, drawn, children))
         })
         .collect();
     let mut clear = Clear::new(geometry, families.iter().flat_map(|(_, _, row)| row));
     let mut planned: Vec<(NodeId, Vec2)> = Vec::new();
     // Where each node is drawn once placed: its new rectangle's origin.
     let mut placed: FxHashMap<NodeId, Vec2> = FxHashMap::default();
-    for (parent, rect, children) in families {
+    for (parent, drawn, children) in families {
+        let rect = drawn.rect;
         let origin = placed.get(&parent).copied().unwrap_or(rect.origin);
-        let parent_span = rect.size.max_element() / 2.0;
-        let child_span = children
-            .iter()
-            .map(|(_, r)| r.size.max_element() / 2.0)
-            .fold(0.0_f32, f32::max);
-        let radius = parent_span + child_span + RADIAL_PADDING;
+        // The longest half-span of the children, and of the children with
+        // what they draw outside their rectangles.
+        let half = |f: &Footprint| f.rect.size.max_element() / 2.0;
+        let widest =
+            |span: &dyn Fn(&Footprint) -> f32| children.iter().map(|(_, f)| span(f)).fold(0.0_f32, f32::max);
+        let radius =
+            (half(&drawn) + widest(&half) + RADIAL_PADDING).max(reach(&drawn) + widest(&reach) + RING_GAP);
         let center = origin + rect.size / 2.0;
         let outline = Rect::new(origin, rect.size);
         // The parent's own connector from the grandparent, the
@@ -305,7 +324,8 @@ pub fn flower(doc: &Document, geometry: &dyn Geometry, nodes: &[NodeId]) -> Resu
             let grand = Rect::new(placed.get(&up).copied().unwrap_or(drawn.origin), drawn.size);
             line(grand.center(), &grand, &outline)
         });
-        let laid: Vec<Rect> = match regular_flower(&clear, (parent, outline), center, radius, &children) {
+        let laid: Vec<Footprint> = match regular_flower(&clear, (parent, outline), center, radius, &children)
+        {
             Some(laid) => {
                 for ((child, _), petal) in children.iter().zip(&laid) {
                     clear.add(*child, *petal);
@@ -315,14 +335,13 @@ pub fn flower(doc: &Document, geometry: &dyn Geometry, nodes: &[NodeId]) -> Resu
             None => {
                 let n = children.len() as f32;
                 let mut laid = Vec::with_capacity(children.len());
-                for (i, (child, r)) in children.iter().enumerate() {
+                for (i, (child, f)) in children.iter().enumerate() {
                     let ray = Vec2::from_angle(START_ANGLE + i as f32 * std::f32::consts::TAU / n);
-                    let along = |d: f32| center + d * ray - r.size / 2.0;
-                    let at = probes()
+                    let along = |d: f32| f.at(center + d * ray - f.rect.size / 2.0);
+                    let petal = probes()
                         .map(|d| along(radius + d))
-                        .find(|&o| clear.is_clear(Rect::new(o, r.size)))
+                        .find(|petal| clear.met(petal) == Met::Nothing)
                         .unwrap_or_else(|| along(radius));
-                    let petal = Rect::new(at, r.size);
                     clear.add(*child, petal);
                     laid.push(petal);
                 }
@@ -338,21 +357,21 @@ pub fn flower(doc: &Document, geometry: &dyn Geometry, nodes: &[NodeId]) -> Resu
             }
         }
         for petal in &laid {
-            if let Some((a, b)) = line(center, &outline, petal) {
+            if let Some((a, b)) = line(center, &outline, &petal.rect) {
                 clear.keep_segment(a, b);
             }
         }
-        for ((child, r), petal) in children.iter().zip(laid) {
-            placed.insert(*child, petal.origin);
-            planned.push((*child, position_for(doc, *child, *r, petal.origin)));
+        for ((child, drawn), petal) in children.iter().zip(laid) {
+            placed.insert(*child, petal.rect.origin);
+            planned.push((*child, position_for(doc, *child, drawn.rect, petal.rect.origin)));
         }
     }
     Ok(positions(planned))
 }
 
 /// The first regular arrangement of `children` round `center` that is
-/// clear, in [`flower`]'s order: the petals' rectangles, in sibling
-/// order, or `None`. `parent` is the parent and where it is drawn.
+/// clear, in [`flower`]'s order: what each petal takes up there, in
+/// sibling order, or `None`. `parent` is the parent and where it is drawn.
 ///
 /// Cost: at most [`FLOWER_RADII`] × ([`FLOWER_ROTATIONS`] +
 /// [`FAN_DIRECTIONS`] × (`FAN_SPANS` − 1)) calls of `arrangement`, and
@@ -362,8 +381,8 @@ pub(crate) fn regular_flower(
     parent: (NodeId, Rect),
     center: Vec2,
     radius: f32,
-    children: &[(NodeId, Rect)],
-) -> Option<Vec<Rect>> {
+    children: &[(NodeId, Footprint)],
+) -> Option<Vec<Footprint>> {
     use std::f32::consts::TAU;
     let n = children.len();
     let spacing = TAU / n as f32;
@@ -392,22 +411,31 @@ pub(crate) fn regular_flower(
     (0..FLOWER_RADII)
         .map(|k| radius + k as f32 * FLOWER_RADIUS_STEP)
         .find_map(|r| {
-            arrangements
-                .iter()
-                .find_map(|&(first, step)| arrangement(clear, parent, center, r, first, step, children))
+            // The first whose lines pass a ring, if none passes none.
+            let mut past_rings = None;
+            for &(first, step) in &arrangements {
+                match arrangement(clear, parent, center, r, first, step, children) {
+                    Some((laid, Met::Nothing)) => return Some(laid),
+                    Some((laid, _)) if past_rings.is_none() => past_rings = Some(laid),
+                    _ => {}
+                }
+            }
+            past_rings
         })
 }
 
 /// `children` at radius `r` round `center`, the first at angle `first`,
 /// each next `step` on (a positive step runs clockwise on the canvas,
-/// whose y points down): their rectangles, when no petal meets a drawn
-/// node, a placed one or another of these, and no petal's line (`line`)
-/// crosses one; else `None`, at the first that fails. `parent` is the
-/// parent and where it is drawn.
+/// whose y points down): what each takes up there, when no petal meets a
+/// drawn node, a placed one or another of these, rings and all, and no
+/// petal's line (`line`) crosses the rectangle of one; else `None`, at the
+/// first that fails. With them, whether their lines or another's
+/// connector pass through a ring on the way ([`Met::Rings`]) or none does
+/// ([`Met::Nothing`]). `parent` is the parent and where it is drawn.
 ///
 /// Cost: O(n²) comparisons among the `n` petals and their lines; per
-/// petal a `Clear::is_clear`, per line a `Clear::line_clear`. It stops
-/// at the first that fails.
+/// petal a `Clear::met`, per line a `Clear::line_met`. It stops at the
+/// first that fails.
 pub(crate) fn arrangement(
     clear: &Clear<'_>,
     parent: (NodeId, Rect),
@@ -415,30 +443,36 @@ pub(crate) fn arrangement(
     r: f32,
     first: f32,
     step: f32,
-    children: &[(NodeId, Rect)],
-) -> Option<Vec<Rect>> {
-    let mut laid: Vec<Rect> = Vec::with_capacity(children.len());
+    children: &[(NodeId, Footprint)],
+) -> Option<(Vec<Footprint>, Met)> {
+    let mut laid: Vec<Footprint> = Vec::with_capacity(children.len());
+    let mut worst = Met::Nothing;
     for (i, (_, drawn)) in children.iter().enumerate() {
-        let at = center + r * Vec2::from_angle(first + i as f32 * step) - drawn.size / 2.0;
-        let petal = Rect::new(at, drawn.size);
-        if !clear.is_clear(petal) || laid.iter().any(|other| meets(other, &petal)) {
+        let at = center + r * Vec2::from_angle(first + i as f32 * step) - drawn.rect.size / 2.0;
+        let petal = drawn.at(at);
+        worst = worst.max(clear.met(&petal));
+        if worst == Met::Node || laid.iter().any(|other| other.meets(&petal)) {
             return None;
         }
         laid.push(petal);
     }
     for (i, petal) in laid.iter().enumerate() {
-        let Some((a, b)) = line(center, &parent.1, petal) else {
+        let Some((a, b)) = line(center, &parent.1, &petal.rect) else {
             continue;
         };
-        let crosses_own = laid
-            .iter()
-            .enumerate()
-            .any(|(j, other)| j != i && segment_meets(a, b, other));
-        if crosses_own || !clear.line_clear(a, b, parent.0) {
+        for (j, other) in laid.iter().enumerate() {
+            if j != i {
+                worst = worst.max(Met::by(other, a, b));
+            }
+        }
+        if worst < Met::Node {
+            worst = worst.max(clear.line_met(a, b, parent.0));
+        }
+        if worst == Met::Node {
             return None;
         }
     }
-    Some(laid)
+    Some((laid, worst))
 }
 
 /// A petal's line: the straight line from `center`, inside `parent`, to
@@ -477,31 +511,19 @@ fn leaves(p: Vec2, d: Vec2, rect: &Rect) -> f32 {
         .clamp(0.0, 1.0)
 }
 
-/// Whether the segment from `a` to `b` passes through the inside of
-/// `rect`: touching its edge or corner does not count. O(1).
-fn segment_meets(a: Vec2, b: Vec2, rect: &Rect) -> bool {
-    let d = b - a;
-    let (mut t0, mut t1) = (0.0_f32, 1.0_f32);
-    for (p, dp, lo, hi) in [
-        (a.x, d.x, rect.origin.x, rect.max().x),
-        (a.y, d.y, rect.origin.y, rect.max().y),
-    ] {
-        if dp == 0.0 {
-            if !(lo < p && p < hi) {
-                return false;
-            }
-            continue;
-        }
-        let (u, v) = ((lo - p) / dp, (hi - p) / dp);
-        t0 = t0.max(u.min(v));
-        t1 = t1.min(u.max(v));
-    }
-    t0 < t1
+/// How far from its center a node draws, its rings and its text included,
+/// along the axis it reaches farthest on: half its longer side, for one
+/// that draws nothing outside its rectangle. O(1).
+fn reach(node: &Footprint) -> f32 {
+    let (before, after) = node.overhang();
+    (node.rect.size / 2.0 + before.max(after)).max_element()
 }
 
 /// `cascade`: each node's descendants as a top-down tree — each row
 /// [`ROW_GAP`] below its parent, siblings [`SIBLING_GAP`] apart and
-/// centered under it, each level placed from its parent's new place. A
+/// centered under it, each level placed from its parent's new place.
+/// Where rings or text outside a rectangle leave less than [`RING_GAP`]
+/// in one of those spaces, it is as much wider as leaves that (#339). A
 /// row that would overlap another drawn node — a row already placed,
 /// the anchor, anything else on the map — moves as a whole, keeping its
 /// spacing, until it is clear (see `Clear`). It tries, in this order,
@@ -515,8 +537,9 @@ fn segment_meets(a: Vec2, b: Vec2, rect: &Rect) -> bool {
 /// outermost. Breadth first and iterative.
 ///
 /// Cost: the subtrees, then per row at most the [`probes`] × (2 ×
-/// [`MAX_SIDE_STEPS`] + 1) tries, each a query of the projector's body
-/// index and a lookup of this run's placements per node of the row.
+/// [`MAX_SIDE_STEPS`] + 1) tries, each a query of the projector's
+/// indices, a `footprint` per node it finds and a lookup of this run's
+/// placements, per node of the row.
 /// Nothing is proportional to the map.
 pub fn cascade(doc: &Document, geometry: &dyn Geometry, nodes: &[NodeId]) -> Result<Walks, String> {
     // The rows, breadth first: which does not depend on where they go.
@@ -530,10 +553,10 @@ pub fn cascade(doc: &Document, geometry: &dyn Geometry, nodes: &[NodeId]) -> Res
                 queue.push_back(child);
             }
         }
-        if let Some(rect) = geometry.node_rect(parent) {
+        if let Some(drawn) = geometry.footprint(parent) {
             let row = drawn_children(doc, geometry, parent);
             if !row.is_empty() {
-                rows.push((parent, rect, row));
+                rows.push((parent, drawn, row));
             }
         }
     }
@@ -541,23 +564,35 @@ pub fn cascade(doc: &Document, geometry: &dyn Geometry, nodes: &[NodeId]) -> Res
     let mut planned: Vec<(NodeId, Vec2)> = Vec::new();
     // Where each node is drawn once placed: its new rectangle's origin.
     let mut placed: FxHashMap<NodeId, Vec2> = FxHashMap::default();
-    for (parent, rect, row) in rows {
+    for (parent, drawn, row) in rows {
+        let rect = drawn.rect;
         let origin = placed.get(&parent).copied().unwrap_or(rect.origin);
-        let width: f32 =
-            row.iter().map(|(_, r)| r.size.x).sum::<f32>() + SIBLING_GAP * (row.len() as f32 - 1.0);
+        // The space after each of the row, and none after the last.
+        let gaps: Vec<f32> = row
+            .windows(2)
+            .map(|pair| {
+                let (right, left) = (pair[0].1.overhang().1.x, pair[1].1.overhang().0.x);
+                SIBLING_GAP.max(right + left + RING_GAP)
+            })
+            .chain([0.0])
+            .collect();
+        let width = row.iter().map(|(_, f)| f.rect.size.x).sum::<f32>() + gaps.iter().sum::<f32>();
         let left = origin.x + rect.size.x / 2.0 - width / 2.0;
-        // The row's rectangles with its top at `y`, shifted right by `dx`.
+        // The row with its rectangles' top at `y`, shifted right by `dx`.
         let at = |dx: f32, y: f32| {
             let mut x = left + dx;
             row.iter()
-                .map(|(_, r)| {
-                    let laid = Rect::new(Vec2::new(x, y), r.size);
-                    x += r.size.x + SIBLING_GAP;
+                .zip(&gaps)
+                .map(|((_, f), gap)| {
+                    let laid = f.at(Vec2::new(x, y));
+                    x += f.rect.size.x + gap;
                     laid
                 })
-                .collect::<Vec<Rect>>()
+                .collect::<Vec<Footprint>>()
         };
-        let top = origin.y + rect.size.y + ROW_GAP;
+        let above = row.iter().map(|(_, f)| f.overhang().0.y).fold(0.0_f32, f32::max);
+        let gap = ROW_GAP.max(drawn.overhang().1.y + above + RING_GAP);
+        let top = origin.y + rect.size.y + gap;
         // Straight below first, then right and left, one step further each.
         let sideways = || {
             std::iter::once(0.0).chain((1..=MAX_SIDE_STEPS).flat_map(|j| {
@@ -567,20 +602,20 @@ pub fn cascade(doc: &Document, geometry: &dyn Geometry, nodes: &[NodeId]) -> Res
         };
         let (dx, y) = probes()
             .flat_map(|d| sideways().map(move |dx| (dx, top + d)))
-            .find(|&(dx, y)| at(dx, y).iter().all(|&laid| clear.is_clear(laid)))
+            .find(|&(dx, y)| at(dx, y).iter().all(|laid| clear.met(laid) == Met::Nothing))
             .unwrap_or((0.0, top));
-        for ((child, r), laid) in row.iter().zip(at(dx, y)) {
+        for ((child, drawn), laid) in row.iter().zip(at(dx, y)) {
             clear.add(*child, laid);
-            placed.insert(*child, laid.origin);
-            planned.push((*child, position_for(doc, *child, *r, laid.origin)));
+            placed.insert(*child, laid.rect.origin);
+            planned.push((*child, position_for(doc, *child, drawn.rect, laid.rect.origin)));
         }
     }
     Ok(positions(planned))
 }
 
-/// A drawn node and where, with its drawn child nodes and where: what a
-/// layout places round, or under, one node.
-type Family = (NodeId, Rect, Vec<(NodeId, Rect)>);
+/// A drawn node and what it takes up, with its drawn child nodes and what
+/// they do: what a layout places round, or under, one node.
+type Family = (NodeId, Footprint, Vec<(NodeId, Footprint)>);
 
 /// The child nodes of `id`, in sibling order.
 fn child_nodes(doc: &Document, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
@@ -588,31 +623,62 @@ fn child_nodes(doc: &Document, id: NodeId) -> impl Iterator<Item = NodeId> + '_ 
         .filter(move |&child| doc.get(child).is_some_and(|e| e.kind() == DocKind::Node))
 }
 
-/// The child nodes of `id` that are drawn, with where, in sibling order.
-fn drawn_children(doc: &Document, geometry: &dyn Geometry, id: NodeId) -> Vec<(NodeId, Rect)> {
+/// The child nodes of `id` that are drawn, with what each takes up, in
+/// sibling order.
+fn drawn_children(doc: &Document, geometry: &dyn Geometry, id: NodeId) -> Vec<(NodeId, Footprint)> {
     child_nodes(doc, id)
-        .filter_map(|child| geometry.node_rect(child).map(|r| (child, r)))
+        .filter_map(|child| geometry.footprint(child).map(|f| (child, f)))
         .collect()
 }
 
 /// The side of a cell of a run's placements, in canvas units.
 const CELL: f32 = 512.0;
 
-/// The most cells a placed rectangle is filed under; a larger one is
+/// The most cells a placed node is filed under; a larger one is
 /// kept apart and tested against every query.
 const MAX_CELLS: i64 = 64;
 
+/// What a node or a line would meet where a layout tries it, the worst
+/// last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Met {
+    /// Nothing.
+    Nothing,
+    /// Only a line through a node's rings, or through its text where that
+    /// runs outside its rectangle: the line is drawn behind them, so a
+    /// flower takes it over a larger one or none.
+    Rings,
+    /// A node: another's footprint, or a line through its rectangle.
+    Node,
+}
+
+impl Met {
+    /// What the segment from `a` to `b` meets of `node`. O(1).
+    fn by(node: &Footprint, a: Vec2, b: Vec2) -> Met {
+        if Footprint::from(node.rect).crossed_by(a, b) {
+            Met::Node
+        } else if node.crossed_by(a, b) {
+            Met::Rings
+        } else {
+            Met::Nothing
+        }
+    }
+}
+
 /// What a layout keeps its nodes clear of: every drawn node it does not
-/// move, as the projector's body index has it
-/// ([`Geometry::nodes_meeting`]); every rectangle this run has placed;
+/// move, as the projector's indices have it
+/// ([`Geometry::footprints_meeting`]); every node this run has placed;
 /// the connector of the family being laid, whole; and the segments a
 /// flower keeps for the families after — each laid family's parent's
 /// connector from its own parent, and its lines, so a later family
 /// avoids every one of them — a segment past 32,768 units in its two end
 /// stretches of 16,384 only. The placements and the kept segments are
-/// filed in a small grid of its own. Two rectangles are clear when their
-/// insides do not meet, and a segment and a rectangle when the segment
-/// does not pass through the rectangle's inside; a shared edge is clear.
+/// filed in a small grid of its own. A node is a [`Footprint`]: its
+/// rectangle and the region it hides paths by, its rings and text (#339).
+/// Two are clear when their insides do not meet, and a segment and a node
+/// when the segment does not pass through its inside; a shared edge is
+/// clear. A segment through a node's rings alone is told apart from one
+/// through its rectangle ([`Met`]).
 /// Holds only the moved set, the placements and the kept segments:
 /// nothing of the map is copied.
 pub(crate) struct Clear<'g> {
@@ -621,11 +687,10 @@ pub(crate) struct Clear<'g> {
     /// The nodes this run moves, whose drawn rectangles are where they
     /// were, not where they go.
     moved: FxHashSet<NodeId>,
-    /// The placed rectangles, with their nodes, filed under each cell
-    /// they cover.
-    cells: FxHashMap<(i32, i32), Vec<(NodeId, Rect)>>,
-    /// Every placed rectangle, for a query too large for the cells.
-    placed: Vec<(NodeId, Rect)>,
+    /// The placed nodes, filed under each cell the box round each covers.
+    cells: FxHashMap<(i32, i32), Vec<(NodeId, Footprint)>>,
+    /// Every placed node, for a query too large for the cells.
+    placed: Vec<(NodeId, Footprint)>,
     /// The kept segments, in pieces of at most [`LINE_PIECE`], each piece
     /// filed under the cells its box covers (at most four).
     segment_cells: FxHashMap<(i32, i32), Vec<(Vec2, Vec2)>>,
@@ -675,11 +740,6 @@ fn box_of(a: Vec2, b: Vec2) -> Rect {
     Rect::new(a.min(b), (b - a).abs())
 }
 
-/// Whether the insides of `a` and `b` meet. O(1).
-fn meets(a: &Rect, b: &Rect) -> bool {
-    a.origin.x < b.max().x && b.origin.x < a.max().x && a.origin.y < b.max().y && b.origin.y < a.max().y
-}
-
 /// The cells `rect` covers, or `None` past [`MAX_CELLS`] or for a
 /// rectangle that is not finite. Each axis is bounded before the count
 /// is taken, so no rectangle, however large, overflows it.
@@ -708,7 +768,7 @@ impl<'g> Clear<'g> {
     /// projector has them. O(moved).
     pub(crate) fn new<'a>(
         geometry: &'g dyn Geometry,
-        moved: impl Iterator<Item = &'a (NodeId, Rect)>,
+        moved: impl Iterator<Item = &'a (NodeId, Footprint)>,
     ) -> Self {
         Clear {
             geometry,
@@ -756,137 +816,156 @@ impl<'g> Clear<'g> {
         }
     }
 
-    /// Whether `rect` meets the family's own connector, or a kept segment
-    /// piece filed under one of its cells. A rectangle too large for the
-    /// cells (a petal past [`MAX_CELLS`] of them) is read along its outline
-    /// instead, a [`LINE_PIECE`] at a time — a kept segment that meets its
-    /// inside without crossing its outline would lie wholly inside it,
-    /// with an end on a node's outline that the rectangle then covers,
-    /// which `is_clear` refuses anyway — or, when that outline has more
-    /// pieces than there are cells holding kept pieces, through those cells
-    /// that lie under it. O(the pieces filed under `rect`'s cells), and for
-    /// a rectangle too large for them O(the fewer of its outline's pieces
-    /// and the cells holding kept pieces), stopping at the first.
-    fn meets_segment(&self, rect: Rect) -> bool {
-        if self.own.is_some_and(|(a, b)| segment_meets(a, b, &rect)) {
-            return true;
-        }
-        let through = |&(a, b): &(Vec2, Vec2)| {
-            #[cfg(test)]
-            SEGMENT_TESTS.with(|tests| tests.set(tests.get() + 1));
-            segment_meets(a, b, &rect)
+    /// What the family's own connector and the kept segment pieces filed
+    /// under `node`'s cells meet of it. A node whose box is too large for
+    /// the cells (past [`MAX_CELLS`] of them) is read through the cells
+    /// that hold kept pieces and lie under it instead; or, when it draws
+    /// nothing outside its rectangle and that outline has fewer
+    /// [`LINE_PIECE`]s than there are such cells, along its outline — a
+    /// kept segment that meets its inside without crossing its outline
+    /// would lie wholly inside it, with an end on a node's outline that the
+    /// rectangle then covers, which `met` refuses anyway. O(the pieces
+    /// filed under `node`'s cells), and for one too large for them O(the
+    /// cells holding kept pieces, or its outline's pieces), stopping at the
+    /// first through its rectangle.
+    fn segments_met(&self, node: &Footprint) -> Met {
+        let area = node.bounds();
+        let mut worst = self.own.map_or(Met::Nothing, |(a, b)| Met::by(node, a, b));
+        // Whether to stop: nothing is worse.
+        let mut filed = |cell: (i32, i32)| {
+            for &(a, b) in self.segment_cells.get(&cell).into_iter().flatten() {
+                if worst == Met::Node {
+                    break;
+                }
+                #[cfg(test)]
+                SEGMENT_TESTS.with(|tests| tests.set(tests.get() + 1));
+                worst = worst.max(Met::by(node, a, b));
+            }
+            worst == Met::Node
         };
-        let filed = |cell: (i32, i32)| {
-            self.segment_cells
-                .get(&cell)
-                .is_some_and(|near| near.iter().any(through))
-        };
-        match cells_of(rect) {
-            Some(mut cells) => cells.any(filed),
-            None if rect.origin.is_finite() && rect.size.is_finite() => {
-                // Whichever is fewer: the pieces of the outline, or the
-                // cells that hold kept pieces at all, those under `rect`.
-                let outline = 2.0 * (rect.size.x + rect.size.y) / LINE_PIECE;
-                if outline <= self.segment_cells.len() as f32 {
-                    let (min, max) = (rect.origin, rect.max());
+        match cells_of(area) {
+            Some(mut cells) => {
+                cells.any(filed);
+            }
+            None if area.origin.is_finite() && area.size.is_finite() => {
+                let outline = 2.0 * (area.size.x + area.size.y) / LINE_PIECE;
+                let (min, max) = (area.origin, area.max());
+                if area == node.rect && outline <= self.segment_cells.len() as f32 {
                     let corners = [min, Vec2::new(max.x, min.y), max, Vec2::new(min.x, max.y), min];
                     corners.windows(2).any(|edge| {
                         pieces(edge[0], edge[1], piece_count(edge[0], edge[1]) as u32)
-                            .any(|(p, q)| cells_of(box_of(p, q)).into_iter().flatten().any(filed))
-                    })
+                            .any(|(p, q)| cells_of(box_of(p, q)).into_iter().flatten().any(&mut filed))
+                    });
                 } else {
                     let cell = |v: f32| (v / CELL).floor();
-                    let (lo, hi) = (rect.origin, rect.max());
-                    self.segment_cells.iter().any(|(&(x, y), near)| {
-                        let (x, y) = (x as f32, y as f32);
-                        cell(lo.x) <= x
-                            && x <= cell(hi.x)
-                            && cell(lo.y) <= y
-                            && y <= cell(hi.y)
-                            && near.iter().any(through)
-                    })
+                    self.segment_cells
+                        .keys()
+                        .filter(|&&(x, y)| {
+                            let (x, y) = (x as f32, y as f32);
+                            cell(min.x) <= x && x <= cell(max.x) && cell(min.y) <= y && y <= cell(max.y)
+                        })
+                        .any(|&at| filed(at));
                 }
             }
-            None => false,
+            None => {}
         }
+        worst
     }
 
-    /// File `node`, placed at `rect`. O(its cells).
-    fn add(&mut self, node: NodeId, rect: Rect) {
-        if let Some(cells) = cells_of(rect) {
+    /// File `node`, placed as `drawn`. O(its cells).
+    fn add(&mut self, node: NodeId, drawn: Footprint) {
+        if let Some(cells) = cells_of(drawn.bounds()) {
             for cell in cells {
-                self.cells.entry(cell).or_default().push((node, rect));
+                self.cells.entry(cell).or_default().push((node, drawn));
             }
         }
-        self.placed.push((node, rect));
+        self.placed.push((node, drawn));
     }
 
-    /// Whether `hit` holds for any placed rectangle that may meet
-    /// `area`: those filed under its cells, or every one for an area too
-    /// large for them (an area past [`MAX_CELLS`] of 512-unit cells, which
-    /// a petal larger than that is). O(the placements filed under `area`'s
-    /// cells, or every placement for such an area), stopping at the first
-    /// hit.
-    fn any_placed(&self, area: Rect, mut hit: impl FnMut(NodeId, &Rect) -> bool) -> bool {
+    /// Whether `hit` holds for any placed node that may meet `area`: those
+    /// filed under its cells, or every one for an area too large for them
+    /// (an area past [`MAX_CELLS`] of 512-unit cells, which a petal larger
+    /// than that is). O(the placements filed under `area`'s cells, or
+    /// every placement for such an area), stopping at the first hit.
+    fn any_placed(&self, area: Rect, mut hit: impl FnMut(NodeId, &Footprint) -> bool) -> bool {
         match cells_of(area) {
             Some(cells) => {
                 for cell in cells {
                     if let Some(filed) = self.cells.get(&cell) {
-                        if filed.iter().any(|(node, rect)| hit(*node, rect)) {
+                        if filed.iter().any(|(node, drawn)| hit(*node, drawn)) {
                             return true;
                         }
                     }
                 }
                 false
             }
-            None => self.placed.iter().any(|(node, rect)| hit(*node, rect)),
+            None => self.placed.iter().any(|(node, drawn)| hit(*node, drawn)),
         }
     }
 
-    /// Whether `rect` is clear of every drawn node this run does not
-    /// move, of every rectangle it has placed, of the family's own
-    /// connector and of every segment it keeps. O(the body index's cells
-    /// under `rect`, and this run's placements and kept segment pieces in
-    /// them; see `meets_segment` for a rectangle too large for the cells).
-    fn is_clear(&self, rect: Rect) -> bool {
-        !self.any_placed(rect, |_, other| meets(&rect, other))
-            && !self.meets_segment(rect)
-            && self
-                .geometry
-                .nodes_meeting(rect)
-                .iter()
-                .all(|node| self.moved.contains(node))
+    /// What `node` meets, drawn as given: [`Met::Node`] for a drawn node
+    /// this run does not move or one it has placed, either's rings or text
+    /// included, or for the family's own connector or a kept segment
+    /// through its rectangle; [`Met::Rings`] for one of those segments
+    /// through its rings alone. O(the indices' cells under `node`, a
+    /// `footprint` per node found there, and this run's placements and
+    /// kept segment pieces in them; see `segments_met` for a node too large
+    /// for the cells).
+    fn met(&self, node: &Footprint) -> Met {
+        let area = node.bounds();
+        if self.any_placed(area, |_, other| other.meets(node)) {
+            return Met::Node;
+        }
+        let segments = self.segments_met(node);
+        let drawn = |other: NodeId| {
+            !self.moved.contains(&other)
+                && self
+                    .geometry
+                    .footprint(other)
+                    .is_some_and(|other| other.meets(node))
+        };
+        if segments == Met::Node || self.geometry.footprints_meeting(area).into_iter().any(drawn) {
+            return Met::Node;
+        }
+        segments
     }
 
-    /// Whether the segment from `a` to `b` — a petal's line, outside its
-    /// parent and itself — crosses no drawn node this run does not move
-    /// and no rectangle it has placed, `parent` apart. Read a
+    /// What the segment from `a` to `b` — a petal's line, outside its
+    /// parent and itself — crosses of the drawn nodes this run does not
+    /// move and of those it has placed, `parent` apart. Read a
     /// [`LINE_PIECE`] at a time, so each read covers at most four cells;
     /// a segment of more than [`MAX_LINE_PIECES`] pieces is not read, and
-    /// counts as crossing. O(the segment's length over [`LINE_PIECE`],
-    /// at most [`MAX_LINE_PIECES`] pieces), each a query of the body index
-    /// over at most four cells, a `node_rect` per node it finds, and a
-    /// lookup of the placements.
-    fn line_clear(&self, a: Vec2, b: Vec2, parent: NodeId) -> bool {
+    /// counts as crossing a node. O(the segment's length over
+    /// [`LINE_PIECE`], at most [`MAX_LINE_PIECES`] pieces), each a query of
+    /// the projector's indices over at most four cells, a `footprint` per
+    /// node it finds, and a lookup of the placements, stopping at the first
+    /// rectangle crossed.
+    fn line_met(&self, a: Vec2, b: Vec2, parent: NodeId) -> Met {
         let count = piece_count(a, b);
         if !count.is_finite() || count > MAX_LINE_PIECES as f32 {
-            return false;
+            return Met::Node;
         }
-        pieces(a, b, count as u32).all(|(from, to)| {
+        let mut worst = Met::Nothing;
+        for (from, to) in pieces(a, b, count as u32) {
             let area = box_of(from, to);
-            let crosses_placed = self.any_placed(area, |node, other| {
-                node != parent && segment_meets(from, to, other)
+            self.any_placed(area, |node, other| {
+                if node != parent {
+                    worst = worst.max(Met::by(other, from, to));
+                }
+                worst == Met::Node
             });
-            let crosses_drawn = self.geometry.nodes_meeting(area).into_iter().any(|node| {
-                node != parent
-                    && !self.moved.contains(&node)
-                    && self
-                        .geometry
-                        .node_rect(node)
-                        .is_some_and(|drawn| segment_meets(from, to, &drawn))
-            });
-            !crosses_placed && !crosses_drawn
-        })
+            if worst == Met::Node {
+                break;
+            }
+            for node in self.geometry.footprints_meeting(area) {
+                if node != parent && !self.moved.contains(&node) {
+                    if let Some(drawn) = self.geometry.footprint(node) {
+                        worst = worst.max(Met::by(&drawn, from, to));
+                    }
+                }
+            }
+        }
+        worst
     }
 }
 

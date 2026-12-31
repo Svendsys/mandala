@@ -546,10 +546,13 @@ fn test_layouts_at_every_family_lay_no_node_over_another() {
 /// **Over the whole of testament, every cascade row stays whole** (owner,
 /// on #250): with every node that has a child as an anchor, nothing
 /// overlaps, and each row's nodes still sit on one line,
-/// [`SIBLING_GAP`](baumhard::edit_handlers::SIBLING_GAP) apart — a row
+/// [`SIBLING_GAP`](baumhard::edit_handlers::SIBLING_GAP) apart, or more
+/// where their rings need it to stay
+/// [`RING_GAP`](baumhard::edit_handlers::RING_GAP) apart (#339) — a row
 /// that had to move moved as a whole.
 ///
-/// Control: a search that stepped each node down on its own broke rows.
+/// Controls: a search that stepped each node down on its own broke rows;
+/// so did a row spaced by its rectangles alone.
 #[test]
 fn test_cascade_over_testament_keeps_every_row_whole() {
     let (mut doc, mut view) = setup();
@@ -567,29 +570,33 @@ fn test_cascade_over_testament_keeps_every_row_whole() {
     let geometry = view.projector();
     let d = doc.doc();
     let mut broken = Vec::new();
-    let mut displaced = 0;
+    let (mut displaced, mut ringed) = (0, 0);
     for &parent in &families {
-        let row: Vec<baumhard::flow::Rect> = d
+        let row: Vec<baumhard::projection::Footprint> = d
             .children(parent)
             .filter(|&c| d.get(c).is_some_and(|e| e.kind() == DocKind::Node))
-            .filter_map(|c| baumhard::projection::Geometry::node_rect(geometry, c))
+            .filter_map(|c| baumhard::projection::Geometry::footprint(geometry, c))
             .collect();
         // Where the row belongs: centered under its parent, one gap down.
         if let (Some(above), Some(first), Some(last)) = (
-            baumhard::projection::Geometry::node_rect(geometry, parent),
-            row.first(),
-            row.last(),
+            baumhard::projection::Geometry::footprint(geometry, parent),
+            row.first().map(|f| f.rect),
+            row.last().map(|f| f.rect),
         ) {
-            let belongs_x = above.center().x - (last.max().x - first.origin.x) / 2.0;
-            let belongs_y = above.max().y + baumhard::edit_handlers::ROW_GAP;
+            let over = row.iter().map(|f| f.overhang().0.y).fold(0.0_f32, f32::max);
+            let rings = above.overhang().1.y + over + baumhard::edit_handlers::RING_GAP;
+            let belongs_x = above.rect.center().x - (last.max().x - first.origin.x) / 2.0;
+            let belongs_y = above.rect.max().y + baumhard::edit_handlers::ROW_GAP.max(rings);
             if (first.origin.x - belongs_x).abs() > 0.05 || (first.origin.y - belongs_y).abs() > 0.05 {
                 displaced += 1;
             }
         }
         for pair in row.windows(2) {
-            let gap = pair[1].origin.x - pair[0].max().x;
-            let level = pair[1].origin.y - pair[0].origin.y;
-            if (gap - baumhard::edit_handlers::SIBLING_GAP).abs() > 0.05 || level.abs() > 0.05 {
+            let gap = pair[1].rect.origin.x - pair[0].rect.max().x;
+            let level = pair[1].rect.origin.y - pair[0].rect.origin.y;
+            let rings = pair[0].overhang().1.x + pair[1].overhang().0.x + baumhard::edit_handlers::RING_GAP;
+            ringed += usize::from(rings > baumhard::edit_handlers::SIBLING_GAP);
+            if (gap - baumhard::edit_handlers::SIBLING_GAP.max(rings)).abs() > 0.05 || level.abs() > 0.05 {
                 broken.push((parent, gap, level));
             }
         }
@@ -601,4 +608,5 @@ fn test_cascade_over_testament_keeps_every_row_whole() {
         broken.first()
     );
     assert!(displaced > 0, "precondition: some row had to move to be clear");
+    assert!(ringed > 0, "precondition: some rings need more than the gap");
 }

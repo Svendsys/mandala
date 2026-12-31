@@ -1205,7 +1205,7 @@ fn test_a_long_kept_segment_is_kept_only_at_its_ends() {
     let doc = load(FAMILY).unwrap();
     let geometry = Boxes::of(&doc);
     let size = Vec2::new(100.0, 40.0);
-    let sons = [(n(&doc, 2), Rect::new(Vec2::ZERO, size))];
+    let sons = [(n(&doc, 2), Rect::new(Vec2::ZERO, size).into())];
     for (length, petals) in [
         (
             40_000.0,
@@ -1324,7 +1324,7 @@ fn test_an_oversized_petal_keeps_clear_of_kept_segments() {
     use crate::flow::Rect;
     let doc = load(FAMILY).unwrap();
     let geometry = Boxes::of(&doc);
-    let sons = [(n(&doc, 2), Rect::new(Vec2::ZERO, Vec2::splat(5000.0)))];
+    let sons = [(n(&doc, 2), Rect::new(Vec2::ZERO, Vec2::splat(5000.0)).into())];
     let center = Vec2::new(500.0, -3500.0);
     let parent = (
         n(&doc, 1),
@@ -1418,7 +1418,7 @@ fn test_a_petals_line_must_not_cross_its_own_siblings() {
     use crate::flow::Rect;
     let doc = load(FAMILY).unwrap();
     let geometry = Boxes::of(&doc);
-    let wide = |i| (n(&doc, i), Rect::new(Vec2::ZERO, Vec2::new(600.0, 40.0)));
+    let wide = |i| (n(&doc, i), Rect::new(Vec2::ZERO, Vec2::new(600.0, 40.0)).into());
     let sons = [wide(2), wide(3)];
     // Node 4, FAMILY's third son, sits on node 1; it moves with the others.
     let moved = [wide(2), wide(3), wide(4)];
@@ -1430,7 +1430,7 @@ fn test_a_petals_line_must_not_cross_its_own_siblings() {
     assert!(tight.is_none(), "the line to the first runs through the second");
     let laid = arrangement(&clear, parent, center, 700.0, up, 90f32.to_radians(), &sons)
         .expect("control: 90° apart, nothing crosses");
-    assert_eq!(laid.len(), 2);
+    assert_eq!(laid.0.len(), 2);
 }
 
 /// **A flower tries the circle's rotations before any fan** (review of
@@ -1485,6 +1485,7 @@ fn test_a_flower_turns_the_circle_before_it_fans() {
 fn test_a_flower_takes_the_smallest_radius_first() {
     use crate::edit_handlers::{arrangement, regular_flower, Clear, FLOWER_RADIUS_STEP};
     use crate::flow::Rect;
+    use crate::projection::Footprint;
     let text = format!(
         r#"{},{{"id":7,"channel":1,"position":[0,0]}},{{"id":8,"channel":2,"position":[0,0]}}]}}"#,
         FAMILY.strip_suffix("]}").expect("FAMILY ends its list")
@@ -1499,9 +1500,9 @@ fn test_a_flower_takes_the_smallest_radius_first() {
         n(&doc, 8),
         Rect::new(Vec2::new(0.0, 120.0), Vec2::new(60.0, 20.0)),
     );
-    let sons: Vec<(NodeId, Rect)> = [2, 3, 4]
+    let sons: Vec<(NodeId, Footprint)> = [2, 3, 4]
         .iter()
-        .map(|&i| (n(&doc, i), Rect::new(Vec2::ZERO, Vec2::new(100.0, 40.0))))
+        .map(|&i| (n(&doc, i), Rect::new(Vec2::ZERO, Vec2::new(100.0, 40.0)).into()))
         .collect();
     let clear = Clear::new(&geometry, sons.iter());
     let parent = (n(&doc, 1), Rect::new(Vec2::ZERO, Vec2::new(100.0, 40.0)));
@@ -1526,7 +1527,7 @@ fn test_a_flower_takes_the_smallest_radius_first() {
         "precondition: the circle is clear at 160"
     );
     let laid = regular_flower(&clear, parent, center, 140.0, &sons).expect("a clear arrangement");
-    let at: Vec<Vec2> = laid.iter().map(|petal| petal.center()).collect();
+    let at: Vec<Vec2> = laid.iter().map(|petal| petal.rect.center()).collect();
     for petal in &at {
         assert!(
             ((*petal - center).length() - 140.0).abs() < 1e-3,
@@ -1739,6 +1740,10 @@ impl crate::projection::Geometry for Counting<'_> {
         self.1.set(self.1.get() + 1);
         self.0.node_rect(node)
     }
+    fn footprint(&self, node: NodeId) -> Option<crate::projection::Footprint> {
+        self.1.set(self.1.get() + 1);
+        self.0.footprint(node)
+    }
     fn section_box(&self, section: NodeId) -> Option<(Vec2, &std::sync::Arc<crate::flow::ShapedBox>)> {
         self.0.section_box(section)
     }
@@ -1748,9 +1753,9 @@ impl crate::projection::Geometry for Counting<'_> {
     fn label_pos(&self, label: NodeId) -> Option<Vec2> {
         self.0.label_pos(label)
     }
-    fn nodes_meeting(&self, rect: crate::flow::Rect) -> Vec<NodeId> {
+    fn footprints_meeting(&self, rect: crate::flow::Rect) -> Vec<NodeId> {
         self.1.set(self.1.get() + 1);
-        self.0.nodes_meeting(rect)
+        self.0.footprints_meeting(rect)
     }
 }
 
@@ -1874,7 +1879,7 @@ fn test_a_line_is_read_in_at_most_64_pieces_and_a_longer_one_not_at_all() {
     let boxes = Boxes::of(&doc);
     let geometry = Counting(&boxes, std::cell::Cell::new(0));
     let size = Vec2::new(100.0, 40.0);
-    let sons = [(n(&doc, 2), Rect::new(Vec2::ZERO, size))];
+    let sons = [(n(&doc, 2), Rect::new(Vec2::ZERO, size).into())];
     // Node 1's other sons sit on it; they are not what is measured.
     let moved = [sons[0], (n(&doc, 3), sons[0].1), (n(&doc, 4), sons[0].1)];
     let clear = Clear::new(&geometry, moved.iter());

@@ -31,6 +31,9 @@ mod hit_tests;
 /// The inverse of a label's placement, which a drag writes from.
 #[cfg(test)]
 mod inverse_tests;
+/// The layouts over what nodes draw, rings included (#339).
+#[cfg(test)]
+mod layout_tests;
 /// Maps written as `.mandala.json`, and their elements found again.
 pub mod maps;
 /// The work bound's count of the shaper's `.notdef` passes (#387), on the

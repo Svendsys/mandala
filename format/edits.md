@@ -252,25 +252,33 @@ names. A handler that declines says why, and the refusal names the edit.
 | `cascade` | each node's descendants as a top-down tree, rows below their parents |
 
 A layout places no node over another drawn node — a sibling, the
-parent, or anything else on the map. The distances it tries, from
+parent, or anything else on the map. A node is its rectangle and the
+region it hides paths by: the box round its text, and the box round its
+rings, by its outline, so an ellipse's empty corners are free. The distances it tries, from
 where a node belongs, are 64 steps of 40 units, then doubling steps out
 to twice the canvas bound (about 19 more). Past the drawn nodes a probe
 meets nothing, so a clear place is found unless a drawn node reaches
 across all of them; then the node stays where it belongs.
 
 - A flower keeps its shape: every petal at one radius, evenly spaced.
+  The base radius is half the longer side of the parent, half that of
+  the largest child, and 40 units; or, where that is more, as far as the
+  parent's rings reach from its center, as far as any child's do from
+  its own, and 20 units.
   It tries each radius from the base out, 32 of them 20 units apart.
   At each radius it tries the full circle, turned by an eighth of the
   petals' spacing at a time; then fans 30°, 60°, … narrower than the
   full circle, each centered in turn on twelve directions from the top.
   The first that is clear is taken: no petal over a drawn node, a placed
-  petal or another petal, and no petal's line through any of them — the
-  straight line from the parent's center to the petal's, where it runs
-  outside the two. (A connector is drawn as a curve from the parent's
+  petal or another petal, and no petal's line through the rectangle of
+  any of them — the straight line from the parent's center to the
+  petal's, where it runs outside the two. (A connector is drawn as a curve from the parent's
   outline; the straight line stands for it.) A petal's own line longer
   than 16,384 units outside the parent and the petal is not checked,
   and an arrangement with one is not taken, so a flower round a very
-  large parent falls to the per-petal search below. A flower whose
+  large parent falls to the per-petal search below. A line may pass
+  behind a node's rings, but an arrangement where one does gives way to
+  any at the same radius where none does. A flower whose
   parent sits close above another node so becomes a fan that leaves a
   gap where that node is.
 
@@ -293,10 +301,12 @@ across all of them; then the node stays where it belongs.
   of those depths below where it belongs. At each depth it tries
   straight below first, then 40 units right, 40 left, 80 right, 80
   left, and so on to 16 steps each way. A single node never leaves its
-  row.
+  row. Rows are 80 units apart and siblings 40; where rings leave less
+  than 20 units between two of them, they stand as much farther apart as
+  leaves 20.
 
-What is drawn is asked of the projector's index of drawn rectangles, a
-query at a time. A run keeps only the nodes it moves, the rectangles
+What is drawn is asked of the projector's indices of drawn rectangles and
+regions, a query at a time. A run keeps only the nodes it moves, what
 it has placed and the lines and connectors above, each kept line in
 pieces of about 256 units — at most 128 of them: the whole line up to
 32,768 units, else 64 in each of its two end stretches — filed in

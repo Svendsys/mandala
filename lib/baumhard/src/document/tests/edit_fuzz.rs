@@ -81,7 +81,7 @@ impl Geometry for Boxes {
     fn label_pos(&self, _: NodeId) -> Option<Vec2> {
         None
     }
-    fn nodes_meeting(&self, rect: Rect) -> Vec<NodeId> {
+    fn footprints_meeting(&self, rect: Rect) -> Vec<NodeId> {
         let mut found: Vec<NodeId> = self
             .0
             .iter()

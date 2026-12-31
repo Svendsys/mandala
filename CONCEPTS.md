@@ -1537,10 +1537,11 @@ it (`Target`), keeps those a filter passes, and changes each once:
 - **mutations** — one `Macro` at each element, root only;
 - **a mutator** — the V1-A1 AST, anchored at each element;
 - **a handler** — a Rust layout (`edit_handlers`: `flower`, `cascade`)
-  that reads `&Document` and the projector's drawn rectangles
+  that reads `&Document` and where the projector draws each node
   (`projection::Geometry`) and returns its walks, one per write; it
   cannot write, the type says so. A layout places no node over another
-  drawn node — a flower on one circle, or a fan where the full circle is
+  drawn node, nor inside its rings (#339: the region that hides paths,
+  below, by the same index) — a flower on one circle, or a fan where the full circle is
   blocked; a node moved by hand goes where it is put.
 
 An edit is written with **names** (`var(accent)`, a palette, a font, a
