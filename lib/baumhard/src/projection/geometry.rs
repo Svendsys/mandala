@@ -98,6 +98,27 @@ const BEHIND: (f32, f32) = (
     110.0 * std::f32::consts::PI / 180.0,
 );
 
+/// How a path comes round between two sides a quarter turn apart (#450), all
+/// in radians. Where the way to its other end is no further from an end's
+/// normal than [`ROUND`]'s first, the path is one round bend as it is.
+/// Beyond, it would run past the side and hook back into it: so the end leans
+/// toward the other, more and more up to [`ROUND_LEAN`] at [`ROUND`]'s second,
+/// and its handle is no shorter than [`ROUND_HANDLE`] of the way instead of a
+/// third of it, which makes the sweep wide. The lean goes again over
+/// [`ROUND_BEHIND`], to none where the way is the way straight back: a path
+/// comes round one way on this side of that and the other way on that, and
+/// only there it turns on the spot.
+const ROUND: (f32, f32) = (
+    82.0 * std::f32::consts::PI / 180.0,
+    115.0 * std::f32::consts::PI / 180.0,
+);
+const ROUND_LEAN: f32 = 55.0 * std::f32::consts::PI / 180.0;
+const ROUND_BEHIND: (f32, f32) = (
+    165.0 * std::f32::consts::PI / 180.0,
+    179.0 * std::f32::consts::PI / 180.0,
+);
+const ROUND_HANDLE: f32 = 0.6;
+
 /// How much of the room ahead, between two facing sides, one end's handle
 /// may take (#450): three quarters, as an S that never runs back can, and
 /// little over half on a shallow way, where more lays the middle of it level
@@ -422,6 +443,30 @@ impl FanMember {
     }
 }
 
+/// How the two sides a path joins stand to each other, which says how it
+/// bends between them (#450).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Sides {
+    /// They face each other: the normal of the side the path leaves.
+    Facing(Vec2),
+    /// They stand about a quarter turn apart: the normal of the side the
+    /// path leaves, and of the one it ends at.
+    Round(Vec2, Vec2),
+    /// They look the same way.
+    Alike,
+}
+
+impl Sides {
+    /// How a side of normal `there` stands to one of normal `here`. O(1).
+    pub(crate) fn of(here: Vec2, there: Vec2) -> Self {
+        match here.dot(there) {
+            along if along < -0.5 => Sides::Facing(here),
+            along if along < 0.5 => Sides::Round(here, there),
+            _ => Sides::Alike,
+        }
+    }
+}
+
 /// The turns a path may leave in without leaving away from where it goes
 /// (#450): from its side's normal, over the way to its other end, to the
 /// turn one arch would leave in, the way it arrives mirrored about the way
@@ -454,6 +499,22 @@ pub(crate) fn lean(ahead: f32, aside: f32, words: bool) -> f32 {
     let way = aside.abs().atan2(ahead);
     let turn = (way - SHORT_OF_WAY).clamp(0.0, LEAN_CAP);
     let lean = turn * smoothstep(shallow, way) * (1.0 - smoothstep(BEHIND, way));
+    if lean.is_finite() {
+        lean.copysign(aside)
+    } else {
+        0.0
+    }
+}
+
+/// The turn a path between two sides a quarter turn apart asks for at one of
+/// them (#450): toward its other end, `ahead` of its lead along the side's
+/// normal and `aside` across it, as [`ROUND_LEAN`] and the constants beside it
+/// say, and none where that lies well ahead. So a path that has to come round
+/// into a side starts turning early, in one sweep, instead of running past the
+/// side and hooking back into it. Continuous. O(1).
+pub(crate) fn lean_round(ahead: f32, aside: f32) -> f32 {
+    let way = aside.abs().atan2(ahead);
+    let lean = ROUND_LEAN * smoothstep(ROUND, way) * (1.0 - smoothstep(ROUND_BEHIND, way));
     if lean.is_finite() {
         lean.copysign(aside)
     } else {
@@ -566,9 +627,11 @@ pub(crate) fn turn_to(normal: Vec2, toward: Vec2) -> f32 {
 /// handle between is a third of the tangent. `handles` scales the two
 /// leads' handles, from `1`: less, the path turns toward its other end
 /// sooner after each lead, as the paths of a crowded junction must to
-/// keep clear of each other ([`untangle`]); still C1. `across` is the start
-/// side's normal where the end's faces it: with no points between, no handle
-/// is then longer than the room ahead allows ([`ahead`], #450).
+/// keep clear of each other ([`untangle`]); still C1. `sides` is how the two
+/// ends' sides stand to each other: with no points between, no handle between
+/// two that face is longer than the room ahead allows ([`ahead`], #450), and
+/// one between two a quarter turn apart reaches further where the path has to
+/// come round into its side ([`ROUND_HANDLE`]).
 ///
 /// Cost: O(`via`); one allocation, `via.len() + 3` curves.
 pub(crate) fn path_through(
@@ -576,7 +639,7 @@ pub(crate) fn path_through(
     end: (Vec2, Vec2, f32),
     via: &[Vec2],
     handles: f32,
-    across: Option<Vec2>,
+    sides: Sides,
 ) -> Vec<Curve> {
     let handles = if handles.is_finite() {
         handles.clamp(0.0, 1.0)
@@ -594,23 +657,29 @@ pub(crate) fn path_through(
         k if k > n => q1,
         k => through(p0, p1, via, k),
     };
+    let (facing, rounds) = match sides {
+        Sides::Facing(across) if via.is_empty() => (Some(across), [None; 2]),
+        Sides::Round(here, there) if via.is_empty() => (None, [Some(here), Some(there)]),
+        _ => (None, [None; 2]),
+    };
     // A lead's handle: along `dir`, as far as the curve reaches that way.
-    let handle = |from: Vec2, dir: Vec2, to: Vec2| {
+    let handle = |from: Vec2, dir: Vec2, to: Vec2, round: Option<Vec2>| {
         let chord = to - from;
-        let long = HANDLE_SHARE * chord.dot(dir).abs().max(chord.length() / 3.0);
-        let long = match across.filter(|_| via.is_empty()) {
-            Some(across) => long.min(ahead(across, dir, q1 - q0)),
-            None => long,
-        };
+        let least = round.map_or(1.0 / 3.0, |normal| {
+            let round = smoothstep(ROUND, turn_to(normal, chord).abs());
+            1.0 / 3.0 + (ROUND_HANDLE - 1.0 / 3.0) * round
+        });
+        let long = HANDLE_SHARE * chord.dot(dir).abs().max(chord.length() * least);
+        let long = facing.map_or(long, |across| long.min(ahead(across, dir, q1 - q0)));
         dir * (handles * long)
     };
     // The tangent at knot `k`, as a handle's reach: out of it for the
     // curve after, into it for the curve before.
     let tangent = |k: usize| -> Vec2 {
         if k == 0 {
-            handle(q0, start.1, knot(1))
+            handle(q0, start.1, knot(1), rounds[0])
         } else if k > n {
-            -handle(q1, end.1, knot(n))
+            -handle(q1, end.1, knot(n), rounds[1])
         } else {
             (knot(k + 1) - knot(k - 1)) / 6.0
         }
@@ -1375,8 +1444,8 @@ pub(crate) struct Lane {
     pub(crate) end: (Vec2, Vec2, f32),
     /// Its through points.
     pub(crate) via: Vec<Vec2>,
-    /// The normal of the side it leaves, where the one it ends at faces it.
-    pub(crate) across: Option<Vec2>,
+    /// How the side it ends at stands to the one it leaves.
+    pub(crate) sides: Sides,
     /// How near another path's curve may come to its own: its own gap and
     /// a glyph; for a line of words, the room the whole line takes, which
     /// [`Attach::clear`](super::state::Attach::clear) tells, less
@@ -1418,7 +1487,7 @@ impl Lane {
             return vec![Curve::Line(self.start.0, self.end.0)];
         }
         let Some(band) = self.band else {
-            return path_through(self.start, self.end, &self.via, handles, self.across);
+            return path_through(self.start, self.end, &self.via, handles, self.sides);
         };
         let (start, end) = (self.start, self.end);
         let middle = path_through(
@@ -1426,7 +1495,7 @@ impl Lane {
             (end.0, end.1, band.lead),
             &[],
             handles,
-            self.across,
+            self.sides,
         );
         path_beside(&middle, band.aside, [(start.1, self.hold), (end.1, 0.0)])
     }
@@ -1919,7 +1988,7 @@ fn always_near(lanes: &[Lane], widths: &[f32], taken: &[Vec<Vec2>]) -> usize {
 /// O(the leads' samples, and the curves).
 pub(crate) fn fixed_samples(lane: &Lane) -> Vec<Vec2> {
     let (step, skip) = (0.25 * lane.width, CLEARANCE * lane.hold.max(lane.width));
-    let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.across);
+    let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.sides);
     let mut fixed = Vec::new();
     if let Some(first @ Curve::Line(..)) = curves.first() {
         fixed.extend(sample(&[*first], step, skip));

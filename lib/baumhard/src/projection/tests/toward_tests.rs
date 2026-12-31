@@ -14,7 +14,7 @@ use crate::document::element::DocKind;
 use crate::document::mutation::ops::{DocMutation, NodeOp};
 use crate::document::tests::writer_support::{request, single};
 use crate::flow::Curve;
-use crate::projection::geometry;
+use crate::projection::geometry::{self, Sides};
 use crate::projection::state::{LineState, UnitBody};
 use crate::projection::tests::maps::{ident, kid, load_map, merged, node};
 use crate::projection::tests::side_by_side_tests::state;
@@ -258,7 +258,14 @@ fn test_projection_a_fan_that_hooks_nowhere_stands_evenly() {
             };
             if !line.straight {
                 let handles = line.fans[0].handles.min(line.fans[1].handles);
-                let free = geometry::path_through(end(0), end(1), &line.via, handles, None);
+                let normals = [0, 1].map(|k| line.attach[k].expect("an end").normal);
+                let free = geometry::path_through(
+                    end(0),
+                    end(1),
+                    &line.via,
+                    handles,
+                    Sides::of(normals[0], normals[1]),
+                );
                 assert_eq!(line.path, free, "{name}: {id:?} is held in");
             }
             for k in 0..2 {
@@ -402,6 +409,61 @@ fn test_projection_a_far_end_carried_round_moves_the_turns_without_a_jump() {
         was = Some(now);
     }
     assert!(kept > 340, "{kept} steps kept the order");
+}
+
+/// The tightest bend of `way`, as a share of how far apart its ends are: the
+/// radius of the arc through each four legs of it.
+fn tightest(way: &[Vec2]) -> f32 {
+    let bend = |at: &[Vec2]| {
+        let [a, b, c] = [at[2] - at[0], at[4] - at[2], at[4] - at[0]];
+        c.length() / (2.0 * a.angle_to(b).sin().abs()).max(1e-6)
+    };
+    let least = way.windows(5).map(bend).fold(f32::INFINITY, f32::min);
+    least / way[0].distance(way[way.len() - 1])
+}
+
+/// A line into a side a quarter turn from the one it leaves, whose end is
+/// carried round its start: where the way lies ahead of both sides it leaves
+/// and arrives square to them, one arch; where it has to come round into one,
+/// it does so in a sweep, no bend of it tighter than a twentieth of the way,
+/// but for the ways that go all but straight back into a side, where it
+/// changes the hand it comes round by. No turn jumps, there or elsewhere.
+#[test]
+fn test_projection_a_line_comes_round_into_a_side_in_one_sweep() {
+    let square = json!({"min_size": [60.0, 60.0], "sections": []});
+    let line = json!({"content": "·", "anchors": ["bottom", "left"]});
+    let parent = merged(square.clone(), json!({"position": [-30.0, -60.0]}));
+    let child = merged(square, json!({"position": [300.0, -30.0], "connector": line}));
+    let nodes = [node(1, None, parent), node(2, Some(1), child)];
+    let mut p = Projected::new(load_map(json!({ "nodes": nodes })));
+    let child = ident(&p.doc, 2);
+    let mut was: Option<[f32; 2]> = None;
+    // From right beside the start, over right below it, to straight above.
+    for angle in 0..=270 {
+        let to = Vec2::from_angle((angle as f32).to_radians()) * 300.0;
+        let mutation = DocMutation::Node(NodeOp::SetPosition(to - Vec2::new(0.0, 30.0)));
+        p.apply(request(single(DocKind::Node, mutation), vec![child], "carry"))
+            .unwrap();
+        let line = curved(&p)[0].1;
+        let turns = [0, 1].map(|k| line.fans[k].turn.to_degrees());
+        if let Some(was) = was.replace(turns) {
+            let jump = (0..2).map(|k| (turns[k] - was[k]).abs()).fold(0.0, f32::max);
+            assert!(jump < 7.0, "at {angle} the ends turn from {was:?} to {turns:?}");
+        }
+        let way = way(&line.path);
+        let (bent, corner, tight) = (changes(&way), corners(&line.path), tightest(&way));
+        match angle {
+            15..=75 => assert_eq!(turns, [0.0; 2], "at {angle}, one arch"),
+            90..=155 | 195..=255 => {
+                assert!(tight > 0.05, "at {angle} it bends within {tight} of the way");
+            }
+            _ => {}
+        }
+        assert!(
+            bent <= 1 && corner < 1.0,
+            "at {angle}: {bent} changes, a corner of {corner}"
+        );
+    }
 }
 
 /// Where two lines go between the same two sides, the turn toward a control

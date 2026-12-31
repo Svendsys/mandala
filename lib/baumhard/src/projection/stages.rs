@@ -33,7 +33,7 @@ use crate::font::fonts::FontSystemLease;
 use crate::gfx_structs::run::{GlyphOverrides, GlyphRunData, RunShape};
 use crate::gfx_structs::shape::NodeShape;
 use crate::projection::behind::drawn_wherever;
-use crate::projection::geometry::{self, drawn_rect, label_center, points};
+use crate::projection::geometry::{self, drawn_rect, label_center, points, Sides};
 use crate::projection::input::{Dependent, ProjectionInput, Reads, Stage};
 use crate::projection::shapes::ShapeCache;
 use crate::projection::state::{
@@ -1641,16 +1641,31 @@ impl Projector {
                 };
                 let worded = fan.iter().any(|m| words(&m.0));
                 let alone = fan.len() == 1;
+                // How the side at a path's other end stands to this one, where
+                // no control point bends the path between them.
+                let sides = |m: &FanEnd| m.4.is_empty().then(|| Sides::of(m.2.normal, m.3.normal));
                 // How far ahead of its side a fan may hold a path out that goes
                 // on to a side facing it.
                 let room = |m: &FanEnd| {
+                    let Some(Sides::Facing(across)) = sides(m) else {
+                        return None;
+                    };
                     let way = m.3.point - m.2.point;
-                    let across = facing(&m.2, &m.3).filter(|_| m.4.is_empty())?;
                     Some(geometry::hold_room(
                         way.length(),
                         way.dot(across) - m.2.lead - m.3.lead,
                         worded,
                     ))
+                };
+                // How far a path leans toward its other end.
+                let lean = |m: &FanEnd| {
+                    let to = m.3.point + m.3.normal * m.3.lead - m.2.point - m.2.normal * m.2.lead;
+                    let (ahead, aside) = (to.dot(m.2.normal), m.2.normal.perp_dot(to));
+                    match sides(m) {
+                        Some(Sides::Facing(_)) => geometry::lean(ahead, aside, alone && worded),
+                        Some(Sides::Round(..)) => geometry::lean_round(ahead, aside),
+                        Some(Sides::Alike) | None => 0.0,
+                    }
                 };
                 let member = |m: &FanEnd| geometry::FanMember {
                     spread: m.2.spread,
@@ -1658,13 +1673,7 @@ impl Projector {
                     fixed: m.5.then(|| geometry::turn_to(m.2.normal, m.3.point - m.2.point)),
                     chord: m.2.point.distance(m.3.point),
                     range: ranged(m),
-                    lean: match facing(&m.2, &m.3).filter(|_| m.4.is_empty()) {
-                        Some(across) => {
-                            let to = m.3.point + m.3.normal * m.3.lead - m.2.point - m.2.normal * m.2.lead;
-                            geometry::lean(to.dot(across), across.perp_dot(to), alone && worded)
-                        }
-                        None => 0.0,
-                    },
+                    lean: lean(m),
                     room: room(m),
                     band: band_of(m),
                 };
@@ -1755,7 +1764,7 @@ impl Projector {
                         hold,
                         end: (m.3.point, m.3.normal, m.3.lead),
                         via: onward(m),
-                        across: facing(&m.2, &m.3),
+                        sides: Sides::of(m.2.normal, m.3.normal),
                         width: match words(&m.0) {
                             true => m.2.clear / geometry::CLEARANCE,
                             false => 0.5 * m.2.lead,
@@ -3097,14 +3106,9 @@ fn line_way(
         (end.point, ways[1], end.lead + fans[1].hold),
         via,
         fans[0].handles.min(fans[1].handles),
-        facing(start, end),
+        Sides::of(start.normal, end.normal),
     );
     (curves, Vec::new())
-}
-
-/// The normal of `here`'s side, where `there`'s faces it.
-fn facing(here: &Attach, there: &Attach) -> Option<Vec2> {
-    (here.normal.dot(there.normal) < -0.5).then_some(here.normal)
 }
 
 /// The way out of a node where a path attaches, `turn` from the normal.
@@ -3128,7 +3132,7 @@ fn band_middle(
         (end.point, turned(end, b.turn), b.lead),
         &[],
         room.handles * bend,
-        facing(start, end),
+        Sides::of(start.normal, end.normal),
     );
     Some((a, middle, room))
 }

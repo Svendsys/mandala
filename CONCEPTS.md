@@ -1960,7 +1960,9 @@ the layers to learn what the document is, and nothing flows back.
   them too close (`Projector::junctions`, keyed by node and side). None
   leaves away from where it goes (`geometry::range`), one whose way is
   much further aside than ahead leans toward it at both ends
-  (`geometry::lean`), and between two facing sides a handle stops short
+  (`geometry::lean`), one that has to come round into a side a quarter
+  turned leans there and reaches further (`geometry::lean_round`), and
+  between two facing sides a handle stops short
   of the room ahead, so no line runs back (`geometry::path_through`,
   #450). Along
   their whole length they keep clear of each other: two that would come

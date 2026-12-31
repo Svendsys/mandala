@@ -9,7 +9,7 @@
 use glam::Vec2;
 
 use crate::flow::Curve;
-use crate::projection::geometry::{knots, label_at, label_center, path_through};
+use crate::projection::geometry::{knots, label_at, label_center, path_through, Sides};
 
 /// A gentle S between two facing sides, and a two-curve chain with a
 /// bend: the shapes a connector draws.
@@ -94,7 +94,7 @@ fn test_knots_are_the_points_path_through_passes() {
             (end, Vec2::new(-1.0, 0.0), lead),
             &via,
             1.0,
-            None,
+            Sides::Alike,
         );
         let points = knots(start, end, &via);
         assert_eq!(points.len(), via.len() + 2);

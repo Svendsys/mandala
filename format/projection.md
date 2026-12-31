@@ -86,7 +86,9 @@ node to the node it leads to.
   joined without a kink. An end's handle reaches 0.5523 of how far the
   curve's other end lies along it, and at least a third of the curve's
   chord: between facing sides an S as deep as the sides are apart,
-  between a side and one turned a quarter from it a round bend. Between
+  between a side and one turned a quarter from it a round bend; where the
+  curve has to come round into such a side, at least 0.6 of the chord.
+  Between
   two facing sides, where the other lies ahead, a handle takes no more
   than three quarters of the room between them, whichever way it leaves:
   a line keeps falling, and never runs back. A
@@ -122,7 +124,8 @@ node to the node it leads to.
   their whole length no two come nearer each other than their own gap
   and a glyph: two that would turn toward their other ends sooner, their
   curves' handles shortened until they keep clear. A path alone on its
-  side leaves along the normal, unless its way is a shallow one.
+  side leaves along the normal, unless its way is a shallow one or it has
+  to come round.
 
   A line of words clears its neighbors by its whole height, not by its
   first letter: where a path of the fan holds letters, each path of the
@@ -144,6 +147,14 @@ node to the node it leads to.
   words alone on its side from 70° to 84°, so that its words stay as
   level as they can. A fan opens as far as its outermost paths lean, and
   each of the others asks for the turn of its own way.
+- **Coming round.** A path between a side and one turned a quarter from
+  it arrives square to it where it lies ahead, in one arch. Where the way
+  to a path's other end lies beside or behind the side instead — from a
+  node's foot into the left of a child further left — that end leans
+  toward the other, alone on its side too: from 82° between the way and the
+  side's normal, by 55° at 115°. So it comes round in one wide sweep rather
+  than past the side and back into it with a hook. The lean goes again over
+  the last 15° before the way that leads straight back.
 - **Lines side by side.** Two or more paths between the same two sides of
   the same two nodes, whichever node each starts from, run as one band.
   They leave each node fanned as above, in one order at the one and its
