@@ -69,6 +69,24 @@ pub(crate) const COLOR_VOCAB: Vocabulary = Vocabulary::Rows {
     sentinels: &[Word::new(values::RESET, "inherit")],
 };
 
+/// [`color_rows`] for the last color of a list, after those before it.
+fn color_list_rows(ctx: &ConsoleContext, partial: &str) -> Vec<Completion> {
+    let last = values::items(partial).last().map_or(0, |item| item.len());
+    let (before, last) = partial.split_at(partial.len() - last);
+    let mut rows = color_rows(ctx, last);
+    for row in &mut rows {
+        row.text.insert_str(0, before);
+    }
+    rows
+}
+
+/// A list of colors with a comma between them: `frame ring <i> colors=`.
+pub(crate) const COLOR_LIST_VOCAB: Vocabulary = Vocabulary::Rows {
+    placeholder: "color,color,…",
+    rows: color_list_rows,
+    sentinels: &[],
+};
+
 const ON_OFF: &[Word] = &[
     Word::new("on", "open the picker as a persistent standalone palette"),
     Word::new("off", "close any open picker"),

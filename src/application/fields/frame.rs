@@ -28,13 +28,18 @@ use baumhard::document::element::{
 use baumhard::document::ids::Document;
 use baumhard::document::mutation::compose;
 use baumhard::document::mutation::ops::{DocMutation, FrameOp, LayoutOp, RingOp, TextOp};
-use baumhard::document::resolve::resolve_frame;
-use baumhard::document::values::{ColorRef, Direction, FitMode, FontSize, LineSpan, Sides, StartPoint};
+use baumhard::document::resolve::{resolve_frame, resolve_ring};
+use baumhard::document::values::{
+    ColorRef, Direction, FitMode, FontRef, FontSize, LineSpan, Sides, StartPoint,
+};
 use baumhard::engine::structure::Subtree;
 
+use rustc_hash::FxHashMap;
+
+use super::frame_show::inherited_fit;
 use super::section::plain;
 use super::style::frame_of;
-use super::{selected, values, Groups, Steps};
+use super::{ring_colors, selected, values, Groups, Steps};
 use crate::application::document::{Interaction, MindMapDocument};
 use crate::application::keybinds::FramePreviewTarget;
 use crate::application::view::inspect::children_of_kind;
@@ -70,11 +75,18 @@ impl BoxGlyphs {
         }
     }
 
+    /// Whether `text` is its [`level`](Self::level) glyph, once or in
+    /// whole copies, which on a `repeat` ring draw the same: colors that
+    /// cycle along a box write it out ([`ring_colors`]). O(its length).
+    fn levels(&self, text: &str) -> bool {
+        !text.is_empty() && text.split(self.level).all(str::is_empty)
+    }
+
     /// Whether a ring whose text is `text` and whose directional keys
     /// are `directional` is exactly this set: all three keys, and
     /// nothing else in them.
     fn is(&self, text: &str, directional: Option<&DirectionalGlyphs>) -> bool {
-        text == self.level && directional == Some(&self.directional())
+        self.levels(text) && directional == Some(&self.directional())
     }
 }
 
@@ -217,7 +229,7 @@ fn nodes(doc: &MindMapDocument) -> Result<Vec<NodeId>, String> {
 }
 
 /// The selected nodes' frames, refused when none has one.
-fn frames(doc: &MindMapDocument) -> Result<Vec<NodeId>, String> {
+pub(super) fn frames(doc: &MindMapDocument) -> Result<Vec<NodeId>, String> {
     let d = doc.doc();
     let frames: Vec<NodeId> = nodes(doc)?
         .into_iter()
@@ -351,7 +363,9 @@ pub(crate) fn toggle(doc: &MindMapDocument) -> Steps {
 /// node with no frame, one ring of the first. The ring takes the whole
 /// set: its spans, its `vertical` and its four `corners`, replacing
 /// whatever it held in them, an author's own included, so no key of the
-/// set it leaves is left behind (#338). Its other keys are kept, its
+/// set it leaves is left behind (#338): colors that cycle along it
+/// (`frame ring colors=`) are its spans', and go with them. Its other
+/// keys are kept, its
 /// fit among them: on a `repeat` ring the set reads as a box; a ring in
 /// another mode keeps the keys but draws its spans alone. Only each
 /// frame's first ring changes; each takes the set after its own, however
@@ -367,7 +381,7 @@ pub(crate) fn cycle(doc: &MindMapDocument) -> Steps {
                 let text = crate::application::view::inspect::element_text(d, first);
                 let next = CYCLE
                     .iter()
-                    .position(|set| set.level == text)
+                    .position(|set| set.levels(&text))
                     .map_or(0, |at| (at + 1) % CYCLE.len());
                 by_set[next].1.push(first);
             }
@@ -456,6 +470,86 @@ pub(crate) struct RingFields {
     pub fit: Option<Option<FitMode>>,
     /// Its text color, its own; `None` inside inherits the frame's.
     pub color: Option<Option<ColorRef>>,
+    /// The colors its glyphs take in turn ([`ring_colors::deal`]). Not
+    /// given with [`color`](Self::color).
+    pub colors: Option<Vec<ColorRef>>,
+    /// Its font, its own; `None` inside inherits the frame's.
+    pub font: Option<Option<FontRef>>,
+}
+
+/// The spans ring `ring` holds. O(their text).
+fn spans_of(doc: &Document, ring: NodeId) -> Vec<SpanData> {
+    children_of_kind(doc, ring, DocKind::Span)
+        .filter_map(|id| match doc.get(id) {
+            Some(DocElement::Span(span)) => Some(span.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether `ring` repeats its text once it is given `fit`: that one when
+/// it sets one, the one the ring then inherits when it clears it, and
+/// otherwise the one it is drawn with.
+fn repeats(doc: &Document, ring: NodeId, fit: &Option<Option<FitMode>>) -> bool {
+    match fit {
+        Some(Some(fit)) => *fit == FitMode::Repeat,
+        Some(None) => inherited_fit(doc, ring) == FitMode::Repeat,
+        None => resolve_ring(doc.tree(), ring, &mut ()).fit == FitMode::Repeat,
+    }
+}
+
+/// The spans `fields` give `ring` in place of its own, or `None` when it
+/// keeps them: a new text as one span; its text with the colors dealt
+/// over it; and with one color given, its text in no color but the
+/// ring's, in as few spans and as short as it draws the same
+/// ([`ring_colors`]). One span is left as it is.
+fn respanned(doc: &Document, ring: NodeId, fields: &RingFields) -> Result<Option<Vec<SpanData>>, String> {
+    let mut spans = match &fields.text {
+        Some(text) => plain(text),
+        None => spans_of(doc, ring),
+    };
+    // What [`super::text::restyle`] takes from the spans it leaves.
+    if fields.font.is_some() {
+        spans.iter_mut().for_each(|span| span.style.font = None);
+    }
+    if let Some(colors) = &fields.colors {
+        return ring_colors::deal(&spans, colors, repeats(doc, ring, &fields.fit)).map(Some);
+    }
+    if fields.text.is_some() {
+        return Ok(Some(spans));
+    }
+    if fields.color.is_none() || spans.len() < 2 {
+        return Ok(None);
+    }
+    let gathered = ring_colors::gather(&spans, repeats(doc, ring, &fields.fit));
+    spans.iter_mut().for_each(|span| span.style.color = None);
+    Ok((gathered != spans).then_some(gathered))
+}
+
+/// The steps that replace the spans of each of `rings` `fields` respans
+/// ([`respanned`]): one walk for all that receive the same ones.
+fn respan(doc: &Document, rings: &[NodeId], fields: &RingFields) -> Steps {
+    let mut groups: Vec<(Vec<SpanData>, Vec<NodeId>)> = Vec::new();
+    let mut by_text: FxHashMap<String, Vec<usize>> = FxHashMap::default();
+    for &ring in rings {
+        let Some(spans) = respanned(doc, ring, fields)? else {
+            continue;
+        };
+        let text = spans.iter().map(|span| span.text.as_str()).collect();
+        let same = by_text.entry(text).or_default();
+        match same.iter().find(|&&at| groups[at].0 == spans) {
+            Some(&at) => groups[at].1.push(ring),
+            None => {
+                same.push(groups.len());
+                groups.push((spans, vec![ring]));
+            }
+        }
+    }
+    let mut steps = Vec::new();
+    for (spans, rings) in groups {
+        steps.extend(compose::replace_spans(doc, &rings, &spans).map_err(|e| e.to_string())?);
+    }
+    Ok(steps)
 }
 
 /// The steps that set `fields` on ring `index` of each selected node's
@@ -467,21 +561,29 @@ pub(crate) struct RingFields {
 /// glyph of, or cleared when it is none — rather than staying behind
 /// round a text they no longer belong to. A ring that is not exactly a
 /// set keeps its `vertical` and `corners` as they are.
+///
+/// Colors in turn are dealt over the text the same line gives, or over
+/// the ring's own, for the fit it then has; they are its spans', so its
+/// `vertical`, `corners` and sides keep the ring's own color.
 pub(crate) fn set_ring(doc: &MindMapDocument, index: usize, fields: &RingFields) -> Steps {
     let rings = rings_at(doc, index)?;
     let d = doc.doc();
-    // The color is the whole ring's text's ([`super::text`]), and is given
-    // before a new text takes the spans it clears.
-    let mut steps = super::text::restyle(d, &rings, fields.color, &super::style::Font::default())
-        .map_err(|e| e.to_string())?;
+    // The color and the font are the whole ring's text's
+    // ([`super::text`]), and are given before the spans they clear are
+    // replaced.
+    let font = super::style::Font {
+        family: fields.font.clone(),
+        ..Default::default()
+    };
+    let mut steps = super::text::restyle(d, &rings, fields.color, &font).map_err(|e| e.to_string())?;
+    steps.extend(respan(d, &rings, fields).map_err(|e| format!("frame ring {index}: {e}"))?);
     if let Some(text) = &fields.text {
-        steps.extend(compose::replace_spans(d, &rings, &plain(text)).map_err(|e| e.to_string())?);
         let boxed: Vec<NodeId> = rings
             .iter()
             .copied()
             .filter(|&ring| set_of(d, ring).is_some())
             .collect();
-        let follows = CYCLE.iter().find(|set| set.level == text);
+        let follows = CYCLE.iter().find(|set| set.levels(text));
         steps.extend(
             compose::set(d, DocKind::Ring, directional_ops(follows), &boxed).map_err(|e| e.to_string())?,
         );
@@ -497,7 +599,7 @@ pub(crate) fn set_ring(doc: &MindMapDocument, index: usize, fields: &RingFields)
     steps.extend(compose::set(d, DocKind::Ring, ops, &rings).map_err(|e| e.to_string())?);
     if steps.is_empty() {
         return Err(format!(
-            "frame ring {index}: give text=, size=, fit=, color= or delete"
+            "frame ring {index}: give text=, size=, fit=, color=, colors=, font= or delete"
         ));
     }
     Ok(steps)

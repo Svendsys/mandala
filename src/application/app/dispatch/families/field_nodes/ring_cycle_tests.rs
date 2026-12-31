@@ -87,7 +87,7 @@ fn fixture() -> MindMapDocument {
     MindMapDocument::from_json_str(FIXTURE, None, DEFAULT_HISTORY_LIMIT).expect("the fixture loads")
 }
 
-fn bytes(doc: &MindMapDocument) -> String {
+pub(super) fn bytes(doc: &MindMapDocument) -> String {
     format::save(doc.doc()).expect("saves")
 }
 
@@ -114,7 +114,7 @@ fn edited(edits: &[(&str, &str)]) -> String {
 /// history entry, a text that loads and saves back to itself, and one
 /// undo back to the bytes before it (after which the step is redone, so
 /// the caller goes on from `want`).
-fn holds(doc: &mut MindMapDocument, what: &str, want: &str, step: impl Fn(&mut MindMapDocument)) {
+pub(super) fn holds(doc: &mut MindMapDocument, what: &str, want: &str, step: impl Fn(&mut MindMapDocument)) {
     let before = bytes(doc);
     let entries = doc.doc().history().count();
     step(doc);
@@ -133,7 +133,7 @@ fn holds(doc: &mut MindMapDocument, what: &str, want: &str, step: impl Fn(&mut M
     assert_eq!(bytes(doc), want, "{what}: and redo the step");
 }
 
-fn cycle(doc: &mut MindMapDocument) {
+pub(super) fn cycle(doc: &mut MindMapDocument) {
     assert_eq!(run(&Action::CycleFrameContent, doc), DispatchOutcome::Handled);
 }
 

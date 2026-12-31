@@ -1048,6 +1048,36 @@ its frame and both defaults, and the ring's [fit](#fit) is
 text color: round a frame, what the two lines leave is the breaks. The
 saver writes `{ "content": … }` without a `color` as the bare string.
 
+### Colors in turn
+
+A ring whose glyphs take several colors in turn has no key of its own:
+its [spans](#span) hold them, one span for each run of glyphs of one
+color. What a `repeat` ring repeats is its whole text, spans together,
+so a pattern of ornaments has no seam when the text holds as many copies
+as it takes for the colors to come out even: `"✦ "` in three colors is
+three spans. A `repeat` ring of [letters](#rings-of-letters) is two
+lines, each of whole copies of that text from its start: the colors run
+even along each line, and where the two meet, the same letter in the
+same color stands on both sides.
+
+```json
+"spans": [
+  {"text": "✦ ", "color": "#ff5050"},
+  {"text": "✦ ", "color": "#ffd040"},
+  {"text": "✦ ", "color": "#40b0ff"}
+]
+```
+
+The console's `frame ring <i> colors=<color>,<color>,…` writes them: it
+deals the colors, [theme variables](#colors) included, over the
+ring's visible glyphs in order, white space taking none, and writes the
+text of a `repeat` ring out until they come out even. It refuses a list
+that would take more glyphs than one path places
+(`MAX_PLACED_GLYPHS`, 65,536). `color=` gives the ring one color, and
+its shortest text, again; `frame show` prints what each ring is drawn
+with, and what sets it. The colors are the spans' alone: a ring's
+`vertical`, `corners` and `sides` keep its own color.
+
 ### Control points
 
 The points a connector or a link passes through between its two

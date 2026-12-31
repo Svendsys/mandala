@@ -54,6 +54,32 @@ pub(crate) fn color(doc: &Document, text: &str) -> Result<Option<ColorRef>, Stri
     })
 }
 
+/// The items of `text`, a list with a comma between them; a comma inside
+/// parentheses — in the name of a theme variable, `var(a,b)` — parts
+/// nothing. At least one item, an empty text's being empty. O(its
+/// length).
+pub(crate) fn items(text: &str) -> Vec<&str> {
+    let mut depth = 0i32;
+    text.split(|c| {
+        depth += i32::from(c == '(') - i32::from(c == ')');
+        c == ',' && depth <= 0
+    })
+    .collect()
+}
+
+/// A list of colors, a comma between them ([`items`]), each as [`color`]
+/// reads one; [`RESET`] is none of them.
+pub(crate) fn colors(doc: &Document, text: &str) -> Result<Vec<ColorRef>, String> {
+    items(text)
+        .into_iter()
+        .map(|item| {
+            color(doc, item.trim())?.ok_or_else(|| {
+                format!("`{RESET}` is not one of a list of colors: `color=` gives the ring one color again")
+            })
+        })
+        .collect()
+}
+
 /// A font family a map may name, as the loader reads one — a compiled
 /// face, or an installed family, whether or not this machine has it
 /// (#329) — or [`RESET`].
@@ -113,6 +139,17 @@ pub(crate) fn fit(text: &str) -> Result<FitMode, String> {
         _ => return Err(bad()),
     };
     format::fit(&object.to_string()).ok_or_else(bad)
+}
+
+/// `mode` as [`fit`] reads it, in the console's short forms.
+pub(crate) fn fit_text(mode: &FitMode) -> String {
+    match mode {
+        FitMode::Once { filler: None } => "once".to_string(),
+        FitMode::Once { filler: Some(filler) } => format!("once:{filler}"),
+        FitMode::Repeat => "repeat".to_string(),
+        FitMode::Spread => "spread".to_string(),
+        FitMode::Fit { min, max } => format!("fit:{min},{max}"),
+    }
 }
 
 /// A start point: the file's spellings (`format::start`: the eight
