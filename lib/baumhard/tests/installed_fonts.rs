@@ -908,7 +908,9 @@ fn test_a_rescan_draws_every_character_as_a_launch_would() {
     // What the font system keeps for the face that draws: fonts, code point
     // answers and shape plans. cosmic-text asks for the second only of
     // monospaced text, which nothing here is, so it is asked for here.
-    // The copy's file is gone already.
+    // Which of the two draws is the one the directory lists first, a file
+    // system's own order: `able.ttf` alone answers where it is that one, the
+    // copy's file being gone, and both where it is the copy, held already.
     {
         let mut fonts = FontSystemLease::new("tests/installed_fonts::asked");
         let asked = gone.iter().filter_map(|id| {
@@ -917,7 +919,7 @@ fn test_a_rescan_draws_every_character_as_a_launch_would() {
                 .fonts()
                 .get_font_supported_codepoints_in_word(*id, weight, SHIN)
         });
-        assert_eq!(asked.count(), 1, "precondition: the face that draws is asked");
+        assert_ne!(asked.count(), 0, "precondition: the face that draws is asked");
     }
     let kept_for_gone = || -> Vec<usize> {
         let mut fonts = FontSystemLease::new("tests/installed_fonts::kept_for");
