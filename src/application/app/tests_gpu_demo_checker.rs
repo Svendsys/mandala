@@ -862,7 +862,9 @@ struct End {
 /// on the precondition that some end is fanned. On genesis' lines of words:
 /// with no space in their end air (`EndAir::at`), red on (a); with their
 /// letters laid 6 units off their path, red on (g); with one line's spacing
-/// at 3, red on (j).
+/// at 3, red on (j). On cords' and braids' lines that cross: opened for
+/// each other nowhere (`Wave::opens`), red on (h); with their letters laid
+/// 16 units low (`InkLay::cluster`), red on (g) at the fanned ends too.
 #[test]
 fn test_maps_hold_the_connector_rules() {
     let mut faults: Vec<String> = Vec::new();
