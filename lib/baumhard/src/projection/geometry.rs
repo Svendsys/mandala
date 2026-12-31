@@ -726,7 +726,8 @@ impl Weave {
     /// where to where. That is at its first peak from there (ruling B70.4),
     /// and of a line that comes to a crossing before it has one, anywhere in
     /// the quarter eye before the crossing: sooner, it would run into the
-    /// line that peaks beside it. O(lines x crossings).
+    /// line that peaks beside it. Several such lines come to it where that
+    /// quarter begins. O(lines x crossings).
     fn joins(&self) -> [Range<f32>; 2] {
         let eyes = Weave::eyes(self.of, self.crossings);
         let own = |phase: f32| Weave::lead(self.of) + (phase - self.first()) / self.eye();
@@ -782,6 +783,18 @@ impl Weave {
             opens.last().map_or(length, |o| length - o.end),
         ];
         let joins = self.joins();
+        // Of four lines or more, two or more have no peak at a node. They
+        // keep their order on the way from it: they come to the wave at one
+        // place, by handles of one length, the first no longer than the wave
+        // is high and the last too short to reach back to where the wave
+        // itself has them in another order.
+        let several = self.of > 3;
+        let inner = |(from, out): (Vec2, Vec2), (to, into): (Vec2, Vec2), k: usize| {
+            let third = from.distance(to) / 3.0;
+            let (node, waved) = (third.min(wave.high), third.min(INNER_REACH * eye));
+            let [first, last] = if k == 0 { [node, waved] } else { [waved, node] };
+            Curve::Cubic(from, from + out * first, to - into * last, to)
+        };
         let join = [0, 1].map(|k| {
             let (from, limit) = (from[k], limits[k]);
             let there = |by: f32| {
@@ -798,7 +811,7 @@ impl Weave {
                 sharpest(&arch((from, ends[k].0), (to, way), EVEN))
             };
             let Range { start, end } = joins[k];
-            if start == end {
+            if start == end || several {
                 return there(start);
             }
             let tries = (0..=JOIN_TRIES).map(|t| start + (end - start) * t as f32 / JOIN_TRIES as f32);
@@ -831,6 +844,7 @@ impl Weave {
         let outer = |a, b, k: usize| match &joins[k] {
             _ if self.of == 2 => bend(a, b),
             Range { start, end } if start == end => arch(a, b, 1.0),
+            _ if several => inner(a, b, k),
             _ => arch(a, b, EVEN),
         };
         let mut edges = Vec::new();
@@ -1005,6 +1019,10 @@ const JOIN_TRIES: usize = 8;
 /// The share of the way to where two ways meet that an [`arch`]'s handles
 /// are for it to bend the most evenly: a longer one runs flat at its end.
 const EVEN: f32 = 2.0 / 3.0;
+
+/// How long the handle is, in eyes, by which one of several lines that have
+/// no peak at a node comes to its wave.
+const INNER_REACH: f32 = 0.3;
 
 /// How much longer the way from a node to a weave's first crossing is for
 /// each of its lines past three, in eyes.

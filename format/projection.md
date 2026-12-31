@@ -153,8 +153,8 @@ node to the node it leads to.
   or more are plaited, no three through one point. An eye is as high as
   its length and the lines' letters ask, with air inside. From its node a
   line runs to its first outermost place in one arch; one that crosses
-  another before it gets there comes in level with its place, a little
-  before that crossing. The more lines beyond three, the longer the way
+  another before it gets there keeps its place between its neighbors until
+  a little before that crossing. The more lines beyond three, the longer the way
   before they first cross and after they last do. Where they have
   no length for the number asked, fewer are drawn, down to none, which is
   side by side: the number follows from the two points they leave and

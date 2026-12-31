@@ -871,7 +871,7 @@ fn level_at(way: &[Vec2], far: f32) -> f32 {
 /// start, over all the pairs.
 fn nearest(ways: &[Vec<Vec2>]) -> f32 {
     let steps = ways.iter().map(|way| {
-        let steps = (2..160).map(|k| level_at(way, 10.0 * k as f32));
+        let steps = (2..800).map(|k| level_at(way, 10.0 * k as f32));
         steps.collect::<Vec<_>>()
     });
     let steps: Vec<_> = steps.collect();
@@ -922,13 +922,15 @@ fn first_peak(ways: &[Vec<Vec2>], k: usize) -> Option<&[Vec2]> {
 /// cross than they are at the node.
 ///
 /// Controls: with every line coming to its wave three quarters of an eye
-/// from its node, and with one that has no peak coming to it up to 0.45 of
-/// an eye before its first crossing, each red.
+/// from its node, with lines that have no peak coming to it up to 0.45 of an
+/// eye before their first crossing, and with the handle they come to it by
+/// not kept short, each red.
 #[test]
 fn test_projection_a_line_of_a_braid_goes_to_its_first_peak_in_one_arch() {
-    let long = 3200.0;
     let mut wrong = Vec::new();
-    for (count, crossings) in (1..=12).flat_map(|n| (3..=8).map(move |count| (count, n))) {
+    let braids = (1..=12).flat_map(|n| (3..=8).map(move |count| (count, n)));
+    let braids = braids.flat_map(|(count, n)| [3200.0, 12800.0].map(|long| (count, n, long)));
+    for (count, crossings, long) in braids {
         let p = woven(facing(long, 0.0), &["• "; 8], count, crossings);
         let mut ways: Vec<_> = joined(&p).into_iter().map(|line| way(&p, line)).collect();
         for end in ["first", "last"] {
@@ -936,10 +938,10 @@ fn test_projection_a_line_of_a_braid_goes_to_its_first_peak_in_one_arch() {
             let both = peaks.iter().map(|arch| bends(arch)).map(|[a, b]| a.min(b));
             let both = both.fold(0.0, f32::max);
             let near = nearest(&ways);
-            if peaks.len() < 2 || both > 0.01 || near < 0.7 {
+            if peaks.len() < 2 || both > 0.01 || near < 0.95 {
                 let peaks = peaks.len();
                 wrong.push(format!(
-                    "{count} lines, {crossings} times, at the {end} node: {peaks} peaks, \
+                    "{count} lines over {long}, {crossings} times, at the {end} node: {peaks} peaks, \
                      bent back by {both}, {near} apart"
                 ));
             }

@@ -1802,7 +1802,7 @@ fn test_voices_with_no_room_look_at_what_their_tries_pay_for() {
         json!([0.0, 0.0]),
         "both at one place"
     );
-    map["nodes"][1]["position"] = json!([40.0, 0.0]);
+    map["nodes"][1]["position"] = json!([100.0, 0.0]);
     MOST_LOOKED.set(0);
     Projected::new(load_map(map));
     let most = MOST_LOOKED.get();
