@@ -94,7 +94,6 @@ use glam::Vec2;
 
 use crate::application::document::MindMapDocument;
 use crate::application::renderer::{LayerRenderer, Renderer};
-use baumhard::document::ids::Document;
 
 use self::caret::{Caret, EditorFocus};
 use self::frames::SectionFrames;
@@ -960,7 +959,7 @@ impl MapView {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn box_in_view(
         &self,
-        doc: &Document,
+        doc: &baumhard::document::ids::Document,
         elements: impl Iterator<Item = NodeId>,
         camera: &baumhard::gfx_structs::camera::Camera2D,
     ) -> Option<Rect> {
@@ -1009,7 +1008,7 @@ impl MapView {
     #[cfg(test)]
     pub(crate) fn runs_of_for_test(
         &self,
-        doc: &Document,
+        doc: &baumhard::document::ids::Document,
         element: NodeId,
     ) -> Vec<(baumhard::projection::Layer, NodeId)> {
         inspect::runs_of(doc, &self.projector, &self.layers, element)
