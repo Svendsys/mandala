@@ -297,6 +297,12 @@ const CASES: &[Case] = &[
         )],
     },
     Case {
+        name: "frame reset takes a field away",
+        select: N1,
+        input: Input::Line("frame fit=reset"),
+        edits: &[("{\"fit\": \"repeat\", \"rings\"", "{\"rings\"")],
+    },
+    Case {
         name: "frame sides off",
         select: N1,
         input: Input::Line("frame sides=false"),
