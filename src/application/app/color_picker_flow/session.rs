@@ -345,14 +345,11 @@ fn finish(ctx: &mut InputHandlerContext<'_>) {
 }
 
 /// What the view's selection tint stands down for
-/// (`MapView::follow_picker`): an open contextual picker's axis and the
-/// elements it colors; `None` for the standalone palette, which previews
-/// nothing on the map, and with no picker open. O(1).
-pub(in crate::application::app) fn picking(
-    state: &ColorPickerState,
-) -> Option<(ColorAxis, &[baumhard::arena::NodeId])> {
-    let target = state.as_open()?.target()?;
-    Some((target.axis, target.selection.items()))
+/// (`MapView::follow_picker`): the elements an open contextual picker
+/// colors; `None` for the standalone palette, which previews nothing on
+/// the map, and with no picker open. O(1).
+pub(in crate::application::app) fn picking(state: &ColorPickerState) -> Option<&[baumhard::arena::NodeId]> {
+    Some(state.as_open()?.target()?.selection.items())
 }
 
 /// The picker's Actions: `OpenColorPicker` (the standalone palette),

@@ -1419,7 +1419,12 @@ fn click_on_surface(init: &mut InitState, at: Vec2) {
 /// Open the contextual picker on the selection's text color, through the
 /// console line that opens it.
 fn open_picker(init: &mut InitState) {
-    let reply = ipc(init, json!({"id": 1, "cmd": "act.console", "line": "color text"}));
+    open_picker_on(init, "color text");
+}
+
+/// Open the picker with the console `line` that names its axis.
+fn open_picker_on(init: &mut InitState, line: &str) {
+    let reply = ipc(init, json!({"id": 1, "cmd": "act.console", "line": line}));
     assert_eq!(reply["ok"], true, "{reply}");
     frame(init);
     assert!(init.color_picker_state.is_open(), "{reply}");
@@ -2168,46 +2173,70 @@ fn test_the_wheel_opens_beside_the_node_it_colors_and_picks_where_it_is() {
 }
 
 /// **An open picker's target draws the color it stages** (#248's ruling on
-/// the picker's preview): with node 2 still selected, the selection tint
-/// stands down on its text while the picker is open, so a hovered color is
-/// what node 2 is drawn in — its runs carry no tint, and the document holds
-/// the hovered color — and the tint is back once the picker closes.
+/// the picker's preview, B72.1 on #445): with node 2, which has a frame,
+/// still selected, the selection tint stands down on the whole of it while
+/// the picker is open, whether on its text or on its border, so a hovered
+/// color is what that part is drawn in — no run of node 2 carries the
+/// tint, and the document holds the hovered color — and the tint is back
+/// once the picker closes.
 ///
-/// Control: before the picker opens, node 2 wears the tint (the stand-down
-/// is the picker's doing, not a selection that tints nothing).
+/// Controls: before the picker opens, node 2's text and its ring both wear
+/// the tint; seen red with the tint left on the sections while the border
+/// is colored.
 #[test]
 fn test_an_open_pickers_target_draws_the_staged_color() {
     let Some(mut app) = app() else { return };
     let init = &mut app.init;
     let n2 = node(init, 2);
     document_mut(init).selection.select_only(n2);
+    let reply = ipc(init, json!({"id": 1, "cmd": "act.console", "line": "frame on"}));
+    assert_eq!(reply["ok"], true, "{reply}");
     frame(init);
-    let tinted_runs = |init: &InitState| {
+    let child = |init: &InitState, of: NodeId, kind: DocKind| {
+        children_of_kind(document(init).doc(), of, kind)
+            .next()
+            .expect("a child")
+    };
+    let section = child(init, n2, DocKind::Section);
+    let border = child(init, n2, DocKind::Frame);
+    let ring = child(init, border, DocKind::Ring);
+    let tinted_runs = |init: &InitState, of: NodeId| {
         let view = init.view.as_ref().expect("a view");
-        let own = view.runs_of_for_test(document(init).doc(), n2);
+        let own = view.runs_of_for_test(document(init).doc(), of);
         let stamped = view.tinted_runs();
         own.iter().filter(|run| stamped.contains(run)).count()
     };
-    assert!(tinted_runs(init) > 0, "control: the selected node wears the tint");
+    let both = |init: &InitState| [tinted_runs(init, section) > 0, tinted_runs(init, ring) > 0];
+    for (line, colored) in [("color text", n2), ("color border", ring)] {
+        assert_eq!(both(init), [true; 2], "control: the selected node wears the tint");
 
-    open_picker(init);
-    let slot = wheel(init).letter(9, 0.0);
-    move_on_surface(init, slot);
-    frame(init);
-    assert_eq!(tinted_runs(init), 0, "the tint stood down on the picker's target");
-    let shown = init.color_picker_state.as_open().expect("open").shown_hsv();
-    let [r, g, b] = baumhard::util::color_conversion::hsv_to_rgb(shown.0, shown.1, shown.2);
-    let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let drawn = baumhard::document::resolve::resolve_text(document(init).doc().tree(), n2, &mut ()).color;
-    assert_eq!(
-        drawn.0[..3],
-        [byte(r), byte(g), byte(b)],
-        "node 2 is drawn in the hovered color"
-    );
+        open_picker_on(init, line);
+        let slot = wheel(init).letter(9, 0.0);
+        move_on_surface(init, slot);
+        frame(init);
+        assert_eq!(
+            tinted_runs(init, n2),
+            0,
+            "{line}: the tint stood down on the node"
+        );
+        let shown = init.color_picker_state.as_open().expect("open").shown_hsv();
+        let [r, g, b] = baumhard::util::color_conversion::hsv_to_rgb(shown.0, shown.1, shown.2);
+        let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let drawn = resolve_text(document(init).doc().tree(), colored, &mut ()).color;
+        assert_eq!(
+            drawn.0[..3],
+            [byte(r), byte(g), byte(b)],
+            "{line}: drawn in the hovered color"
+        );
 
-    tap(init, "Escape");
-    frame(init);
-    assert!(tinted_runs(init) > 0, "the tint is back once the picker closes");
+        tap(init, "Escape");
+        frame(init);
+        assert_eq!(
+            both(init),
+            [true; 2],
+            "{line}: the tint is back once the picker closes"
+        );
+    }
 }
 
 /// Draw the window's frame, with the modal and the hush it brings or
