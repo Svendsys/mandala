@@ -2356,6 +2356,9 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("flow_pitched_keeps_marks_that_touch_in_a_row_to_its_beat", |b| {
         b.iter(do_flow_pitched_keeps_marks_that_touch_in_a_row_to_its_beat)
     });
+    c.bench_function("flow_pitched_reaches_its_gaps_where_a_path_folds", |b| {
+        b.iter(do_flow_pitched_reaches_its_gaps_where_a_path_folds)
+    });
     c.bench_function("flow_pitched_measures_each_end_to_the_boxes_beside_it", |b| {
         b.iter(do_flow_pitched_measures_each_end_to_the_boxes_beside_it)
     });
