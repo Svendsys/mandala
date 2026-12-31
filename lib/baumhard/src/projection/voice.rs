@@ -679,7 +679,7 @@ pub(crate) const MOST_TRIES: usize = 4096;
 /// How many boxes a way tried looks at, past those it has for nothing,
 /// cost as much as one way more, of [`MOST_TRIES`] and of [`MOST_ASKS`]
 /// alike (#436).
-pub(crate) const LOOKS_A_TRY: usize = 1024;
+pub(crate) const LOOKS_A_TRY: usize = 128;
 
 /// How many boxes of the voices placed before it a way tried looks at for
 /// nothing: more than twice what the fullest hub of a map as it is drawn
