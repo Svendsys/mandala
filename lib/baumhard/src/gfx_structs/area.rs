@@ -313,7 +313,7 @@ impl GlyphArea {
         // local first keeps the operation semantics (`Add` still
         // adds, `Multiply` still multiplies) while the *result* is
         // what gets bounded — otherwise a `GlyphAreaField::Scale`
-        // delta, which a map-carried CustomMutation can carry, walks
+        // delta, which a map-carried edit can carry, walks
         // straight past the invariant the setters exist to hold.
         if let Some(line_height) = delta.line_height() {
             let mut next = self.line_height;

@@ -123,7 +123,7 @@ fn test_clone_preserves_depth_first_pre_order() {
 }
 
 /// A scene tree's depth is set by the `.mandala.json` it came from,
-/// and a long `parent_id` chain is legal, so this walk inherits
+/// and a long chain of nested nodes is legal, so this walk inherits
 /// whatever depth the caller hands it. The recursive form exhausted
 /// the stack and killed the process with `SIGABRT` — not a panic, so
 /// nothing could catch or log it.

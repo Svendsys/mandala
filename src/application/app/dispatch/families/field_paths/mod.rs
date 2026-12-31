@@ -3,7 +3,8 @@
 //! Field editing II on the one writer (V1-C6, #247): the Actions that
 //! set the fields of the paths between nodes — connectors and links —
 //! their caps and labels, and whether they are drawn as far lines.
-//! `SetEdgeType` is gone: a cross-link is a link (D22).
+//! What joins two nodes has no type to set: a line that is no
+//! connector is a link (D22).
 //!
 //! **One Action, one request, one undo entry**, whatever the selection
 //! holds: each body reads its payload as the console verb that sets the

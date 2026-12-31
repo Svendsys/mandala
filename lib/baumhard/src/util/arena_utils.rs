@@ -6,7 +6,7 @@ use crate::arena::{Arena, NodeId};
 
 /// Deep-copy the subtree rooted at `source_node_id`'s children from
 /// `source` into `destination`, appending every cloned node under
-/// `parent_id`. The original `source_node_id` itself is **not** copied
+/// `new_parent`. The original `source_node_id` itself is **not** copied
 /// — only its descendants — so callers seed the destination with a
 /// matching root node first.
 ///
@@ -38,7 +38,7 @@ pub fn clone_subtree<T: Clone>(
     source: &Arena<T>,
     source_node_id: NodeId,
     destination: &mut Arena<T>,
-    parent_id: NodeId,
+    new_parent: NodeId,
 ) {
     // Seed with the root's children rather than the root itself: the
     // contract copies descendants only, and the caller has already
@@ -46,7 +46,7 @@ pub fn clone_subtree<T: Clone>(
     let mut frontier: Vec<(NodeId, NodeId)> = Vec::new();
     let mark = frontier.len();
     for child_id in source_node_id.children(source) {
-        frontier.push((child_id, parent_id));
+        frontier.push((child_id, new_parent));
     }
     frontier[mark..].reverse();
 

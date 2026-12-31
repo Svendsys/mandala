@@ -114,8 +114,8 @@ impl MutationFrequencyThrottle {
     /// Clear the moving-average window, reset `n` to `1`, reset the
     /// skip counter.
     ///
-    /// Test-gated: a drag's throttle lives inside the `ThrottledDrag`
-    /// the release path drops, so a fresh drag starts from a fresh
+    /// Test-gated: a drag's throttle lives inside the live
+    /// transaction the release path drops, so a fresh drag starts from a fresh
     /// throttle without anyone clearing the old one. The doc used to
     /// claim the drag-end path called this; it never did. Remove the
     /// gate the day a throttle outlives its interaction.

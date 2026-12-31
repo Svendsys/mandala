@@ -310,8 +310,7 @@ pub(super) fn owner_of(doc: &Document, projector: &Projector, layer: Layer, glyp
     }
 }
 
-/// How much NodeEdit's dim keeps of a glyph's alpha: half, `main`'s
-/// `INACTIVE_NODE_ALPHA_MULTIPLIER`.
+/// How much NodeEdit's dim keeps of a glyph's alpha: half.
 pub(crate) const DIM_FADE: f32 = 0.5;
 
 /// **NodeEdit's dim** (design §12.5; V1-C8, ruling K2 on #249): every

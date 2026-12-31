@@ -43,13 +43,14 @@ pub const FIT_MIN: f32 = 0.5;
 /// bounds: the upper end of [`BUILT_IN`]'s fit.
 pub const FIT_MAX: f32 = 2.0;
 
-/// The color of connector text: `#888888`, the old model's parent-child
-/// edge default (`default_parent_child_edge` (gone)), kept so a converted
-/// map draws as it did.
+/// The color of connector text: `#888888`, what the
+/// line between a parent and its child was drawn in before the document
+/// model, kept so a converted map draws as it did.
 const CONNECTOR_COLOR: Rgba = Rgba::opaque(0x88, 0x88, 0x88);
 
-/// The color of link text: `#aa88cc`, the old model's cross-link edge
-/// default (`default_cross_link_edge` (gone)), kept so a converted map draws as it did.
+/// The color of link text: `#aa88cc`, what a line
+/// between any two nodes was drawn in before the document model, kept so
+/// a converted map draws as it did.
 const LINK_COLOR: Rgba = Rgba::opaque(0xaa, 0x88, 0xcc);
 
 /// The size of connector and link text, in points: the old model's

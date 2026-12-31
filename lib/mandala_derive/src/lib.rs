@@ -85,7 +85,7 @@
 //! #[derive(PayloadFieldNames)]
 //! pub enum Action {
 //!     AddSection { at: String, text: String },
-//!     SetEdgeBodyGlyph(String),   // tuple variants emit nothing
+//!     SetPathContent(String),   // tuple variants emit nothing
 //! }
 //!
 //! // generated:
@@ -735,7 +735,7 @@ mod tests {
         let input: DeriveInput = parse_quote! {
             enum Action {
                 Undo,
-                SetEdgeBodyGlyph(String),
+                SetPathContent(String),
                 SetColor { axis: ColorAxis, value: String },
             }
         };
@@ -745,7 +745,7 @@ mod tests {
             "named-field variant emitted: {s}"
         );
         assert!(
-            !s.contains("SetEdgeBodyGlyph"),
+            !s.contains("SetPathContent"),
             "a tuple variant has no declared field names to publish: {s}",
         );
         assert!(!s.contains("Undo"), "a unit variant has no fields at all: {s}");

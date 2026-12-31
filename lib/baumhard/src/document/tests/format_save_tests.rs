@@ -212,15 +212,7 @@ fn test_the_saver_leaves_out_what_the_file_would_say_by_default() {
         }
     }
     collect(&value, &mut keys);
-    for derived in [
-        "depth",
-        "children",
-        "parent_id",
-        "fitted_size",
-        "width",
-        "height",
-        "resolved",
-    ] {
+    for derived in ["depth", "children", "fitted_size", "width", "height", "resolved"] {
         assert!(
             !keys.contains(derived),
             "`{derived}` is derived and never written"

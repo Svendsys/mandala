@@ -273,11 +273,11 @@ pub fn do_bvh_point_in_subtree_aabb_but_outside_own_area() {
         GlyphArea::new_with_str("c", 14.0, 14.0, Vec2::new(70.0, 50.0), Vec2::new(30.0, 20.0)),
         0,
     );
-    let parent_id = tree.insert_child(tree.root(), parent, Placement::Last).unwrap();
-    let child_id = tree.insert_child(parent_id, child, Placement::Last).unwrap();
+    let outer = tree.insert_child(tree.root(), parent, Placement::Last).unwrap();
+    let child_id = tree.insert_child(outer, child, Placement::Last).unwrap();
 
     assert_eq!(tree.descendant_at(Vec2::new(80.0, 55.0)), Some(child_id));
-    assert_eq!(tree.descendant_at(Vec2::new(20.0, 15.0)), Some(parent_id));
+    assert_eq!(tree.descendant_at(Vec2::new(20.0, 15.0)), Some(outer));
 }
 
 // ── descendant_near with slack ────────────────────────────────────
