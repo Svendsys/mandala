@@ -365,7 +365,8 @@ thread_local! {
 pub struct PathEnd<'a> {
     /// The boxes the end's glyph is held a gap from, on the canvas: a
     /// frame's inks, or the node's box. Empty, the end is not measured:
-    /// its gap is laid from the path's end.
+    /// its gap is laid from the path's end. Of more than a thousand, the
+    /// glyph's place is found among those nearest the path's end.
     pub inks: &'a [Rect],
     /// How far off the path, along its direction at the end — back from
     /// its start, on past its end — the end glyph's ink may reach to keep
@@ -746,8 +747,9 @@ impl Solve {
 /// Cost: O(clusters) to read the pattern; O(inks) path lookups to count
 /// the inks, and as many again for each of a few rounds of the slack for
 /// each of the two counts nearest, each ink a few gap measures where the
-/// path bends; and O(`ends`' boxes) per end measure. Allocates the
-/// placement and one scratch vector of positions.
+/// path bends; O(`ends`' boxes) once or twice, and per end measure up to a
+/// thousand of them. Allocates the placement, one scratch vector of
+/// positions, and a copy of the boxes of an end beside more than those.
 pub fn place_pitched(
     run: &ShapedRun,
     path: &(impl AsRef<[Curve]> + ?Sized),
@@ -787,6 +789,30 @@ const END_MEASURES: usize = 2 + REFINE + END_ROUNDS;
 /// and each end's boxes once, which is less than a lay
 /// ([`INK_READS`], [`INK_GAPS`], [`END_MEASURES`]).
 const LAYS_HELD: usize = 4;
+
+/// The most boxes of an end its ink's place is searched among (#410): of
+/// an end beside more, as a frame of tens of thousands of glyphs is, the
+/// [`nearest_boxes`]. A place takes up to [`END_MEASURES`] measures of
+/// each, and there is a place for each ink of the pattern and two for each
+/// round of the slack: beside every box of such a frame, a budget is spent
+/// before the first ink.
+const NEAR_BOXES: usize = 1024;
+
+/// The [`NEAR_BOXES`] boxes of `end` nearest `on`, where its path ends,
+/// and the others; `None` for an end beside no more than those, which is
+/// searched among all.
+///
+/// Cost: O(`end`'s boxes), a gap measured to each; allocates both.
+fn nearest_boxes(end: &PathEnd<'_>, on: Vec2) -> Option<[Vec<Rect>; 2]> {
+    if end.inks.len() <= NEAR_BOXES {
+        return None;
+    }
+    let point = Rect::new(on, Vec2::ZERO);
+    let mut boxes: Vec<(f32, Rect)> = end.inks.iter().map(|b| (gap_between(b, &point), *b)).collect();
+    boxes.select_nth_unstable_by(NEAR_BOXES, |a, b| a.0.total_cmp(&b.0));
+    let (near, others) = boxes.split_at(NEAR_BOXES);
+    Some([near, others].map(|boxes| boxes.iter().map(|b| b.1).collect()))
+}
 
 /// The glyph steps `gaps` gaps between two boxes count (#313): as many as
 /// a touch check's sweep weighs, [`BOXES_A_STEP`] to a step.
@@ -834,10 +860,18 @@ fn setup_steps(marks: usize, boxes: usize) -> usize {
 /// at the count and the slack found so far, or, stopped before its first
 /// ink, laid empty, and it is short ([`RingLoss::Short`]) — as is one its
 /// cap holds. One whose gaps are not all what its slack makes them is
-/// uneven ([`RingLoss::Uneven`]). So it takes no more than its budget, but
-/// for what it counts before it first reads it: its own setup and its path's table, as a
-/// ring's ([`ring_overshoot`](super::ring::ring_overshoot)) — none of it
-/// past the budget of any real placement, which is at least
+/// uneven ([`RingLoss::Uneven`]).
+///
+/// Of an end beside more than [`NEAR_BOXES`] boxes it asks for the
+/// [`nearest_boxes`], and searches among those alone, so that what it
+/// holds back does not grow with the others (#410). Once laid, the end's
+/// ink is measured to the others too, once: where one of them is nearer,
+/// the placement is uneven.
+///
+/// So it takes no more than its budget, but for what it counts before
+/// it first reads it: its own setup and its path's table, as a ring's
+/// ([`ring_overshoot`](super::ring::ring_overshoot)) — none of it past the
+/// budget of any real placement, which is at least
 /// [`TRACK_BUDGET`](super::halves::TRACK_BUDGET).
 pub(crate) fn place_pitched_capped(
     run: &ShapedRun,
@@ -885,7 +919,15 @@ pub(crate) fn place_pitched_capped(
         end_dir: direction(curves.last(), 1.0),
         gaps: Cell::new(0),
     };
-    let boxes = ends[0].inks.len().max(ends[1].inks.len());
+    let boxes = ends.map(|e| e.inks.len().min(NEAR_BOXES));
+    let boxes = boxes[0].max(boxes[1]);
+    // The boxes of the ends beside more than are searched among: each
+    // measured once to tell the nearest, and once more when it is laid.
+    let many: usize = ends
+        .iter()
+        .map(|e| e.inks.len())
+        .filter(|&n| n > NEAR_BOXES)
+        .sum();
     // The gaps measured so far, counted as they are asked about.
     let counted = Cell::new(0usize);
     let spent = || {
@@ -938,10 +980,39 @@ pub(crate) fn place_pitched_capped(
         LAYS_HELD
             .saturating_mul(lay_steps(inks, boxes))
             .saturating_add(inks.saturating_mul(widest).div_ceil(GLYPHS_A_STEP))
+            .saturating_add(gap_steps(many))
     };
     let go = |inks: usize| affords(held(inks));
-    let pitched = if affords(setup_steps(marks.len(), boxes).saturating_add(held(0))) {
-        pitch(&track, &marks, inks_cap, floor, ends, &go)
+    let setup = setup_steps(marks.len(), boxes).saturating_add(gap_steps(many));
+    let pitched = if affords(setup.saturating_add(held(0))) {
+        let split = [0, 1].map(|at| nearest_boxes(&ends[at], track.at([0.0, length][at]).0));
+        track.gaps.set(track.gaps.get().saturating_add(many));
+        let near = [0, 1].map(|at| PathEnd {
+            inks: split[at].as_ref().map_or(ends[at].inks, |[near, _]| near),
+            ..ends[at]
+        });
+        let pitched = pitch(&track, &marks, inks_cap, floor, near, &go);
+        // Whether one of the boxes an end was not searched among is nearer
+        // its ink than all it was.
+        let nearer = |pitched: &Pitched, at: usize| {
+            let k = [0, pitched.centers.len().saturating_sub(1)][at];
+            let (Some([near, others]), Some(&center)) = (&split[at], pitched.centers.get(k)) else {
+                return false;
+            };
+            let size = marks[k % marks.len()].size();
+            let ink = Rect::new(track.center(center, size) - size * 0.5, size);
+            let gap = |boxes: &[Rect]| {
+                let gaps = boxes.iter().map(|b| track.gap(b, &ink));
+                gaps.fold(f32::INFINITY, f32::min)
+            };
+            gap(others) < gap(near)
+        };
+        if let Some(pitched) = &pitched {
+            if [0, 1].map(|at| nearer(pitched, at)).contains(&true) {
+                work.lose(RingLoss::Uneven);
+            }
+        }
+        pitched
     } else {
         None
     };

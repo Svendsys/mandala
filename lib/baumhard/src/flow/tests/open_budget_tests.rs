@@ -808,6 +808,86 @@ fn test_flow_open_budget_a_pitched_pattern_counts_the_gaps_it_measures() {
     }
 }
 
+/// #410: a connector beside a frame of 65,536 inks is laid as it is beside
+/// the thousand of them nearest its end, evenly and whole: what its search
+/// may take, and so what it holds back, does not grow with the others.
+/// Beside those, wherever they lie among all: a row's inks are the nearest
+/// halfway along it.
+///
+/// It takes no more after its last read of its budget than that read held
+/// back for ([`PITCH_EDGE`](crate::flow::place::pitch::PITCH_EDGE)), at
+/// any budget from its setup's to its own.
+///
+/// Controls: every box searched among (`NEAR_BOXES` as `usize::MAX`), red
+/// (no ink); the first boxes in place of the nearest, red (uneven,
+/// or laid otherwise); the others' last measure not held back for, red (its edge).
+#[test]
+fn test_flow_open_budget_a_pitched_pattern_is_laid_beside_65536_boxes() {
+    use crate::flow::place::pitch::PITCH_EDGE;
+    const MANY: usize = 1 << 16;
+    let line = &Curve::Line(Vec2::ZERO, Vec2::new(60.0, 20.0));
+    for (name, pattern) in PATTERNS.into_iter().chain([("three inks", "·-=")]) {
+        let few = pitched(pattern, line, 1024, None, GRID_CAP);
+        assert!(
+            few.loss.is_none() && few.placed.glyphs.len() > 1,
+            "precondition: {name} is laid beside 1,024 boxes ({:?}, {} glyphs)",
+            few.loss,
+            few.placed.glyphs.len()
+        );
+        let own = pitched(pattern, line, MANY, None, GRID_CAP);
+        assert!(own.loss.is_none(), "{name}: {:?} beside {MANY} boxes", own.loss);
+        assert!(
+            own.placed == few.placed,
+            "{name}: {} glyphs beside {MANY} boxes, laid otherwise than the {} beside 1,024",
+            own.placed.glyphs.len(),
+            few.placed.glyphs.len()
+        );
+        // Four times as many, so that what is held back for them stands
+        // clear of what it leaves over elsewhere.
+        let own = pitched(pattern, line, 4 * MANY, None, GRID_CAP);
+        PITCH_EDGE.with(|edge| edge.set(None));
+        for step in (10..=30).step_by(4) {
+            let _ = pitched(pattern, line, 4 * MANY, Some(own.spent * step / 10), GRID_CAP);
+        }
+        let edge = PITCH_EDGE
+            .with(std::cell::Cell::get)
+            .expect("precondition: it reads its budget");
+        assert!(
+            edge <= 0,
+            "{name}: {edge} glyph steps past what its last read of its budget held back for"
+        );
+    }
+}
+
+/// #410: an end's ink that comes to lie nearer a box it was not searched
+/// among than all it was says so: here a path leaves the thousand boxes at
+/// its end only a hundred points on, where another lies.
+///
+/// Control: the others not measured once laid, red (it says nothing).
+#[test]
+fn test_flow_open_budget_a_pitched_end_near_a_box_not_searched_says_so() {
+    let line = [Curve::Line(Vec2::ZERO, Vec2::new(300.0, 0.0))];
+    let mut boxes = vec![Rect::new(Vec2::new(-10.0, -10.0), Vec2::new(110.0, 20.0)); 1024];
+    let laid = |boxes: &[Rect]| {
+        let end = PathEnd {
+            inks: boxes,
+            back: 0.0,
+            hold: 0.0,
+        };
+        let none = PathEnd { inks: &[], ..end };
+        let mut trace = Trace::default();
+        let placed = with_fonts(|fs| {
+            let run = real_run("·", &style(POINTS), fs);
+            place_pitched_capped(&run, &line, 0.0, [end, none], GRID_CAP, Some(&mut trace))
+        });
+        assert!(!placed.glyphs.is_empty(), "it is laid");
+        trace.ring
+    };
+    assert_eq!(laid(&boxes), None, "precondition: beside the thousand it is even");
+    boxes.push(Rect::new(Vec2::new(101.0, -10.0), Vec2::splat(20.0)));
+    assert_eq!(laid(&boxes), Some(RingLoss::Uneven));
+}
+
 /// #313, ruling B18.1 §4: a pitched placement of wide clusters — a dot
 /// under 240 marks, 241 glyphs an ink — holds back, before each ink it
 /// counts and each round of its slack, the glyphs of the inks it would
