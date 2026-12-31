@@ -74,7 +74,7 @@ use glam::Vec2;
 use rustc_hash::FxHashMap;
 
 use crate::arena::NodeId;
-use crate::document::values::ZoomWindow;
+use crate::document::values::{Shape, ZoomWindow};
 use crate::flow::{PlacedRun, Rect};
 use crate::gfx_structs::run::{GlyphRunData, RunShape};
 use crate::gfx_structs::shape::NodeShape;
@@ -346,6 +346,13 @@ impl From<Rect> for Footprint {
 }
 
 impl Footprint {
+    /// It with the inks of its rings in the box `rings`, round a node of the
+    /// outline `outline`. O(1).
+    pub fn with_rings(self, rings: Rect, outline: Shape) -> Self {
+        let rings = Some((rings, node_shape(outline)));
+        Footprint { rings, ..self }
+    }
+
     /// Its parts, each a box and the shape that fills it.
     fn parts(&self) -> impl Iterator<Item = (Rect, NodeShape)> {
         let text = self.text.map(|text| (text, NodeShape::Rectangle));

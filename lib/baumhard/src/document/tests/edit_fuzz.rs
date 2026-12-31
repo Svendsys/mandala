@@ -38,12 +38,12 @@ use crate::document::fonts::{installed_families, replace_steps};
 use crate::document::format::{load, save, LoadErrorKind};
 use crate::document::ids::Document;
 use crate::document::tests::presentation_fuzz;
+use crate::document::values::Shape;
 use crate::document::writer::transaction::TransactionKind;
 use crate::document::writer::{ChangeSource, EditRequest};
 use crate::edit_handlers::registry;
 use crate::engine::interpolate::Snap;
 use crate::flow::{Curve, Rect, ShapedBox};
-use crate::gfx_structs::shape::NodeShape;
 use crate::projection::{Footprint, Geometry};
 use crate::util::tests::choices::Choices;
 use glam::Vec2;
@@ -52,10 +52,7 @@ use std::sync::Arc;
 
 /// Where nodes are drawn, for a test or a fuzz run: each node a 100 × 40
 /// box at its position, and the rings round it where it has any (#339).
-pub struct Boxes(
-    pub FxHashMap<NodeId, Rect>,
-    pub FxHashMap<NodeId, (Rect, NodeShape)>,
-);
+pub struct Boxes(pub FxHashMap<NodeId, Rect>, pub FxHashMap<NodeId, Footprint>);
 
 impl Boxes {
     /// Every node of `doc` drawn at its position. Iterative.
@@ -79,8 +76,9 @@ impl Boxes {
         nodes.sort_unstable();
         for (k, node) in nodes.into_iter().step_by(2).enumerate() {
             let out = 10.0 * (5 - k % 5) as f32;
-            let ring = (drawn.0[&node].grown(out), NodeShape::Ellipse);
-            drawn.1.insert(node, ring);
+            let rect = drawn.0[&node];
+            let ringed = Footprint::from(rect).with_rings(rect.grown(out), Shape::Ellipse);
+            drawn.1.insert(node, ringed);
         }
         drawn
     }
@@ -91,10 +89,8 @@ impl Geometry for Boxes {
         self.0.get(&node).copied()
     }
     fn footprint(&self, node: NodeId) -> Option<Footprint> {
-        self.0.get(&node).map(|&rect| Footprint {
-            rings: self.1.get(&node).copied(),
-            ..Footprint::from(rect)
-        })
+        let bare = || self.0.get(&node).map(|&rect| Footprint::from(rect));
+        self.1.get(&node).copied().or_else(bare)
     }
     fn section_box(&self, _: NodeId) -> Option<(Vec2, &Arc<ShapedBox>)> {
         None
@@ -110,7 +106,7 @@ impl Geometry for Boxes {
             .0
             .iter()
             .filter(|(node, b)| {
-                let b = self.1.get(node).map_or(**b, |(ring, _)| ring.union(b));
+                let b = self.1.get(node).map_or(**b, Footprint::bounds);
                 rect.origin.x < b.max().x
                     && b.origin.x < rect.max().x
                     && rect.origin.y < b.max().y
