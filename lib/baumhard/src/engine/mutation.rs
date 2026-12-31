@@ -4,8 +4,6 @@
 //! carries to one element.
 
 use crate::engine::element::TreeElement;
-use serde::de::DeserializeOwned;
-use serde::Serialize;
 use std::fmt::Debug;
 
 /// A change that can be applied to one element of type `E`.
@@ -17,13 +15,6 @@ use std::fmt::Debug;
 /// `mutation`) or with a [`Void`](crate::engine::mutator::Mutator::Void)
 /// node — a mutation type has no no-op variant of its own.
 pub trait Mutation<E: TreeElement>: Clone + Debug {
-    /// What a builder template for this payload looks like:
-    /// [`MutationSrc::Template`](crate::engine::builder::MutationSrc::Template)
-    /// carries one, and the
-    /// [`BuildContext`](crate::engine::builder::BuildContext) resolves
-    /// it into a concrete mutation per `Repeat` iteration.
-    type Template: Clone + Debug + Serialize + DeserializeOwned;
-
     /// Apply this mutation to `target`. `inherited` is the inherited
     /// state of the target's **parent** — the value its parent handed
     /// down, computed after the parent's own mutations in the same

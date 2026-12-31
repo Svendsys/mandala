@@ -16,7 +16,6 @@ use crate::gfx_structs::mutator::GfxMutation::{
     AreaCommand, AreaDelta, Event, ModelCommand, ModelDelta, RunOpacity, RunOrigin, RunOverrides, RunSet,
 };
 use crate::gfx_structs::run::{GlyphRunData, RunOverrideOp};
-use crate::gfx_structs::template::CellField;
 use crate::gfx_structs::tree::TreeEventConsumer;
 use glam::Vec2;
 use log::debug;
@@ -362,11 +361,8 @@ impl GfxMutation {
 }
 
 /// The glyph payload. Glyph elements inherit nothing (`Inherited =
-/// ()`), so `inherited` is ignored; its template is a list of
-/// [`CellField`] slots (see `gfx_structs::template`).
+/// ()`), so `inherited` is ignored.
 impl Mutation<GfxElement> for GfxMutation {
-    type Template = Vec<CellField>;
-
     /// Apply this mutation to the given [`GfxElement`]. Events are
     /// dispatched to the element's subscribers; field mutations are
     /// routed to the matching element type (area, model or run).

@@ -208,8 +208,7 @@ meets areas, models and voids and leaves them as they were.
 
 ## `mutator` — the MutatorNode AST
 
-The mutator AST mirrors the variants of the engine's `Mutator` plus a
-`Repeat` wrapper for "N children at consecutive channels" — all but
+The mutator AST mirrors the variants of the engine's `Mutator`, all but
 one: `Mutator::Structure`, a structural command (insert, remove, move,
 split, merge), has no AST node and no JSON spelling. Structure is never
 authored as JSON; the engine's serde skips the variant, so a
@@ -218,8 +217,7 @@ authored as JSON; the engine's serde skips the variant, so a
 AST is generic over the element type and the mutation payload; for the
 glyph trees it is the glyph instantiation,
 `MutatorNode<GfxElement, GfxMutation>`, so its predicates name
-`GfxElementField`s and its literal mutations and templates are glyph
-mutations.
+`GfxElementField`s and its mutations are glyph mutations.
 
 ### Routing keys: `kind` and `channel`
 
@@ -255,21 +253,17 @@ Kind routing holds wherever a mutator meets an element:
 { "Void": { "kind": null, "channel": 0, "children": [] } }
 ```
 
-Five variants:
+Four variants:
 
 - **`Void { kind, channel, children }`** — structural grouping, no
   mutation. Walks children.
 - **`Single { kind, channel, mutation }`** — one mutation at one channel.
-  With `"mutation": "None"` it builds as a `Void` on that channel:
-  a mutator's "no payload" is structural, and a mutation payload has
-  no no-op variant of its own.
 - **`Macro { kind, channel, mutations, children }`** — a flat list of
-  mutations applied to the matched target. `mutations` is
-  `{ "Literal": [...] }` for baked-in values or
-  `{ "Runtime": "<label>" }` for runtime-supplied values. `children`
-  default to empty.
-- **`Instruction { kind, channel, instruction, children }`** — control
-  flow wrapping inner children. Instructions:
+  mutations applied to the matched target in order. `children` default
+  to empty.
+- **`Instruction { kind, channel, instruction, mutation, children }`** —
+  control flow wrapping inner children. `mutation` is a mutation or
+  `null`, the default. Instructions:
   - `RepeatWhileAlwaysTrue` — apply children to every descendant of
     their kind.
   - `RepeatWhile(<Predicate>)` — apply children to every descendant
@@ -289,42 +283,13 @@ Five variants:
     mutator's direct children with the target's direct children
     by index, **bypassing key alignment**. See "MapChildren"
     below.
-- **`Repeat { kind, section, channel_base, count, skip_indices, template }`**
-  — expands at build time into N children keyed
-  `(kind, channel_base + i)`, each derived from `template`, whose own
-  `kind` must be the `Repeat`'s. `count` is `{ "Literal": N }` or
-  `{ "Runtime": "<label>" }`. For a section whose
-  size the application knows and the file does not.
-
-### Mutation sources
-
-A `Single`'s or an `Instruction`'s `mutation` is one of three
-spellings:
-
-- `{ "Template": [<CellField>, …] }` — a per-iteration template,
-  resolved for each `Repeat` iteration by the build context into one
-  `AreaDelta`: a bare slot (`"Text"`, `"position"`, `"bounds"`,
-  `"scale"`, `"line_height"`, `"ColorFontRegions"`, `"Outline"`) is
-  pulled from that iteration's cell, a tagged one
-  (`{ "Operation": "Assign" }`) is baked in. Only valid inside a
-  `Repeat` template.
-- `{ "Runtime": "<label>" }` — the build context supplies the
-  mutation under that label, the same keying a `Macro`'s
-  `{ "Runtime": "<label>" }` list uses.
-- `"None"` — no mutation (the default on an `Instruction`).
 
 ### Build errors
 
 Building an AST into a mutator tree refuses, rather than panics on,
-every shape no mutator tree can express — the AST is untrusted map
-content and the build runs on an interactive path:
-
-- a `Repeat` at the root (it describes a parent's children);
-- `"channel": "SectionIndex"` outside a `Repeat` template;
-- a `Template` mutation outside a `Repeat` template;
-- a `Repeat` whose `template` is itself a `Repeat`;
-- a `Repeat` whose `template` names another `kind`;
-- `SpatialDescend` for an element type with no geometry.
+the one shape no mutator tree can express — the AST is untrusted map
+content and the build runs on an interactive path: `SpatialDescend` for
+an element type with no geometry.
 
 ### Key alignment vs. `MapChildren`
 
@@ -342,8 +307,7 @@ and the second reaches none.
 strictly by **sibling position** (zip), ignoring keys entirely.
 This is the shape size-aware layouts want — the `i`-th target child
 gets the `i`-th mutator child, regardless of how channels are
-assigned. A typical declarative layout pairs `MapChildren` with a
-`Repeat` expansion fed by a `BuildContext`:
+assigned. Two children nudged apart:
 
 ```json
 {
@@ -351,39 +315,15 @@ assigned. A typical declarative layout pairs `MapChildren` with a
     "kind": null,
     "channel": 0,
     "instruction": "MapChildren",
-    "children": [{
-      "Repeat": {
-        "kind": null,
-        "section": "children",
-        "channel_base": 0,
-        "count": { "Runtime": "children" },
-        "template": {
-          "Single": {
-            "kind": null,
-            "channel": "SectionIndex",
-            "mutation": { "Template": ["position"] }
-          }
-        }
-      }
-    }]
+    "children": [
+      { "Single": { "kind": null, "channel": 0,
+                    "mutation": { "AreaCommand": { "NudgeLeft": 10.0 } } } },
+      { "Single": { "kind": null, "channel": 0,
+                    "mutation": { "AreaCommand": { "NudgeRight": 10.0 } } } }
+    ]
   }
 }
 ```
-
-At build time the registered `BuildContext` supplies
-`count("children") = N` and resolves the template once per index —
-`resolve("children", i, ["position"])` — into that child's
-`AreaDelta`; the builder expands the `Repeat` into N `Single`
-mutators and, at apply time, `MapChildren` zips them against the N
-target children.
-
-### Runtime holes
-
-A MutatorNode may embed runtime variants (`Runtime` mutations and
-lists, runtime counts, and `Template`s resolved per iteration). At
-build time the builder consults a `BuildContext` registered by the
-host application for the mutation's `id`. Pure-data mutations (no
-runtime holes) use a context that supplies nothing.
 
 ## The document's kinds and predicate fields
 
