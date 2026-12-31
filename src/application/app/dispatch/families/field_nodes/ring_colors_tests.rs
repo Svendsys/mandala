@@ -8,6 +8,7 @@
 //! save to and the lines `frame show` must print, never read back from
 //! the code that makes them (TEST_CONVENTIONS §T13 rule 2).
 
+use baumhard::document::element::DocKind;
 use baumhard::document::ids::NodeIdent;
 use baumhard::document::values::FitMode;
 use baumhard::document::writer::DEFAULT_HISTORY_LIMIT;
@@ -16,6 +17,8 @@ use super::ring_cycle_tests::{bytes, cycle, holds};
 use super::tests::run_line;
 use crate::application::document::MindMapDocument;
 use crate::application::fields::values;
+use crate::application::view::inspect::children_of_kind;
+use crate::application::view::MapView;
 
 /// A map of one node whose frame, `fit` its own, holds the ring `ring`.
 fn map(fit: &str, ring: &str) -> String {
@@ -76,16 +79,22 @@ const B: &str = "#0000ff";
 /// undo takes back.
 ///
 /// Controls (each seen red, then reverted, at the first case it breaks):
-/// the text never written out — "three colors on one glyph"; written out as many
-/// times as there are colors, common factor or not — "two letters, four
-/// colors"; white space given a color of its own — "three
-/// colors on one glyph", `✦ ` being two clusters; a ring of another fit written out too — "a text drawn once";
-/// the text not cut to its shortest first — "dealt again"; the list not
-/// cut to its shortest cycle — "a list that repeats itself"; the span's
-/// style dropped — "a span's own weight stays"; `color=` leaving the
-/// text as long as it was — "one color again"; the ring's fit read
-/// before the line sets it — "a fit on the same line"; `font=` leaving a
-/// span its own — "a font and colors at once".
+/// the text never written out — "three colors on one glyph"; written out
+/// as many times as there are colors, common factor or not — "two letters,
+/// four colors"; white space given a color of its own — "three colors on
+/// one glyph", `✦ ` being two clusters; a ring of another fit written out
+/// too — "a text drawn once"; the text not cut to its shortest first —
+/// "dealt again"; the list not cut to its shortest cycle — "a list that
+/// repeats itself"; the span's style dropped — "a span's own weight
+/// stays"; `color=` leaving the text as long as it was — "one color
+/// again"; the ring's fit read before the line sets it — "a fit on the
+/// same line"; `color=` reading only the fit the line leaves — "a fit,
+/// then one color" and, that case taken out, "one color, then a fit";
+/// reading only the one it finds — "a fit given to a ring drawn once";
+/// `colors=` dealt over the copies — "a fit and new colors over the
+/// copies"; a text of one span cut down too — "a text of one span is the
+/// author's"; `font=` leaving a span its own — "a font and colors at
+/// once".
 #[test]
 fn test_a_rings_colors_and_font_are_what_the_line_says() {
     let star = r#"{"spans": [{"text": "✦ "}]}"#;
@@ -193,6 +202,41 @@ fn test_a_rings_colors_and_font_are_what_the_line_says() {
             &three,
             "color=reset".to_string(),
             star.to_string(),
+        ),
+        (
+            "a fit, then one color",
+            "repeat",
+            &three,
+            "fit=once color=#123456".to_string(),
+            r##"{"fit": "once", "color": "#123456", "spans": [{"text": "✦ "}]}"##.to_string(),
+        ),
+        (
+            "one color, then a fit",
+            "repeat",
+            &three,
+            "color=#123456 fit=once".to_string(),
+            r##"{"fit": "once", "color": "#123456", "spans": [{"text": "✦ "}]}"##.to_string(),
+        ),
+        (
+            "a fit given to a ring drawn once",
+            "repeat",
+            r##"{"fit": "once", "spans": [{"text": "a", "color": "#ff0000"}, {"text": "a"}]}"##,
+            "fit=repeat color=#123456".to_string(),
+            r##"{"fit": "repeat", "color": "#123456", "spans": [{"text": "a"}]}"##.to_string(),
+        ),
+        (
+            "a fit and new colors over the copies",
+            "repeat",
+            &three,
+            format!("fit=once colors={G},{B}"),
+            abc(r#""fit": "once", "#, spans(&[("✦ ", G)])),
+        ),
+        (
+            "a text of one span is the author's",
+            "repeat",
+            r#"{"spans": [{"text": "aa"}]}"#,
+            format!("fit=once colors={R},{G}"),
+            abc(r#""fit": "once", "#, spans(&[("a", R), ("a", G)])),
         ),
         (
             "a new text and its colors",
@@ -339,13 +383,15 @@ fn test_a_box_in_changing_colors_is_still_that_box() {
 }
 
 /// What `frame ring` refuses, it refuses by name, and the map is as it
-/// was: a list that would write the ring out past what one path draws, a
-/// text with nothing to color, an item that is no color, `color=` beside
+/// was: a list that would write the ring out past what one path draws,
+/// past the spans or past the bytes a ring may be given, a text with
+/// nothing to color, an item that is no color, `color=` beside
 /// `colors=`, a font no map can name.
 ///
-/// Controls (each seen red, then reverted, at the line named): no limit
-/// on what is written; no check for a glyph to color; `reset` read as no
-/// item of the list; both keys taken.
+/// Controls (each seen red, then reverted, at the line named): no limit on
+/// what is written — none on the glyphs, the spans or the bytes, one at a
+/// time; a link's address not counted; no check for a glyph to color;
+/// `reset` read as no item of the list; both keys taken.
 #[test]
 fn test_frame_ring_refuses_by_name() {
     // 257 letters, no shorter text repeated in them: with 256 colors that
@@ -353,12 +399,33 @@ fn test_frame_ring_refuses_by_name() {
     let long: String = (0..257u32).filter_map(|i| char::from_u32(0x4e00 + i)).collect();
     let many: Vec<String> = (0..256).map(|i| format!("#0000{i:02x}")).collect();
     let letters = format!(r#"{{"spans": [{{"text": "{long}"}}]}}"#);
+    // One glyph a reader sees, of 200 kB.
+    let marks = "\u{301}".repeat(100_000);
+    let linked = format!(
+        r#"{{"spans": [{{"text": "✦", "link": {{"url": "https://example.org/{}"}}}}]}}"#,
+        "a".repeat(2000)
+    );
     let star = r#"{"spans": [{"text": "✦"}]}"#;
-    let cases: [(&str, String, &str); 7] = [
+    let cases: [(&str, String, &str); 10] = [
         (
             &letters,
             format!("colors={}", many.join(",")),
-            "frame ring 0: 256 colors over 257 glyphs come out even after 65792 glyphs, and a ring draws at most 65536",
+            "frame ring 0: its text would take 65792 glyphs (257 to color, 256 in the list), and colors= writes at most 65536",
+        ),
+        (
+            &letters,
+            format!("colors={}", many[..16].join(",")),
+            "its text would take 4112 spans (257 to color, 16 in the list), and colors= writes at most 4096",
+        ),
+        (
+            star,
+            format!("text=a{marks} colors={}", many.join(",")),
+            "its text would take 51200256 bytes (1 to color, 256 in the list), and colors= writes at most 262144",
+        ),
+        (
+            &linked,
+            format!("colors={}", many.join(",")),
+            "its text would take 517888 bytes (1 to color, 256 in the list)",
         ),
         (star, format!("text=\" \" colors={R}"), "no glyph to color"),
         (star, "colors=".to_string(), "color"),
@@ -421,13 +488,16 @@ fn test_frame_show_prints_each_ring_and_what_sets_it() {
   spacing: 3 (the ring)
 frame ring 1
   text: "a poem" (the ring)
+  sides: "·" (the ring), #eeeeee (the theme's `ink`, set by the ring)
   font: LiberationMono (the ring)
   size: 0.1 (the ring)
   color: #eeeeee (the theme's `ink`, set by the ring)
   fit: once:· (the ring)
   spacing: 1.5 (the map's defaults)
 frame ring 0
-  text: "─", "│" down the sides, "┌ ┐ ┘ └" at the corners (the ring)
+  text: "─" (the ring)
+  vertical: "│" (the ring), #a20000 (the palette)
+  corners: "┌ ┐ ┘ └" (the ring), #a20000 (the palette)
   font: LiberationSerif (the node's text)
   size: 0.2 (the map's defaults)
   color: #a20000 (the palette)
@@ -464,6 +534,105 @@ node 3, frame: no rings"##;
         shown.contains("#000006, #000007 (its spans), …\n"),
         "eight colors, then that there are more: {shown}"
     );
+}
+
+/// What `frame show` prints of the texts of `ring`, on a sharp rectangle
+/// whose frame has the fit `fit`, and how many glyphs of it are drawn.
+fn texts_shown(fit: &str, ring: &str) -> (Vec<String>, usize) {
+    let sharp = r#""id": 1, "shape": {"rectangle": {"radius": 0}},"#;
+    let mut one = doc(&map(fit, ring).replace("\"id\": 1,", sharp), &[1]);
+    let shown = run_line(&mut one, "frame show").expect("shows");
+    let texts = shown
+        .lines()
+        .skip(1)
+        .take_while(|line| !line.starts_with("  font:"));
+    let texts = texts.map(|line| line.trim_start().to_string()).collect();
+    let d = one.doc();
+    let node = d.node_by_ident(NodeIdent(1)).expect("the node");
+    let frame = children_of_kind(d, node, DocKind::Frame).next().expect("a frame");
+    let ring = children_of_kind(d, frame, DocKind::Ring).next().expect("a ring");
+    let view = MapView::for_test(&one);
+    (texts, view.projector().ring_inks(ring).len())
+}
+
+/// **A ring that repeats with a `vertical` text and nothing else is drawn
+/// with it all round**, and `frame show` says so, with the text's color.
+/// Text of white space alone is no text; a ring of another fit does not
+/// lay its `vertical`, so that one draws nothing.
+///
+/// Controls (each seen red, then reverted): the line left out; every ring
+/// with no text said to draw nothing; white space taken for a text; the
+/// `vertical` of a ring that does not repeat shown.
+#[test]
+fn test_frame_show_prints_a_vertical_text_that_draws_alone() {
+    let vertical = "vertical: \"│\", #00ff00 (the ring)";
+    let (texts, inks) = texts_shown("repeat", r##"{"color": "#00ff00", "vertical": "│"}"##);
+    assert_eq!(
+        texts,
+        ["text: none; its vertical text is laid all round", vertical]
+    );
+    assert!(inks > 4, "it is laid all round: {inks} glyphs");
+
+    let spaces = r##"{"color": "#00ff00", "spans": [{"text": "  "}], "vertical": "│"}"##;
+    let (texts, inks) = texts_shown("repeat", spaces);
+    let said = "text: \"  \" (the ring); its vertical text is laid all round";
+    assert_eq!(texts, [said, vertical]);
+    assert!(inks > 4, "it is laid all round: {inks} glyphs");
+
+    let (texts, inks) = texts_shown("spread", r#"{"vertical": "│"}"#);
+    assert_eq!(texts, ["text: none; the ring draws nothing"]);
+    assert_eq!(inks, 0);
+}
+
+/// **A ring that repeats with `corners` and nothing else is drawn with
+/// them alone**, and `frame show` says so, with their color.
+///
+/// Controls (each seen red, then reverted): the line left out; every ring
+/// with no text said to draw nothing.
+#[test]
+fn test_frame_show_prints_corners_that_draw_alone() {
+    let ring = r##"{"color": "#00ff00", "corners": ["┌", "┐", "┘", "└"]}"##;
+    let (texts, inks) = texts_shown("repeat", ring);
+    let want = [
+        "text: none; its corners alone draw, where the outline turns as a box",
+        "corners: \"┌ ┐ ┘ └\", #00ff00 (the ring)",
+    ];
+    assert_eq!(texts, want);
+    assert_eq!(inks, 4);
+}
+
+/// **A ring's `sides` are shown with their own color**, and with the
+/// ring's when they have none. They stand between the ends of its text:
+/// with no text they are not drawn, and `frame show` says so. A ring that
+/// repeats has none.
+///
+/// Controls (each seen red, then reverted): the line left out; the ring's
+/// color shown for the sides' own; the sides said to draw alone; the
+/// sides of a ring that repeats shown.
+#[test]
+fn test_frame_show_prints_sides_with_their_own_color() {
+    let ring = |spans: &str, color: &str| {
+        format!(r##"{{"color": "#00ff00", "sides": {{"content": "·"{color}}}{spans}}}"##)
+    };
+    let blue = r##", "color": "#0000ff""##;
+    let text = r#", "spans": [{"text": "a poem"}]"#;
+    let (texts, inks) = texts_shown("spread", &ring(text, blue));
+    let sides = "sides: \"·\", #0000ff (the ring)";
+    assert_eq!(texts, ["text: \"a poem\" (the ring)", sides]);
+    assert!(inks > "a poem".len(), "the sides are drawn: {inks} glyphs");
+
+    let (texts, inks) = texts_shown("spread", &ring("", blue));
+    assert_eq!(
+        texts,
+        ["text: none; the ring draws nothing, its sides included", sides]
+    );
+    assert_eq!(inks, 0);
+
+    let (texts, _) = texts_shown("spread", &ring(text, ""));
+    assert_eq!(texts[1], "sides: \"·\", #00ff00 (the ring)");
+
+    let (texts, _) = texts_shown("repeat", &ring(text, blue));
+    assert_eq!(texts, ["text: \"a poem\" (the ring)"]);
 }
 
 /// A fit is printed in the form the `fit=` keys read back as the same

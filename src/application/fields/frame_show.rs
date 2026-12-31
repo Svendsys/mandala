@@ -14,18 +14,20 @@
 use std::collections::VecDeque;
 
 use baumhard::arena::NodeId;
+use baumhard::document::bounds::check_ornament;
 use baumhard::document::defaults::BUILT_IN;
 use baumhard::document::element::{
-    DefaultsData, DocElement, DocKind, FrameStyle, PaletteGroup, RingStyle, SpanData,
+    DefaultsData, DirectionalGlyphs, DocElement, DocKind, FrameStyle, PaletteGroup, RingStyle, SpanData,
 };
 use baumhard::document::format;
 use baumhard::document::ids::{palette, Document};
 use baumhard::document::resolve::{resolve_frame, resolve_ring};
 use baumhard::document::values::{
-    ColorRef, FitMode, FontRef, FontSize, PaletteField, PlainColor, Rgba, VarId,
+    ColorRef, FitMode, FontRef, FontSize, PaletteField, PlainColor, Rgba, Sides, VarId,
 };
 use baumhard::util::grapheme_chad::take_graphemes;
 
+use super::ring_colors::draws;
 use super::values;
 use crate::application::document::MindMapDocument;
 use crate::application::view::inspect::{children_of_kind, element_text};
@@ -206,6 +208,36 @@ impl<'a> Tiers<'a> {
             .unwrap_or((BUILT_IN.ring.text.color, Tier::BuiltIn, Through::default()))
     }
 
+    /// The sides ornament, where it comes from, and its color with where
+    /// that comes from: the ring's when it has none of its own. Unset at
+    /// every tier, a `once` filler is the sides. `None` for none.
+    fn sides(&self) -> Option<(String, Tier, (Rgba, Tier, Through))> {
+        let defaults = self.defaults;
+        let built_in = BUILT_IN.frame.sides;
+        let (set, tier) = Self::first(
+            [
+                self.ring.ring_layout.sides.as_ref(),
+                self.frame.ring_layout.sides.as_ref(),
+            ],
+            [
+                defaults.ring.ring_layout.sides.as_ref(),
+                defaults.frame.ring_layout.sides.as_ref(),
+            ],
+            &built_in,
+        );
+        let (content, color, tier) = match (set, tier, self.fit()) {
+            (_, Tier::BuiltIn, (FitMode::Once { filler: Some(filler) }, from)) => (filler, None, from),
+            (Sides::On { content, color }, ..) => (content.clone(), *color, tier),
+            (Sides::Off, ..) => return None,
+        };
+        check_ornament(&content).ok()?;
+        let color = match color.and_then(|color| self.read(color)) {
+            Some((rgba, through)) => (rgba, tier, through),
+            None => self.color(None),
+        };
+        Some((content, tier, color))
+    }
+
     /// The value of `color`, and what it is read through; `None` for one
     /// that names what the map does not have.
     fn read(&self, color: ColorRef) -> Option<(Rgba, Through)> {
@@ -327,23 +359,45 @@ fn ring_lines(doc: &Document, ring: NodeId, heading: String, out: &mut Vec<Strin
     };
     out.push(heading);
     let own = |value: String| (value, Tier::Ring.words().to_string());
+    let paint =
+        |(rgba, tier, through): (Rgba, Tier, Through)| (format::hex(rgba), tiers.color_source(tier, through));
+    let (fit, _) = tiers.fit();
+    let (directional, sides) = match fit {
+        FitMode::Repeat => (resolve_ring(doc.tree(), ring, &mut ()).directional, None),
+        _ => (DirectionalGlyphs::default(), tiers.sides()),
+    };
     let text = element_text(doc, ring);
-    if text.is_empty() {
-        out.push("  text: none; the ring draws nothing".to_string());
+    let mut said = if text.is_empty() {
+        "  text: none".to_string()
     } else {
         let (shown, cut) = take_graphemes(&text, MAX_TEXT);
-        let mut drawn = format!("\"{shown}{}\"", if cut { "…" } else { "" });
-        let (fit, _) = tiers.fit();
-        if fit == FitMode::Repeat {
-            let directional = resolve_ring(doc.tree(), ring, &mut ()).directional;
-            if let Some(vertical) = directional.vertical {
-                drawn.push_str(&format!(", \"{vertical}\" down the sides"));
-            }
-            if let Some(corners) = directional.corners {
-                drawn.push_str(&format!(", \"{}\" at the corners", corners.join(" ")));
-            }
-        }
-        out.push(line("text", [own(drawn)]));
+        line(
+            "text",
+            [own(format!("\"{shown}{}\"", if cut { "…" } else { "" }))],
+        )
+    };
+    if !draws(&text) {
+        said.push_str(match (&directional.vertical, &directional.corners, &sides) {
+            (Some(_), ..) => "; its vertical text is laid all round",
+            (None, Some(_), _) => "; its corners alone draw, where the outline turns as a box",
+            (None, None, Some(_)) => "; the ring draws nothing, its sides included",
+            (None, None, None) => "; the ring draws nothing",
+        });
+    }
+    out.push(said);
+    if let Some(vertical) = directional.vertical {
+        out.push(line(
+            "vertical",
+            [own(format!("\"{vertical}\"")), paint(tiers.color(None))],
+        ));
+    }
+    if let Some(corners) = directional.corners {
+        let corners = format!("\"{}\"", corners.join(" "));
+        out.push(line("corners", [own(corners), paint(tiers.color(None))]));
+    }
+    if let Some((content, tier, color)) = sides {
+        let content = (format!("\"{content}\""), tier.words().to_string());
+        out.push(line("sides", [content, paint(color)]));
     }
 
     let spans: Vec<Option<&SpanData>> = children_of_kind(doc, ring, DocKind::Span)
@@ -367,13 +421,7 @@ fn ring_lines(doc: &Document, ring: NodeId, heading: String, out: &mut Vec<Strin
         FontSize::Pt(size) => format!("{size} pt"),
     };
     out.push(line("size", [plain(size, tier)]));
-    out.push(line(
-        "color",
-        spans.iter().map(|span| {
-            let (rgba, tier, through) = tiers.color(*span);
-            (format::hex(rgba), tiers.color_source(tier, through))
-        }),
-    ));
+    out.push(line("color", spans.iter().map(|span| paint(tiers.color(*span)))));
     let (fit, tier) = tiers.fit();
     out.push(line("fit", [plain(values::fit_text(&fit), tier)]));
     let (spacing, tier) = tiers.spacing();
@@ -384,7 +432,9 @@ fn ring_lines(doc: &Document, ring: NodeId, heading: String, out: &mut Vec<Strin
 /// first, its text, font, size, color, fit and spacing as drawn, each
 /// with where it comes from. A ring is named by the index `frame ring`
 /// takes, which counts from the innermost, and by its node when several
-/// have a frame; the font and the color of a ring whose spans differ
+/// have a frame. The texts it draws besides its own have a line each,
+/// with their color: `vertical` and `corners` where it repeats, `sides`
+/// where it does not. A ring that draws nothing says so. The font and the color of a ring whose spans differ
 /// are listed. Refused when no selected node has a frame.
 ///
 /// Cost: O(the rings' spans), and for each ring the climb to the node's
@@ -448,12 +498,13 @@ mod tests {
             let color = format!(r##""color": "#0000{n:02x}""##);
             let layout =
                 format!(r#""size": 0.{n}, "spacing": {n}.0, "fit": {{"once": {{"filler": "{n}"}}}}"#);
+            let sides = format!(r##""sides": {{"content": "s{n}", "color": "#00{n:02x}00"}}"##);
             match tier {
                 _ if set & (1 << at) == 0 => String::new(),
                 "span" => format!(", {font}, {color}"),
                 "palette" => r#", "palette": "p""#.to_string(),
                 "node" | "defaults.node" | "defaults.span" => format!(", {font}"),
-                _ => format!(", {font}, {color}, {layout}"),
+                _ => format!(", {font}, {color}, {layout}, {sides}"),
             }
         };
         let object = |tier: &str| format!("{{{}}}", keys(tier).trim_start_matches(", "));
@@ -477,12 +528,13 @@ mod tests {
 
     /// **The tiers `frame show` walks answer with the values the ring is
     /// drawn with**: for every set of the nine tiers, each giving values
-    /// no other gives, the walk's font, size, color, fit and spacing are
-    /// the resolver's, and the tier it names is the one that gave them.
+    /// no other gives, the walk's font, size, color, fit, spacing and sides
+    /// are the resolver's, and the tier it names is the one that gave them.
     ///
     /// Controls (each seen red, then reverted): the palette after the
     /// defaults; the node's font passed over; `defaults.span` passed
-    /// over; the frame's defaults before the ring's; a tier misnamed.
+    /// over; the frame's defaults before the ring's; `defaults.ring`'s sides
+    /// passed over; the ring's color for the sides'; a tier misnamed.
     #[test]
     fn test_every_tier_answers_as_the_resolver_does() {
         let loaded = loaded_families();
@@ -534,6 +586,12 @@ mod tests {
             assert_eq!(tiers.size(), (drawn.size, nearest(&layout)), "{json}");
             assert_eq!(tiers.fit(), (laid.fit, nearest(&layout)), "{json}");
             assert_eq!(tiers.spacing(), (laid.spacing, nearest(&layout)), "{json}");
+            let sides = tiers.sides().map(|(content, tier, (color, from, _))| {
+                assert_eq!((tier, from), (nearest(&layout), nearest(&layout)), "{json}");
+                (content, color)
+            });
+            let laid = laid.sides.map(|sides| (sides.content, sides.color));
+            assert_eq!(sides, laid, "{json}");
 
             // A ring of no span: the ring's own text style.
             let drawn = resolve_text(d.tree(), ring, &mut ());

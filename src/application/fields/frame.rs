@@ -503,6 +503,10 @@ fn repeats(doc: &Document, ring: NodeId, fit: &Option<Option<FitMode>>) -> bool 
 /// over it; and with one color given, its text in no color but the
 /// ring's, in as few spans and as short as it draws the same
 /// ([`ring_colors`]). One span is left as it is.
+///
+/// The copies `colors=` wrote out are taken back by the fit the ring had
+/// before the line too: with `fit=once` beside the color, the text it
+/// then draws once is the short one.
 fn respanned(doc: &Document, ring: NodeId, fields: &RingFields) -> Result<Option<Vec<SpanData>>, String> {
     let mut spans = match &fields.text {
         Some(text) => plain(text),
@@ -512,7 +516,11 @@ fn respanned(doc: &Document, ring: NodeId, fields: &RingFields) -> Result<Option
     if fields.font.is_some() {
         spans.iter_mut().for_each(|span| span.style.font = None);
     }
+    let copied = fields.text.is_none() && spans.len() > 1 && repeats(doc, ring, &None);
     if let Some(colors) = &fields.colors {
+        if copied {
+            spans = ring_colors::gather(&spans, true);
+        }
         return ring_colors::deal(&spans, colors, repeats(doc, ring, &fields.fit)).map(Some);
     }
     if fields.text.is_some() {
@@ -521,7 +529,7 @@ fn respanned(doc: &Document, ring: NodeId, fields: &RingFields) -> Result<Option
     if fields.color.is_none() || spans.len() < 2 {
         return Ok(None);
     }
-    let gathered = ring_colors::gather(&spans, repeats(doc, ring, &fields.fit));
+    let gathered = ring_colors::gather(&spans, copied || repeats(doc, ring, &fields.fit));
     spans.iter_mut().for_each(|span| span.style.color = None);
     Ok((gathered != spans).then_some(gathered))
 }

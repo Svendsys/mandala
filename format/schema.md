@@ -1072,11 +1072,15 @@ The console's `frame ring <i> colors=<color>,<color>,…` writes them: it
 deals the colors, [theme variables](#colors) included, over the
 ring's visible glyphs in order, white space taking none, and writes the
 text of a `repeat` ring out until they come out even. It refuses a list
-that would take more glyphs than one path places
-(`MAX_PLACED_GLYPHS`, 65,536). `color=` gives the ring one color, and
-its shortest text, again; `frame show` prints what each ring is drawn
-with, and what sets it. The colors are the spans' alone: a ring's
-`vertical`, `corners` and `sides` keep its own color.
+that would write more glyphs than one path places
+(`MAX_PLACED_GLYPHS`, 65,536), more than 4,096 spans or more than
+262,144 bytes. `color=` gives the ring one color, and its shortest
+text, again. Once the ring has been given another fit, the copies can
+no longer be told from the author's text: give `color=` before that
+`fit=` or on one line with it, or `text=` after it. `frame show` prints
+what each ring is drawn with, and what sets it. The colors are the
+spans' alone: a ring's `vertical`, `corners` and `sides` keep its own
+color.
 
 ### Control points
 

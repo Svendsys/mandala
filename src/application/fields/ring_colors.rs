@@ -20,7 +20,10 @@
 //! least common multiple of the two. Before that it is cut down to the
 //! shortest text whose copies it is, and the list to its shortest cycle,
 //! so dealing twice writes no more than dealing once. A ring of any
-//! other fit draws its text once, which is dealt over as it stands.
+//! other fit draws its text once, which is dealt over as it stands. Its
+//! spans do not say that they were copies: a ring dealt while it
+//! repeated and then given another fit keeps them all, unless the line
+//! that sets the fit gives its color or its text too.
 //!
 //! **A ring of letters is not one loop but two lines**, each of whole
 //! copies of the text and each read from its own start, so there the
@@ -30,11 +33,28 @@
 //! hold another number of words than the undealt one, its letters set
 //! wider or closer.
 
-use baumhard::document::bounds::{check_ornament, BoundError};
+use baumhard::document::bounds::check_ornament;
 use baumhard::document::element::{SpanData, TextStyle};
-use baumhard::document::values::ColorRef;
+use baumhard::document::values::{ColorRef, LinkTarget};
 use baumhard::flow::MAX_PLACED_GLYPHS;
 use baumhard::util::grapheme_chad::take_graphemes;
+
+/// The most spans [`deal`] writes. A path places far more glyphs, but
+/// each span is shaped as a run of its own: rings of tens of thousands
+/// hold the app up for seconds.
+const MAX_DEALT_SPANS: usize = 1 << 12;
+
+/// The most bytes [`deal`] writes, each span's link and font included:
+/// four for each glyph one path places. One cluster may hold any number
+/// of combining marks, so the glyphs alone bound no memory.
+const MAX_DEALT_BYTES: usize = 4 * MAX_PLACED_GLYPHS;
+
+/// Whether `text` has something to draw: a character that is neither
+/// white space nor zero-width. O(its length).
+pub(super) fn draws(text: &str) -> bool {
+    text.chars()
+        .any(|c| check_ornament(c.encode_utf8(&mut [0; 4])).is_ok())
+}
 
 /// One grapheme cluster of a ring's text, with the span it is of.
 #[derive(Clone, Copy)]
@@ -46,7 +66,7 @@ struct Glyph<'a> {
 impl Glyph<'_> {
     /// Whether it draws something, and so takes a color.
     fn visible(&self) -> bool {
-        !matches!(check_ornament(self.text), Err(BoundError::EmptyText))
+        draws(self.text)
     }
 
     /// Whether it draws as `other` does, their colors aside. O(its text).
@@ -133,6 +153,17 @@ fn spans<'a>(glyphs: impl Iterator<Item = (Glyph<'a>, Option<ColorRef>)>) -> Vec
     out
 }
 
+/// The bytes a copy of `span` takes besides its text: its link and its
+/// font. O(1).
+fn copied(span: &SpanData) -> usize {
+    let link = match &span.link {
+        Some(LinkTarget::Url(url)) => url.len(),
+        Some(LinkTarget::Verb(_)) | None => 0,
+    };
+    let font = span.style.font.as_ref().and_then(|font| font.family());
+    link + font.map_or(0, str::len)
+}
+
 /// The greatest number that divides both.
 fn gcd(a: usize, b: usize) -> usize {
     match b {
@@ -148,7 +179,9 @@ fn gcd(a: usize, b: usize) -> usize {
 ///
 /// Refused: no colors, a text with nothing to color, and one that would
 /// be written out to more glyphs than one path places
-/// ([`MAX_PLACED_GLYPHS`]), which is checked before it is written.
+/// ([`MAX_PLACED_GLYPHS`]), to more than [`MAX_DEALT_SPANS`] spans or to
+/// more than [`MAX_DEALT_BYTES`] bytes: all three are reckoned before any
+/// of it is written.
 ///
 /// Cost: O(the text and what is written).
 pub(crate) fn deal(text: &[SpanData], colors: &[ColorRef], repeats: bool) -> Result<Vec<SpanData>, String> {
@@ -168,13 +201,32 @@ pub(crate) fn deal(text: &[SpanData], colors: &[ColorRef], repeats: bool) -> Res
         true => colors.len() / gcd(visible, colors.len()),
         false => 1,
     };
-    let written = unit.len().saturating_mul(copies);
-    if written > MAX_PLACED_GLYPHS {
-        return Err(format!(
-            "{} colors over {visible} glyphs come out even after {written} glyphs, \
-             and a ring draws at most {MAX_PLACED_GLYPHS}",
-            colors.len()
-        ));
+    // What one copy takes at most: a span starts at each glyph with a
+    // color of its own, and where the text's own spans part.
+    let (mut starts, mut bytes) = (0usize, 0usize);
+    let mut before: Option<&SpanData> = None;
+    for glyph in &unit {
+        let same = before.is_some_and(|span| std::ptr::eq(span, glyph.span));
+        if !same || (colors.len() > 1 && glyph.visible()) {
+            starts += 1;
+            bytes = bytes.saturating_add(copied(glyph.span));
+        }
+        bytes = bytes.saturating_add(glyph.text.len());
+        before = Some(glyph.span);
+    }
+    for (one, of, most) in [
+        (unit.len(), "glyphs", MAX_PLACED_GLYPHS),
+        (starts, "spans", MAX_DEALT_SPANS),
+        (bytes, "bytes", MAX_DEALT_BYTES),
+    ] {
+        let written = one.saturating_mul(copies);
+        if written > most {
+            return Err(format!(
+                "its text would take {written} {of} ({visible} to color, {} in the list), \
+                 and colors= writes at most {most}",
+                colors.len()
+            ));
+        }
     }
     let mut dealt = 0usize;
     let glyphs = std::iter::repeat_n(&unit, copies).flatten().map(|&glyph| {
