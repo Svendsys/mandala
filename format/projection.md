@@ -167,8 +167,7 @@ node to the node it leads to.
   Lines cross only where every one of them holds a text that repeats
   ([`fit`](./schema.md#fit) `repeat`): beside a path of another fit they
   run side by side, as do more than eight. A path with control points of
-  its own, a straight and a far one, and a path from a node to itself
-  cross none.
+  its own, a straight and a far one cross none.
 - **Its glyphs.** A `repeat` path whose text has ink to measure — an
   ornament, `·` or `~` — holds a whole number of glyphs: as many as
   bring every gap between two inks, box to box, nearest the gap its font

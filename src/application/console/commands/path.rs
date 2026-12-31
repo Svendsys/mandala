@@ -95,7 +95,14 @@ const KEYS: &[Key] = &[
 
 /// The keys the bare form reads, in the order help lists them.
 const FIELD_KEYS: &[&str] = &[
-    "content", "fit", "spacing", "size", "color", "anchors", "crossings", "visible",
+    "content",
+    "fit",
+    "spacing",
+    "size",
+    "color",
+    "anchors",
+    "crossings",
+    "visible",
 ];
 
 const SUBVERBS: &[Subverb] = &[

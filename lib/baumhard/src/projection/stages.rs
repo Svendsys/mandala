@@ -1686,7 +1686,11 @@ impl Projector {
                     .iter()
                     .map(|band| {
                         let of = |(at, &(id, aside)): (usize, &(NodeId, [f32; 2]))| {
-                            Some(Tag { at, aside, ..self.line(id)?.tag? })
+                            Some(Tag {
+                                at,
+                                aside,
+                                ..self.line(id)?.tag?
+                            })
                         };
                         band.lines.iter().enumerate().filter_map(of).collect()
                     })
@@ -2967,13 +2971,25 @@ fn label_stand(
     let free: Vec<(&Tag, f32)> = tags.iter().filter_map(|tag| Some((tag, tag.free?))).collect();
     let own = free.iter().position(|(tag, _)| tag.line == id)?;
     if let Some(weave) = band.weave {
-        let middle = if forth { middle } else { geometry::run_back(&middle, &[]).0 };
-        let labels: Vec<_> = free.iter().map(|(tag, beside)| (tag.at, *beside, tag.size)).collect();
+        let middle = if forth {
+            middle
+        } else {
+            geometry::run_back(&middle, &[]).0
+        };
+        let labels: Vec<_> = free
+            .iter()
+            .map(|(tag, beside)| (tag.at, *beside, tag.size))
+            .collect();
         let seat = weave.label_seats(&middle, room.air, &labels)[own];
         return Some(geometry::label_at(curves, seat).0);
     }
     let labels: Vec<_> = (free.iter())
-        .map(|(tag, beside)| (tag.aside[0] + (tag.aside[1] - tag.aside[0]) * room.air + beside, tag.size))
+        .map(|(tag, beside)| {
+            (
+                tag.aside[0] + (tag.aside[1] - tag.aside[0]) * room.air + beside,
+                tag.size,
+            )
+        })
         .collect();
     let apart = geometry::labels_apart(&middle, &labels);
     let along = (own as f32 - 0.5 * (free.len() - 1) as f32) * apart;

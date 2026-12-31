@@ -32,7 +32,7 @@ pub(super) struct Stand {
 
 /// Two nodes that face each other all round at four distances, and two whose
 /// lines turn a corner, hook over, and go round one side.
-pub(super) fn stands() -> Vec<Stand> {
+fn stands() -> Vec<Stand> {
     let round = |k: usize| {
         let far = [300.0, 420.0, 700.0, 1100.0][k % 4];
         let at = Vec2::from_angle(k as f32 * 0.6) * far;
@@ -414,7 +414,7 @@ fn test_projection_a_bent_line_of_another_size_crosses_none() {
 }
 
 /// The places of the lines in their band, in the order of [`joined`].
-pub(super) fn places(p: &Projected) -> Vec<Option<f32>> {
+fn places(p: &Projected) -> Vec<Option<f32>> {
     let aside = |(id, _)| state(p, id).fans[0].band.map(|b| b.aside[1]);
     joined(p).into_iter().map(aside).collect()
 }

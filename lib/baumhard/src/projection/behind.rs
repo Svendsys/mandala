@@ -522,7 +522,10 @@ impl Projector {
         // hides, or that is not drawn wherever the path is, hides nothing
         // (#443). A node that comes to one finds the path by it.
         let zoom = laid.iter().flatten().next().and_then(GlyphRunData::zoom);
-        let beside = line.tags.iter().filter(|tag| tag.line != id && line.far.is_none());
+        let beside = line
+            .tags
+            .iter()
+            .filter(|tag| tag.line != id && line.far.is_none());
         let mates: Vec<(Rect, bool)> = beside
             .filter_map(|tag| self.band_label(tag.line))
             .map(|(text, own)| (text, drawn_wherever(own, zoom) && !behind(text, own)))
@@ -584,7 +587,13 @@ impl Projector {
             )
         };
         let wants: Vec<Option<GlyphRunData>> = laid.into_iter().enumerate().map(shown_of).collect();
-        boxes.extend(mates.iter().zip(met).filter(|(_, met)| *met).map(|((text, _), _)| *text));
+        boxes.extend(
+            mates
+                .iter()
+                .zip(met)
+                .filter(|(_, met)| *met)
+                .map(|((text, _), _)| *text),
+        );
         self.path_cells.set(id, &boxes);
         if let Some(unit) = self.units.get_mut(&id) {
             for (slot, want) in unit.slots.iter_mut().skip(first).zip(wants) {

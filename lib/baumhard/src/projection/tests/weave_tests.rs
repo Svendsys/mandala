@@ -122,7 +122,10 @@ fn letters(p: &Projected, id: NodeId) -> Vec<(usize, Option<Rect>)> {
     let letter = |g: &PlacedGlyph| {
         let pen = g.pos + Vec2::new(0.0, run.baseline());
         let ink = run.glyphs[g.glyph as usize].ink;
-        (g.glyph as usize, ink.map(|ink| Rect::new(pen + ink.min, ink.max - ink.min)))
+        (
+            g.glyph as usize,
+            ink.map(|ink| Rect::new(pen + ink.min, ink.max - ink.min)),
+        )
     };
     body.placed.glyphs.iter().map(letter).collect()
 }
@@ -132,7 +135,12 @@ fn letters(p: &Projected, id: NodeId) -> Vec<(usize, Option<Rect>)> {
 fn turns(p: &Projected, lines: &[(NodeId, bool)]) -> Vec<Vec<(f32, bool)>> {
     let ways: Vec<_> = lines.iter().map(|&line| way(p, line)).collect();
     let all: Vec<_> = lines.iter().map(|line| inks(p, line.0)).collect();
-    let near = |line: usize, at: Vec2| all[line].iter().map(|ink| from_point(ink, at)).fold(f32::MAX, f32::min);
+    let near = |line: usize, at: Vec2| {
+        all[line]
+            .iter()
+            .map(|ink| from_point(ink, at))
+            .fold(f32::MAX, f32::min)
+    };
     let long = |way: &[Vec2]| way.windows(2).map(|leg| leg[0].distance(leg[1])).sum::<f32>();
     let mut turns = vec![Vec::new(); lines.len()];
     for a in 0..lines.len() {
@@ -163,7 +171,9 @@ fn faults(p: &Projected, texts: &[&str]) -> Vec<String> {
     let lines = joined(p);
     let mut wrong = Vec::new();
     let all: Vec<_> = lines.iter().map(|line| inks(p, line.0)).collect();
-    let marks = !texts[..lines.len()].iter().any(|text| text.contains(char::is_alphabetic));
+    let marks = !texts[..lines.len()]
+        .iter()
+        .any(|text| text.contains(char::is_alphabetic));
     for (a, one) in all.iter().enumerate() {
         for (b, other) in all.iter().enumerate().skip(a + 1) {
             if one.iter().any(|x| other.iter().any(|y| lies_on(x, y, marks))) {
@@ -216,7 +226,10 @@ fn faults(p: &Projected, texts: &[&str]) -> Vec<String> {
         };
         if parts.len() > 1 && !parts.iter().all(whole) {
             let said = |part: &Vec<usize>| part.iter().map(|&at| chars[at]).collect::<String>();
-            wrong.push(format!("no word: {:?} {onward}", parts.iter().map(said).collect::<Vec<_>>()));
+            wrong.push(format!(
+                "no word: {:?} {onward}",
+                parts.iter().map(said).collect::<Vec<_>>()
+            ));
         }
     }
     wrong
@@ -228,7 +241,10 @@ fn pairs(p: &Projected) -> Vec<usize> {
     let two = |a: usize, b: usize| {
         let long: f32 = ways[a].windows(2).map(|leg| leg[0].distance(leg[1])).sum();
         let found = crosses(&ways[a], &ways[b]);
-        found.iter().filter(|(_, at)| (20.0..long - 20.0).contains(at)).count()
+        found
+            .iter()
+            .filter(|(_, at)| (20.0..long - 20.0).contains(at))
+            .count()
     };
     (0..ways.len())
         .flat_map(|a| (a + 1..ways.len()).map(move |b| (a, b)))
@@ -260,11 +276,16 @@ fn test_projection_lines_that_cross_are_woven() {
                 let p = woven(facing(x, y), texts, count, n);
                 let mut found = faults(&p, texts);
                 let drawn = pairs(&p);
-                if drawn.iter().any(|&k| k != drawn[0] || k > n || (x > 2000.0 && n <= 5 && k != n)) {
+                if drawn
+                    .iter()
+                    .any(|&k| k != drawn[0] || k > n || (x > 2000.0 && n <= 5 && k != n))
+                {
                     found.push(format!("{drawn:?} crossings"));
                 }
                 if !found.is_empty() {
-                    wrong.push(format!("{count} lines of {which}, {n} asked, at {x}, {y}: {found:?}"));
+                    wrong.push(format!(
+                        "{count} lines of {which}, {n} asked, at {x}, {y}: {found:?}"
+                    ));
                 }
             }
         }
@@ -295,17 +316,20 @@ fn test_projection_the_number_of_crossings_never_flickers_in_a_drag() {
     }
 }
 
-/// What each line of a map draws: its way and its inks.
+/// What each line of a map draws from node to node, which a far one does
+/// not: its way and its inks.
 fn drawing(map: Value) -> Vec<(Vec<Vec2>, Vec<Rect>)> {
     let p = Projected::new_shared(load_map(map));
-    let lines = joined(&p);
-    lines.into_iter().map(|line| (way(&p, line), inks(&p, line.0))).collect()
+    let lines = joined(&p)
+        .into_iter()
+        .filter(|line| p.projector.laid(line.0).is_some());
+    lines.map(|line| (way(&p, line), inks(&p, line.0))).collect()
 }
 
 /// A line with nothing to cross draws as one that asks for nothing: one
-/// alone, one beside a line with control points of its own or a straight
-/// one, and one beside a line whose text does not repeat; and `0` is as if
-/// it were not given.
+/// alone, one beside a line with control points of its own, a straight or a
+/// far one, and one beside a line whose text does not repeat; and `0` is as
+/// if it were not given.
 #[test]
 fn test_projection_a_line_with_nothing_to_cross_draws_as_before() {
     let stand = facing(900.0, 200.0);
@@ -316,7 +340,9 @@ fn test_projection_a_line_with_nothing_to_cross_draws_as_before() {
         first.extend(crossings.map(|n| ("crossings".to_owned(), json!(n))));
         if let Some(own) = own {
             let mut line = json!({"to": 2, "spans": [{"text": "• "}], "crossings": 3});
-            line.as_object_mut().unwrap().extend(own.as_object().unwrap().clone());
+            line.as_object_mut()
+                .unwrap()
+                .extend(own.as_object().unwrap().clone());
             if crossings.is_none() {
                 line.as_object_mut().unwrap().remove("crossings");
             }
@@ -328,16 +354,23 @@ fn test_projection_a_line_with_nothing_to_cross_draws_as_before() {
         None,
         Some(json!({"control_points": [[0.0, 150.0]]})),
         Some(json!({"straight": true})),
+        Some(json!({"far": true})),
         Some(json!({"fit": "once"})),
         Some(json!({"fit": "spread"})),
     ] {
         assert!(one(own.clone(), Some(3)) == one(own.clone(), None), "{own:?}");
     }
     let beside = Some(json!({}));
-    assert!(one(beside.clone(), Some(3)) != one(beside.clone(), None), "two that cross");
+    assert!(
+        one(beside.clone(), Some(3)) != one(beside.clone(), None),
+        "two that cross"
+    );
     let mut none = asking(stand, &TEXTS[1], 2, 0);
     let zero = drawing(none.clone());
-    none["nodes"][0]["links"][0].as_object_mut().unwrap().remove("crossings");
+    none["nodes"][0]["links"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("crossings");
     assert!(zero == drawing(none), "0 is the default");
 }
 
@@ -347,9 +380,11 @@ fn test_projection_a_line_with_nothing_to_cross_draws_as_before() {
 #[test]
 fn test_projection_a_weave_edited_in_place_equals_a_full_projection() {
     let mut map = asking(facing(2200.0, 260.0), &TEXTS[1], 3, 0);
-    let label = |text: &str| json!({"spans": [{"text": text}]});
+    // Tall ones on lines side by side, which reach the line beside theirs and
+    // each other.
+    let label = |text: &str| json!({"spans": [{"text": text, "size": 72.0}]});
     map["nodes"][0]["links"][0]["label"] = label("in hope");
-    map["nodes"][1]["links"][0]["label"] = label("in joy");
+    map["nodes"][0]["links"][1]["label"] = label("in joy");
     let mut p = Projected::new_shared(load_map(map));
     let (one, two) = (ident(&p.doc, 1), ident(&p.doc, 2));
     let lines = joined(&p);
@@ -367,6 +402,15 @@ fn test_projection_a_weave_edited_in_place_equals_a_full_projection() {
         let set = DocMutation::Path(PathOp::SetCrossings(n));
         request(single(DocKind::Link, set), vec![line], "cross")
     };
+    let tag = kid(&p.doc, lines[0].0, DocKind::Label);
+    let along = |t: Option<f32>| {
+        let set = DocMutation::Label(LabelOp::SetT(t));
+        request(single(DocKind::Label, set), vec![tag], "a label moves")
+    };
+    // Side by side, the other label makes room and takes it back.
+    step(&mut p, along(Some(0.8)));
+    step(&mut p, along(Some(0.3)));
+    step(&mut p, along(None));
     step(&mut p, cross(lines[2].0, 2));
     assert_eq!(pairs(&p), [2, 2, 2]);
     // The highest number asked by any of them.
@@ -374,18 +418,15 @@ fn test_projection_a_weave_edited_in_place_equals_a_full_projection() {
     step(&mut p, place(vec![two], Vec2::new(2500.0, -300.0)));
     step(&mut p, place(vec![one], Vec2::new(-300.0, 100.0)));
     assert_eq!(pairs(&p), [3, 3, 3]);
-    let tag = kid(&p.doc, lines[0].0, DocKind::Label);
-    let along = |t: Option<f32>| {
-        let set = DocMutation::Label(LabelOp::SetT(t));
-        request(single(DocKind::Label, set), vec![tag], "a label moves")
-    };
+    // Where the lines cross, one beside it stops short of it.
     step(&mut p, along(Some(0.8)));
+    step(&mut p, along(Some(0.3)));
     step(&mut p, along(None));
     let leave = vec![compose::remove_links(vec![lines[2].0])];
     step(&mut p, EditRequest::new(leave, "a line leaves"));
     let back = compose::connect(&p.doc, &[two], one, false).unwrap();
     step(&mut p, EditRequest::new(back, "a line joins"));
-    for _ in 0..8 {
+    for _ in 0..12 {
         assert!(p.doc.undo().is_some());
         p.sync_and_discard();
         p.check().unwrap();
@@ -432,7 +473,8 @@ fn test_projection_labels_in_a_band_stand_clear_one_after_another() {
             let mut next = said.into_iter();
             for of in [0, 1] {
                 for k in 0..links(&map, of) {
-                    map["nodes"][of]["links"][k]["label"] = json!({"spans": [{"text": next.next().unwrap()}]});
+                    map["nodes"][of]["links"][k]["label"] =
+                        json!({"spans": [{"text": next.next().unwrap()}]});
                 }
             }
             let p = Projected::new_shared(load_map(map));
@@ -491,9 +533,15 @@ fn test_projection_a_label_given_its_place_keeps_it() {
             let at = label_box_of(&p, line.0).center();
             let gone = along(&ways, at) / long;
             if share == 0.5 && n > 0 {
-                assert!((0.2..0.4).contains(&gone), "{count} lines crossing {n} times: at {gone}");
+                assert!(
+                    (0.2..0.4).contains(&gone),
+                    "{count} lines crossing {n} times: at {gone}"
+                );
             } else {
-                assert!((gone - share).abs() < 0.001, "{count} lines crossing {n} times: at {gone}");
+                assert!(
+                    (gone - share).abs() < 0.001,
+                    "{count} lines crossing {n} times: at {gone}"
+                );
             }
         }
     }

@@ -441,9 +441,9 @@ pub fn check_control_points(count: usize, straight: bool) -> Result<usize, Bound
 /// [`MAX_CROSSINGS`]. O(1).
 pub fn check_crossings(crossings: u8) -> Result<u8, BoundError> {
     if crossings > MAX_CROSSINGS {
-        Err(BoundError::TooMany {
-            count: usize::from(crossings),
-            max: usize::from(MAX_CROSSINGS),
+        Err(BoundError::Above {
+            value: f32::from(crossings),
+            max: f32::from(MAX_CROSSINGS),
         })
     } else {
         Ok(crossings)

@@ -204,6 +204,18 @@ const CASES: &[Case] = &[
         )],
     },
     Case {
+        name: "path crossings= on two links",
+        select: &[L13, L14],
+        input: Input::Line("path crossings=3"),
+        edits: &[
+            (L13_TEXT, r#"{"to": 3, "crossings": 3}"#),
+            (
+                L14_TEXT,
+                r#"{"to": 4, "content": "─", "crossings": 3, "label": {"spans": [{"text": "see"}]}}"#,
+            ),
+        ],
+    },
+    Case {
         name: "path size= on a far line",
         select: &[F14],
         input: Input::Line("path size=9"),
