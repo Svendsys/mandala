@@ -48,8 +48,9 @@ pub(super) fn take(ctx: &mut InputHandlerContext<'_>, line: &VerbLine) -> ExecRe
 }
 
 /// `verb list`'s lines: each verb by id and name, marked as changing the
-/// map when it has an `edit` step (its own or a verb's it runs) and as a
-/// performance otherwise (design §11.1), then the runs active.
+/// map when it has an `edit` or a `theme` step (its own or a verb's it
+/// runs) and as a performance otherwise (design §11.1), then the runs
+/// active.
 fn list(doc: &Document, runs: impl Iterator<Item = RunInfo>) -> Vec<String> {
     let definitions = doc.definitions();
     let mut lines: Vec<String> = definitions
@@ -103,19 +104,21 @@ mod tests {
     use super::*;
     use baumhard::document::format::load;
 
-    /// `verb list` marks a verb with an `edit` step — its own, or one of
-    /// a verb it runs — as changing the map, and the others as a
-    /// performance. Control: the verb that only presents is a
+    /// `verb list` marks a verb with an `edit` or a `theme` step — its
+    /// own, or one of a verb it runs — as changing the map, and the others
+    /// as a performance. Control: the verb that only presents is a
     /// performance, though it runs inside one that edits.
     #[test]
     fn test_verb_list_marks_the_verbs_that_change_the_map() {
         let doc = load(
             r#"{"format":1,"name":"t",
+            "theme":{"active":"dark","variants":{"dark":{},"light":{}}},
             "edits":[{"id":"e","name":"E","reach":"self","target":"node","mutations":[{"node":{"set_opacity":0.5}}]}],
             "presentations":[{"id":"p","name":"P","play":"hold","target":"node","mutations":[]}],
             "verbs":[
               {"id":"show","name":"Show","steps":[{"present":"p","on":"selection"}]},
               {"id":"fade","name":"Fade","steps":[{"edit":"e","on":"selection"}]},
+              {"id":"light","name":"Light","steps":[{"theme":"light"}]},
               {"id":"both","name":"Both","steps":[{"verb":"show"},{"verb":"fade"}]}
             ]}"#,
         )
@@ -125,6 +128,7 @@ mod tests {
             [
                 "show  Show  (performance)",
                 "fade  Fade  (changes the map)",
+                "light  Light  (changes the map)",
                 "both  Both  (changes the map)",
                 "running: none",
             ]

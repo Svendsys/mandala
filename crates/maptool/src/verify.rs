@@ -205,7 +205,7 @@ pub fn warnings(doc: &Document) -> Vec<String> {
                         *flag = true;
                     }
                 }
-                Step::Edit { .. } | Step::Wait { .. } => {}
+                Step::Edit { .. } | Step::Theme { .. } | Step::Wait { .. } => {}
             }
         }
     }

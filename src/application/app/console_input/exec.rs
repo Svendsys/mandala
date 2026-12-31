@@ -33,7 +33,7 @@ pub(in crate::application::app) struct LineRun {
 /// `save`, which writes the map as committed, a running edit not yet in
 /// it (§9); `edit`, whose `apply` settles in the edit funnel and whose
 /// `inspect` reports the animation; and `verb`, whose map verbs run as a
-/// trigger runs them — an `edit` step settles in the edit funnel, and a
+/// trigger runs them — an `edit` or a `theme` step settles as any apply does, and a
 /// presentation started settles nothing (`dispatch::families::verbs`).
 /// Every other verb settles it.
 pub(in crate::application::app) const LEAVE_ANIMATION_RUNNING: [&str; 9] = [

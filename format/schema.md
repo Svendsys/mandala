@@ -85,7 +85,7 @@ What holds for every value:
   without alpha digits), they read to the same value and the saver
   writes the canonical one.
 - **A reference that names nothing is an error:** a `parent`, a link's
-  `to`, a verb, a palette, a theme variable. A font is not one: a name
+  `to`, a verb, a palette, a theme variable or variant. A font is not one: a name
   no compiled face bears is an installed family, which the machine
   opening the map may lack ([Fonts](#fonts)).
 - **Names become indices when the file is read and never again.** A
@@ -223,7 +223,7 @@ the list.)
   - a size in the wrong unit for where it sits (points on a frame or a
     ring, a fraction elsewhere), and a span `size` inside a ring;
   - the fallback face as an explicit `font`;
-  - a reference to a theme variable, palette or verb the document does
+  - a reference to a theme variable or variant, a palette or a verb the document does
     not define (so a `var()` with nothing behind it is never written);
   - two theme variants, two theme variables or two palettes of one name,
     and two edits, presentations or verbs of one `id`;

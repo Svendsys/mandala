@@ -997,7 +997,7 @@ What they hold, in short (each module's docs are the full list):
 - **Verbs.** No panic, in the reader, an invocation, a frame or a
   release; a refusal is under `verbs`; the map loads exactly when a
   reference model that shares no code with the loader accepts its verbs
-  — every step one of the five kinds with the map's own names, every id
+  — every step one of the six kinds with the map's own names, every id
   one a node can carry, every wait within a minute, the calls acyclic
   and at most eight verbs deep, and at most 65,536 parts once they are
   expanded (ruling D3.1 on #252); an invocation reaches the performer

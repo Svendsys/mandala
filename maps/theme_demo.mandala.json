@@ -25,6 +25,11 @@
     }
   },
   "background": "var(bg)",
+  "verbs": [
+    {"id": "dark", "name": "Dark theme", "steps": [{"theme": "dark"}]},
+    {"id": "forest", "name": "Forest theme", "steps": [{"theme": "forest"}]},
+    {"id": "light", "name": "Light theme", "steps": [{"theme": "light"}]}
+  ],
   "nodes": [
     {
       "id": 1,
@@ -60,7 +65,8 @@
       "min_size": [160.0, 48.0],
       "color": "var(fg)",
       "sections": [{"spans": [{"text": "[ dark ]", "size": 22.0, "color": "var(fg)", "weight": "bold"}]}],
-      "frame": {"inset": 7.0, "rings": [{"fit": "repeat", "size": 0.29166666, "color": "var(accent)", "spans": [{"text": "─"}], "vertical": "│", "corners": ["┌", "┐", "┘", "└"]}]}
+      "frame": {"inset": 7.0, "rings": [{"fit": "repeat", "size": 0.29166666, "color": "var(accent)", "spans": [{"text": "─"}], "vertical": "│", "corners": ["┌", "┐", "┘", "└"]}]},
+      "on": {"click": "dark"}
     },
     {
       "id": 5,
@@ -68,7 +74,8 @@
       "min_size": [160.0, 48.0],
       "color": "var(fg)",
       "sections": [{"spans": [{"text": "[ light ]", "size": 22.0, "color": "var(fg)", "weight": "bold"}]}],
-      "frame": {"inset": 7.0, "rings": [{"fit": "repeat", "size": 0.29166666, "color": "var(accent)", "spans": [{"text": "─"}], "vertical": "│", "corners": ["┌", "┐", "┘", "└"]}]}
+      "frame": {"inset": 7.0, "rings": [{"fit": "repeat", "size": 0.29166666, "color": "var(accent)", "spans": [{"text": "─"}], "vertical": "│", "corners": ["┌", "┐", "┘", "└"]}]},
+      "on": {"click": "light"}
     },
     {
       "id": 6,
@@ -76,7 +83,8 @@
       "min_size": [160.0, 48.0],
       "color": "var(fg)",
       "sections": [{"spans": [{"text": "[ forest ]", "size": 22.0, "color": "var(fg)", "weight": "bold"}]}],
-      "frame": {"inset": 7.0, "rings": [{"fit": "repeat", "size": 0.29166666, "color": "var(accent)", "spans": [{"text": "─"}], "vertical": "│", "corners": ["┌", "┐", "┘", "└"]}]}
+      "frame": {"inset": 7.0, "rings": [{"fit": "repeat", "size": 0.29166666, "color": "var(accent)", "spans": [{"text": "─"}], "vertical": "│", "corners": ["┌", "┐", "┘", "└"]}]},
+      "on": {"click": "forest"}
     }
   ]
 }

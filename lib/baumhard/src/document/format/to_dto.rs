@@ -294,7 +294,7 @@ impl<'a> Saver<'a> {
                 .into_iter()
                 .zip(&definitions.verbs)
                 .map(|(_, def)| {
-                    crate::document::verb::load::to_dto(def, definitions).ok_or_else(|| {
+                    crate::document::verb::load::to_dto(def, definitions, doc.theme()).ok_or_else(|| {
                         self.error_at("verbs", SaveErrorKind::UnknownStepName { list: "verbs" })
                     })
                 })

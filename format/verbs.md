@@ -2,8 +2,8 @@
 
 A **verb** is a named sequence of steps a map exposes as its public
 interface (design §11, D7; V1-D3). Its steps start and stop the map's
-presentations, apply the map's edits, wait, and run the map's other
-verbs. A node's click and hover, a span's link, the console, IPC and the
+presentations, apply the map's edits, switch the theme's variant, wait,
+and run the map's other verbs. A node's click and hover, a span's link, the console, IPC and the
 user's and the app's macros invoke them; nothing else in a map does
 anything. Where the console and `mandalactl` also have "verbs" of their
 own, this page and the design say **map verb**.
@@ -18,7 +18,7 @@ own, this page and the design say **map verb**.
              { "stop": "glow", "on": "self" } ] }
 ```
 
-**A verb is sandboxed** (§11.3). Its steps are the five below and
+**A verb is sandboxed** (§11.3). Its steps are the six below and
 nothing else: no step runs a console line, an Action, or anything that
 touches a file or the process. A map someone sent you can make itself
 move and lay itself out; it cannot save, open, quit or run a command.
@@ -48,16 +48,17 @@ id, are not a verb's to name: a map that names one does not load.
 
 ### Step
 
-Exactly one of `present`, `stop`, `edit`, `wait` and `verb`; `on`
+Exactly one of `present`, `stop`, `edit`, `theme`, `wait` and `verb`; `on`
 beside the first three and nowhere else. Any other key is refused.
 
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `present` | string | one of five | | Start the map's presentation with this id on the targets ([`presentations.md`](./presentations.md)). Started on N nodes it is N instances; one already playing on a node restarts there. |
-| `stop` | string | one of five | | Stop the map's presentation with this id on the targets: each instance there plays its way out. |
-| `edit` | string | one of five | | Apply the map's edit with this id at the targets ([`edits.md`](./edits.md)): one history entry, recorded as the verb's (`ChangeSource::Verb`), animated if the edit is. |
-| `wait` | integer | one of five | | Wait this many milliseconds on the app clock, `0` to `60000`. |
-| `verb` | string | one of five | | Run the map's verb with this id, inline: its steps, then the step after this one. |
+| `present` | string | one of six | | Start the map's presentation with this id on the targets ([`presentations.md`](./presentations.md)). Started on N nodes it is N instances; one already playing on a node restarts there. |
+| `stop` | string | one of six | | Stop the map's presentation with this id on the targets: each instance there plays its way out. |
+| `edit` | string | one of six | | Apply the map's edit with this id at the targets ([`edits.md`](./edits.md)): one history entry, recorded as the verb's (`ChangeSource::Verb`), animated if the edit is. |
+| `theme` | string | one of six | | Make this variant of the map's [theme](./schema.md#theme) the active one: one history entry, recorded as the verb's (`ChangeSource::Verb`), as the console's `theme variant` makes one. It acts on the whole map, so it takes no `on`. Nothing changes, and there is no entry, when the variant is the active one already. |
+| `wait` | integer | one of six | | Wait this many milliseconds on the app clock, `0` to `60000`. |
+| `verb` | string | one of six | | Run the map's verb with this id, inline: its steps, then the step after this one. |
 | `on` | [target](#target) | with `present`, `stop`, `edit` | | Which nodes the step acts on. |
 
 ### Target
@@ -99,7 +100,7 @@ where it is in its steps, the time it has reached on the app clock, and
 the presentation instances it started. Several runs may be active at
 once, each going on with its own steps.
 
-- `present`, `stop`, `edit` and `verb` steps run **at once, in order**,
+- `present`, `stop`, `edit`, `theme` and `verb` steps run **at once, in order**,
   when the run reaches them. `wait` suspends the run until the app
   clock reaches its end; the frame then runs the steps after it.
 - **A run keeps time by its own steps.** A `wait` moves the run's time
@@ -112,10 +113,10 @@ once, each going on with its own steps.
 - **A verb never settles an animated edit to start a presentation.** A
   `present` or `stop` step leaves an edit that is animating as it is;
   a hover must not cut short the change the user is watching. An `edit`
-  step is an apply, and so does what every apply does (D28): an
-  animated edit still running is finished and committed first. While
-  an interactive transaction is open — a text editor, a drag, a
-  preview — an `edit` step is skipped, with a warning in the log, and
+  step and a `theme` step are each an apply, and so do what every apply
+  does (D28): an animated edit still running is finished and committed
+  first. While an interactive transaction is open — a text editor, a
+  drag, a preview — the step is skipped, with a warning in the log, and
   the run goes on.
 - A presentation a step starts while the presentation layer is set
   aside answers its start, and any refusal of the platform's bounds
@@ -305,17 +306,18 @@ or open one.
 
 ## Load checks
 
-A map's verbs are read after its edits and presentations. Refused, at
+A map's verbs are read after its theme, its edits and its presentations. Refused, at
 the path of the offending key:
 
-- a step with none of the five step keys, with two of them, with any
-  other key, with `on` beside `wait` or `verb`, or without `on` beside
+- a step with none of the six step keys, with two of them, with any
+  other key, with `on` beside `theme`, `wait` or `verb`, or without `on` beside
   `present`, `stop` or `edit` — the sandbox;
 - a target in no spelling of the [table](#target), or a node id in it
   that no node can carry (`0`, or past `4294967294`);
 - a `present` or `stop` naming a presentation the map does not define,
-  an `edit` naming an edit it does not define, a `verb` naming a verb it
-  does not define;
+  an `edit` naming an edit it does not define, a `theme` naming a
+  variant its theme does not have, a `verb` naming a verb it does not
+  define;
 - a `wait` past 60,000 ms;
 - a cycle of `verb` calls, at the step that closes it, naming the verbs
   of the cycle;
@@ -343,7 +345,7 @@ longer than a person waits for one step of a map. Calls nest at most
 ## On the surfaces
 
 - Console: `verb list` — each verb by id and name, marked **changes the
-  map** when it has an `edit` step (its own, or one of a verb it runs)
+  map** when it has an `edit` or a `theme` step (its own, or one of a verb it runs)
   and **performance** otherwise (design §11.1), then the runs active —
   and `verb run <id> [node-id]`.
 - IPC: [`act.verb`](./ipc.md#actverb) runs one, and its reply says

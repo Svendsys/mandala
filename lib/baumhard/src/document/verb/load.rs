@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Reading a map's verbs (`format/verbs.md`; design §11.1, #252 §1),
-//! after its edits and its presentations, against which they resolve:
+//! after its theme, its edits and its presentations, against which they
+//! resolve:
 //!
-//! - **a step is one of five kinds**, with exactly one of the keys
-//!   `present`, `stop`, `edit`, `wait` and `verb`, and `on` beside the
+//! - **a step is one of six kinds**, with exactly one of the keys
+//!   `present`, `stop`, `edit`, `theme`, `wait` and `verb`, and `on` beside the
 //!   first three and only there — the sandbox (§11.3): no other step
 //!   kind has a spelling;
 //! - **every name resolves in the map itself** (amendment 2 on #252,
 //!   §11.3): a `present` and a `stop` name one of the map's
-//!   presentations, an `edit` one of the map's edits, a `verb` one of
-//!   the map's verbs. A node a target names by id is **not** checked: one
-//!   the map lacks is skipped when the step runs (D27), and a deleted node
-//!   a verb still names leaves the map loadable;
+//!   presentations, an `edit` one of the map's edits, a `theme` one of
+//!   the variants of the map's theme, a `verb` one of the map's verbs. A
+//!   node a target names by id is **not** checked: one the map lacks is
+//!   skipped when the step runs (D27), and a deleted node a verb still
+//!   names leaves the map loadable;
 //! - **the numbers are in bounds**: a node id is one a node can carry, a
 //!   channel one a node can be on, and a `wait` no longer than
 //!   [`MAX_ANIMATE_MS`](crate::document::bounds::MAX_ANIMATE_MS), the
@@ -34,6 +36,7 @@
 
 use crate::document::bounds::{self, check_animate_ms, BoundError, MAX_DEFINITION_PARTS};
 use crate::document::edit::EditDef;
+use crate::document::element::{ThemeData, ThemeVariant};
 use crate::document::format::error::{LoadErrorKind, Seg};
 use crate::document::format::verbs::{StepDto, StepTargetDto, VerbDto, WithinDto};
 use crate::document::ids::{Definitions, NodeIdent};
@@ -55,6 +58,8 @@ struct Names<'a> {
     presentations: NameIndex<PresentationId>,
     /// Every edit's id, to its place in the list.
     edits: NameIndex<EditId>,
+    /// Every theme variant's name, to its place in the theme.
+    variants: NameIndex<u16>,
 }
 
 impl Names<'_> {
@@ -69,21 +74,26 @@ impl Names<'_> {
     fn edit(&self, id: &str) -> Option<EditId> {
         self.edits.get(id)
     }
+
+    fn variant(&self, name: &str) -> Option<u16> {
+        self.variants.get(name)
+    }
 }
 
 /// The map's verbs, read from `dtos` against the map's own
-/// `presentations` and `edits`; `verbs` is every verb's id to the
-/// `VerbId` it has, as the loader numbered them in the file's order. See
-/// the [module docs](self) for what is refused.
+/// `presentations`, `edits` and theme `variants`; `verbs` is every verb's
+/// id to the `VerbId` it has, as the loader numbered them in the file's
+/// order. See the [module docs](self) for what is refused.
 ///
-/// Cost: O(the presentations and the edits, each indexed once), O(1) for
-/// each step's name, O(the ids the steps name), and the call graph's
-/// edges, each looked at once.
+/// Cost: O(the presentations, the edits and the variants, each indexed
+/// once), O(1) for each step's name, O(the ids the steps name), and the
+/// call graph's edges, each looked at once.
 pub(crate) fn definitions(
     dtos: &[VerbDto],
     verbs: &NameIndex<VerbId>,
     presentations: &[PresentationDef],
     edits: &[EditDef],
+    variants: &[ThemeVariant],
 ) -> Result<Vec<VerbDef>, Refusal> {
     let mut by_id: NameIndex<PresentationId> = NameIndex::default();
     by_id.reserve(presentations.len());
@@ -99,10 +109,18 @@ pub(crate) fn definitions(
             edit_ids.insert_first(def.id.as_str(), EditId(index));
         }
     }
+    let mut variant_names: NameIndex<u16> = NameIndex::default();
+    variant_names.reserve(variants.len());
+    for (index, variant) in variants.iter().enumerate() {
+        if let Ok(index) = u16::try_from(index) {
+            variant_names.insert_first(variant.name.as_str(), index);
+        }
+    }
     let names = Names {
         verbs,
         presentations: by_id,
         edits: edit_ids,
+        variants: variant_names,
     };
     let mut defs = Vec::with_capacity(dtos.len());
     for (i, dto) in dtos.iter().enumerate() {
@@ -132,6 +150,7 @@ fn step(dto: &StepDto, names: &Names) -> Result<Step, Refusal> {
         present,
         stop,
         edit,
+        theme,
         wait,
         verb,
         on,
@@ -140,6 +159,7 @@ fn step(dto: &StepDto, names: &Names) -> Result<Step, Refusal> {
         present.is_some(),
         stop.is_some(),
         edit.is_some(),
+        theme.is_some(),
         wait.is_some(),
         verb.is_some(),
     ]
@@ -151,7 +171,8 @@ fn step(dto: &StepDto, names: &Names) -> Result<Step, Refusal> {
             Vec::new(),
             LoadErrorKind::InvalidVerb {
                 message: format!(
-                    "a step has exactly one of `present`, `stop`, `edit`, `wait` and `verb`, and this one has {}",
+                    "a step has exactly one of `present`, `stop`, `edit`, `theme`, `wait` and `verb`, \
+                     and this one has {}",
                     if kinds == 0 {
                         "none".to_string()
                     } else {
@@ -181,10 +202,10 @@ fn step(dto: &StepDto, names: &Names) -> Result<Step, Refusal> {
                 vec![Seg::Key("on")],
                 LoadErrorKind::KeyNotAllowed {
                     key: "on",
-                    reason: if key == "wait" {
-                        "a `wait` step acts on nothing"
-                    } else {
-                        "a `verb` step runs the verb on the node this one was invoked on"
+                    reason: match key {
+                        "wait" => "a `wait` step acts on nothing",
+                        "theme" => "a `theme` step acts on the whole map",
+                        _ => "a `verb` step runs the verb on the node this one was invoked on",
                     },
                 },
             )),
@@ -225,6 +246,16 @@ fn step(dto: &StepDto, names: &Names) -> Result<Step, Refusal> {
             on: targets("edit")?,
         });
     }
+    if let Some(name) = theme {
+        untargeted("theme")?;
+        let variant = names.variant(name).ok_or_else(|| {
+            (
+                vec![Seg::Key("theme")],
+                LoadErrorKind::UnknownVariant { name: name.clone() },
+            )
+        })?;
+        return Ok(Step::Theme { variant });
+    }
     if let Some(ms) = wait {
         untargeted("wait")?;
         let ms = check_animate_ms(*ms)
@@ -241,7 +272,7 @@ fn step(dto: &StepDto, names: &Names) -> Result<Step, Refusal> {
         })?;
         return Ok(Step::Verb { verb });
     }
-    // `kinds == 1` above: one of the five was set.
+    // `kinds == 1` above: one of the six was set.
     Err((
         Vec::new(),
         LoadErrorKind::Internal {
@@ -391,14 +422,14 @@ fn own_parts(step: &Step) -> usize {
             On::Nodes(ids) => ids.len().saturating_add(1),
             _ => 1,
         },
-        Step::Wait { .. } | Step::Verb { .. } => 1,
+        Step::Theme { .. } | Step::Wait { .. } | Step::Verb { .. } => 1,
     }
 }
 
 /// `def` as a file writes it: what the saver writes back, every name
-/// spelled from `definitions`. `None` for a step that names an index the
-/// definitions do not have, which a load never makes.
-pub(crate) fn to_dto(def: &VerbDef, definitions: &Definitions) -> Option<VerbDto> {
+/// spelled from `definitions` and `theme`. `None` for a step that names an
+/// index they do not have, which a load never makes.
+pub(crate) fn to_dto(def: &VerbDef, definitions: &Definitions, theme: &ThemeData) -> Option<VerbDto> {
     let presentation = |id: PresentationId| {
         definitions
             .presentations
@@ -413,6 +444,7 @@ pub(crate) fn to_dto(def: &VerbDef, definitions: &Definitions) -> Option<VerbDto
                 present: None,
                 stop: None,
                 edit: None,
+                theme: None,
                 wait: None,
                 verb: None,
                 on: None,
@@ -429,6 +461,9 @@ pub(crate) fn to_dto(def: &VerbDef, definitions: &Definitions) -> Option<VerbDto
                 Step::Edit { edit, on } => {
                     dto.edit = Some(definitions.edits.get(usize::from(edit.0))?.id.to_string());
                     dto.on = Some(on_dto(on));
+                }
+                Step::Theme { variant } => {
+                    dto.theme = Some(theme.variants.get(usize::from(*variant))?.name.clone());
                 }
                 Step::Wait { ms } => dto.wait = Some(*ms),
                 Step::Verb { verb } => {

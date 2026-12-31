@@ -152,17 +152,16 @@ fn act(init: &mut InitState, request: serde_json::Value) -> serde_json::Value {
 }
 
 /// **The clear follows the background through the app's own routes**,
-/// not only at load: a reload of another map through the console's
-/// `open`. `theme_demo`'s background is `var(--bg)` in its dark variant,
-/// testament's is black.
+/// not only at load: a map verb's `theme` step (ruling B75.1 on #255), and
+/// a reload of another map through the console's `open`. `theme_demo`'s
+/// background is `var(bg)`, in its dark variant, then its light one, and
+/// dark again after one undo; testament's is black.
 ///
-/// Control: the step's expectation differs from the clear load left, so
-/// a clear that stayed where load put it — the defect this pins — fails.
-/// (A click no longer switches a theme variant: a map's verbs start and
-/// stop its presentations and run its edits, and a theme switch is
-/// neither, design §11.3.)
+/// Control: each step's expectation differs from the clear the one before
+/// it left, so a clear that stayed where it was — the defect this pins —
+/// fails.
 #[test]
-fn test_the_clear_follows_a_reload_through_the_console() {
+fn test_the_clear_follows_a_verbs_theme_step_and_a_reload() {
     let Some(mut app) = headless_app(&map_path("theme_demo.mandala.json")) else {
         return;
     };
@@ -172,6 +171,22 @@ fn test_the_clear_follows_a_reload_through_the_console() {
         init.renderer.clear_color(),
         srgb_clear([0x14, 0x14, 0x14]),
         "the control: theme_demo's dark variant at load",
+    );
+    act(init, json!({"id": 4, "cmd": "act.verb", "verb": "light"}));
+    draw(init);
+    assert_clear(
+        init.renderer.clear_color(),
+        srgb_clear([0xf5, 0xf1, 0xe8]),
+        "theme_demo's light variant, once the verb `light` ran",
+    );
+    // One undo takes the switch back, and leaves the map without the
+    // unsaved change `open` would refuse.
+    act(init, json!({"id": 6, "cmd": "act.action", "action": "Undo"}));
+    draw(init);
+    assert_clear(
+        init.renderer.clear_color(),
+        srgb_clear([0x14, 0x14, 0x14]),
+        "the dark variant again, once the switch is undone",
     );
     act(
         init,

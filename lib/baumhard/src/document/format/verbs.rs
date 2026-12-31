@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! A verb as a file writes it (`format/verbs.md`; design §11.1, D7):
-//! its identity and its steps, each step one of the five kinds the
+//! its identity and its steps, each step one of the six kinds the
 //! format has and nothing else.
 //!
 //! **Names, never indices.** A step names a presentation, an edit and a
-//! verb by the `id` the map gives it, and a node by its `id`; the loader
-//! resolves the definitions against the map's own lists
+//! verb by the `id` the map gives it, a theme variant by its name, and a
+//! node by its `id`; the loader resolves the definitions against the
+//! map's own lists and the variants against its theme
 //! (`document::verb::load`).
 //!
-//! **Strict.** A step is one object with exactly one of the five step
-//! keys — `present`, `stop`, `edit`, `wait`, `verb` — and `on` where its
+//! **Strict.** A step is one object with exactly one of the six step
+//! keys — `present`, `stop`, `edit`, `theme`, `wait`, `verb` — and `on` where its
 //! kind takes one; any other key is refused, which is the sandbox (design
 //! §11.3): a verb has no spelling for a console line, an Action, a file
 //! or the process. A target (`on`) is a string — `"self"`,
@@ -40,7 +41,7 @@ pub(crate) struct VerbDto {
     pub steps: Vec<StepDto>,
 }
 
-/// One step: exactly one of the five step keys, and `on` beside
+/// One step: exactly one of the six step keys, and `on` beside
 /// `present`, `stop` and `edit`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,6 +67,13 @@ pub(crate) struct StepDto {
         deserialize_with = "present"
     )]
     pub edit: Option<String>,
+    /// Make this variant of the map's theme the active one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub theme: Option<String>,
     /// Wait this many milliseconds on the app clock.
     #[serde(
         default,
