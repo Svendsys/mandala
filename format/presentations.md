@@ -34,9 +34,13 @@ tier. Across tiers the later one wins by `id`, whole definition:
 App < User < Map. `present list` names the tier each definition came
 from.
 
-A User file that does not read is logged and ignored as a whole; a Map
-presentation that does not read refuses the map, with its path, as
-every other key of the map does.
+In a User file each presentation stands on its own: one that does not
+read is logged, by its place and id, and skipped, and the others load
+(the bundled one it was to replace stays in effect). An id given twice
+is logged and its last entry used. A file that is not JSON, or whose
+`presentations` is not a list, is logged and ignored. A Map presentation
+that does not read refuses the map, with its path, as every other key of
+the map does.
 
 ### Presentations file
 

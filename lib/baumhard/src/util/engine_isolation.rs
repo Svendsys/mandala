@@ -36,7 +36,6 @@ const FORBIDDEN: &[&str] = &[
     "GfxMutatorTree",
     "GlyphArea",
     "GlyphModel",
-    "CellField",
 ];
 
 /// Every `(line, identifier)` in `source` that is a [`FORBIDDEN`]
@@ -128,7 +127,7 @@ mod tests {
 
         let prose = "/// The glyph instantiation is `GfxElement` in `gfx_structs`.\n\
                      // and GlyphArea in a line comment\n\
-                     const S: &str = \"mindmap::GfxMutation\";\n\
+                     const S: &str = \"document::GfxMutation\";\n\
                      fn font_size(_: GfxElementish) {}\n";
         assert_eq!(forbidden_references(prose), vec![]);
     }

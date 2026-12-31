@@ -329,6 +329,45 @@ fn test_the_cursor_primitives_and_the_shift_select_lift() {
     );
 }
 
+/// **Every other `TextEdit*` key moves, selects or deletes as it is
+/// named**, one row each from a caret on `one two` / `six`: the plain
+/// moves drop the anchor, the `*Select` moves set it, and a word delete
+/// takes one word to its side.
+#[test]
+fn test_every_text_edit_key_acts_as_it_is_named() {
+    for (action, from, text_after, anchor, caret) in [
+        (Action::TextEditCursorLeft, 5, "one two\nsix", None, 4),
+        (Action::TextEditCursorRight, 5, "one two\nsix", None, 6),
+        (Action::TextEditWordRight, 0, "one two\nsix", None, 3),
+        (Action::TextEditDeleteWordBack, 7, "one \nsix", None, 4),
+        (Action::TextEditDeleteWordForward, 0, " two\nsix", None, 0),
+        (Action::TextEditInsertSpace, 3, "one  two\nsix", None, 4),
+        (Action::TextEditCursorUpSelect, 10, "one two\nsix", Some(10), 2),
+        (Action::TextEditCursorDownSelect, 1, "one two\nsix", Some(1), 9),
+        (Action::TextEditCursorHomeSelect, 5, "one two\nsix", Some(5), 0),
+        (Action::TextEditCursorEndSelect, 5, "one two\nsix", Some(5), 7),
+    ] {
+        let mut doc = text_fixture();
+        let owner = section(&doc, 3, 0);
+        let mut session = TextSession::open(&mut doc, owner, true, false).expect("opens clean");
+        type_into(&mut session, &mut doc, "one two");
+        session.type_key(Some("enter"), &Key::Named(NamedKey::Enter));
+        type_into(&mut session, &mut doc, "six");
+        while session.draft().caret() > from {
+            session.apply_action(&Action::TextEditCursorLeft);
+        }
+        assert_eq!(session.draft().caret(), from, "precondition of {action:?}");
+        session.apply_action(&action);
+        assert!(session.stage(&mut doc));
+        assert_eq!(text(&doc, owner), text_after, "{action:?}");
+        assert_eq!(
+            (session.draft().anchor(), session.draft().caret()),
+            (anchor, caret),
+            "{action:?}"
+        );
+    }
+}
+
 /// **Literal keys are `main`'s**: Enter a line break and Tab a tab in a
 /// paragraph editor; a payload's control characters dropped; an IME
 /// payload — a Hangul syllable of three jamo — one cluster, the caret

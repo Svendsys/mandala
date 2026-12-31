@@ -51,7 +51,7 @@ use crate::document::mutation::step::{DocStep, DocWalk};
 use crate::document::writer::EditRequest;
 use crate::edit_handlers::Handlers;
 use crate::engine::anchor::Anchors;
-use crate::engine::builder::{build, NoRuntime};
+use crate::engine::builder::build;
 use crate::engine::interpolate::Snap;
 use crate::engine::key::BranchKey;
 use crate::engine::mutator::Mutator;
@@ -399,7 +399,7 @@ impl EditDef {
             }
             EditBody::Mutator(ast) => {
                 let node = resolve::mutator(&ast.0, Some(doc)).map_err(|f| f.into_error(self.id.as_str()))?;
-                build(&node, &NoRuntime).map_err(|e| EditError::Build {
+                build(&node).map_err(|e| EditError::Build {
                     edit: self.id.to_string(),
                     message: e.to_string(),
                 })?

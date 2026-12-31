@@ -31,9 +31,11 @@
 //! which names the field.
 
 pub(crate) mod frame;
+pub(crate) mod frame_show;
 pub(crate) mod map;
 pub(crate) mod node;
 pub(crate) mod path;
+pub(crate) mod ring_colors;
 pub(crate) mod section;
 pub(crate) mod style;
 pub(crate) mod text;

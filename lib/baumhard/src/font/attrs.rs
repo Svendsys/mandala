@@ -375,9 +375,9 @@ fn covered_slices<'t>(
 /// The text a styled run actually puts on screen: the concatenation
 /// of the slices its regions cover, in region order.
 ///
-/// A section with text runs renders **only its covered graphemes**
-/// (`CONCEPTS.md`, "TextRun"): an uncovered cluster drops silently, so
-/// the model's `text` and what a user reads diverge. This answers the
+/// An area with regions renders **only its covered graphemes**: an
+/// uncovered cluster drops silently, so the area's `text` and what a
+/// user reads diverge. This answers the
 /// second, through the same coverage rule the renderer shapes by
 /// ([`rich_text_spans_into`]) — including its no-regions case, where
 /// the whole text renders in the default style.

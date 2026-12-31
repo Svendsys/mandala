@@ -1077,7 +1077,7 @@ pub fn do_authored_glyph_layer_mutations_have_the_wire_shape() {
         // mutation in its place reads (the negative control).
         let node = |mutation: &str| {
             format!(
-                r#"{{"Macro":{{"kind":null,"channel":0,"mutations":{{"Literal":[{{"RunOpacity":0.5}},{mutation}]}}}}}}"#
+                r#"{{"Macro":{{"kind":null,"channel":0,"mutations":[{{"RunOpacity":0.5}},{mutation}]}}}}"#
             )
         };
         let refused = serde_json::from_str::<MutatorNode<GfxElement, GfxMutation>>(&node(fill))

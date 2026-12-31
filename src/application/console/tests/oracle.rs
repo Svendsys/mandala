@@ -207,7 +207,8 @@ fn test_console_oracle_completions_are_unchanged() {
 /// something about the machine rather than about the console. Pinned
 /// structurally instead.
 ///
-/// One slot offers it, `font family=<TAB>`, from one body
+/// Two slots offer it, `font family=<TAB>` and `frame ring <i>
+/// font=<TAB>`, from one body
 /// ([`crate::application::console::commands::font::font_family_completions`]),
 /// and it offers exactly the families a map can name
 /// (`format::font`), which is what `family=` accepts: every loaded one,
@@ -229,7 +230,10 @@ fn test_console_oracle_font_vocabularies_track_the_loaded_families() {
 
     let doc = doc_for(Sel::Node);
     let ctx = ConsoleContext::from_document(&doc);
-    for (line, sentinels) in [("font family=", &["reset"][..] as &[&str])] {
+    for (line, sentinels) in [
+        ("font family=", &["reset"][..] as &[&str]),
+        ("frame ring 0 font=", &["reset"]),
+    ] {
         let all = complete(line, line.len(), &ctx);
         let (extra, rows): (Vec<_>, Vec<_>) = all
             .into_iter()

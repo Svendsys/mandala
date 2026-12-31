@@ -5,8 +5,8 @@
 //!
 //! - **It replaces the model; it does not lean on it.** No file under
 //!   `lib/baumhard/src/document/` names the `mindmap` module or the
-//!   glyph module in code, nor the structure the document removes: a
-//!   `parent_id`, an `edge_type`, a `parent_child` relation.
+//!   glyph module in code. The structure the document removes is held
+//!   out of the whole repository by the retired-names gate.
 //! - **A `String` is parsed once, at load.** The element data holds a
 //!   `String` only where #235 lists one — a span's text, the map's and
 //!   a palette's names, the theme's variable and variant names, a URL,
@@ -57,7 +57,7 @@ fn builder_references(source: &str) -> Vec<(usize, &'static str)> {
 }
 
 /// Identifiers no document file may write in code.
-const FORBIDDEN: &[&str] = &["mindmap", "gfx_structs", "parent_id", "edge_type", "parent_child"];
+const FORBIDDEN: &[&str] = &["gfx_structs"];
 
 /// The `String`-holding fields #235 allows on document elements, as
 /// `Type.field` (a tuple field by its index, an enum's by its variant),
@@ -94,8 +94,6 @@ const DELETED_FIELDS: &[&str] = &[
     "line_style",
     "corner_radius_percent",
     "frame_thickness",
-    "parent_id",
-    "edge_type",
     // V1-B12: a map has one background and no node, section or palette
     // group has a fill; every other color comes from a glyph.
     "fill",
@@ -2505,7 +2503,7 @@ hidden_items!();
                 ("B::Once".to_string(), "filler".to_string(), true),
             ]
         );
-        let code = "use crate::mindmap::model::MindNode;\n// parent_id in prose\nfn f(edge_type: u8) {}\n";
+        let code = "use crate::gfx_structs::area::GlyphArea;\n// gfx_structs in prose\nfn f(_: gfx_structs::Tree) {}\n";
         let planted = "use crate::document::tests::test_support::example;\nfn f(_: DocumentBuilder) {}\n\
                        mod test_support {}\n// DocumentBuilder in prose\n";
         assert_eq!(
@@ -2515,7 +2513,7 @@ hidden_items!();
         );
         assert_eq!(
             references_to(code, FORBIDDEN),
-            vec![(1, "mindmap"), (3, "edge_type")]
+            vec![(1, "gfx_structs"), (3, "gfx_structs")]
         );
     }
 }

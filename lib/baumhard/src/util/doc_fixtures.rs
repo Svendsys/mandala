@@ -255,9 +255,8 @@ pub fn section_text(path: &Path, heading: &str) -> String {
 /// passing, so deleting a variant from the construct that actually
 /// *publishes* it leaves the section still naming it and the pin
 /// still green. Deleting the `Descendants` row from the
-/// `target_scope` (gone) table in `format/mutations.md` is the concrete
-/// case — two later
-/// paragraphs discuss `Descendants` by name. Narrowing to the
+/// reach table `format/mutations.md` once had is the concrete case —
+/// two later paragraphs discussed `Descendants` by name. Narrowing to the
 /// publishing block is what makes the deletion fail the suite.
 ///
 /// `marker` is matched as a substring of a line, so pass the
@@ -303,8 +302,8 @@ pub fn documented_paragraph(path: &Path, heading: &str, marker: &str) -> String 
 /// of `SelfAndDescendants`, so a `contains` pin calls the narrow
 /// variant published the moment a section names the wide one. That
 /// is not hypothetical: with `contains`, `Descendants` could be
-/// deleted from all three normative `target_scope` (gone) surfaces —
-/// the old format's schema, `format/mutations.md`, `CONCEPTS.md` — and
+/// deleted from all three places that defined a mutation's reach — the
+/// old format's schema, `format/mutations.md`, `CONCEPTS.md` — and
 /// the suite stayed green.
 ///
 /// An identifier character is `[A-Za-z0-9_]`, so every delimiter the

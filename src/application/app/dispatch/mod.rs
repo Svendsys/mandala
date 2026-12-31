@@ -3,9 +3,8 @@
 //! Dispatch funnel — every Action and macro firing routes through
 //! here. Sub-modules:
 //!
-//! - [`families`]: the Actions whose bodies edited the old model, one
-//!   file per owner issue that rebuilds them on the one writer; each
-//!   answers `Unhandled` until its owner lands. Asked first, on both
+//! - [`families`]: the Actions whose bodies change the document, one
+//!   file per family, all on the one writer. Asked first, on both
 //!   targets.
 //! - [`cross_dispatch`]: cross-platform `apply_*` arm bodies,
 //!   `ViewContext` and `DispatchOutcome`. Reachable from both

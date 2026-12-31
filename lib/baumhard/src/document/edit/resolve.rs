@@ -33,7 +33,7 @@ use crate::document::values::{
     check_link_url, Anchor, ColorRef, FitMode, FontRef, FontSize, LineSpan, LinkRefusal, LinkTarget,
     PaletteId, Percent, PlainColor, Rgba, Shape, Sides, StartPoint, VarId, VerbId, Weight, ZoomWindow,
 };
-use crate::engine::builder::{InstructionSpec, MutationListSrc, MutationSrc, MutatorNode};
+use crate::engine::builder::{InstructionSpec, MutatorNode};
 use crate::engine::predicate::Predicate;
 use glam::Vec2;
 
@@ -199,12 +199,10 @@ pub(crate) fn mutator(dto: &MutatorDto, names: Names<'_>) -> Resolved<MutatorNod
         } => MutatorNode::Macro {
             kind: (*kind).into(),
             channel: self::channel(*channel)?,
-            mutations: MutationListSrc::Literal(
-                mutations
-                    .iter()
-                    .map(|m| mutation(m, names))
-                    .collect::<Resolved<Vec<_>>>()?,
-            ),
+            mutations: mutations
+                .iter()
+                .map(|m| mutation(m, names))
+                .collect::<Resolved<Vec<_>>>()?,
             children: children(list)?,
         },
         MutatorDto::Instruction {
@@ -221,7 +219,7 @@ pub(crate) fn mutator(dto: &MutatorDto, names: Names<'_>) -> Resolved<MutatorNod
                 }
                 InstructionDto::RepeatWhileAlwaysTrue => InstructionSpec::RepeatWhileAlwaysTrue,
             },
-            mutation: MutationSrc::None,
+            mutation: None,
             children: children(list)?,
         },
     })

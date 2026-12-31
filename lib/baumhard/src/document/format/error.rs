@@ -387,6 +387,12 @@ pub enum LoadErrorKind {
         /// The edit id.
         id: String,
     },
+    /// A verb's `theme` names a variant the map's theme does not have. A
+    /// verb names the map's own (design §11.3).
+    UnknownVariant {
+        /// The variant's name.
+        name: String,
+    },
     /// A verb's `verb` step closes a cycle of calls: running it would
     /// never end. The path is the step that closes it.
     VerbCycle {
@@ -558,6 +564,9 @@ impl fmt::Display for LoadErrorKind {
                 write!(f, "the map defines no presentation `{}`", shown(id))
             }
             LoadErrorKind::UnknownEdit { id } => write!(f, "the map defines no edit `{}`", shown(id)),
+            LoadErrorKind::UnknownVariant { name } => {
+                write!(f, "the map's theme has no variant `{}`", shown(name))
+            }
             LoadErrorKind::VerbCycle { cycle } => {
                 let names: Vec<String> = cycle.iter().map(|id| format!("`{}`", shown(id))).collect();
                 write!(f, "these calls never end: {}", names.join(" runs "))

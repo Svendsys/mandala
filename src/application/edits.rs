@@ -17,6 +17,8 @@ use baumhard::document::edit::{parse_edits, EditDef};
 use baumhard::document::ids::Document;
 use baumhard::edit_handlers::{registry, Handlers};
 
+use crate::application::user_config::salvage::parse_definitions;
+
 /// The bundled edits.
 const APP_EDITS: &str = include_str!("../../assets/edits.json");
 
@@ -85,7 +87,8 @@ impl EditRegistry {
     }
 
     /// The bundled edits and the user's (`edits.json`), never failing:
-    /// a user file that does not read is logged and ignored whole.
+    /// a user entry that does not read is logged and skipped, and a user
+    /// file that is not such a file is logged and ignored.
     pub(crate) fn load() -> Self {
         let mut registry = Self::bundled();
         registry.user = load_user();
@@ -130,9 +133,9 @@ impl EditRegistry {
     }
 }
 
-/// Read a user `edits.json`.
+/// Read a user `edits.json`, entry by entry.
 fn parse(json: &str) -> Result<Vec<EditDef>, String> {
-    parse_edits(json).map_err(|error| error.to_string())
+    parse_definitions(LABEL, "edits", json, parse_edits, |edit| edit.id.as_str())
 }
 
 /// The user's edits: the XDG `edits.json` on native.
@@ -163,6 +166,7 @@ fn load_user() -> Vec<EditDef> {
 mod tests {
     use super::*;
     use baumhard::document::format::load;
+    use baumhard::util::log::capture::capture;
 
     fn map_with_edit(id: &str, name: &str) -> Document {
         load(&format!(
@@ -194,6 +198,61 @@ mod tests {
                 "cascade"
             ]
         );
+    }
+
+    /// One broken entry of the user's file costs that entry: the others
+    /// load, in order, the warning names it by index, id and the path
+    /// inside it, and a bundled edit it was to replace stands. The last
+    /// entry of a repeated id is used, a missing list is an empty tier,
+    /// and a key the file does not have is said.
+    ///
+    /// Controls: the strict reader refuses the same text, and a file with
+    /// no list to read is refused whole.
+    #[test]
+    fn test_a_broken_user_edit_costs_that_edit_and_no_other() {
+        let entry = |id: &str, name: &str, reach: &str| {
+            format!(r#"{{"id":"{id}","name":"{name}","reach":"{reach}","target":"node","handler":"flower"}}"#)
+        };
+        let text = format!(
+            r#"{{"_note":"mine","edit":[],"edits":[{},{},{},{}]}}"#,
+            entry("first", "First", "self"),
+            entry("cascade", "Broken", "sideways"),
+            entry("last", "Last", "self"),
+            entry("first", "First again", "children"),
+        );
+        assert!(
+            parse_edits(&text).is_err(),
+            "control: the strict reader refuses it"
+        );
+        baumhard::util::test_logger::install();
+        let (read, captured) = capture(|| parse(&text).expect("the file has a list"));
+        let names: Vec<(&str, &str)> = read
+            .iter()
+            .map(|edit| (edit.id.as_str(), edit.name.as_str()))
+            .collect();
+        assert_eq!(names, [("first", "First again"), ("last", "Last")]);
+        let messages: Vec<&str> = captured.records.iter().map(|r| r.message.as_str()).collect();
+        assert_eq!(messages.len(), 3, "{messages:?}");
+        assert!(messages[0].contains("key 'edit'"), "{messages:?}");
+        assert!(
+            messages[1].contains("edits[1].reach (id=cascade)"),
+            "named by its own place: {messages:?}"
+        );
+        assert!(
+            messages[2].contains("id 'first' is given more than once"),
+            "{messages:?}"
+        );
+
+        let mut registry = EditRegistry::bundled();
+        registry.user = read;
+        let blank = load(r#"{"format":1,"name":"t","nodes":[]}"#).unwrap();
+        assert_eq!(registry.find(&blank, "cascade").unwrap().1, EditTier::App);
+        assert_eq!(registry.find(&blank, "last").unwrap().1, EditTier::User);
+
+        assert_eq!(parse("{}"), Ok(Vec::new()));
+        for whole in ["{ not json", "[]", r#"{"edits":{}}"#] {
+            assert!(parse(whole).is_err(), "control: {whole} holds no list");
+        }
     }
 
     /// App < User < Map, by id, whole definition — and each tier is

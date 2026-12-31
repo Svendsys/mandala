@@ -7,7 +7,7 @@
 //! the app clock, and the presentation instances it started. Several runs
 //! may be active at once ([`Runs`]).
 //!
-//! - **`present`, `stop`, `edit` and `verb` steps run at once, in order;
+//! - **`present`, `stop`, `edit`, `theme` and `verb` steps run at once, in order;
 //!   `wait` suspends the run.** A `verb` step runs the callee's steps
 //!   inline, in the same run, and comes back to the step after it.
 //! - **Targets are resolved when the step runs**, against the document
@@ -25,9 +25,9 @@
 //!   out. A run that is not held is dropped after its last step.
 //!
 //! What a step does to the app — start or stop a presentation, apply an
-//! edit through the app's one funnel, read the selection — is the
-//! [`Performer`]'s, which the app implements over its open map. The
-//! runner never writes a document itself.
+//! edit or switch the theme through the app's one funnel, read the
+//! selection — is the [`Performer`]'s, which the app implements over its
+//! open map. The runner never writes a document itself.
 //!
 //! **What a run's work is bounded by**: the load's checks (`load`) — the
 //! call graph is acyclic and at most [`MAX_VERB_DEPTH`] verbs deep, and a
@@ -47,7 +47,7 @@ use crate::document::verb::{On, Step, MAX_VERB_DEPTH};
 use std::fmt;
 
 /// What a run needs from the app it runs in: the document to resolve
-/// targets against, the selection, and the four things a step does to
+/// targets against, the selection, and the five things a step does to
 /// the map. The app implements it over its open map
 /// (`MindMapDocument`), where an edit goes through the funnel every
 /// route takes; the fuzz properties over a bare [`Document`].
@@ -83,6 +83,11 @@ pub trait Performer {
     /// Apply the map's edit `id` at `nodes`, at `at_ms`, recorded with
     /// `ChangeSource::Verb`; or why it did not.
     fn edit(&mut self, id: EditId, nodes: &[NodeId], at_ms: f64) -> Result<(), String>;
+
+    /// Make variant `variant` of the map's theme the active one, recorded
+    /// with `ChangeSource::Verb`; or why it did not. A run asks only for a
+    /// variant the theme has.
+    fn theme(&mut self, variant: u16) -> Result<(), String>;
 }
 
 /// A run, as [`Runs::invoke`] names it.
@@ -228,6 +233,7 @@ enum Act {
     Start(PresentationId, Play, Vec<NodeId>),
     Stop(PresentationId, Vec<NodeId>),
     Edit(EditId, Vec<NodeId>),
+    Theme(u16),
     Wait(u32),
     Call(VerbId),
     Nothing,
@@ -433,6 +439,11 @@ fn advance(run: &mut Run, now_ms: f64, performer: &mut dyn Performer) {
                     log::warn!("verb: {message}");
                 }
             }
+            Act::Theme(variant) => {
+                if let Err(message) = performer.theme(variant) {
+                    log::warn!("verb: {message}");
+                }
+            }
             Act::Wait(ms) => {
                 run.at_ms += f64::from(ms);
                 if run.at_ms > now_ms {
@@ -495,6 +506,7 @@ fn resolve(
             Some(_) => Act::Edit(*edit, targets(on)),
             None => Act::Nothing,
         },
+        Step::Theme { variant } => Act::Theme(*variant),
         Step::Wait { ms } => Act::Wait(*ms),
         Step::Verb { verb } => Act::Call(*verb),
     }

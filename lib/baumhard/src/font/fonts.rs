@@ -2042,7 +2042,7 @@ impl TextBlockSize {
 /// the same face the renderer will eventually shape with. Pass
 /// `None` to fall back to cosmic-text's default (typically a
 /// monospace) — historical behavior, but a fragile floor for
-/// nodes whose `TextRun.font` pins a wider display face. The pin
+/// text whose span pins a wider display face. The pin
 /// follows the same `COMPILED_FONT_ID_MAP → face.families.first()`
 /// path [`measure_glyph_ink_bounds`] uses, so the two measurement
 /// primitives agree on which face name to pin.

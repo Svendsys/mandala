@@ -22,14 +22,15 @@
 //!   [`parse_object`] and [`parse_array`] are that check.
 //! - The container is fine and one *piece* inside it is not — a
 //!   recognized key's value ([`take_field`]) or one entry of a list
-//!   ([`parse_entry`] / [`parse_entries`]). That piece is warned
+//!   ([`parse_entry`] / [`parse_entries`], and [`parse_definitions`]
+//!   for the edits and presentations). That piece is warned
 //!   about, naming the key or the entry's index and id, and dropped;
 //!   the parse returns `Ok` with everything else.
 //!
 //! **Why the parsers own this and the driver does not.** The driver
 //! sees an opaque payload and a `Result`, and what counts as a "piece"
 //! is a fact about each config's shape — a field of the keybinds
-//! object, an entry of the macros list, a key of the settings
+//! object, an entry of the macros or edits list, a key of the settings
 //! object. Teaching the driver that would make it parse every
 //! config's schema; keeping it to `Result<T, String>` keeps its one
 //! job (precedence across layers), and `Err` keeps its one meaning
@@ -49,6 +50,8 @@
 //! loaders call the same parsers, so both targets degrade the same way
 //! (CODE_CONVENTIONS §4).
 
+use baumhard::document::format::LoadError;
+use baumhard::document::keyed::KeyedMap;
 use baumhard::format::json::{parse_reporting_duplicates, parse_value, Map, Value};
 use serde::de::DeserializeOwned;
 
@@ -147,6 +150,88 @@ pub fn parse_entries<T: DeserializeOwned>(label: &str, tier: &str, values: &[Val
         .enumerate()
         .filter_map(|(index, value)| parse_entry(label, tier, index, value))
         .collect()
+}
+
+/// Parse a user file of definitions — `edits.json` and
+/// `presentations.json`, `{ "<key>": [ … ] }` — one entry at a time.
+/// `read` is the strict reader of such a file, which the bundled one
+/// goes through, and `id` the id of what it reads.
+///
+/// **Per entry, not per file.** Text that is not a JSON object, or a
+/// list that is not an array, is the whole-layer failure (`Err`): there
+/// is nothing to salvage. Inside the list, an entry that does not read
+/// is warned about by index and id, with the path inside it, and
+/// skipped, and every other entry loads; a skipped entry that was to
+/// replace a bundled one leaves the bundled one in effect. An id given
+/// twice is warned about and its last entry kept. A missing `key` is an
+/// empty list, and any other top-level key is warned about and ignored
+/// unless it starts with `_`, which makes it a comment.
+///
+/// Costs one parse of the text, and one strict read of each entry.
+pub fn parse_definitions<T>(
+    label: &str,
+    key: &str,
+    source: &str,
+    read: impl Fn(&str) -> Result<Vec<T>, LoadError>,
+    id: impl Fn(&T) -> &str,
+) -> Result<Vec<T>, String> {
+    let mut object = parse_object(label, source)?;
+    let list = object.remove(key);
+    for other in object.keys().filter(|other| !other.starts_with('_')) {
+        log::warn!(
+            "user config: {label} key '{other}' is not one the file has — ignored; only `{key}` is read"
+        );
+    }
+    let values = match list {
+        None => return Ok(Vec::new()),
+        Some(Value::Array(values)) => values,
+        Some(other) => {
+            return Err(format!(
+                "expected `{key}` to be a JSON array, found {}",
+                json_kind(&other)
+            ))
+        }
+    };
+    let mut kept: Vec<T> = Vec::with_capacity(values.len());
+    let mut slots: KeyedMap<String, usize> = KeyedMap::default();
+    // The entry is read as the one entry of a file, so its errors' paths
+    // start here.
+    let alone = format!("{key}[0]");
+    for (index, value) in values.into_iter().enumerate() {
+        let given = value
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("<no id>")
+            .to_string();
+        let file = Value::Object(Map::from_iter([(key.to_string(), Value::Array(vec![value]))]));
+        match read(&file.to_string()) {
+            Err(error) => {
+                let path = error.path.strip_prefix(&alone).unwrap_or(&error.path);
+                let at = format!("{key}[{index}]{path}");
+                log::warn!(
+                    "user config: {label} entry {at} (id={given}) does not read: {} (skipping)",
+                    error.kind
+                );
+            }
+            Ok(read) => {
+                for definition in read {
+                    match slots.get(id(&definition)) {
+                        Some(&slot) => {
+                            log::warn!(
+                                "user config: {label} id '{given}' is given more than once; the last is used"
+                            );
+                            kept[slot] = definition;
+                        }
+                        None => {
+                            slots.insert(id(&definition).to_string(), kept.len());
+                            kept.push(definition);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(kept)
 }
 
 /// The JSON kind of `value`, as the shape errors above name it.

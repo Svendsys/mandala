@@ -4,8 +4,9 @@
 //!
 //! A [`VerbDef`](crate::document::verb::VerbDef) is a named sequence of
 //! [steps](crate::document::verb::Step): start and stop the map's
-//! presentations, apply the map's edits, wait on the app clock, and run
-//! another of the map's verbs inline. That is all a verb can do — no
+//! presentations, apply the map's edits, switch the map's theme to another
+//! of its variants, wait on the app clock, and run another of the map's
+//! verbs inline. That is all a verb can do — no
 //! step reaches a console line, an Action, a file or the process (§11.3)
 //! — and a node's click and hover, a span's link, the console, IPC and
 //! the user's and the app's macros invoke them.
@@ -49,7 +50,7 @@ pub struct VerbDef {
     pub steps: Vec<Step>,
 }
 
-/// One step of a verb: one of five kinds, and no other (the sandbox,
+/// One step of a verb: one of six kinds, and no other (the sandbox,
 /// design §11.3).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -75,6 +76,14 @@ pub enum Step {
         edit: EditId,
         /// Where.
         on: On,
+    },
+    /// Make a variant of the map's theme the active one, as the
+    /// console's `theme variant` does: one history entry, recorded with
+    /// `ChangeSource::Verb`, or none when it is active already.
+    Theme {
+        /// The variant: an index into the theme's variants, which no
+        /// mutation adds to or removes from.
+        variant: u16,
     },
     /// Wait on the app clock: the run is suspended until the clock
     /// reaches the time.
@@ -222,12 +231,14 @@ fn reached(doc: &Document, anchors: &[NodeId], reach: Reach) -> Vec<NodeId> {
 
 impl VerbDef {
     /// Whether this verb has a step that changes the map: an `edit`
-    /// step, its own or one of a verb it runs. What `verb list` and
+    /// or a `theme` step, its own or one of a verb it runs. What `verb list` and
     /// `describe` mark as "changes the map" (design §11.1); a verb
     /// without one is a performance. O(the verbs it reaches and their
     /// steps): each is looked at once.
     pub fn changes_the_map(&self, definitions: &Definitions) -> bool {
-        any_reached(self, definitions, |step| matches!(step, Step::Edit { .. }))
+        any_reached(self, definitions, |step| {
+            matches!(step, Step::Edit { .. } | Step::Theme { .. })
+        })
     }
 
     /// Whether running this verb needs a node to run it on: a step of
@@ -237,7 +248,7 @@ impl VerbDef {
     pub fn needs_self(&self, definitions: &Definitions) -> bool {
         any_reached(self, definitions, |step| match step {
             Step::Present { on, .. } | Step::Stop { on, .. } | Step::Edit { on, .. } => on.needs_self(),
-            Step::Wait { .. } | Step::Verb { .. } => false,
+            Step::Theme { .. } | Step::Wait { .. } | Step::Verb { .. } => false,
         })
     }
 }
@@ -275,7 +286,7 @@ pub(crate) fn named_idents(verbs: &[VerbDef]) -> impl Iterator<Item = u32> + '_ 
         .flat_map(|verb| verb.steps.iter())
         .filter_map(|step| match step {
             Step::Present { on, .. } | Step::Stop { on, .. } | Step::Edit { on, .. } => Some(on),
-            Step::Wait { .. } | Step::Verb { .. } => None,
+            Step::Theme { .. } | Step::Wait { .. } | Step::Verb { .. } => None,
         })
         .flat_map(|on| match on {
             On::Nodes(idents) => idents.as_slice(),

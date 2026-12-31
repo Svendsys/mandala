@@ -20,7 +20,6 @@ use crate::engine::tree::Placement;
 use crate::engine::walker::walk_tree_from;
 use crate::font::fonts;
 use crate::gfx_structs::area::GlyphAreaCommand;
-use crate::gfx_structs::element::GfxElement;
 use crate::gfx_structs::mutator::{GfxMutation, GfxMutator};
 use crate::gfx_structs::tree::{GfxMutatorTree, GfxTree};
 
@@ -333,82 +332,7 @@ pub fn do_instruction_mutation_skipped_on_channel_mismatch() {
 }
 
 // ---------------------------------------------------------------------------
-// 10. Compose with Repeat at build time
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_compose_repeat_inside_map_children() {
-    do_compose_repeat_inside_map_children();
-}
-
-pub fn do_compose_repeat_inside_map_children() {
-    use crate::core::primitives::ApplyOperation;
-    use crate::engine::builder::{
-        build, BuildContext, ChannelSrc, CountSrc, InstructionSpec, MutationSrc, MutatorNode,
-    };
-    use crate::gfx_structs::area::GlyphAreaField;
-    use crate::gfx_structs::template::{area_delta_from_template, CellField};
-
-    // BuildContext that supplies per-index position values — the
-    // `flower-layout` / `tree-cascade` pattern. Three children at
-    // computed positions (10, 20, 30).
-    struct PerIndex;
-    impl BuildContext<GfxElement, GfxMutation> for PerIndex {
-        fn count(&self, name: &str) -> usize {
-            assert_eq!(name, "children");
-            3
-        }
-        fn resolve(&self, section: &str, index: usize, template: &Vec<CellField>) -> GfxMutation {
-            assert_eq!(section, "children");
-            area_delta_from_template(template, |cell| match cell {
-                CellField::position => GlyphAreaField::position((10 * (index + 1)) as f32, 0.0),
-                CellField::Operation(op) => GlyphAreaField::Operation(*op),
-                other => panic!("unexpected cell field in test: {:?}", other),
-            })
-        }
-    }
-
-    // MutatorNode: Instruction(MapChildren) wrapping a Repeat whose
-    // template is a Single with an AreaDelta(position) — the exact
-    // shape flower-layout would author declaratively.
-    let node = MutatorNode::Instruction {
-        kind: (),
-        channel: 0,
-        instruction: InstructionSpec::MapChildren,
-        mutation: MutationSrc::None,
-        children: vec![MutatorNode::Repeat {
-            kind: (),
-            section: "children".into(),
-            channel_base: 0,
-            count: CountSrc::Runtime("children".into()),
-            skip_indices: vec![],
-            template: Box::new(MutatorNode::Single {
-                kind: (),
-                channel: ChannelSrc::SectionIndex,
-                mutation: MutationSrc::Template(vec![
-                    CellField::position,
-                    CellField::Operation(ApplyOperation::Assign),
-                ]),
-            }),
-        }],
-    };
-
-    let mutator = build(&node, &PerIndex).expect("the MapChildren-over-Repeat AST builds");
-
-    // Target: three children all on channel 0 (broadcast group). In
-    // the channel-aligner world, only one mutator child would apply
-    // to all; MapChildren pairs them by position.
-    let (mut tree, child_ids) = build_target_with_children(&[0, 0, 0]);
-    let root = tree.root();
-    walk_tree_from(&mut tree, &mutator, root, mutator.root(), &());
-
-    assert_eq!(position_x(&tree, child_ids[0]), 10.0);
-    assert_eq!(position_x(&tree, child_ids[1]), 20.0);
-    assert_eq!(position_x(&tree, child_ids[2]), 30.0);
-}
-
-// ---------------------------------------------------------------------------
-// 11. Channel gaps ignored
+// 10. Channel gaps ignored
 // ---------------------------------------------------------------------------
 
 #[test]

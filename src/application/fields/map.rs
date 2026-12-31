@@ -52,10 +52,19 @@ fn on_theme(doc: &Document, mutation: DocMutation) -> Steps {
     compose::set(doc, DocKind::Theme, vec![mutation], &[theme]).map_err(|e| e.to_string())
 }
 
+/// What a switch of the theme's variant is called in the history,
+/// whoever asked for it.
+pub(crate) const SWITCH_VARIANT: &str = "theme variant";
+
 /// The steps that make variant `name` the active one.
 pub(crate) fn activate(doc: &MindMapDocument, name: &str) -> Steps {
-    let d = doc.doc();
-    on_theme(d, DocMutation::Theme(ThemeOp::SetActive(variant(d, name)?)))
+    activate_at(doc, variant(doc.doc(), name)?)
+}
+
+/// The steps that make the variant at index `variant` the active one: what
+/// a verb's `theme` step names, its name resolved at load.
+pub(crate) fn activate_at(doc: &MindMapDocument, variant: u16) -> Steps {
+    on_theme(doc.doc(), DocMutation::Theme(ThemeOp::SetActive(variant)))
 }
 
 /// The steps that set theme variables to colors in variant `in_variant`

@@ -160,8 +160,8 @@ pub(super) const FAMILY: Family = Family {
             result: &[ResultSpec::new(
                 "changes_the_map",
                 ParamType::Boolean,
-                "Whether the verb has an `edit` step, its own or one of a verb it runs: a change of the \
-                 map, one history entry per step; a verb without one is a performance.",
+                "Whether the verb has an `edit` or a `theme` step, its own or one of a verb it runs: a \
+                 change of the map, one history entry per step; a verb without one is a performance.",
             )],
             support: Support::Everywhere,
             run: verb,

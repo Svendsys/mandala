@@ -2779,7 +2779,7 @@ const FIXTURE: &str = \"struct Phantom; impl Phantom { fn ghost_fn() {} }\";
             "var(--accent)",
             "Vec<Vec2>",
             "MAX_MAP_BYTES",
-            "MindMap",
+            "Camera",
             "f32",
             "true",
             "null",
