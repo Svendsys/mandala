@@ -424,6 +424,11 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
         ),
         (
             "flow/tests/pitch_tests.rs",
+            "test_flow_pitched_says_where_it_passes_a_loop",
+            Unconverted,
+        ),
+        (
+            "flow/tests/pitch_tests.rs",
             "test_flow_pitched_says_where_no_slack_lays_it_evenly",
             CannotCompileIntoTheLibrary,
         ),

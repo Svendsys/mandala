@@ -1741,3 +1741,78 @@ pub fn do_flow_pitched_reaches_its_gaps_where_a_path_folds() {
         "{far} of 400 lays have a gap half a point off: 73"
     );
 }
+
+/// A lay that passes a loop tighter than its gap says that it is uneven,
+/// though its gaps are the same (#410): dots with a gap of `GAP` and 10
+/// along 60 paths of a line, a loop back to where it ends, 42 to 66 long,
+/// and a line on. How much path a lay leaves bare is its length less what
+/// its inks and gaps take: 24 lays keep one gap and leave their whole loop
+/// bare, more than two strides. A path that turns once, by whatever angle up
+/// to straight back on itself, is no such path: of 724 of them, every lay
+/// with one gap, the ends' too, says nothing.
+///
+/// Controls: a gap let run any way along the path (`MOST_STRIDES` 1e9), red
+/// ("loop 0"); let run two strides, red ("a turn of 131").
+#[test]
+fn test_flow_pitched_says_where_it_passes_a_loop() {
+    use crate::flow::place::pitch::place_pitched_capped;
+    use crate::flow::place::ring::RingLoss;
+    use crate::flow::place::Trace;
+    let run = dot();
+    // How many inks a lay has, their gap, whether they all keep it, how far
+    // the first and the last are from the path's ends, and what it says.
+    let lay = |path: &[Curve]| {
+        let mut trace = Trace::default();
+        let cap = crate::flow::MAX_PLACED_GLYPHS;
+        let placed = place_pitched_capped(&run, path, 10.0, [NO_END; 2], cap, Some(&mut trace));
+        let laid = inks(&run, &placed);
+        let gaps: Vec<f64> = laid.windows(2).map(|p| far_gap(&p[0], &p[1])).collect();
+        assert!(gaps.len() > 4, "precondition: {} gaps", gaps.len());
+        let even = gaps.iter().all(|gap| (gap - gaps[0]).abs() < 0.01);
+        (laid.len(), gaps[0], even, from_ends(path, &laid), trace.ring)
+    };
+    let mut passed = 0;
+    for i in 0..60_u8 {
+        let (before, wide) = (60.0 + 1.7 * f32::from(i), 30.0 + 0.3 * f32::from(i));
+        let at = Vec2::new(before, 0.0);
+        let (out, back) = (Vec2::new(0.8, 0.6) * wide, Vec2::new(-0.8, 0.6) * wide);
+        let on = |k: u16| {
+            let (t, u) = (f32::from(k) / 256.0, 1.0 - f32::from(k) / 256.0);
+            out * 3.0 * u * u * t + back * 3.0 * u * t * t
+        };
+        let round: f32 = (0..256).map(|k| on(k).distance(on(k + 1))).sum();
+        let (count, gap, even, _, said) = lay(&[
+            Curve::Line(Vec2::ZERO, at),
+            Curve::Cubic(at, at + out, at + back, at),
+            Curve::Line(at, at + Vec2::new(100.0, 0.0)),
+        ]);
+        // As level as the lines are, a stride is a gap and an ink; each end
+        // has a gap and half an ink.
+        let stride = gap + f64::from(INK);
+        let bare = f64::from(before + round + 100.0) - (count as f64) * stride - gap;
+        if even && bare > 2.0 * stride {
+            passed += 1;
+            assert_eq!(said, Some(RingLoss::Uneven), "loop {i}: {bare} of path left bare");
+        }
+    }
+    assert!(
+        passed >= 20,
+        "precondition: {passed} of 60 lays pass their loop: 24"
+    );
+    let mut turned = 0;
+    for turn in 0..=180_u8 {
+        for k in 0..4_u8 {
+            let at = Vec2::new(70.0 + 3.3 * f32::from(k), 0.0);
+            let on = Vec2::from_angle(f32::from(turn).to_radians()) * 90.0;
+            let (.., even, ends, said) = lay(&[Curve::Line(Vec2::ZERO, at), Curve::Line(at, at + on)]);
+            if even && (ends[0] - ends[1]).abs() < 1e-3 {
+                turned += 1;
+                assert_eq!(said, None, "a turn of {turn} at {}", at.x);
+            }
+        }
+    }
+    assert!(
+        turned >= 400,
+        "precondition: {turned} of 724 turns laid with one gap"
+    );
+}

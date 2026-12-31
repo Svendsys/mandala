@@ -80,6 +80,10 @@
 //!   trace that it is (`RingLoss::Uneven`). It is laid all the same, the
 //!   most even of the lays found.
 //!
+//! It says so too where its gaps are kept but the path between two of its
+//! inks is longer than a gap takes ([`MOST_STRIDES`], #410): round a loop
+//! too tight to hold one, which it passes.
+//!
 //! An end's place is searched for past its refinements ([`end_place`]), so
 //! an end gap is off only where that spends its rounds or the slack is not
 //! solved: where there is no place for one, as between two holds that
@@ -157,6 +161,14 @@ const EVEN_WITHIN: f32 = 1e-2;
 /// place is searched for on from the ink before ([`end_place`], #410). A
 /// place off by less, as round a bend, is left where it is.
 const SEARCH_PAST: f32 = 0.5;
+
+/// The most path a gap between two inks takes, in strides: how far on the
+/// next ink sits where the path runs straight. A path that turns back on
+/// itself between the two takes three at most, one on to where it turns,
+/// one back to the first ink and one on past it. Longer than that, the path
+/// winds between them with no ink on it, as round a loop tighter than the
+/// gap, and the lay says that it is uneven, whatever its gaps (#410).
+const MOST_STRIDES: f32 = 3.0;
 
 /// How near its end gap, in points, the slack lays the last ink, at the
 /// least: what a round is solved to, but where the path's positions are
@@ -623,8 +635,8 @@ impl Track for Open {
 
 /// What a [`pitch`] laid: the places its inks are set at along its
 /// track, in order, ink `k` the pattern's mark `k` round it; whether
-/// it was held to its cap; and whether its gaps are uneven, which its
-/// caller reports.
+/// it was held to its cap; and whether its gaps are uneven or it passes a
+/// loop, which its caller reports.
 pub(super) struct Pitched {
     pub(super) centers: Vec<f32>,
     pub(super) truncated: bool,
@@ -1866,6 +1878,23 @@ pub(super) fn pitch(
             }
         }
     }
+    // Whether the path between an ink and the next is longer than their gap
+    // takes ([`MOST_STRIDES`]), a stride by either ink's direction or as the
+    // two stand, whichever is furthest. An outline has no loop to pass.
+    let winds = |k: usize| -> bool {
+        let (s, t) = (laid.lay.centers[k], laid.lay.centers[k + 1]);
+        let (here, next) = (ink_box(k, s), ink_box(k + 1, t));
+        let want = gap_of(k) + laid.lay.slack;
+        let apart = (next.origin + next.size * 0.5 - here.origin - here.size * 0.5).length();
+        let stride = [s, t]
+            .map(|at| straight_on(k, track.at(at).1, want))
+            .into_iter()
+            .fold(apart, f32::max);
+        let at = far(&here).max(far(&next)).max(track.magnitude()).max(want);
+        t - s > MOST_STRIDES * stride + resolved(SEARCH_PAST, at)
+    };
+    let gaps = laid.lay.centers.len().saturating_sub(1);
+    let uneven = !laid.even || (!track.bracketed() && (0..gaps).any(winds));
     #[cfg(test)]
     {
         let n = laid.lay.centers.len();
@@ -1881,7 +1910,7 @@ pub(super) fn pitch(
                 missed: laid.lay.missed,
                 unanswered,
                 between,
-                uneven: !laid.even,
+                uneven,
                 solved: laid.solved,
                 off: laid.off.most(),
             }))
@@ -1889,7 +1918,7 @@ pub(super) fn pitch(
     }
     Some(Pitched {
         truncated: fitted >= cap,
-        uneven: !laid.even,
+        uneven,
         centers: laid.lay.centers,
     })
 }

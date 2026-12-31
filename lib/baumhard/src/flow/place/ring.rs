@@ -421,7 +421,10 @@ pub(crate) enum RingLoss {
     /// uneven where an end gap is more than 0.0011 of a point from what its
     /// slack makes it, or a gap between two inks more than a hundredth, or
     /// than the float steps of the canvas where those are wider — whatever
-    /// left it so (`pitch`'s module docs, #358).
+    /// left it so (`pitch`'s module docs, #358); and along an open path where
+    /// it passes a loop too tight for its gap (#410). So is a ring whose
+    /// search for its least push was stopped before a lay cleared, laid at
+    /// the push that is sure to clear (`clear`'s module docs).
     Uneven,
     /// Its copies fill the path, but their spacing was not solved to
     /// close its seam: laid as walked, the seam a part-copy wide. A closed
