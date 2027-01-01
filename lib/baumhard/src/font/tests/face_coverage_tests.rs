@@ -327,8 +327,11 @@ fn test_no_face_is_passed_over_for_a_cluster_it_draws() {
 /// Controls, each red, in `vendor/cosmic-text/src/coverage.rs`: no
 /// compositions; the jamo not taken into the cluster; the Thai and Hebrew
 /// forms left out; no longest cluster; no letter mapped together with its
-/// selector; no mirrored letter; a mark with no base read alone; and the
-/// table `COMPOSED` not read.
+/// selector; no mirrored letter; a mark with no base read alone; the
+/// table `COMPOSED` not read; and, each for its cases alone, a mirrored
+/// letter not composed, the Hebrew forms left out of one letter, a mark
+/// newer than `swash`'s tables read as no mark, and a Thai mark asked for
+/// as itself.
 ///
 /// (No `do_*` twin: it builds a font system a text.)
 #[cfg(not(target_arch = "wasm32"))]
@@ -337,7 +340,7 @@ fn test_a_face_with_a_letter_in_another_form_is_not_passed_over() {
     use crate::util::test_hosts;
     use cosmic_text::fontdb::Source;
     let long = format!("a{}\u{301}", "\u{334}".repeat(17));
-    let cases: [(&str, &str, &[&str]); 18] = [
+    let cases: [(&str, &str, &[&str]); 23] = [
         ("a base and a mark as one letter", "a\u{301}", &["\u{e1}"]),
         ("the same in text right to left", "\u{202e}a\u{301}", &["\u{e1}"]),
         (
@@ -388,8 +391,33 @@ fn test_a_face_with_a_letter_in_another_form_is_not_passed_over() {
             &long,
             &["\u{e1}", "\u{334}"],
         ),
+        (
+            "a mirrored sign and its stroke as one",
+            "\u{202e}\u{22a3}\u{338}",
+            &["\u{22a2}", "\u{22ac}"],
+        ),
+        (
+            "a Hebrew letter with two dots, as one with a dot and the other",
+            "\u{fb2c}",
+            &["\u{fb49}", "\u{5c1}"],
+        ),
+        (
+            "the same with the other dot",
+            "\u{fb2d}",
+            &["\u{fb49}", "\u{5c2}"],
+        ),
+        (
+            "a letter and the second of two marks, the first a new one",
+            "E\u{1ace}\u{330}",
+            &["\u{1e1a}", "\u{1ace}"],
+        ),
+        (
+            "a Thai mark moved aside on what is no Thai letter",
+            "\u{1f491}\u{200d}\u{e38}",
+            &["\u{1f491}", "\u{f718}"],
+        ),
     ];
-    let mut wrong = Vec::new();
+    let (mut wrong, mut unfit) = (Vec::new(), Vec::new());
     for (what, text, letters) in cases {
         let mut fs = private_font_system(&FEW[1..]);
         let family = family_in(&fs, FEW[1]);
@@ -403,14 +431,17 @@ fn test_a_face_with_a_letter_in_another_form_is_not_passed_over() {
             .load_font_source(Source::Binary(std::sync::Arc::new(face)));
         let mut shaped = || glyph_ids(&shaped_in_family(&mut fs, &family, text).0);
         let published = merging(true, &mut shaped);
-        assert!(
-            !published.contains(&0),
-            "precondition: {what}: the second draws it: {published:?}"
-        );
+        if published.contains(&0) {
+            unfit.push(format!("{what}: {published:?}"));
+        }
         let ours = shaped();
         if ours != published {
             wrong.push(format!("{what}: {ours:?}, not {published:?}"));
         }
     }
+    assert!(
+        unfit.is_empty(),
+        "precondition: the second face draws it: {unfit:#?}"
+    );
     assert!(wrong.is_empty(), "drawn otherwise than published: {wrong:#?}");
 }

@@ -210,12 +210,13 @@ pub(crate) fn needs(
 /// the latest: that character, the marks and joiners after it, and the
 /// Hangul vowels and finals, which may compose with it or not. Marks with
 /// no character before them may be shaped with the one after them, which
-/// is taken in too.
+/// is taken in too; and so is a character too new to tell a mark by.
 #[cfg(feature = "swash")]
 fn cluster(text: &str) -> &str {
     let mut alone = text.chars().next().is_some_and(letters::is_mark);
     let mut follows = |c: char| {
         letters::is_mark(c)
+            || letters::is_too_new(c)
             || c == '\u{200D}'
             || matches!(c, '\u{1160}'..='\u{11FF}')
             || core::mem::take(&mut alone)
@@ -268,6 +269,16 @@ mod letters {
             c.category(),
             Category::NonspacingMark | Category::SpacingMark | Category::EnclosingMark
         )
+    }
+
+    /// Whether `swash` has no category for `c`, which it says as `Other`,
+    /// where harfrust, whose tables are newer, may have it for a mark: it
+    /// is assigned after Unicode 13. The ideographs are none, nor is
+    /// anything from U+1F000 on, pictures and ideographs again.
+    pub(super) fn is_too_new(c: char) -> bool {
+        c < '\u{1F000}'
+            && !matches!(c, '\u{3400}'..='\u{9FFF}')
+            && c.category() == Category::Other
     }
 
     fn is_variation_selector(c: char) -> bool {
@@ -328,11 +339,12 @@ mod letters {
     /// composes to, or one it is replaced by. So is each mark right after
     /// it that takes part in no composition, for a cluster with any glyph
     /// missing is missing. What a face lacks beyond that is for its
-    /// shaping to say.
+    /// shaping to say. Nothing is known with a character in it that may be
+    /// a mark and may be none ([`is_too_new`]).
     pub(super) fn need(cluster: &str, rtl: bool) -> Option<Vec<Vec<Letter>>> {
         let chars: Vec<char> = cluster.chars().take(LONGEST + 1).collect();
         let first = *chars.first()?;
-        if chars.len() > LONGEST || is_ignorable(first) {
+        if chars.len() > LONGEST || is_ignorable(first) || chars[1..].iter().any(|&c| is_too_new(c)) {
             return None;
         }
 
@@ -341,8 +353,10 @@ mod letters {
             decompose(c, &mut parts);
             parts
         };
+        // A character is mirrored before it is composed with its marks.
+        let mirrored = |c: char| if rtl { mirrors(c) } else { Vec::new() };
         let mut all = Vec::new();
-        for &c in &chars {
+        for c in chars.iter().flat_map(|&c| [vec![c], mirrored(c)].concat()) {
             add(&mut all, c);
             for part in parts_of(c) {
                 add(&mut all, part);
@@ -364,24 +378,26 @@ mod letters {
             next += 1;
         }
 
-        let mut base = vec![first];
-        for c in parts_of(first)
-            .into_iter()
-            .take(1)
-            .chain(made)
-            .chain(stand_ins(first, rtl))
-        {
+        let mut base = Vec::new();
+        for c in [vec![first], mirrored(first)].concat() {
+            add(&mut base, c);
+            add(&mut base, parts_of(c)[0]);
+        }
+        for c in made.into_iter().chain(stand_ins(first)) {
             add(&mut base, c);
         }
-        let thai = matches!(first, '\u{E00}'..='\u{E7F}');
+        let is_thai = |c: char| matches!(c, '\u{E00}'..='\u{E7F}');
+        let thai = is_thai(first);
         let hebrew = matches!(first, '\u{590}'..='\u{5FF}' | '\u{FB1D}'..='\u{FB4F}');
-        if chars.len() > 1 || is_mark(first) {
-            // A mark moves these to the forms old fonts have for them.
-            if thai {
-                base.extend(('\u{F700}'..='\u{F71A}').chain('\u{F884}'..='\u{F89E}'));
-            } else if hebrew {
-                base.extend('\u{FB1D}'..='\u{FB4F}');
-            }
+        let marked = chars.len() > 1 || is_mark(first);
+        // A mark moves these to the forms old fonts have for them.
+        if thai && marked {
+            base.extend(('\u{F700}'..='\u{F71A}').chain('\u{F884}'..='\u{F89E}'));
+        }
+        // And these have forms that are parts of one another, which
+        // normalization never composes.
+        if hebrew && (marked || parts_of(first).len() > 1) {
+            base.extend('\u{FB1D}'..='\u{FB4F}');
         }
 
         let selected = |at: usize| {
@@ -396,7 +412,9 @@ mod letters {
         for (at, &mark) in chars.iter().enumerate().skip(1).take_while(in_cluster) {
             let parts = parts_of(mark);
             let composes = used.contains(&mark) || parts.iter().any(|part| used.contains(part));
-            if is_mark(mark) && !is_ignorable(mark) && !composes && !thai && !hebrew {
+            // A Thai mark is moved to such a form on any base.
+            let other_form = thai || hebrew || is_thai(mark);
+            if is_mark(mark) && !is_ignorable(mark) && !composes && !other_form {
                 let mut set = vec![mark];
                 add(&mut set, parts[0]);
                 sets.push(letters(set, at));
@@ -405,23 +423,24 @@ mod letters {
         Some(sets)
     }
 
-    /// What harfrust draws for `c` where a face lacks it, and in text that
-    /// runs right to left, its mirrored form.
-    fn stand_ins(c: char, rtl: bool) -> Vec<char> {
-        let mut stand_ins = match c {
+    /// What harfrust draws for `c` where a face lacks it.
+    fn stand_ins(c: char) -> Vec<char> {
+        match c {
             '\t' | '\u{A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}' => vec![' '],
             '\u{2011}' => vec!['\u{2010}'],
             '\u{E33}' => vec!['\u{E4D}'],
             '\u{EB3}' => vec!['\u{ECD}'],
             _ => Vec::new(),
-        };
-        if rtl {
-            stand_ins.extend(c.mirror());
-            if matches!(c, '\u{2E55}'..='\u{2E5C}') {
-                // Newer than `swash`'s tables, and each other's mirror.
-                stand_ins.extend('\u{2E55}'..='\u{2E5C}');
-            }
         }
-        stand_ins
+    }
+
+    /// What harfrust may draw `c` as in text that runs right to left.
+    fn mirrors(c: char) -> Vec<char> {
+        let mut mirrors: Vec<char> = c.mirror().into_iter().collect();
+        if matches!(c, '\u{2E55}'..='\u{2E5C}') {
+            // Newer than `swash`'s tables, and each other's mirror.
+            mirrors.extend('\u{2E55}'..='\u{2E5C}');
+        }
+        mirrors
     }
 }
