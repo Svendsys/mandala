@@ -445,8 +445,8 @@ of: the ring's, its frame's, `defaults.ring`'s, `defaults.frame`'s.
 | `palette` | string | no | none | The name of the palette that colors the node and its descendants by depth. |
 | `zoom` | [zoom](#zoom) | no | none | The zoom range the node renders in. |
 | `folded` | boolean | no | `false` | Whether its descendants are collapsed. |
-| `hidden` | boolean | no | `false` | Whether the node, its subtree, its connector and the links touching them are left out. |
-| `opacity` | number, `0` to `1` | no | `1.0` | Multiplies the alpha of everything the node and its subtree draw. |
+| `hidden` | boolean | no | `false` | Whether the node, its subtree, its connector and the links touching them are left out of the picture: its siblings' lines go as if it were deleted. To keep its place, use `opacity` `0` instead. |
+| `opacity` | number, `0` to `1` | no | `1.0` | Multiplies the alpha of everything the node and its subtree draw. At `0` the node is unseen and keeps its place: no sibling's line turns to another side as it is shown ([lines that fade](./projection.md)). |
 | `on` | [triggers](#triggers) | no | none | The verbs its click and hover run. |
 | `font` | string | no | unset | See [text style](#text-style). |
 | `size` | number | no | unset | Points. |

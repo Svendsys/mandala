@@ -267,10 +267,17 @@ node to the node it leads to.
   at 1 it counts in full; paths that are all as opaque stand as opaque ones
   do. So the others make room as one fades in, and close up as it fades
   away, and no curve jumps. More than eight opacities at one node count in
-  eight even steps. What is a choice and not a place does not fade: lines
-  that cross one another come and go as a whole, a side that a path turns
-  to clear a sibling turns at once, and a label among words goes from one
-  gap between two words to the next.
+  eight even steps.
+
+  The sides do not ask for the opacity: a child counts among its siblings
+  at any, 0 included, so showing it turns no other path to another side. A
+  [`hidden`](./schema.md#node) child is not in the picture, and its
+  siblings' paths go as if it were deleted: one that had turned to clear it
+  turns back at once. A reveal in which nothing else turns sets the opacity
+  alone. What else is a choice and not a place does not fade either: lines
+  that cross one another come and go as a whole, a far line's name takes
+  its new place in one step, and a label among words goes from one gap
+  between two words to the next.
 - **Its glyphs.** A `repeat` path whose text has ink to measure — an
   ornament, `·` or `~` — holds a whole number of glyphs: as many as
   bring every gap between two inks, box to box, nearest the gap its font

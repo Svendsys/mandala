@@ -12,6 +12,7 @@ use crate::document::element::DocKind;
 use crate::document::ids::NodeIdent;
 use crate::document::mutation::ops::{DocMutation, NodeOp};
 use crate::document::tests::writer_support::{self, request, single};
+use crate::document::values::Anchor;
 use crate::projection::fade::{together, Levels};
 use crate::projection::tests::maps::{ident, load_map, merged, node};
 use crate::projection::tests::side_by_side_tests;
@@ -290,4 +291,49 @@ fn test_projection_a_line_mixes_one_whole_of_the_sets_that_hold_it() {
     let mut drawn = [0.2, 1.0, 0.0, 0.5];
     together(&mut drawn, |at| (at < 3).then_some(0));
     assert_eq!(drawn, [1.0, 1.0, 1.0, 0.5]);
+}
+
+/// The sides that every line of `p` leaves and enters at.
+fn sides(p: &Projected) -> BTreeMap<Line, Vec<[Anchor; 2]>> {
+    let mut sides = BTreeMap::<Line, Vec<[Anchor; 2]>>::new();
+    for (id, line) in lined(p) {
+        let ends = line.attach.map(|end| end.expect("a line of two ends"));
+        let holds = writer_support::ident(&p.doc, p.projector.units[&id].node);
+        let line = [
+            holds.expect("a node holds the line"),
+            ends[0].ident,
+            ends[1].ident,
+        ];
+        sides.entry(line).or_default().push(ends.map(|end| end.side));
+    }
+    sides
+}
+
+/// A child at opacity 0 keeps its place among its siblings (B74.9 on #453):
+/// each of four of `demos/orchard`'s that hide others, put back unseen and
+/// then shown by degrees, turns no line to another side.
+///
+/// Control, red: the row stood without the children at opacity 0.
+#[test]
+fn test_projection_a_child_at_opacity_0_keeps_its_place_in_the_row() {
+    let mut p = shipped("demos/orchard");
+    let solid = sides(&p);
+    for id in [9, 14, 16, 23] {
+        set(&mut p, id, NodeOp::SetHidden(true));
+        let closed = sides(&p);
+        let turns = solid
+            .iter()
+            .any(|(line, side)| closed.get(line).is_some_and(|now| now != side));
+        assert!(
+            turns,
+            "precondition: node {id}, left out, lets a line go where the ray says"
+        );
+        set(&mut p, id, NodeOp::SetOpacity(0.0));
+        set(&mut p, id, NodeOp::SetHidden(false));
+        for opacity in [0.0, 0.5, 1.0] {
+            set(&mut p, id, NodeOp::SetOpacity(opacity));
+            assert_eq!(sides(&p), solid, "node {id} at {opacity}");
+        }
+        p.check().unwrap();
+    }
 }
