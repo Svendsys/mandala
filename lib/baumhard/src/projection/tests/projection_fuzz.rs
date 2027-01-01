@@ -301,10 +301,12 @@ pub const MAX_UNTANGLE_SAMPLES: usize = 3_000_000;
 /// be laid with in one check of a map, every projection of the check
 /// together, but for the one line that passes it (`flow::LINE_CEILING`,
 /// #424): past it the check is abandoned as one past
-/// [`MAX_UNTANGLE_SAMPLES`] is. One input's share, `flow_fuzz::INPUT_STEPS`.
-/// No seed, shipped map or fixture takes more than 28,590 in a check, but
-/// for the seed it is for (`many_near_links`).
-pub const MAX_LINE_STEPS: usize = INPUT_STEPS;
+/// [`MAX_UNTANGLE_SAMPLES`] is. A quarter of one input's share,
+/// `flow_fuzz::INPUT_STEPS`, so that the lines come on top of a check's
+/// frames and untangling within the target's timeout. No seed, shipped map
+/// or fixture takes more than 28,590 in a check, but for the seed it is for
+/// (`many_near_links`).
+pub const MAX_LINE_STEPS: usize = INPUT_STEPS / 4;
 
 thread_local! {
     static PROJECTED: Cell<usize> = const { Cell::new(0) };

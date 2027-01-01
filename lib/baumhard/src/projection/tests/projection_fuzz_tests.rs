@@ -1617,7 +1617,7 @@ fn lone_lines(lines: u32) -> crate::document::ids::Document {
 /// the ceiling; the ceiling at 20,000, which abandons the few.
 #[test]
 fn test_a_map_whose_lines_pass_their_ceiling_is_abandoned_and_counted() {
-    for (lines, whole) in [(4, true), (250, false)] {
+    for (lines, whole) in [(2, true), (250, false)] {
         let doc = lone_lines(lines);
         assert!(within_bound(&doc), "precondition: inside the bound");
         assert_eq!(checked(&doc), (whole, !whole, 0), "{lines} lines");
