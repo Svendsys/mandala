@@ -251,8 +251,8 @@ const FOLLOWERS: [&str; 16] = [
 /// map does not rule the face out. Held to have said something: most clusters a face
 /// does not draw are passed over.
 ///
-/// Controls, each red: the letters of `stand_ins` left out; a letter's
-/// first part; the guard for a cluster begun by a character drawn as
+/// Controls, each red: what is drawn in a missing letter's stead left out;
+/// a letter's first part; the guard for a cluster begun by a character drawn as
 /// nothing; and a mark that composes asked for as one that does not.
 ///
 /// (No `do_*` twin: it shapes some thousand clusters in every face.)
