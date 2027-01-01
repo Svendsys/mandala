@@ -256,9 +256,10 @@ fn stands_well(end: &End) -> bool {
 /// one, which slides along the ring, steps no further than from resting on a
 /// bead to level with it (ruling V1-B49.4).
 ///
-/// Controls: the epic's sources as they stood before (a36aac26), red on the
-/// far trail; with the place a line stops at rounded to four units
-/// (`Projector::stop`), red on the near one.
+/// Controls: the epic's sources as they stood before (a36aac26), and the
+/// place a line stops at rounded to four units (`Projector::stop`), red on
+/// the near one; that of a voice's trail alone 4 units further in (`voice`),
+/// red on the far one.
 #[test]
 fn test_projection_a_drag_moves_a_near_end_evenly_and_a_far_one_by_no_more_than_a_bead() {
     let mut met = [false; 2];
