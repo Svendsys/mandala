@@ -11,7 +11,7 @@ use glam::Vec2;
 
 use crate::arena::NodeId;
 use crate::document::resolve::{CarriedBinding, ResolvedText};
-use crate::document::values::{Align, Shape, ZoomWindow};
+use crate::document::values::{Align, Anchor, Shape, ZoomWindow};
 use crate::flow::{Curve, EndAir, Outline, PlacedRun, Reading, Rect, ShapedBox, ShapedRun, TrailEnd};
 use crate::gfx_structs::run::GlyphRunData;
 use crate::projection::layers::Layer;
@@ -60,6 +60,10 @@ pub(crate) struct NodeState {
     pub(crate) shape: Shape,
     /// The outline its rings run around.
     pub(crate) outline: Outline,
+    /// The side a line between its parent and it takes at the node, where a
+    /// sibling hides the one an `auto` anchor would take, `None` where none
+    /// does (#453).
+    pub(crate) hidden: Option<Anchor>,
     /// What its rings take, gathered by the first that reads it
     /// ([`Projector::rings_of`](crate::projection::Projector::rings_of))
     /// after one of them is placed elsewhere or leaves, which empties it.
@@ -84,6 +88,7 @@ impl NodeState {
             rect,
             shape,
             outline: crate::flow::outline(rect, shape),
+            hidden: None,
             rings: OnceCell::new(),
         }
     }

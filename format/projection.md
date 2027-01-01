@@ -80,6 +80,16 @@ node to the node it leads to.
   center toward the other node's reach's center leaves through: left or
   right where the ray's `|dx|` over the reach's half width is the larger,
   top or bottom otherwise.
+  A child that lies wholly beyond a side of its parent, and whose `auto`
+  side is a flank that a sibling hides — one between that flank and the
+  middle of the parent's side, or straight before the parent, whose near
+  edge is nearer to the parent than the child's middle — is entered by the
+  side that faces the parent's instead, and so is that sibling: a row
+  below its parent is entered alike, from above. Where the two boxes face
+  each other straight across, a sibling hides that only from beside the
+  child or straight before the parent. So with a connector, and with a
+  link between a child and its parent; the end at the parent keeps the
+  side the ray says.
 - **How it runs.** It leaves its start and arrives at its end square to
   their sides, and passes through its [control
   points](./schema.md#control-points): one cubic between each two points,

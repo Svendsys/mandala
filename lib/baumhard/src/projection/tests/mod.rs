@@ -62,6 +62,9 @@ pub mod projection_tests;
 /// Text rings kept clear of the node they frame (#400).
 #[cfg(test)]
 mod ring_clear_tests;
+/// Rows of children, entered alike (#453).
+#[cfg(test)]
+mod rows_tests;
 /// The shaping cache: one shaping per key (#304, ruling B7.4).
 #[cfg(test)]
 mod shape_cache_tests;

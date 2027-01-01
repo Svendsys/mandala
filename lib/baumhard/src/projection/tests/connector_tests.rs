@@ -2691,11 +2691,11 @@ fn test_projection_a_held_connector_starts_at_its_hold() {
         node(1, None, framed("~", 73.0, 64.0)),
         node(2, Some(1), with(framed("·", 258.0, 41.0), json!({
             "position": [669.0, -442.0],
-            "connector": {"content": "─", "fit": "repeat", "size": 40.0}
+            "connector": {"content": "─", "fit": "repeat", "size": 40.0, "anchors": ["auto", "bottom"]}
         }))),
         node(3, Some(1), with(framed("·", 132.0, 40.0), json!({
             "position": [264.0, -218.0],
-            "connector": {"content": "· ✦", "fit": "repeat", "size": 52.0}
+            "connector": {"content": "· ✦", "fit": "repeat", "size": 52.0, "anchors": ["auto", "bottom"]}
         }))),
     ]})));
     let connector = kid(&p.doc, ident(&p.doc, 2), DocKind::Connector);

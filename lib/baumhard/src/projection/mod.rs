@@ -85,6 +85,8 @@ mod input;
 mod layers;
 /// A glyph-layer presentation's body as run mutations (#251).
 mod presentation;
+/// Which sides of a row of children a sibling hides from the parent (#453).
+mod rows;
 /// The projector's shaping cache: one shaping per key (#304, ruling B7.4).
 mod shapes;
 /// The stages of a node's and a unit's projection.

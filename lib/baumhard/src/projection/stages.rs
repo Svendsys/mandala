@@ -35,6 +35,7 @@ use crate::gfx_structs::shape::NodeShape;
 use crate::projection::behind::drawn_wherever;
 use crate::projection::geometry::{self, drawn_rect, label_center, points, Sides};
 use crate::projection::input::{Dependent, ProjectionInput, Reads, Stage};
+use crate::projection::rows::hidden_sides;
 use crate::projection::shapes::ShapeCache;
 use crate::projection::state::{
     Attach, BandLabel, Banded, BoxFlow, BoxKey, EndState, Fanned, FarState, JunctionKey, LabelState, Lean,
@@ -79,6 +80,10 @@ pub(crate) struct PhaseWork {
     /// Phase C: connectors and links to resolve, and lines whose ends to
     /// find.
     paths: Vec<NodeId>,
+    /// Before phase C: nodes a child of which came, went or was hung
+    /// elsewhere. One whose own box or a child's moved is found from
+    /// `regions_moved`.
+    pub(crate) families: FxHashSet<NodeId>,
     /// Phase C, once every line's ends are found: the junctions whose
     /// members came, went or moved, each fanned once.
     fans: FxHashSet<JunctionKey>,
@@ -438,6 +443,7 @@ impl Projector {
             self.frame_rings(tree, frame, work, fonts);
         }
         work.phase = PATHS;
+        self.line_up(tree, work);
         while let Some(id) = work.paths.pop() {
             if work.take(Dependent::new(id, Stage::Resolve)) {
                 self.path_resolve(tree, id, work, fonts);
@@ -1245,6 +1251,49 @@ impl Projector {
         }
     }
 
+    /// Before phase C: find again how the children of a node stand (#453),
+    /// where the box of the node or of a child may have moved, or a child
+    /// came or went, and mark each child whose side changed. Each such
+    /// node's children once: O(n log n) in them.
+    fn line_up(&mut self, tree: &Tree<DocElement>, work: &mut PhaseWork) {
+        let mut families = std::mem::take(&mut work.families);
+        for id in &work.regions_moved {
+            if let Some(state) = self.nodes.get(id) {
+                families.insert(*id);
+                families.extend(state.parent);
+            }
+        }
+        for parent in families {
+            let Some(own) = self.reach(parent) else {
+                continue;
+            };
+            let (children, boxes): (Vec<NodeId>, Vec<Rect>) = parent
+                .children(tree.arena())
+                .filter_map(|child| Some((child, self.reach(child)?)))
+                .unzip();
+            for (child, hidden) in children.into_iter().zip(hidden_sides(own, &boxes)) {
+                if let Some(state) = self.nodes.get_mut(&child).filter(|s| s.hidden != hidden) {
+                    state.hidden = hidden;
+                    self.mark(work, ProjectionInput::HiddenSide(child));
+                }
+            }
+        }
+    }
+
+    /// The sides that a line from `from` to `to` takes at its `auto` ends
+    /// where a sibling hides the ray's (#453): the one found for the one of
+    /// the two that is a child of the other, so that a link beside a
+    /// connector goes with it. A line between other nodes has none.
+    fn hidden_of(&self, from: NodeId, to: NodeId, reads: &mut Vec<ProjectionInput>) -> [Option<Anchor>; 2] {
+        reads.extend([ProjectionInput::Parent(from), ProjectionInput::Parent(to)]);
+        let mut hidden = |child: NodeId, parent: NodeId| {
+            let state = self.nodes.get(&child).filter(|s| s.parent == Some(parent))?;
+            reads.push(ProjectionInput::HiddenSide(child));
+            state.hidden
+        };
+        [hidden(from, to), hidden(to, from)]
+    }
+
     /// Phase C for a connector's or link's geometry (#296): where it
     /// leaves each of its nodes — the side of the node's reach box its
     /// `anchors` name, or that faces the other end; the side's midpoint
@@ -1277,6 +1326,7 @@ impl Projector {
             ProjectionInput::Reach(from),
             ProjectionInput::Reach(to),
         ];
+        let hidden = self.hidden_of(from, to, &mut reads);
         let tag = self.tag(tree, id, &mut reads);
         self.deps.record(Dependent::new(id, Stage::Geometry), &reads);
         let (Some(a), Some(b)) = (self.reach(from), self.reach(to)) else {
@@ -1319,9 +1369,15 @@ impl Projector {
                 ..Default::default()
             },
         };
-        let ends = [(from, a, anchors.0, b), (to, b, anchors.1, a)];
-        let attach = ends.map(|(node, own, anchor, other)| {
-            let side = geometry::side_toward(own, anchor, other.center());
+        let ends = [
+            (from, a, anchors.0, b, hidden[0]),
+            (to, b, anchors.1, a, hidden[1]),
+        ];
+        let attach = ends.map(|(node, own, anchor, other, free)| {
+            let side = match (anchor, free) {
+                (Anchor::Auto, Some(side)) => side,
+                _ => geometry::side_toward(own, anchor, other.center()),
+            };
             let (point, normal) = geometry::side_point(own, side);
             let (spread, clear) = apart(normal);
             Attach {

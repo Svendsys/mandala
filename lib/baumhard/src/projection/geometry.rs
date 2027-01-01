@@ -611,6 +611,18 @@ pub(crate) fn side_toward(rect: Rect, anchor: Anchor, toward: Vec2) -> Anchor {
     }
 }
 
+/// The side across a box from `side`; [`Anchor::Auto`] has none and stays.
+/// O(1).
+pub(crate) fn opposite(side: Anchor) -> Anchor {
+    match side {
+        Anchor::Top => Anchor::Bottom,
+        Anchor::Right => Anchor::Left,
+        Anchor::Bottom => Anchor::Top,
+        Anchor::Left => Anchor::Right,
+        Anchor::Auto => Anchor::Auto,
+    }
+}
+
 /// The midpoint of `side` of `rect`, and the side's outward normal.
 /// [`Anchor::Auto`] reads as the top. O(1).
 pub(crate) fn side_point(rect: Rect, side: Anchor) -> (Vec2, Vec2) {

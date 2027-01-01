@@ -53,6 +53,12 @@ pub enum ProjectionInput {
     /// a ring's ink box changed, or a ring left; a node with no ring marks
     /// its [`Self::Geometry`] instead, which the paths read too.
     Reach(NodeId),
+    /// The side a line from its parent enters a node by where a sibling
+    /// hides the one an `auto` anchor would take (#453), as projection state
+    /// holds it. Marked when a pass over the parent's children finds
+    /// another: so the line reads what the siblings' places come to for it,
+    /// and never those places.
+    HiddenSide(NodeId),
     /// The text of a node, its sections' spans (#421): read by the far
     /// lines that quote it, at their other nodes. One read however many
     /// sections it has. Marked when a span of a section of it is touched,
