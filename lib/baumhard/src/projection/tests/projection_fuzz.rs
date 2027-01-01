@@ -293,8 +293,9 @@ pub const MAX_UNITS: usize = 2048;
 /// takes 1,405,461 in a check, where a face draws its keycap narrow;
 /// the input that timed the target out took 9,326,695 (#346). A junction
 /// of more samples than `geometry::HELD_SAMPLES` is read in parts, and a
-/// stretch of a lane sampled again for each part that reads it: that
-/// seed's map then takes 1,908,732 (#424).
+/// stretch of a lane sampled again for each part that reads it, and to tell
+/// which part it lies in: that seed's map, a flower for its keycap,
+/// then takes 2,861,643 (#424).
 pub const MAX_UNTANGLE_SAMPLES: usize = 3_000_000;
 
 /// The most glyph steps the bodies of the lines, connectors and links, may

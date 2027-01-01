@@ -1175,17 +1175,20 @@ fn test_projection_nearby_answers_a_part_at_a_time_as_from_one_grid() {
     // in parts of at most 60 samples gives each the very lane that one grid
     // of them all gives it; with some moved since, and what was
     // found of the others carried, a lane near it exactly where measuring
-    // each pair point by point finds one. The failing inputs, each run and
-    // seen red, are the parts gridded with no cell round them, the first
-    // lane near taken from whichever part is read first, and a curve's bend
-    // left out of where a stretch of it may lie.
+    // each pair point by point finds one. A third of them each lie at the
+    // origin, and 10⁷ and 9·10⁸ out, where points are rounded to a whole
+    // unit and to 64. The failing inputs, each run and seen red, are the
+    // parts gridded with no cell round them, the first lane near taken from
+    // whichever part is read first, and a curve's bend, or its points'
+    // rounding, left out of where a stretch of it may lie.
     let mut next = scatter(0x2545_f491);
     let (mut some_near, mut some_clear, mut some_carried, mut parted) = (0, 0, 0, 0);
     for case in 0..300 {
         let count = 2 + next() as usize % 8;
         let widths: Vec<f32> = (0..count).map(|_| 1.0 + next() * 0.03).collect();
+        let out = Vec2::new([0.0, 1e7, 9e8][case % 3], 0.0);
         let lay = |next: &mut dyn FnMut() -> f32, width: f32| {
-            let mut from = Vec2::new(next() * 3.0 - 150.0, next() * 3.0 - 150.0);
+            let mut from = out + Vec2::new(next() * 3.0 - 150.0, next() * 3.0 - 150.0);
             let round = from;
             let of = 1 + next() as usize % 3;
             let mut at = || round + Vec2::new(next() - 50.0, next() - 50.0);
@@ -1257,12 +1260,7 @@ fn test_projection_untangle_holds_no_more_however_long_its_lanes_are() {
     // read with forty cells round it, not two.
     for (wide, times) in [(5_000.0, 4), (60_000.0, 40)] {
         let lanes = fanned_lanes(100, wide, 40.0);
-        let all: usize = (lanes.iter())
-            .map(|lane| {
-                let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.sides);
-                Samples::along(&curves, 0.25 * lane.width, CLEARANCE * lane.hold).len()
-            })
-            .sum();
+        let all = all_samples(&lanes);
         for counter in [&UNTANGLE_HELD, &UNTANGLE_SAMPLED, &UNTANGLE_GRIDS] {
             counter.set(0);
         }
@@ -1279,6 +1277,36 @@ fn test_projection_untangle_holds_no_more_however_long_its_lanes_are() {
         assert!(
             2 * sampled <= 3 * rounds * all,
             "{wide} wide: {sampled} samples taken in {rounds} rounds, of {all}"
+        );
+    }
+}
+
+#[test]
+fn test_projection_untangle_takes_no_more_however_far_out_its_lanes_lie() {
+    // The same hundred paths, moved out as far as a map may lie, where points
+    // are rounded to 64 units: a round takes each sample, or reads it to tell
+    // which part it lies in, six times at most, as the parts are halved a few
+    // times and each reads a sample once. The failing input, run and seen
+    // red, is a stretch of samples kept in every part its rounding may reach
+    // and not read, 21 times at the farthest; with the rounding taken as
+    // 10⁻⁵ of where it lies as well, 11 times at a tenth of it.
+    let far = crate::document::bounds::MAX_CANVAS_COORD;
+    for out in [Vec2::X * 3e7, Vec2::X * 0.1 * far, Vec2::X * far, Vec2::Y * -far] {
+        let mut lanes = fanned_lanes(100, 5_000.0, 40.0);
+        for lane in &mut lanes {
+            lane.start.0 += out;
+            lane.end.0 += out;
+        }
+        let all = all_samples(&lanes);
+        for counter in [&UNTANGLE_SAMPLED, &UNTANGLE_GRIDS] {
+            counter.set(0);
+        }
+        untangle(&lanes, false);
+        let (sampled, rounds) = (UNTANGLE_SAMPLED.get(), UNTANGLE_GRIDS.get());
+        assert!(all > 3 * HELD_SAMPLES, "precondition: {out}: {all} samples");
+        assert!(
+            sampled <= 6 * rounds * all,
+            "{out}: {sampled} samples taken in {rounds} rounds, of {all}"
         );
     }
 }
@@ -1416,6 +1444,16 @@ fn test_projection_untangle_answers_as_measuring_every_pair_each_round() {
         carried > 0 && rounds > 400,
         "precondition: straight pairs too near ({carried}) and rounds after the first ({rounds} in all)"
     );
+}
+
+/// How many samples the first round of [`untangle`] has of `lanes`.
+fn all_samples(lanes: &[Lane]) -> usize {
+    (lanes.iter())
+        .map(|lane| {
+            let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.sides);
+            Samples::along(&curves, 0.25 * lane.width, CLEARANCE * lane.hold).len()
+        })
+        .sum()
 }
 
 /// `count` paths fanned out of one point, held out `hold`, to a row

@@ -1709,8 +1709,9 @@ impl Lane {
 /// the lanes it halved alone; but where a junction's samples are more than
 /// [`HELD_SAMPLES`], none is kept, and each round takes those it reads again
 /// ([`Nearby`]). So a junction whose paths all run over one another costs
-/// what its paths' samples do, not its pairs of paths (#420), and holds no
-/// more of them however long its paths are (#424).
+/// what its paths' samples do, not its pairs of paths (#420), and holds
+/// those of one part of the plane at a time, two at most, however long its
+/// paths are (#424).
 pub(crate) fn untangle(lanes: &[Lane], words: bool) -> Vec<f32> {
     untangle_holding(lanes, words, HELD_SAMPLES)
 }
@@ -2273,9 +2274,11 @@ impl Samples {
     /// The cells of `side` that a stretch of these, on one curve, keeps
     /// within: those between its two ends, and as far beyond as a curve
     /// bends off its chord, an eighth of its greatest second derivative
-    /// times the square of what its parameter runs. A hundred thousandth of
-    /// how far out its control points lie covers the points' rounding, a few
-    /// units in the last place of that. O(log of the curves).
+    /// times the square of what its parameter runs. Sixteen units in the
+    /// last place of how far out its control points lie cover the points'
+    /// rounding: a point is off by at most four and a half, its weights'
+    /// roundings, its products' and its sums', an end as far the other way,
+    /// and the bend by under three. O(log of the curves).
     fn area(&self, stretch: Stretch, side: f32) -> Area {
         let (&(curve, _, n), i) = self.on(stretch.from);
         let (p, q) = (self.at(stretch.from), self.at(stretch.to - 1));
@@ -2290,7 +2293,7 @@ impl Samples {
             Curve::Line(a, b) => (Vec2::ZERO, a.abs().max(b.abs())),
         };
         debug_assert!(i < n);
-        let beyond = bend * (0.125 * ran * ran) + out * 1e-5;
+        let beyond = bend * (0.125 * ran * ran) + out * (16.0 * f32::EPSILON);
         Area {
             least: cell_of(p.min(q) - beyond, side),
             most: cell_of(p.max(q) + beyond, side),
@@ -2325,6 +2328,11 @@ impl Area {
         let apart = |least: i64, most: i64, l: i64, m: i64| most < l || m < least;
         !apart(self.least.0, self.most.0, other.least.0, other.most.0)
             && !apart(self.least.1, self.most.1, other.least.1, other.most.1)
+    }
+
+    /// Whether all of `other`'s are. O(1).
+    fn covers(&self, other: &Area) -> bool {
+        self.holds(other.least) && self.holds(other.most)
     }
 
     /// Both areas' cells, and those between them. O(1).
@@ -2368,8 +2376,15 @@ impl Area {
     }
 }
 
-/// How many samples of a junction's lanes are held at once: where they have
+/// How many samples of a junction's lanes one grid holds: where they have
 /// more, they are measured a part of the plane at a time ([`Nearby`]).
+///
+/// It is not the most that is ever held. A round's grid is kept while
+/// `always_near` fills one of its own, so two may be full at once. And a part
+/// [`LEAST_AREA`] cells across is taken whatever lies in it: its cells go by
+/// the junction's widest lane, so one line of words 100 wide among hundreds of
+/// thin ones makes that part over 1,000 units across, and it may hold more.
+/// So it may where points round together, far from the origin.
 pub(crate) const HELD_SAMPLES: usize = 1 << 16;
 
 /// An area no more than this many coarse cells across is not cut in two:
@@ -2385,8 +2400,9 @@ const LEAST_STRETCH: usize = 32;
 /// [`NearGrid`] that is kept from round to round. Where they are more, none
 /// is kept: a round halves the plane until what lies in a part is few
 /// enough, takes the samples there and no others, and lets them go before it
-/// takes the next part's ([`Self::by_parts`]). So what a junction holds grows
-/// with its lanes and not with how long they are (#424).
+/// takes the next part's ([`Self::by_parts`]). So what a junction holds goes
+/// by how many of its samples lie in one part, and not by how long its lanes
+/// are (#424); [`HELD_SAMPLES`] says where that is more than it names.
 pub(crate) struct Nearby<'a> {
     /// The samples of each lane.
     samples: Vec<Samples>,
@@ -2488,11 +2504,15 @@ impl<'a> Nearby<'a> {
     /// be given another of them.
     ///
     /// Cost: the parts that hold a lane still to be told, their samples and
-    /// those in two cells round them; to halve the plane, a few steps for
-    /// each stretch a half cuts through. Two lanes are measured from either,
-    /// as each may be the first near the other in another part. Holds the
-    /// samples of one part, and at each halving the stretches of the lanes in
-    /// the other half.
+    /// those in two cells round them, each in four parts at most, and the
+    /// rest of a stretch of [`LEAST_STRETCH`] that one of them is of; and at
+    /// each halving, a few steps for each stretch a half cuts through,
+    /// or where the points' rounding is wider than that, each sample of the
+    /// part read once ([`Self::halved`]). Halvings are as deep as the plane's
+    /// cells across can be halved, whatever the coordinates. Two lanes are
+    /// measured from either, as each may be the first near the other in
+    /// another part. Holds the samples of one part, and at each halving the
+    /// stretches of the lanes in the other half.
     fn by_parts(&mut self, fresh: &[bool], before: &[Option<usize>]) -> Vec<Option<usize>> {
         let count = self.samples.len();
         let mut search = NearSearch::new(fresh, before);
@@ -2526,7 +2546,11 @@ impl<'a> Nearby<'a> {
                 most.set(most.get().max(taken + told + stretches.len()));
             });
             if let Some(halves) = halves {
-                parts.extend(halves.map(|half| (half, self.within(&stretches, half.grown(2)))));
+                let (within, read) = self.halved(&stretches, halves);
+                if !take(read) {
+                    return search.near;
+                }
+                parts.extend(halves.into_iter().zip(within));
                 // Next the one nearer the lanes' first samples: what is found
                 // there spares the parts farther along.
                 let last = parts.len() - 2;
@@ -2592,41 +2616,55 @@ impl<'a> Nearby<'a> {
         search.near
     }
 
-    /// What of `stretches` may have a sample in `area`: each cut where only
-    /// a part of it may, down to [`LEAST_STRETCH`] samples. O(the
-    /// stretches, and for each that is cut the log of its samples a cut).
-    fn within(&self, stretches: &[Stretch], area: Area) -> Vec<Stretch> {
-        let mut within: Vec<Stretch> = Vec::new();
+    /// Of each of `halves`, the samples of `stretches` that lie in it and two
+    /// cells round it, and how many samples were read to tell. A stretch is
+    /// cut where only a part of it may lie there, down to [`LEAST_STRETCH`]
+    /// samples, whose own cells then say. So where the points' rounding is
+    /// wide beside a part, far from the origin, samples are read to halve it,
+    /// each once, and none is taken for lying near. O(the stretches, for
+    /// each that is cut the log of its samples a cut, and the samples read).
+    fn halved(&self, stretches: &[Stretch], halves: [Area; 2]) -> ([Vec<Stretch>; 2], usize) {
+        let side = self.grid.cell;
+        let round = halves.map(|half| half.grown(2));
+        let (mut parts, mut read): ([Vec<Stretch>; 2], usize) = Default::default();
         let mut left: Vec<Stretch> = Vec::new();
         for &stretch in stretches {
             left.push(stretch);
             while let Some(s) = left.pop() {
-                let own = self.samples[s.lane].area(s, self.grid.cell);
-                if !own.meets(&area) {
-                    continue;
-                }
-                let whole = area.holds(own.least) && area.holds(own.most);
-                if !whole && s.to - s.from > LEAST_STRETCH {
-                    let mid = s.from.midpoint(s.to);
-                    left.push(Stretch { from: mid, ..s });
-                    left.push(Stretch { to: mid, ..s });
-                    continue;
-                }
-                match within.last_mut() {
-                    // Joined again, but never across two of the stretches,
-                    // which may lie on two curves.
-                    Some(last) if last.lane == s.lane && last.to == s.from && s.from > stretch.from => {
-                        last.to = s.to;
+                let samples = &self.samples[s.lane];
+                let own = samples.area(s, side);
+                let mut lies = round.map(|round| round.meets(&own));
+                if (round.iter().zip(lies)).any(|(round, lies)| lies && !round.covers(&own)) {
+                    if s.to - s.from > LEAST_STRETCH {
+                        let mid = s.from.midpoint(s.to);
+                        left.push(Stretch { from: mid, ..s });
+                        left.push(Stretch { to: mid, ..s });
+                        continue;
                     }
-                    _ => within.push(s),
+                    read += s.to - s.from;
+                    lies = [false; 2];
+                    for cell in samples.points(s.from..s.to).map(|p| cell_of(p, side)) {
+                        lies = [lies[0] || round[0].holds(cell), lies[1] || round[1].holds(cell)];
+                    }
+                }
+                for (part, _) in parts.iter_mut().zip(lies).filter(|&(_, lies)| lies) {
+                    match part.last_mut() {
+                        // Joined again, but never across two of the
+                        // stretches, which may lie on two curves.
+                        Some(last) if last.lane == s.lane && last.to == s.from && s.from > stretch.from => {
+                            last.to = s.to;
+                        }
+                        _ => part.push(s),
+                    }
                 }
             }
         }
-        within
+        (parts, read)
     }
 }
 
-/// Count `points` samples as taken: whether the fuzz harness's ceiling leaves
+/// Count `points` samples as taken, to grid them or to tell which part they
+/// lie in: whether the fuzz harness's ceiling leaves
 /// room for them. Always, in a shipped build, which has no ceiling. O(1).
 fn take(points: usize) -> bool {
     #[cfg(any(test, fuzzing))]
@@ -3018,7 +3056,7 @@ thread_local! {
     /// a grid on this thread ([`NearGrid::insert`]).
     pub(crate) static UNTANGLE_GRIDDED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Test counter: the samples [`untangle`] and [`band_room`] have
-    /// taken on this thread, gridded or not.
+    /// taken on this thread, gridded or read to halve the plane.
     pub(crate) static UNTANGLE_SAMPLED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Test counter: the most samples, and stretches of lanes, that the
     /// lanes of one junction have had held at once on this thread

@@ -19,7 +19,7 @@ use crate::document::mutation::ops::{DefaultsOp, DocMutation, NodeOp, PathOp};
 use crate::document::tests::writer_support::{request, single};
 use crate::document::writer::EditRequest;
 use crate::flow::MAX_LINE_GLYPHS;
-use crate::projection::geometry::UNTANGLE_SAMPLED;
+use crate::projection::geometry::{UNTANGLE_GRIDS, UNTANGLE_SAMPLED};
 use crate::projection::stages::{LINE_LAYS, NODE_READS, VOICE_LAYS};
 use crate::projection::state::{LineState, UnitBody};
 use crate::projection::tests::maps::{ident, kid, kids, load_map, merged, node, text_section};
@@ -358,6 +358,40 @@ fn test_far_line_takes_no_part_in_untangling_along_its_length() {
         "precondition: two whole lines are sampled: {whole}"
     );
     assert_eq!(taken(1_000.0), 0);
+}
+
+/// Where a map lies takes nothing from how its lines are untangled (#424):
+/// of a node with sixty links to nodes 6,000 below it, a round takes at
+/// most half as many samples again 9·10⁸ out, one way or both, as at the
+/// origin. The failing input, run and seen red, is a stretch of samples kept
+/// in every part its points' rounding may reach and not read, the rounding
+/// taken as 10⁻⁵ of where they lie: ten times as many at the first.
+#[test]
+fn test_untangling_takes_no_more_samples_a_round_far_from_the_origin() {
+    let a_round = |x: f32, y: f32| {
+        let at = |x: f32, y: f32| json!({"min_size": [100.0, 50.0], "position": [x, y]});
+        let links: Vec<Value> = (2..62).map(|to| json!({"to": to, "size": 4.0})).collect();
+        let mut nodes = vec![node(1, None, merged(at(x, y), json!({"links": links})))];
+        nodes.extend((0..60).map(|k| {
+            let across = 120.0 * (k as f32 - 30.0);
+            node(k + 2, None, at(x + across, y + 6_000.0))
+        }));
+        UNTANGLE_SAMPLED.set(0);
+        UNTANGLE_GRIDS.set(0);
+        Projected::new(load_map(
+            json!({"defaults": {"far_beyond": 20_000.0}, "nodes": nodes}),
+        ));
+        UNTANGLE_SAMPLED.get() / UNTANGLE_GRIDS.get()
+    };
+    let near = a_round(0.0, 0.0);
+    assert!(near > 1_000_000, "precondition: {near} samples a round");
+    for (x, y) in [(9e8, 0.0), (9e8, 9e8)] {
+        let far = a_round(x, y);
+        assert!(
+            2 * far <= 3 * near,
+            "at ({x}, {y}): {far} samples a round, {near} at the origin"
+        );
+    }
 }
 
 /// What the ends carry (#421): the first words of the node the line leads

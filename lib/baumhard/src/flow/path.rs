@@ -105,7 +105,7 @@ enum Param {
 
 /// A curve in its own frame, in `f64` (#313, #356): what a table's
 /// distances are measured on, and a path's samples are measured along
-/// (`projection::geometry::sample`), so that how far along it a point lies
+/// (`projection::geometry::Samples::along`), so that how far along it a point lies
 /// is the curve's own and never the rounding of coordinates as large as
 /// where it is. One way of measuring a curve in its own frame, for every
 /// curve a path is tabled along.
