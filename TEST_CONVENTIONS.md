@@ -915,11 +915,13 @@ What they hold, in short (each module's docs are the full list):
   structured maps to fewer than half skipped. The engine bounds a
   placement and a frame, never a whole map (#316), which is why the bound
   is the harness's. It bounds the steps of laying glyphs and of
-  untangling, and a directional ring's `.notdef` passes, not the shaping
-  of a projection: every full projection shapes every flow
-  again, and no step counts it (#383). `projection_edits` runs the oracle
-  — the updated layers equal a full projection — after every step of a
-  generated edit sequence: field and structural edits, a rebinding near
+  untangling, a directional ring's `.notdef` passes, and the shaping:
+  every full projection shapes every flow again, so a check holds what it
+  hands the shaper and asks of the faces to a ceiling
+  (`projection_fuzz::MAX_SHAPING`, #383), and a map with a text that could
+  pass it in one shaping is outside the bound. `projection_edits` runs the
+  oracle — the updated layers equal a full projection — after every step
+  of a generated edit sequence: field and structural edits, a rebinding near
   the root, theme and palette changes, transaction stages, undos and
   redos. Both hold every text frame round a rectangle, sharp or rounded,
   to its outline (#400): no ink box a ring is answered as reaches into

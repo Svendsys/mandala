@@ -206,7 +206,9 @@ pub(crate) fn shaped_run(
     // unit keeps that one (`projection::shapes`).
     let mut key = Arc::new(key);
     let shaped = shapes.run(&mut key, |key| {
-        memo::run(key, || Arc::new(shape_run(&flow_spans(&key.spans), 1.0, fonts)))
+        memo::run(key, || {
+            Arc::new(shape_run(&flow_spans(memo::to_shape(&key.spans)), 1.0, fonts))
+        })
     });
     *cache = Some(RunFlow {
         key,
@@ -228,7 +230,12 @@ fn shaped_box(
     let mut key = Arc::new(key);
     let shaped = shapes.boxed(&mut key, |key| {
         memo::boxed(key, || {
-            Arc::new(shape_box(&flow_spans(&key.spans), key.min, key.align, fonts))
+            Arc::new(shape_box(
+                &flow_spans(memo::to_shape(&key.spans)),
+                key.min,
+                key.align,
+                fonts,
+            ))
         })
     });
     *cache = Some(BoxFlow { key, shaped });
@@ -3811,8 +3818,9 @@ fn clearance(inset: f32, gap: f32, (heights, rings): (f32, u32)) -> f32 {
 
 /// Whether a ceiling the fuzz harness sets has cut this thread's check
 /// short: its untangling (`geometry::UNTANGLE_CUT`), a lay of a frame
-/// ([`FRAME_CUT`](crate::flow::FRAME_CUT)) or the lays of its lines
-/// ([`LINE_CUT`](crate::flow::LINE_CUT)). Test and fuzz builds only. O(1).
+/// ([`FRAME_CUT`](crate::flow::FRAME_CUT)), the lays of its lines
+/// ([`LINE_CUT`](crate::flow::LINE_CUT)) or its shaping ([`SHAPE_CEILING`]).
+/// Test and fuzz builds only. O(1).
 #[cfg(any(test, fuzzing))]
 pub(crate) fn cut_short() -> bool {
     [
@@ -3822,6 +3830,26 @@ pub(crate) fn cut_short() -> bool {
     ]
     .into_iter()
     .any(|cut| cut.with(std::cell::Cell::get))
+        || SHAPE_CEILING.get().is_some_and(|most| shaping_counted() > most)
+}
+
+/// What this thread has shaped so far, as [`SHAPE_CEILING`] counts it: the
+/// bytes handed to the shaper and the questions to a face's character map,
+/// of one reading. Test and fuzz builds only. O(1).
+#[cfg(any(test, fuzzing))]
+pub(crate) fn shaping_counted() -> u64 {
+    let work = cosmic_text::shape_work();
+    work.bytes_shaped + work.coverage_probes
+}
+
+#[cfg(any(test, fuzzing))]
+thread_local! {
+    /// The reading of [`shaping_counted`] past which this thread's check is
+    /// cut short (#383): what it read as the check began, and the most the
+    /// check may shape. It needs no mark of its own, since the count only
+    /// grows. `None`, as it is but for a check, cuts nothing. Test and fuzz
+    /// builds only.
+    pub(crate) static SHAPE_CEILING: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(any(test, fuzzing))]
@@ -3878,11 +3906,31 @@ pub(crate) mod memo {
         out
     }
 
+    /// What of a flow's `spans` is shaped: all of them, or none in a fuzz
+    /// harness's check cut short, of which nothing is asserted (#383): what
+    /// a check's flows shape is at most its ceiling and the one shaping, or
+    /// the one lay with its reshapes, that passes it. O(1).
+    pub(crate) fn to_shape<T>(spans: &[T]) -> &[T] {
+        #[cfg(any(test, fuzzing))]
+        if super::cut_short() {
+            return &[];
+        }
+        spans
+    }
+
+    /// Whether an equal key's shaping is shared here: inside `sharing`, but
+    /// for a check cut short, whose flows shape as nothing ([`to_shape`])
+    /// and are no later check's. O(1).
+    #[cfg(test)]
+    fn shares() -> bool {
+        shared::ON.with(|on| on.get()) && !super::cut_short()
+    }
+
     /// The shaping of `key`: `shape`'s, or inside `sharing` an equal
     /// key's.
     pub(crate) fn run(key: &RunKey, shape: impl FnOnce() -> Arc<ShapedRun>) -> Arc<ShapedRun> {
         #[cfg(test)]
-        if shared::ON.with(|on| on.get()) {
+        if shares() {
             let name = format!("{key:?}");
             if let Some(hit) = shared::RUNS.with(|m| m.borrow().get(&name).cloned()) {
                 return hit;
@@ -3960,7 +4008,7 @@ pub(crate) mod memo {
     /// [`run`] for a box.
     pub(crate) fn boxed(key: &BoxKey, shape: impl FnOnce() -> Arc<ShapedBox>) -> Arc<ShapedBox> {
         #[cfg(test)]
-        if shared::ON.with(|on| on.get()) {
+        if shares() {
             let name = format!("{key:?}");
             if let Some(hit) = shared::BOXES.with(|m| m.borrow().get(&name).cloned()) {
                 return hit;

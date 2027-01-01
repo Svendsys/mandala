@@ -234,17 +234,26 @@
 //! glyph steps (`flow::LINE_CEILING`): the line that passes it is laid
 //! whole, and marks the check.
 //!
-//! A check marked by either, or by a frame's lay past
+//! **The shaping ceiling** (#383). Every full projection shapes every flow
+//! again, a section's, a ring's and a path's, and a text in letters the
+//! faces lack is shaped in each of them, or asked of each: 20 sections of
+//! 25,000 such letters took over two minutes in a check, which no step
+//! counts. So the check holds what it shapes to
+//! [`MAX_SHAPING`](crate::projection::tests::projection_fuzz::MAX_SHAPING)
+//! (`stages::SHAPE_CEILING`), read between flows; and so that no one flow
+//! takes the input's time by itself, a map with a text that could pass the
+//! ceiling in one shaping is outside the bound (`most_shaping`), read again
+//! after the check's own edit as the rest of the bound is.
+//!
+//! A check past any of these, or with a frame's lay past
 //! [`FRAME_STEPS_A_LAY`](crate::projection::tests::projection_fuzz::FRAME_STEPS_A_LAY),
 //! is abandoned: what it found is not this map's, so nothing is asserted
-//! of it, it is counted as cut short, and no line is laid any more in what
-//! is left of the projection under way (`stages::memo::laid`). The
+//! of it, it is counted as cut short, and no line is laid any more, nor any
+//! text shaped, in what is left of the projection under way
+//! (`stages::memo::laid`, `stages::memo::to_shape`). The
 //! ceilings and the marks are compiled into test and fuzz builds only
 //! (`cfg(test)`, `cfg(fuzzing)`). The rest of the check is bounded by the
-//! bound above and the engine's own caps, but for shaping: every full
-//! projection shapes every flow again — a section's, a ring's, a path's —
-//! and no step counts it (#383), so what a check's projections spend
-//! shaping text in many faces is not held here.
+//! bound above and the engine's own caps.
 
 use std::cell::Cell;
 use std::sync::OnceLock;
@@ -261,11 +270,9 @@ use crate::document::writer::transaction::TransactionKind;
 use crate::document::writer::ChangeSource;
 use crate::engine::interpolate::Snap;
 use crate::engine::tree::Tree;
-#[cfg(any(test, fuzzing))]
-use crate::flow::tests::flow_fuzz::INPUT_WORK_MICROS;
-use crate::flow::tests::flow_fuzz::{INPUT_STEPS, MAX_FRAME_GLYPHS};
+use crate::flow::tests::flow_fuzz::{INPUT_STEPS, INPUT_WORK_MICROS, MAX_FRAME_GLYPHS};
 use crate::flow::{Rect, LINE_HEIGHT_FACTOR, MAX_PLACED_GLYPHS};
-use crate::font::fallback::DEFAULT_FACE;
+use crate::font::fallback::{fallback_families, DEFAULT_FACE};
 use crate::font::fonts::{AppFont, FontSystemLease, COMPILED_FONT_ID_MAP, MAX_FONT_SIZE_PT};
 use crate::projection::geometry;
 #[cfg(any(test, fuzzing))]
@@ -308,6 +315,44 @@ pub const MAX_UNTANGLE_SAMPLES: usize = 3_000_000;
 /// or fixture takes more than 28,590 in a check, but for the seed it is for
 /// (`many_near_links`).
 pub const MAX_LINE_STEPS: usize = INPUT_STEPS / 4;
+
+/// What a unit of shaping — a byte handed to the shaper, or a question to a
+/// face's character map — costs under the ASan fuzz build, in nanoseconds,
+/// half as much again as the 50 µs measured of the worst text found.
+///
+/// Both are counted because either can be nearly all a text costs while the
+/// other stays small: a letter under more than 16 marks is shaped whole in
+/// every face at every shaping, and many different letters no face draws
+/// are asked of every face and shaped once. Measured as `cargo fuzz run
+/// load_raw` runs a map: 2.5 µs a unit of marked letters, 4.8 of a mixed
+/// text, 18.7 of different undrawn letters. Words of one letter, each a
+/// word or a span the shaper begins anew, cost more a byte than any of
+/// them: 11 to 19 µs in one face, and 50 to 52 where Latin, Hebrew,
+/// Georgian and undrawn letters follow each other in spans of nine weights
+/// (67 to 70 in a process's first input, which is not what a fuzz run
+/// repeats). The worst of them sets the rate.
+const SHAPING_UNIT_NANOS: u64 = 75_000;
+
+/// The most one check of a map may shape, every projection of the check
+/// together, but for the shaping that passes it (`stages::SHAPE_CEILING`,
+/// #383), 50,000: the bytes handed to the shaper, fallback faces included,
+/// and the questions to a face's character map
+/// (`cosmic_text::shape_work()`'s `bytes_shaped` and `coverage_probes`,
+/// added). Past it the check is abandoned as one past
+/// [`MAX_UNTANGLE_SAMPLES`] is. A quarter of one input's share of the
+/// timeout, `flow_fuzz::INPUT_WORK_MICROS`, at `SHAPING_UNIT_NANOS` a
+/// unit, as the lines' is. No seed, shipped map or fixture that reaches no
+/// other ceiling takes more than some 1,600 in a check.
+///
+/// **The ceilings' shares overlap.** Of the 15 s of an input's share, a
+/// frame's lays may take all 15, the lines' 3.75, this 3.75 and the
+/// untangling 1.7, each ceiling at its stated rate: 24.2 s together, 20.5
+/// of them without this one. At the rates measured the same ceilings come
+/// to 9.3 s with a frame, and to 19.1 with a `Repeat` ring that searches
+/// for its push as long as `RING_SEARCH_STEPS` allows. Both sums are
+/// products of a ceiling and a rate: no map that reaches several ceilings
+/// at once was run.
+pub const MAX_SHAPING: u64 = INPUT_WORK_MICROS * 1_000 / SHAPING_UNIT_NANOS / 4;
 
 thread_local! {
     static PROJECTED: Cell<usize> = const { Cell::new(0) };
@@ -387,8 +432,8 @@ fn laid_within(p: &Projected) -> Result<usize, String> {
 /// How many loaded maps [`check_projects`] has projected, how many it
 /// skipped as outside the bound, and how many it abandoned when their
 /// untangling reached [`MAX_UNTANGLE_SAMPLES`], their lines' lays passed
-/// [`MAX_LINE_STEPS`] or a lay of their frame passed
-/// [`FRAME_STEPS_A_LAY`], on this thread: what a fuzz run reports
+/// [`MAX_LINE_STEPS`], their shaping passed [`MAX_SHAPING`] or a lay of
+/// their frame passed [`FRAME_STEPS_A_LAY`], on this thread: what a fuzz run reports
 /// (ruling B7.3), and, since a test runs on a thread of its own, exactly
 /// what a test's own sweep made.
 pub fn projection_counts() -> (usize, usize, usize) {
@@ -406,8 +451,16 @@ fn near(v: Vec2) -> bool {
 
 /// Whether `doc` is inside the projection's work bound (see the module
 /// docs). O(the document), and once a process O(the font system's glyphs)
-/// for `widest_advance`.
+/// for `face_metrics`.
 pub fn within_bound(doc: &Document) -> bool {
+    let tree = doc.tree();
+    // First, since the rest of the bound shapes a directional ring's text.
+    tree.descendants().all(|id| shapes_within(tree, id)) && lies_within(doc)
+}
+
+/// [`within_bound`] but for what its texts shape ([`shapes_within`]), so
+/// that a test of this half is not passed by the other. Costs as it does.
+pub(crate) fn lies_within(doc: &Document) -> bool {
     let tree = doc.tree();
     let arena = tree.arena();
     let mut rings_with_text = 0;
@@ -457,6 +510,100 @@ pub fn within_bound(doc: &Document) -> bool {
     }
     rings_with_text <= 1
 }
+
+/// Whether one shaping of each text the element `id` gives a flow takes at
+/// most [`MAX_SHAPING`], as [`most_shaping`] reckons it: the texts of its
+/// spans one after another, a ring's `vertical` and `corners` with them,
+/// and the content a path's style gives it. A check reads what it has
+/// shaped between flows, so one flow past the ceiling would be shaped in
+/// full before it is cut. A filler and a frame's `sides` are not read:
+/// each is at most [`MAX_ORNAMENT_BYTES`](crate::document::bounds::MAX_ORNAMENT_BYTES).
+/// O(the texts).
+fn shapes_within(tree: &Tree<DocElement>, id: NodeId) -> bool {
+    let arena = tree.arena();
+    let mut text = String::new();
+    for span in id.children(arena) {
+        if let DocElement::Span(span) = arena[span].get() {
+            text.push_str(&span.text);
+        }
+    }
+    if let DocElement::Ring(RingData {
+        directional: Some(directional),
+        ..
+    }) = arena[id].get()
+    {
+        for part in directional
+            .vertical
+            .iter()
+            .chain(directional.corners.iter().flatten())
+        {
+            text.push(' ');
+            text.push_str(part);
+        }
+    }
+    let contents = match arena[id].get() {
+        DocElement::Connector(c) => [&c.path.flow.content, &None],
+        DocElement::Link(l) => [&l.path.flow.content, &None],
+        DocElement::Defaults(d) => [&d.connector.content, &d.link.content],
+        _ => [&None, &None],
+    };
+    let mut contents = contents.into_iter().flatten();
+    most_shaping(&text) <= MAX_SHAPING && contents.all(|text| most_shaping(text) <= MAX_SHAPING)
+}
+
+/// The most [`MAX_SHAPING`] counts of one shaping of `text`, whatever its
+/// spans' faces.
+///
+/// The shaper takes a text word by word, and a word whole in each face it
+/// tries: its first, the fallback families' and then every face there is.
+/// So a word with a character a compiled text face may not draw is reckoned
+/// in every face, whatever that character is, and each such character asked
+/// of every face; any other word at [`PLAIN_BYTE_UNITS`] a byte; and each
+/// line at [`LINE_UNITS`], and the text at [`PLAIN_QUESTIONS`], besides. A
+/// word is taken to end only at a blank between two ASCII letters or
+/// digits, where the line-breaking rules always part it: beside
+/// punctuation they may not. So this is far over what most texts take, and
+/// turned away none of the maps of two one-minute fuzz runs (#383).
+/// O(`text`).
+pub(crate) fn most_shaping(text: &str) -> u64 {
+    let faces = face_metrics().faces;
+    let rounds = 1 + fallback_families().count() as u64 + faces;
+    let plain = |c: char| c.is_ascii_graphic() || matches!(c, ' ' | '\t' | '\n');
+    let word = |word: &str| {
+        let bytes = word.len() as u64;
+        match word.chars().filter(|&c| !plain(c)).count() as u64 {
+            0 => bytes * PLAIN_BYTE_UNITS,
+            odd => bytes * rounds + odd * faces,
+        }
+    };
+    let lines = 1 + text.matches('\n').count() as u64;
+    let (mut most, mut from) = (lines * LINE_UNITS + PLAIN_QUESTIONS, 0);
+    for (at, around) in text.as_bytes().windows(3).enumerate() {
+        if let [before, b' ' | b'\n', after] = around {
+            if before.is_ascii_alphanumeric() && after.is_ascii_alphanumeric() {
+                most += word(&text[from..at + 2]);
+                from = at + 2;
+            }
+        }
+    }
+    most + word(&text[from..])
+}
+
+/// The most [`MAX_SHAPING`] counts of a byte of a word of printable ASCII,
+/// tabs and line breaks: its first face may lack it, as a face of symbols
+/// does, and the next the shaper takes, the default one, draws them all.
+const PLAIN_BYTE_UNITS: u64 = 2;
+
+/// The most questions one shaping asks of those 97 characters: each of the
+/// default face, and once more, as the answers kept of earlier texts are
+/// let go when they are too many. A second time takes more other letters
+/// than a text inside [`MAX_SHAPING`] has.
+const PLAIN_QUESTIONS: u64 = 2 * 97;
+
+/// The most [`MAX_SHAPING`] counts of a line beside its text: the three
+/// bytes of the ellipsis the shaper shapes with every line, in two faces,
+/// and a question of it in each.
+const LINE_UNITS: u64 = 8;
 
 /// The most line height a ring is placed at: its run's, its largest size
 /// times [`LINE_HEIGHT_FACTOR`], every size held to [`MAX_FONT_SIZE_PT`]
@@ -966,9 +1113,8 @@ pub const FRAME_SETUP_STEPS: usize = 8_192;
 /// which a full projection does again and no step counts. It is excluded
 /// since #387: no one face draws its seven scripts, so its side shapings
 /// may pay `.notdef` passes the bound cannot count
-/// (`frame_may_shape_notdef`). That shaping is what a check's projections
-/// cost for every flow, a section's and a path's too, and this bound does
-/// not hold it.
+/// (`frame_may_shape_notdef`). What a check's projections shape, of every
+/// flow, is held by a ceiling of its own, [`MAX_SHAPING`].
 pub const FRAME_STEPS_A_LAY: usize = INPUT_STEPS / RING_LAYS_A_CHECK;
 
 /// The most glyphs the side ornament `sides` of a frame laid by halves may
@@ -1312,6 +1458,10 @@ pub(crate) struct FaceMetrics {
     /// Held once a process with the rest, every mapped code point of every
     /// face: some 57,000 for Unifont alone.
     pub(crate) drawn: Vec<FxHashSet<u32>>,
+    /// How many faces the font system holds, one registered at several
+    /// weights once for each: what the shaper may try for a word
+    /// ([`most_shaping`]).
+    pub(crate) faces: u64,
 }
 
 /// The code points the bound reads as advancing by nothing (the review of
@@ -1544,6 +1694,7 @@ pub(crate) fn face_metrics() -> &'static FaceMetrics {
             family: FxHashMap::default(),
             notdef: f32::INFINITY,
             drawn: Vec::new(),
+            faces: db.faces().count() as u64,
         };
         for face in db.faces() {
             db.with_face_data(face.id, |data, index| {
@@ -1697,9 +1848,9 @@ fn face_advances(data: &[u8], index: u32) -> Option<FaceAdvances> {
 /// The projection properties of a map the loader accepted (see the module
 /// docs): `Ok` when they hold, when the map is outside the bound, when its
 /// untangling reaches [`MAX_UNTANGLE_SAMPLES`], its lines' lays pass
-/// [`MAX_LINE_STEPS`] or a lay of its frame passes [`FRAME_STEPS_A_LAY`],
-/// or when the check's own edit takes it out
-/// of the bound — each skipped, and counted apart.
+/// [`MAX_LINE_STEPS`], its shaping passes [`MAX_SHAPING`] or a lay of its
+/// frame passes [`FRAME_STEPS_A_LAY`], or when the check's own edit takes
+/// it out of the bound — each skipped, and counted apart.
 pub fn check_projects(doc: &Document) -> Result<(), String> {
     if !within_bound(doc) {
         SKIPPED.with(|n| n.set(n.get() + 1));
@@ -1755,14 +1906,16 @@ fn held<R>(check: impl FnOnce() -> R) -> (R, bool) {
 }
 
 /// `check` under the untangling ceiling, [`MAX_UNTANGLE_SAMPLES`], the
-/// lines', [`MAX_LINE_STEPS`], and a frame's, [`FRAME_STEPS_A_LAY`] a lay,
-/// and whether any of them cut it short ([`cut_short`]). The ceilings and
-/// their marks are clear again however `check` ends, by return or by panic.
+/// lines', [`MAX_LINE_STEPS`], the shaping's, [`MAX_SHAPING`], and a
+/// frame's, [`FRAME_STEPS_A_LAY`] a lay, and whether any of them cut it
+/// short ([`cut_short`]). The ceilings and their marks are clear again
+/// however `check` ends, by return or by panic.
 /// Test and fuzz builds only. O(`check`).
 #[cfg(any(test, fuzzing))]
 pub(crate) fn under_ceiling<R>(check: impl FnOnce() -> R) -> (R, bool) {
     use crate::flow::{FRAME_CEILING, FRAME_CUT, LINE_CEILING, LINE_CUT};
     use crate::projection::geometry::{UNTANGLE_CEILING, UNTANGLE_CUT};
+    use crate::projection::stages::{shaping_counted, SHAPE_CEILING};
     /// Clears the ceilings and their marks when it goes.
     struct Clear;
     impl Drop for Clear {
@@ -1773,6 +1926,7 @@ pub(crate) fn under_ceiling<R>(check: impl FnOnce() -> R) -> (R, bool) {
             FRAME_CUT.with(|cut| cut.set(false));
             LINE_CEILING.with(|ceiling| ceiling.set(None));
             LINE_CUT.with(|cut| cut.set(false));
+            SHAPE_CEILING.set(None);
         }
     }
     let _clear = Clear;
@@ -1782,6 +1936,7 @@ pub(crate) fn under_ceiling<R>(check: impl FnOnce() -> R) -> (R, bool) {
     FRAME_CUT.with(|cut| cut.set(false));
     LINE_CEILING.with(|ceiling| ceiling.set(Some(MAX_LINE_STEPS)));
     LINE_CUT.with(|cut| cut.set(false));
+    SHAPE_CEILING.set(Some(shaping_counted() + MAX_SHAPING));
     let checked = check();
     (checked, cut_short())
 }
