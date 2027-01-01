@@ -747,6 +747,19 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
             "test_the_shape_work_bodies_repeat",
             EnumerationIsTheRuntime,
         ),
+        // Every cluster of a table in every compiled face, and a font
+        // system for each text of another: the tables are the runtime
+        // (#456).
+        (
+            "font/tests/face_coverage_tests.rs",
+            "test_no_face_is_passed_over_for_a_cluster_it_draws",
+            EnumerationIsTheRuntime,
+        ),
+        (
+            "font/tests/face_coverage_tests.rs",
+            "test_a_face_with_a_letter_in_another_form_is_not_passed_over",
+            EnumerationIsTheRuntime,
+        ),
         (
             "font/tests/metric_cache_tests.rs",
             "test_glyph_advance_miss_under_held_guard_panics_not_hangs",

@@ -17,9 +17,7 @@ use cosmic_text::fontdb::Weight;
 use cosmic_text::mandala_test_hooks::{letters_kept, passes_over};
 use cosmic_text::{FontSystem, ShapeWork};
 
-use super::shape_work_tests::{
-    family_in, glyph_ids, merging, private_font_system, shaped_in_family, FRAGMENTS,
-};
+use super::shape_work_tests::{family_in, glyph_ids, merging, private_font_system, shaped_in_family};
 use crate::font::fonts::AppFont;
 
 /// Words no compiled face draws whole, a kind of cluster each: letters
@@ -248,9 +246,9 @@ const FOLLOWERS: [&str; 16] = [
 /// No compiled face is passed over for a cluster that face draws
 /// (B76.2): each letter of a few from every script the shaper treats
 /// apart, with each of [`FOLLOWERS`], alone and after U+202E, and each
-/// word of [`FRAGMENTS`], is shaped in each compiled face with no other
-/// held, and where it draws the cluster whole, its character map does not
-/// rule the face out. Held to have said something: most clusters a face
+/// word of `shape_work_tests::FRAGMENTS`, is shaped in each compiled face
+/// with no other held, and where it draws the cluster whole, its character
+/// map does not rule the face out. Held to have said something: most clusters a face
 /// does not draw are passed over.
 ///
 /// Controls, each red: the letters of `stand_ins` left out; a letter's
@@ -267,7 +265,7 @@ fn test_no_face_is_passed_over_for_a_cluster_it_draws() {
     let words: Vec<String> = bases
         .chars()
         .flat_map(|base| FOLLOWERS.map(|follower| format!("{base}{follower}")))
-        .chain(FRAGMENTS.iter().map(ToString::to_string))
+        .chain(super::shape_work_tests::FRAGMENTS.iter().map(ToString::to_string))
         .flat_map(|word| [format!("\u{202e}{word}"), word])
         .collect();
     let (mut drawn, mut passed, mut asked) = (0, 0, 0);
