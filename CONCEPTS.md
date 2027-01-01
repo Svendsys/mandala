@@ -153,8 +153,8 @@ channel the walker routes on, which together are the element's
 state it hands its children (`inherit`, see "Inherited state" below),
 and, for an element type with geometry, its own box
 (`spatial_bounds`). A payload implements
-`Mutation<E>`: one `apply_to(target, inherited)`, plus the shape of
-its builder template. The glyph trees are the first instantiation —
+`Mutation<E>`: one `apply_to(target, inherited)`. The glyph trees are
+the first instantiation —
 `GfxElement` with the `GfxMutation` payload — the document is the
 second ([below](#the-document--document-docelement-dockind)), and
 `util::engine_isolation`'s scan holds the engine to importing nothing
@@ -780,8 +780,7 @@ The `GfxMutation` enum is the sum type covering all of them: two
 flavors each for area and model (field-level `Delta` vs.
 imperative `Command`), plus `Event` (subscriber dispatch) and the
 `Run*` mutations that change a `GlyphRun`. It
-implements the engine's `Mutation<GfxElement>`; its builder template
-is a list of `CellField` slots (`gfx_structs/template.rs`).
+implements the engine's `Mutation<GfxElement>`.
 
 `lib/baumhard/src/gfx_structs/mutator.rs`.
 Each variant boxes its payload to keep the enum compact. Type
@@ -790,7 +789,7 @@ silently ignored per the [`Applicable`](#applicablet) no-panic
 rule; a run mutation at an element of another kind is ignored and
 logged the same way, in every build. `RunSet` is projection-only and
 never authored: it is
-`#[serde(skip)]` and have no JSON spelling, and since only a
+`#[serde(skip)]` and has no JSON spelling, and since only a
 projection bug can land one on the wrong element, that case also trips
 a `debug_assert!`.
 
@@ -1180,35 +1179,26 @@ zoom window snap.
 `lib/baumhard/src/engine/interpolate.rs`; `Interpolable for
 GfxElement` in `lib/baumhard/src/gfx_structs/element.rs`.
 
-### Mutator builder DSL — `MutatorNode`, `BuildContext`, `Repeat`, runtime holes
+### The mutator AST — `MutatorNode`, `InstructionSpec`, `build`
 
-A serde-friendly AST (`MutatorNode<E, M>`) that compiles
-to a `MutatorTree<E, M>`, with a `BuildContext` for runtime value
-injection.
+A serde-friendly AST (`MutatorNode<E, M>`) that compiles to a
+`MutatorTree<E, M>`: how a mutator is written in JSON.
 
-Declaring mutators by hand as a `GfxMutatorTree` is fine for Rust
-code but hostile to JSON authoring. The builder DSL solves this:
-authors write `MutatorNode` in JSON (the shape is nearly identical
-to `Mutator` but serializable and with `Repeat` for "N consecutive
-channels with the same template"), and the builder walks the AST
-with a `BuildContext` to resolve runtime values (counts, templates,
-dynamically-chosen mutations) into a concrete tree ready for
-`walk_tree_from`. This is the seam
-[the mutation framework](#4-the-mutation-framework) attaches to.
+A `MutatorTree` lives in an arena, which Rust code fills node by node
+and nobody would write by hand in a file. A `MutatorNode` nests its
+children in place and says the rest as the tree's own nodes do.
+[An edit's `mutator`](#edits--editdef-reach-target-the-edit-funnel) is
+one, over the document's mutations.
 
 `lib/baumhard/src/engine/builder/`. The AST:
-`MutatorNode::{Void, Single, Macro, Instruction, Repeat}`, each naming
-the `kind` half of its key beside its channel. The
-indirection enums `ChannelSrc` and `CountSrc` have a `Literal`
-variant (inline) and a `SectionIndex` or `Runtime(String)` variant;
-`MutationSrc` is a payload `Template` resolved per `Repeat`
-iteration, a `Runtime(String)` mutation, or `None`; the runtime
-ones consult the `BuildContext` trait at build time.
-`build(ast, context)` returns a `MutatorTree<E, M>` — children inserted
-in key order — with `Repeat` expanded to N children of its kind on
-consecutive channels, or a `BuildError` for a shape no mutator tree
-can express (a root `Repeat`, a `Repeat` template of another kind, a
-`SpatialDescend` for an element type with no geometry, …).
+`MutatorNode::{Void, Single, Macro, Instruction}`, each naming the
+`kind` half of its key beside its channel; an `Instruction` holds an
+`InstructionSpec`, one of the three control flows or
+`RepeatWhileAlwaysTrue` for a predicate that holds everywhere.
+`build(ast)` returns a `MutatorTree<E, M>`, children inserted in key
+order, or a `BuildError` for a shape no mutator tree can express (a
+`SpatialDescend` for an element type with no geometry, a node past what
+the tree takes).
 
 ### Font system — `FONT_SYSTEM`, `AppFont`, `attrs_list_from_regions`, `RegionFamilies`, `rich_text_spans_from_regions`
 
@@ -1657,9 +1647,10 @@ macros (`Verb` step) invoke them; they replace the map- and node-level
 macro tiers, which could run console lines from a map someone sent.
 
 - **The definition** (`VerbDef`) is an id, a name and its `Step`s, of
-  five kinds and no other — `Present` and `Stop` (the map's own
-  presentations), `Edit` (the map's own edits, by id), `Wait` and
-  `Verb` (another of the map's verbs, inline). That closed set is the
+  six kinds and no other — `Present` and `Stop` (the map's own
+  presentations), `Edit` (the map's own edits, by id), `Theme` (a
+  variant of the map's theme, made the active one), `Wait` and `Verb`
+  (another of the map's verbs, inline). That closed set is the
   sandbox (§11.3): nothing a verb can spell reaches a console line, an
   Action, a file or the process. The load holds every name to the map's
   own lists, the calls to an acyclic graph at most eight verbs deep,
@@ -1671,8 +1662,8 @@ macro tiers, which could run console lines from a map someone sent.
   longer has is skipped with a warning (D27), and its id is never given
   to a new node while a verb names it (D32, `ids::idents_named_by`).
 - **A run** (`verb::run`) is the verb, its `self`, where it is in its
-  steps and the time it has reached; `present`, `stop`, `edit` and
-  `verb` steps run at once, a `wait` suspends it, and the frame
+  steps and the time it has reached; `present`, `stop`, `edit`, `theme`
+  and `verb` steps run at once, a `wait` suspends it, and the frame
   (`app::animation::tick`) resumes it at the time the wait ends, so a
   run is deterministic on a virtual clock. A **held** run — a hover's —
   is kept until the pointer leaves the node: then its remaining steps
@@ -2180,8 +2171,7 @@ Two element types use it: the glyph trees (`GfxElement`, with
 `GfxMutation`) and the document (`DocElement`, with `DocMutation`).
 
 The glyph vocabulary — commands, deltas and glyph-run mutations — and
-the `MutatorNode` AST that carries it, with runtime holes a
-`BuildContext` fills, are kept (D24) and published in
+the `MutatorNode` AST that carries it are kept (D24) and published in
 [`format/mutations.md`](./format/mutations.md). Nothing in a
 `.mandala.json` holds a `GfxMutation` in that spelling: an **edit**
 changes the map in the document's vocabulary
