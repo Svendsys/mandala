@@ -11,15 +11,18 @@ use serde_json::{json, Value};
 
 use crate::arena::NodeId;
 use crate::document::element::DocKind;
+use crate::document::format::load;
+use crate::document::ids::NodeIdent;
 use crate::document::mutation::compose;
 use crate::document::mutation::ops::{DocMutation, SpanOp};
-use crate::document::tests::writer_support::{place, request, single};
+use crate::document::tests::writer_support::{place, request, saved, single};
 use crate::document::values::Anchor;
 use crate::document::writer::EditRequest;
 use crate::projection::geometry::Room;
 use crate::projection::state::{LineState, UnitBody};
 use crate::projection::tests::maps::{ident, kid, kids, load_map, node};
 use crate::projection::tests::support::Projected;
+use crate::projection::tests::voice_tests::voices;
 use crate::projection::tests::word_fan_tests::{inks, over};
 
 /// How two nodes stand to each other: where node 2 is from node 1, and the
@@ -659,4 +662,93 @@ fn test_projection_a_lone_line_of_words_draws_as_before() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Where each line of `p` is drawn, every node's in the order the file has
+/// them: the curves it runs along, and its words' places where it is a far
+/// line, which has none.
+fn drawn(p: &Projected) -> Vec<String> {
+    let nodes = (1..=4).filter_map(|id| p.doc.node_by_ident(NodeIdent(id)));
+    let lines = nodes.flat_map(|node| {
+        let of = |kind| kids(&p.doc, node, kind);
+        of(DocKind::Connector).into_iter().chain(of(DocKind::Link))
+    });
+    lines
+        .map(|id| match state(p, id).path.as_slice() {
+            [] => format!("{:?}", voices(p, id).map(|v| (v.words, v.beats))),
+            path => format!("{path:?}"),
+        })
+        .collect()
+}
+
+/// Lines between the same two nodes keep their places over a save and a load
+/// (#453): which of them lies on which side hangs on the file alone, not on
+/// which was made first. Node 2 has a link each way with node 1 before it is
+/// moved under node 1, whose connector to it is then the youngest line and
+/// the first in the file; and so near and far, as a weave, and after a link
+/// more, an undo and a redo.
+#[test]
+fn test_projection_lines_of_a_pair_keep_their_places_over_a_reload() {
+    let mut wrong = Vec::new();
+    for (away, far, crossings) in [(500.0, false, 0), (500.0, false, 2), (1500.0, true, 0)] {
+        for turn in 0..8 {
+            let at = Vec2::from_angle(turn as f32 * TAU / 8.0 + 0.2) * away;
+            let link = |to: u32, text: &str| json!({"to": to, "size": 17.0, "far": far, "crossings": crossings, "spans": [{"text": text}]});
+            let fields = |at: Vec2, links: Value| json!({"min_size": [120.0, 80.0], "position": at.to_array(), "links": links});
+            let mut p = Projected::new_shared(load_map(json!({ "nodes": [
+                node(1, None, fields(Vec2::ZERO, json!([link(2, "the first day ")]))),
+                node(2, None, fields(at, json!([link(1, "joy and gladness ")]))),
+            ] })));
+            let [one, two] = [1, 2].map(|id| ident(&p.doc, id));
+            let before = drawn(&p);
+            let under = compose::reparent(&p.doc, &[two], one).unwrap();
+            p.apply(EditRequest::new(under, "reparent")).unwrap();
+            let mut agrees = |p: &Projected, what: &str| {
+                let again = Projected::new_shared(load(&saved(&p.doc)).unwrap());
+                if drawn(p) != drawn(&again) {
+                    wrong.push(format!("{away} {crossings} {turn} {what}"));
+                }
+            };
+            agrees(&p, "reparent");
+            assert_ne!(
+                drawn(&p),
+                before,
+                "{away} {crossings} {turn}: three lines stand otherwise"
+            );
+            p.doc.undo();
+            p.sync_and_discard();
+            assert_eq!(drawn(&p), before, "{away} {crossings} {turn}");
+            p.doc.redo();
+            p.sync_and_discard();
+            agrees(&p, "redo");
+            let more = compose::connect(&p.doc, &[one], two, far).unwrap();
+            p.apply(EditRequest::new(more, "connect")).unwrap();
+            agrees(&p, "connect");
+            p.check()
+                .unwrap_or_else(|e| panic!("{away} {crossings} {turn}: {e}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// So do two far lines that leave a node in one direction, where the one that
+/// the file has first keeps its way and the other leans (#453): here node 2's,
+/// made after node 3's.
+#[test]
+fn test_projection_far_lines_in_one_direction_keep_their_places_over_a_reload() {
+    let fields = |x: f32, text: &str, links: Value| json!({"min_size": [120.0, 80.0], "position": [x, 0.0], "links": links, "sections": [{"spans": [{"text": text}]}]});
+    let back = json!([{"to": 1, "far": true}]);
+    let mut p = Projected::new_shared(load_map(json!({ "nodes": [
+        node(1, None, fields(0.0, "the trunk", json!([]))),
+        node(2, None, fields(1500.0, "the near one", json!([]))),
+        node(3, None, fields(3000.0, "the one behind", back)),
+    ] })));
+    let [one, two] = [1, 2].map(|id| ident(&p.doc, id));
+    let link = compose::connect(&p.doc, &[two], one, true).unwrap();
+    p.apply(EditRequest::new(link, "connect")).unwrap();
+    p.check().unwrap();
+    let again = Projected::new_shared(load(&saved(&p.doc)).unwrap());
+    let said = drawn(&p);
+    assert_ne!(said[0], said[1]);
+    assert_eq!(said, drawn(&again));
 }

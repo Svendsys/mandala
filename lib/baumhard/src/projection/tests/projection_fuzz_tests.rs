@@ -1489,13 +1489,15 @@ fn test_the_bound_reads_no_less_reach_than_the_projection_grows_an_outline_by() 
 /// `copies` of the first seed's map (`line_link_beside_connector_1`), a
 /// flower for the keycap no compiled face holds, side by side, 3,000
 /// apart: a node 5,182.7 above its two children, with a link at the
-/// default link size to one of them, beside its connector.
+/// default link size to one of them, beside its connector. The link lays its
+/// text once, so that a check reaches the ceiling on its untangling before
+/// that on its lines' glyphs (`MAX_LINE_STEPS`), however the line bends.
 fn seed_copies(copies: u32) -> crate::document::ids::Document {
     let mut nodes = Vec::new();
     for k in 0..copies {
         let (x, id) = (3000.0 * k as f64 - 3000.0, 10 * k + 10);
         nodes.push(json!({"id": id, "position": [x, 5182.7446],
-            "links": [{"to": id + 7}]}));
+            "links": [{"to": id + 7, "fit": "once"}]}));
         nodes.push(json!({"id": id + 7, "parent": id, "position": [x, 0.0],
             "sections": [{"channel": 2, "spans": [{"text": "🌸", "size": 12.5}]}, {"channel": 3}, {"channel": 3}]}));
         nodes.push(

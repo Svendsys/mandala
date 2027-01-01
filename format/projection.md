@@ -202,7 +202,9 @@ node to the node it leads to.
 - **Lines side by side.** Two or more paths between the same two sides of
   the same two nodes, whichever node each starts from, run as one band.
   They leave each node fanned as above, in one order at the one and its
-  reverse at the other, so none crosses another; then each eases over to
+  reverse at the other, so none crosses another: the order in which the
+  file has the nodes that hold them, by id, and each node's lines, its
+  connector first, whatever edits made them. Then each eases over to
   its place beside the way a path alone would take, and keeps to it until
   it nears the other node. The band lies evenly to both sides of that way.
   Between two neighbors in it there is air of twice the height of the

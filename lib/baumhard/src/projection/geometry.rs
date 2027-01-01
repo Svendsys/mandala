@@ -77,7 +77,8 @@ const NARROWED: f32 = 0.5;
 const NARROW: f32 = 15.0 * std::f32::consts::PI / 180.0;
 
 /// And the step it narrows to after that, before a path leaves away from the
-/// half where it goes: one at which two paths only just part.
+/// half where it goes: one at which two paths only just part. A fan that holds
+/// a line of words narrows to neither: its letters need [`NARROWED`].
 const CLOSE: f32 = 5.0 * std::f32::consts::PI / 180.0;
 
 /// How much of the way to its other end a path turns out toward it that has
@@ -273,10 +274,12 @@ fn held_out(step: f32, widest: f32, clear: f32) -> f32 {
 /// little as gives every path one (#453): its step, to [`NARROWED`] of it or
 /// [`NARROW`]; the ranges, which reach up to twice as far out toward where
 /// the paths go; its step again, to [`CLOSE`]; and only then the normal, which
-/// the paths step past alike. Within that, each stands as near its place in
-/// the even fan as it can, or its own `lean`, where that is further the way it
-/// goes; where one leans past the cap, the even fan opens on that side as
-/// far, and the paths between with it.
+/// the paths step past alike. With a line of words in it, whose letters run
+/// into a path any nearer, its step stays at [`NARROWED`] of it. Within that,
+/// each stands as near its place in the even fan as it can, or its own
+/// `lean`, where that is further the way it goes; where one leans past the
+/// cap, the even fan opens on that side as far, and the paths between with
+/// it.
 ///
 /// Where neighbors stand nearer than the widest spread, their first glyphs
 /// are held out from the point to where they clear each other and no
@@ -432,7 +435,9 @@ pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, f32)> {
     // after the other, each as little as it takes: a step of the even fan's
     // share, how far a path turns out toward where it goes, a step so narrow
     // that two lines only just part, and at last the half it goes to.
-    let (narrow, close) = ((even * NARROWED).min(NARROW), (even * NARROWED).min(CLOSE));
+    // Lines of words keep that share, at which their letters clear each other.
+    let share = even * NARROWED;
+    let [narrow, close] = [NARROW, CLOSE].map(|step| if words { share } else { share.min(step) });
     let given = |gives: f32| {
         let [first, out, second, back] = [0.0, 1.0, 2.0, 3.0].map(|from| (gives - from).clamp(0.0, 1.0));
         let step = even - (even - narrow) * first - (narrow - close) * second;
@@ -1014,7 +1019,7 @@ pub(crate) const MAX_WOVEN: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Weave {
     /// Which of the band's lines it is, from the left of the way from the
-    /// node of the lower id to the other, and how many there are.
+    /// node of the lower ident to the other, and how many there are.
     pub(crate) line: usize,
     pub(crate) of: usize,
     /// How often each two of them cross.

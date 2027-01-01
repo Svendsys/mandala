@@ -409,7 +409,7 @@ pub(crate) struct Fanned {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Banded {
     /// How far beside the middle it runs, positive to the right of the way
-    /// from the node of the lower id to the other, seen on the screen: with
+    /// from the node of the lower ident to the other, seen on the screen: with
     /// the least air between the band's lines, and with all of it.
     pub(crate) aside: [f32; 2],
     /// What the other paths at this end's node leave the band
@@ -450,6 +450,8 @@ pub(crate) type JunctionKey = (NodeId, Option<crate::document::values::Anchor>);
 pub(crate) struct Attach {
     /// The node.
     pub(crate) node: NodeId,
+    /// Its ident, which the map's file has: what the way of a band is told by.
+    pub(crate) ident: crate::document::ids::NodeIdent,
     /// The side, never [`Anchor::Auto`].
     pub(crate) side: crate::document::values::Anchor,
     /// Whether the side was found, not set: a far line's voice is bound to
