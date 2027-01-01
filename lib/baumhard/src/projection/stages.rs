@@ -3426,13 +3426,7 @@ fn usable(v: f32) -> f32 {
 /// ends' shares of its handles. What `line_place` lays it along, and what
 /// the voices at its nodes keep clear of (#421). O(its control
 /// points).
-pub(crate) fn line_curves(
-    start: &Attach,
-    end: &Attach,
-    fans: [Fanned; 2],
-    via: &[Vec2],
-    straight: bool,
-) -> Vec<Curve> {
+fn line_curves(start: &Attach, end: &Attach, fans: [Fanned; 2], via: &[Vec2], straight: bool) -> Vec<Curve> {
     line_way(start, end, fans, via, straight).0
 }
 
@@ -3730,7 +3724,7 @@ impl LineState {
 /// whose text has a gap to pitch it at (`pattern_gap`). Any other body is
 /// laid along its path as its fit says (`place_on_open`), which the
 /// projection's work bound reads (#387). O(its glyphs).
-pub(crate) fn laid_pitched(input: &ShapedRun, resolved: &crate::document::resolve::ResolvedPath) -> bool {
+fn laid_pitched(input: &ShapedRun, resolved: &crate::document::resolve::ResolvedPath) -> bool {
     resolved.fit == FitMode::Repeat && pattern_gap(input, resolved.spacing).is_some()
 }
 

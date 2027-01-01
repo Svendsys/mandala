@@ -516,8 +516,10 @@ pub(crate) fn lies_within(doc: &Document) -> bool {
 /// spans one after another, a ring's `vertical` and `corners` with them,
 /// and the content a path's style gives it. A check reads what it has
 /// shaped between flows, so one flow past the ceiling would be shaped in
-/// full before it is cut. A filler and a frame's `sides` are not read:
-/// each is at most [`MAX_ORNAMENT_BYTES`](crate::document::bounds::MAX_ORNAMENT_BYTES).
+/// full before it is cut. A filler and a frame's `sides` are not read. One
+/// of undrawn letters may pass the ceiling by itself too, but is at most
+/// [`MAX_ORNAMENT_BYTES`](crate::document::bounds::MAX_ORNAMENT_BYTES): with
+/// 180 faces that takes about 64,000, and the check is cut right after it.
 /// O(the texts).
 fn shapes_within(tree: &Tree<DocElement>, id: NodeId) -> bool {
     let arena = tree.arena();
@@ -559,12 +561,13 @@ fn shapes_within(tree: &Tree<DocElement>, id: NodeId) -> bool {
 /// So a word with a character a compiled text face may not draw is reckoned
 /// in every face, whatever that character is, and each such character asked
 /// of every face; any other word at [`PLAIN_BYTE_UNITS`] a byte; and each
-/// line at [`LINE_UNITS`], and the text at [`PLAIN_QUESTIONS`], besides. A
-/// word is taken to end only at a blank between two ASCII letters or
-/// digits, where the line-breaking rules always part it: beside
-/// punctuation they may not. So this is far over what most texts take, and
-/// turned away none of the maps of two one-minute fuzz runs (#383).
-/// O(`text`).
+/// line at [`LINE_UNITS`], each two ASCII punctuation marks side by side at
+/// [`PROBE_UNITS`], and the text at [`PLAIN_QUESTIONS`], besides. A word is
+/// taken to end only at a blank between two ASCII letters or digits, where
+/// the line-breaking rules always part it: beside punctuation they may not.
+/// So this is far over what most texts take, and turned away none of the
+/// 909 maps the rest of the bound admitted in a minute of each fuzz target
+/// (#383). O(`text`).
 pub(crate) fn most_shaping(text: &str) -> u64 {
     let faces = face_metrics().faces;
     let rounds = 1 + fallback_families().count() as u64 + faces;
@@ -577,7 +580,10 @@ pub(crate) fn most_shaping(text: &str) -> u64 {
         }
     };
     let lines = 1 + text.matches('\n').count() as u64;
-    let (mut most, mut from) = (lines * LINE_UNITS + PLAIN_QUESTIONS, 0);
+    let marks = |two: &&[u8]| two.iter().all(u8::is_ascii_punctuation);
+    let probes = text.as_bytes().windows(2).filter(marks).count() as u64;
+    let besides = lines * LINE_UNITS + probes * PROBE_UNITS + PLAIN_QUESTIONS;
+    let (mut most, mut from) = (besides, 0);
     for (at, around) in text.as_bytes().windows(3).enumerate() {
         if let [before, b' ' | b'\n', after] = around {
             if before.is_ascii_alphanumeric() && after.is_ascii_alphanumeric() {
@@ -593,6 +599,13 @@ pub(crate) fn most_shaping(text: &str) -> u64 {
 /// tabs and line breaks: its first face may lack it, as a face of symbols
 /// does, and the next the shaper takes, the default one, draws them all.
 const PLAIN_BYTE_UNITS: u64 = 2;
+
+/// The most [`MAX_SHAPING`] counts of two ASCII punctuation marks side by
+/// side, beside their words: where a line may break between them, the
+/// shaper (`ShapeSpan::build`) shapes the two once more, in the first face
+/// alone, to see whether they are a ligature. It does so for no other two
+/// characters, and for these whether a line may break there is not read.
+const PROBE_UNITS: u64 = 2;
 
 /// The most questions one shaping asks of those 97 characters: each of the
 /// default face, and once more, as the answers kept of earlier texts are

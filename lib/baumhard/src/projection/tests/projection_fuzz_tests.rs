@@ -2228,16 +2228,18 @@ fn test_a_map_whose_shaping_passes_its_ceiling_is_abandoned_and_counted() {
 /// **No shaping of a text takes more than the bound reckons** (#383,
 /// `most_shaping`), as a run or a box, its first face one that draws most
 /// of it or one that draws next to none, no answer kept: words one face
-/// draws, many short lines, words in scripts of several, letters no face
-/// draws, letters under more marks than an answer is kept for, and such a
-/// cluster making the shaper take the whole of a long word, or of what
-/// punctuation and a blank join to it, in every face.
+/// draws, many short lines, punctuation the shaper looks for ligatures in,
+/// words in scripts of several, letters no face draws, letters under more
+/// marks than an answer is kept for, and such a cluster making the shaper
+/// take the whole of a long word, or of what punctuation and a blank join
+/// to it, in every face.
 ///
 /// Controls, each run and seen red: a word's plain bytes reckoned once
 /// beside a cluster that is not; a blank beside punctuation ending a word;
 /// the questions left out; the fallback families, which the shaper takes
 /// twice, left out; a plain byte reckoned once; the questions of the plain
-/// letters left out; and a line's ellipsis left out.
+/// letters left out; a line's ellipsis left out; and the ligature probes left
+/// out, or reckoned at one a mark.
 #[test]
 fn test_no_text_shapes_for_more_than_the_bound_reckons() {
     use crate::document::values::Align;
@@ -2259,6 +2261,8 @@ fn test_no_text_shapes_for_more_than_the_bound_reckons() {
         ("ASCII words", "a line of words, 12 (or so) ".repeat(20)),
         ("words of one letter", "a 1 ".repeat(100)),
         ("punctuation", "( ! ) - \" ".repeat(50)),
+        ("ligature probes", "-#".repeat(12_400)),
+        ("a probe a letter", "$".repeat(300)),
         ("tabs and breaks", "a\tb\nc\t\t(\n\nd ".repeat(20)),
         ("lines", "a\n\n".repeat(100)),
         ("controls", (1..32).filter_map(char::from_u32).collect()),
