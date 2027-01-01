@@ -4851,12 +4851,12 @@ fn test_flow_structured_finding_a_letter_owed_nothing_is_held_touching_or_just_p
 
 /// The frame placement property's excuse (#333, review 5834654837): a
 /// glyph the rasterizer draws nothing for may be left unplaced only where
-/// its line lays no ink round it. In a frame of `aaaa`, U+10FFFE, `aaaa`,
+/// its line lays no ink round it. In a frame of `aaaa#aaaa`, in African,
 /// laid `Spread`, it is placed between two inks of its line, and the
 /// placement holds; with its `PlacedGlyph` dropped, the property finds it
-/// ("glyph 4 was not placed"). In a frame whose second line is U+10FFFE
+/// ("glyph 4 was not placed"). In a frame whose second line is `#`
 /// three times and nothing that draws, the line is not laid, and the
-/// placement holds with its glyphs unplaced. Precondition: U+10FFFE draws
+/// placement holds with its glyphs unplaced. Precondition: `#` draws
 /// nothing here, and its line's glyphs are not placed.
 ///
 /// Control: the excuse as it was, every glyph that draws nothing
@@ -4866,7 +4866,8 @@ fn test_flow_structured_finding_a_letter_owed_nothing_is_held_touching_or_just_p
 fn test_the_frame_placement_property_excuses_only_a_glyph_its_line_lays_no_ink_round() {
     use crate::document::values::{FitMode, Percent, Shape};
     use crate::flow::tests::flow_fuzz::check_frame_placement;
-    use crate::flow::tests::halves_tests::frame_with;
+    use crate::flow::tests::halves_tests::frame_in;
+    use crate::flow::tests::support::UNDRAWN_FACE;
     use crate::flow::{outline, Rect, RingLayout};
     let shape = outline(
         Rect::new(Vec2::ZERO, Vec2::new(400.0, 200.0)),
@@ -4874,16 +4875,26 @@ fn test_the_frame_placement_property_excuses_only_a_glyph_its_line_lays_no_ink_r
             radius: Percent::new(30),
         },
     );
-    let lay = |text: &str| frame_with(text, 24.0, &shape, &FitMode::Spread, &RingLayout::whole(), true);
+    let lay = |text: &str| {
+        frame_in(
+            UNDRAWN_FACE,
+            text,
+            24.0,
+            &shape,
+            &FitMode::Spread,
+            &RingLayout::whole(),
+            true,
+        )
+    };
     // Laid first: a frame's lay takes the font lock, which the checks
     // below hold.
-    let (run, placed, trace) = lay("aaaa\u{10FFFE}aaaa");
-    let (run2, placed2, trace2) = lay("aaaa aaaa\n\u{10FFFE}\u{10FFFE}\u{10FFFE}");
+    let (run, placed, trace) = lay("aaaa#aaaa");
+    let (run2, placed2, trace2) = lay("aaaa aaaa\n###");
     let undrawn = run
         .glyphs
         .iter()
         .position(|g| g.bytes.start == 4)
-        .expect("U+10FFFE is shaped");
+        .expect("`#` is shaped");
     let laid = run.layout_glyphs().nth(undrawn).cloned().expect("it is laid out");
     let mut lease = crate::font::fonts::FontSystemLease::new("flow fuzz tests");
     let draws = crate::flow::tests::support::raster_box(lease.fonts(), &laid, 16.0).is_some();
@@ -4899,7 +4910,7 @@ fn test_the_frame_placement_property_excuses_only_a_glyph_its_line_lays_no_ink_r
         .all(|&k| placed2.glyphs.iter().all(|g| g.glyph as usize != k));
     let lone_held = check_frame_placement(&run2, &placed2, (true, &trace2), "a line of nothing", &mut lease);
     drop(lease);
-    assert!(!draws, "precondition: U+10FFFE draws nothing here");
+    assert!(!draws, "precondition: `#` draws nothing here");
     assert_eq!(held, Ok(()), "the placement holds");
     assert!(
         found

@@ -91,6 +91,11 @@ impl Font {
         self.data.data.data()
     }
 
+    /// MANDALA PATCH (V1-B76, #456): the font's tables.
+    pub(crate) fn font_ref(&self) -> Option<FontRef<'_>> {
+        FontRef::from_index(self.data(), self.data.index).ok()
+    }
+
     /// MANDALA PATCH (V1-B76, #456): whether the face's character map may
     /// give `letter` a glyph when harfrust reads it, and `false` only when
     /// it surely gives none (`coverage`): harfrust reads one subtable, and
@@ -100,7 +105,7 @@ impl Font {
     pub(crate) fn maps(&self, (c, selector): (char, Option<char>)) -> bool {
         const MISSING: GlyphId = GlyphId::new(0);
         let c = u32::from(c);
-        let Ok(cmap) = FontRef::from_index(self.data(), self.data.index).and_then(|font| font.cmap()) else {
+        let Some(Ok(cmap)) = self.font_ref().map(|font| font.cmap()) else {
             return false;
         };
         // Whether a subtable keyed by Unicode was read. harfrust reads a

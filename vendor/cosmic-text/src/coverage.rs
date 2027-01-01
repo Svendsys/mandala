@@ -14,8 +14,8 @@
 //! that is passed over. Any other face shapes the run as published, and
 //! its shaping decides. So the faces shaped in, and the order of them, are
 //! the published loop's with some left out that would have changed
-//! nothing, and the run is drawn as it was. This rests on one property of
-//! fonts: none turns the missing glyph into a glyph that draws.
+//! nothing, and the run's glyphs are the published loop's. This rests on
+//! one property of fonts: none turns the missing glyph into a glyph that draws.
 //!
 //! **Each face is asked about each letter once** ([`Coverage`]), and the
 //! answer kept with the font system that holds the faces.
@@ -237,6 +237,7 @@ fn cluster(text: &str) -> &str {
 #[cfg(feature = "swash")]
 mod letters {
     use super::{Letter, Vec};
+    use crate::notdef::is_ignorable;
     use alloc::vec;
     use swash::text::{Category, Codepoint as _};
 
@@ -283,14 +284,6 @@ mod letters {
 
     fn is_variation_selector(c: char) -> bool {
         matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
-    }
-
-    /// Whether harfrust draws nothing for `c` where a face lacks it.
-    fn is_ignorable(c: char) -> bool {
-        matches!(c, '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{17B4}'..='\u{17B5}' | '\u{180B}'..='\u{180F}'
-            | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}'
-            | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFF0}'..='\u{FFF8}'
-            | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}')
     }
 
     /// The canonical composition of `a` and `b`.

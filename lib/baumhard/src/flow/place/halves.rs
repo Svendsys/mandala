@@ -1451,7 +1451,7 @@ fn middle(b: (Vec2, Vec2)) -> Vec2 {
 /// and its side ornament, step by. A glyph with no outline that is drawn
 /// all the same — a bitmap emoji — is inked as its box, its advance by
 /// the line height, so a line keeps it and steps it like any other
-/// letter; one that draws nothing — a `.notdef` whose outline is empty,
+/// letter; one that draws nothing — a glyph whose outline is empty,
 /// a face that is not loaded — has no ink, and a line steps it by its
 /// advance alone.
 ///

@@ -29,6 +29,10 @@
 //!   ([`ShapeBuffer`]) until its faces change. A face whose map rules
 //!   every such cluster out is passed over, and the loop stops when it is
 //!   known that no face draws any of them.
+//! - **A letter no face has is seen** ([`notdef`](crate::notdef),
+//!   V1-B76.6, #456). Where the face a missing letter is left in draws
+//!   nothing for it, the published shaper leaves a gap or nothing at all.
+//!   Here the default face's box is laid, at its advance.
 //! - **A line can take another's shaping at other sizes**
 //!   ([`ShapeLine::with_sizes_of`], [`BufferLine::adopt_shape`](crate::BufferLine::adopt_shape)), so a
 //!   text rescaled is laid out again without being shaped again.
@@ -1021,6 +1025,15 @@ fn shape_run(
     }
     */
 
+    // MANDALA PATCH (V1-B76.6, #456): a letter no face has is seen.
+    crate::notdef::box_unseen(
+        &mut glyphs[glyph_start..],
+        font_system,
+        line,
+        attrs_list,
+        start_run..end_run,
+    );
+
     // Restore the scripts buffer.
     font_system.shape_buffer.scripts = scripts;
 }
@@ -1225,7 +1238,8 @@ fn shape_skip_glyphs(
     );
 }
 
-fn override_fake_italic(
+// MANDALA PATCH (V1-B76.6, #456): published private; `notdef` asks it.
+pub(crate) fn override_fake_italic(
     cache_key_flags: CacheKeyFlags,
     font: &Font,
     attrs: &Attrs,

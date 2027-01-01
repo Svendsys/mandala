@@ -822,7 +822,7 @@ pub(crate) const PLAIN_TESTS: &[(&str, &str, PlainShape)] = {
         ),
         (
             "flow/tests/shape_tests.rs",
-            "test_flow_shape_a_glyph_no_face_draws_has_no_ink",
+            "test_flow_shape_a_glyph_that_draws_nothing_has_no_ink",
             CannotCompileIntoTheLibrary,
         ),
         (

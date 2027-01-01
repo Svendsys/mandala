@@ -1617,7 +1617,7 @@ pub fn measure_glyph_ink_bounds(
 /// the image the renderer asks for it — its color outline, else its color
 /// bitmap, else its outline (`SwashCache::get_image_uncached`) — covers a
 /// pixel. What tells a glyph with no outline that is drawn all the same,
-/// a bitmap emoji, from one that draws nothing: a `.notdef` whose outline
+/// a bitmap emoji, from one that draws nothing: a glyph whose outline
 /// is empty, a face that is not loaded (#333).
 ///
 /// Asked at the glyph's face, id, weight and flags, whatever size it is

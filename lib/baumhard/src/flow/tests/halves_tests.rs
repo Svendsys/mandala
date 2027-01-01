@@ -17,9 +17,9 @@ use crate::flow::path::ArcPath;
 use crate::flow::place::halves::Looks;
 use crate::flow::place::halves::{end_seam, halves_seam, room_seam, side_floor_seam, track_seam};
 use crate::flow::place::{place_lines, place_on_closed_traced, Trace, INK_TOLERANCE, MIN_TABLE_SPACING};
-use crate::flow::tests::support::{real_run, style, with_fonts};
+use crate::flow::tests::support::{real_run, style, style_in, with_fonts, FACE, UNDRAWN, UNDRAWN_FACE};
 use crate::flow::{outline, Outline, PlacedGlyph, PlacedRun, Rect, RingLayout, ShapedRun, FILLER_SPAN};
-use crate::font::fonts::glyph_outline_ink;
+use crate::font::fonts::{glyph_outline_ink, AppFont};
 use crate::font::SwashCache;
 
 /// The README's Blake quatrain.
@@ -104,7 +104,21 @@ pub(crate) fn frame_with(
     layout: &RingLayout,
     outward: bool,
 ) -> (ShapedRun, PlacedRun, Trace) {
-    frame_of_spans(
+    frame_in(FACE, text, points, outline, fit, layout, outward)
+}
+
+/// [`frame_with`], the text in `font`.
+pub(crate) fn frame_in(
+    font: AppFont,
+    text: &str,
+    points: f32,
+    outline: &Outline,
+    fit: &FitMode,
+    layout: &RingLayout,
+    outward: bool,
+) -> (ShapedRun, PlacedRun, Trace) {
+    frame_of_spans_in(
+        font,
         &[(text.to_string(), points)],
         points,
         outline,
@@ -117,6 +131,7 @@ pub(crate) fn frame_with(
 /// `spans`, each its text at its size in points, shaped for real as one
 /// run, laid as a frame as [`frame_with`] lays a text, its sides in the
 /// style of `points`.
+#[cfg(test)]
 pub(crate) fn frame_of_spans(
     spans: &[(String, f32)],
     points: f32,
@@ -125,10 +140,23 @@ pub(crate) fn frame_of_spans(
     layout: &RingLayout,
     outward: bool,
 ) -> (ShapedRun, PlacedRun, Trace) {
-    let flow = style(points);
+    frame_of_spans_in(FACE, spans, points, outline, fit, layout, outward)
+}
+
+/// `frame_of_spans`, the spans and the sides in `font`.
+fn frame_of_spans_in(
+    font: AppFont,
+    spans: &[(String, f32)],
+    points: f32,
+    outline: &Outline,
+    fit: &FitMode,
+    layout: &RingLayout,
+    outward: bool,
+) -> (ShapedRun, PlacedRun, Trace) {
+    let flow = style_in(font, points);
     let mut trace = Trace::default();
     let (rescaled, placed) = with_fonts(|fs| {
-        let run = spans_run(spans, fs);
+        let run = spans_run_in(font, spans, fs);
         let start = StartPoint {
             edge: Edge::Top,
             at: 0.0,
@@ -152,9 +180,19 @@ pub(crate) fn frame_of_spans(
 
 /// `spans`, each its text at its size in points, shaped for real as one
 /// run in [`FACE`](crate::flow::tests::support::FACE), at scale 1.
+#[cfg(test)]
 pub(crate) fn spans_run(spans: &[(String, f32)], fs: &mut crate::font::fonts::FontSystemLease) -> ShapedRun {
+    spans_run_in(FACE, spans, fs)
+}
+
+/// `spans_run`, in `font`.
+fn spans_run_in(
+    font: AppFont,
+    spans: &[(String, f32)],
+    fs: &mut crate::font::fonts::FontSystemLease,
+) -> ShapedRun {
     let styles: Vec<crate::document::resolve::ResolvedText> =
-        spans.iter().map(|(_, points)| style(*points)).collect();
+        spans.iter().map(|(_, points)| style_in(font, *points)).collect();
     let flow: Vec<crate::flow::FlowSpan<'_>> = spans
         .iter()
         .zip(&styles)
@@ -228,16 +266,18 @@ pub(crate) fn center(b: (Vec2, Vec2)) -> Vec2 {
 /// itself (TEST_CONVENTIONS §T13, shape 6).
 pub(crate) fn x_height_per_point() -> f32 {
     static X: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *X.get_or_init(|| {
-        with_fonts(|fs| {
-            let flow = style(16.0);
-            let run = real_run("x", &flow, fs);
-            let fs = fs.fonts();
-            let mut cache = SwashCache::new();
-            let x = run.layout_glyphs().next().cloned().expect("an x is shaped");
-            let (min, _) = glyph_outline_ink(fs, &mut cache, &x).expect("an x has ink");
-            -min.y / x.font_size
-        })
+    *X.get_or_init(|| x_height_in(FACE))
+}
+
+/// [`x_height_per_point`], of `font`.
+fn x_height_in(font: AppFont) -> f32 {
+    with_fonts(|fs| {
+        let run = real_run("x", &style_in(font, 16.0), fs);
+        let fs = fs.fonts();
+        let mut cache = SwashCache::new();
+        let x = run.layout_glyphs().next().cloned().expect("an x is shaped");
+        let (min, _) = glyph_outline_ink(fs, &mut cache, &x).expect("an x has ink");
+        -min.y / x.font_size
     })
 }
 
@@ -348,7 +388,7 @@ pub(crate) fn band_residual(
 ) -> BandMeasure {
     // A glyph with no outline that is drawn all the same — a bitmap —
     // inked as its box, its advance by the line height, and one that
-    // draws nothing — a `.notdef` whose outline is empty — not at all, as
+    // draws nothing — a glyph whose outline is empty — not at all, as
     // the engine inks them (#333).
     let drawn = rasterized(run);
     let inks: Vec<Option<(Vec2, Vec2)>> = inks(run, placed)
@@ -2785,19 +2825,17 @@ fn test_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance() {
     do_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance();
 }
 
-/// A frame's glyph that the rasterizer draws nothing for — U+10FFFE, a
-/// noncharacter, which no face maps on any host, at Galatia SIL's
-/// `.notdef`, whose outline is empty — has no ink (#333), and its
-/// line lays it by its advance alone: nothing is cut, and every glyph
+/// A frame's glyph that the rasterizer draws nothing for — `#` in
+/// African, whose outline is empty (`UNDRAWN`) — has no ink (#333), and
+/// its line lays it by its advance alone: nothing is cut, and every glyph
 /// that draws is laid; the band curve lies as near the outline as lets
 /// every drawn ink clear it, the most any of them reaches toward the
 /// outline its offset to within `REACH_TOLERANCE` (`band_residual`),
 /// and every anchor lies on it. In a line of words, and beside a line of
 /// nothing else, which has no letter to lay and draws nothing. And it
-/// opens no gap of the line's tracking: in `aaaa`, U+10FFFE, `aaaa`, laid
-/// `Spread`, the letters either side of it are as far apart, ink to ink,
+/// opens no gap of the line's tracking: in `aaaa#aaaa`, laid `Spread`, the letters either side of it are as far apart, ink to ink,
 /// as two neighbors are, and its advance more. And at either end of a
-/// line, once or three times, it takes no room: the inks of `a time to
+/// line, once or several times, it takes no room: the inks of `a time to
 /// every purpose` lie where they lie without it, and so do those of a
 /// text too long for a `Fit` frame of 160 × 80, 120 × 60 or 90 × 50
 /// even at its least size, whose lines are parted again on the text
@@ -2808,19 +2846,19 @@ fn test_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance() {
 /// Control: such a glyph inked as its box, its advance by the line
 /// height, as a glyph with no outline was before #333, red: the box
 /// reaches further toward the outline than any letter and the band curve
-/// is set by it, the drawn inks' most reach 0.31 short of the offset
-/// ("its drawn inks' most reach toward the outline lies -0.30978584 past
+/// is set by it, the drawn inks' most reach 2.69 short of the offset
+/// ("its drawn inks' most reach toward the outline lies -2.6945996 past
 /// its offset"). Control: such a glyph owing the line's gap as a space
-/// does, red: the letters either side of it 72.42 further apart than two
-/// neighbors, the gap of 62.92 and its advance of 9.51. Controls for the
+/// does, red: the letters either side of it 69.84 further apart than two
+/// neighbors, the gap of 54.84 and its advance of 15. Controls for the
 /// ends: the lines parted on the run as shaped, not with such a glyph read
-/// as a space, red before the line ("moves its inks, 5.0475383 at the
+/// as a space, red before the line ("moves its inks, 8.627237 at the
 /// most": its advance shifts the line), and with the cases before it
-/// left out, past it three times ("641.19684 at the most": its advances
+/// left out, past it six times ("649.34344 at the most": its advances
 /// part the lines elsewhere). Control for the overflowing `Fit` frames:
 /// the lines parted again on the reshaped run as shaped, not with such a
 /// glyph read as a space as the run was parted, red at 160 × 80 before
-/// the line ("moves its inks, 3.1060786 at the most").
+/// the line ("moves its inks, 5.392499 at the most").
 pub fn do_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance() {
     let shape = outline(Rect::new(Vec2::ZERO, Vec2::new(820.0, 330.0)), Shape::Ellipse);
     let top = StartPoint {
@@ -2828,11 +2866,13 @@ pub fn do_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance() {
         at: 0.0,
     };
     let path = ArcPath::closed(&shape, top, Direction::Clockwise, MIN_TABLE_SPACING);
+    let x_height = x_height_in(UNDRAWN_FACE);
     for text in [
-        "a time \u{10FFFE} to every purpose \u{10FFFE}\u{10FFFE} under the heaven",
-        "a time to every purpose under the heaven\n\u{10FFFE}\u{10FFFE}\u{10FFFE}",
+        "a time # to every purpose ## under the heaven",
+        "a time to every purpose under the heaven\n###",
     ] {
-        let (run, placed, trace) = frame_with(
+        let (run, placed, trace) = frame_in(
+            UNDRAWN_FACE,
             text,
             30.0,
             &shape,
@@ -2862,7 +2902,7 @@ pub fn do_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance() {
         );
         let offset = trace.offset.expect("a frame on its halves has a band curve");
         let (off, _, measured, fold, past) =
-            band_residual(&run, &placed, &shape, &path, offset, &|_| x_height_per_point());
+            band_residual(&run, &placed, &shape, &path, offset, &|_| x_height);
         assert!(
             measured > 0 && off <= BAND_RESIDUAL && fold == 0,
             "{text:?}: {measured} anchors, the most {off} off its band curve, {fold} where it folds"
@@ -2875,13 +2915,21 @@ pub fn do_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance() {
     // Its advance alone, no gap of the line's tracking: two letters either
     // side of it are as far apart, ink to ink, as two neighbors are, and
     // its advance more.
-    let text = "aaaa\u{10FFFE}aaaa";
-    let (run, placed, _) = frame_with(text, 30.0, &shape, &FitMode::Spread, &RingLayout::whole(), true);
+    let text = "aaaa#aaaa";
+    let (run, placed, _) = frame_in(
+        UNDRAWN_FACE,
+        text,
+        30.0,
+        &shape,
+        &FitMode::Spread,
+        &RingLayout::whole(),
+        true,
+    );
     let undrawn = run
         .glyphs
         .iter()
         .position(|g| g.bytes.start == 4)
-        .expect("U+10FFFE is shaped");
+        .expect("`#` is shaped");
     let advance = run.glyphs[undrawn].advance;
     let boxes = inks(&run, &placed);
     let lettered: Vec<(u32, (Vec2, Vec2))> = placed
@@ -2909,11 +2957,11 @@ pub fn do_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance() {
     let tracked = neighbors.iter().sum::<f32>() / neighbors.len() as f32;
     assert!(
         advance > 0.0 && across.len() == 1 && tracked > 1.0,
-        "precondition: {text:?}: U+10FFFE has an advance ({advance}) and lies between two letters, tracked {tracked} apart ({gaps:?})"
+        "precondition: {text:?}: `#` has an advance ({advance}) and lies between two letters, tracked {tracked} apart ({gaps:?})"
     );
     assert!(
         (across[0] - tracked - advance).abs() <= 0.1,
-        "{text:?}: the letters either side of U+10FFFE are {} apart, their neighbors {tracked}: {} more, not its advance {advance}",
+        "{text:?}: the letters either side of `#` are {} apart, their neighbors {tracked}: {} more, not its advance {advance}",
         across[0],
         across[0] - tracked
     );
@@ -2937,7 +2985,8 @@ pub fn do_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance() {
     for (size, shape, fit, plain_text) in [fitting, small(160.0, 80.0), small(120.0, 60.0), small(90.0, 50.0)]
     {
         let lay = |text: &str| {
-            let (run, placed, _) = frame_with(text, 30.0, &shape, &fit, &RingLayout::whole(), true);
+            let (run, placed, _) =
+                frame_in(UNDRAWN_FACE, text, 30.0, &shape, &fit, &RingLayout::whole(), true);
             let boxes = inks(&run, &placed);
             (
                 boxes.into_iter().flatten().collect::<Vec<(Vec2, Vec2)>>(),
@@ -2951,10 +3000,10 @@ pub fn do_flow_halves_a_glyph_that_draws_nothing_is_laid_by_its_advance() {
             "precondition: {plain_text:?} round {size:?} ({fit:?}) is cut only where it overflows"
         );
         for (end, text) in [
-            ("before", format!("\u{10FFFE}{plain_text}")),
-            ("before", format!("\u{10FFFE}\u{10FFFE}\u{10FFFE}{plain_text}")),
-            ("past", format!("{plain_text}\u{10FFFE}")),
-            ("past", format!("{plain_text}\u{10FFFE}\u{10FFFE}\u{10FFFE}")),
+            ("before", format!("{UNDRAWN}{plain_text}")),
+            ("before", format!("{UNDRAWN}{UNDRAWN}{UNDRAWN}{plain_text}")),
+            ("past", format!("{plain_text}{UNDRAWN}")),
+            ("past", format!("{plain_text}{}", UNDRAWN.to_string().repeat(6))),
         ] {
             let (ended, _) = lay(&text);
             assert_eq!(
@@ -3455,9 +3504,8 @@ fn test_flow_halves_an_outline_whose_halves_are_not_numbers_lays_no_undrawn_glyp
 
 /// A frame that keeps R27's placement, round an outline whose halves
 /// cannot be measured, parts its lines as every frame does (#333): a
-/// glyph the rasterizer draws nothing for — U+10FFFE, at Galatia SIL's
-/// `.notdef` — takes no room at a line's end, as a space there takes
-/// none. Before `a time to every purpose under the heaven` and past it,
+/// glyph the rasterizer draws nothing for — `#` in African (`UNDRAWN`)
+/// — takes no room at a line's end, as a space there takes none. Before `a time to every purpose under the heaven` and past it,
 /// once and three times, `Spread` and `Fit` round a box whose height is
 /// not a number (`unmeasured_outline`): no such glyph is laid, and
 /// each line holds the text it holds without them. Precondition: the
@@ -3467,7 +3515,6 @@ fn test_flow_halves_an_outline_whose_halves_are_not_numbers_lays_no_undrawn_glyp
 /// before the line are laid ("lays 1 glyph that draws nothing").
 pub fn do_flow_halves_an_outline_whose_halves_are_not_numbers_lays_no_undrawn_glyph_at_a_line_end() {
     const PLAIN: &str = "a time to every purpose under the heaven";
-    const UNDRAWN: char = '\u{10FFFE}';
     let shape = unmeasured_outline();
     let (junctions, _, length) = halves_seam(&shape);
     assert!(
@@ -3475,10 +3522,11 @@ pub fn do_flow_halves_an_outline_whose_halves_are_not_numbers_lays_no_undrawn_gl
         "precondition: the halves are not a number"
     );
     // Each line's glyphs, as the bytes of the plain text they start at
-    // (`None` before it): `before` undrawn glyphs, four bytes each, come
+    // (`None` before it): `before` undrawn glyphs, a byte each, come
     // first.
     let lines = |text: &str, fit: &FitMode, before: usize| {
-        let (run, placed, trace) = frame_with(text, 18.0, &shape, fit, &RingLayout::whole(), true);
+        let (run, placed, trace) =
+            frame_in(UNDRAWN_FACE, text, 18.0, &shape, fit, &RingLayout::whole(), true);
         let drawn = rasterized(&run);
         let undrawn: Vec<usize> = (0..run.glyphs.len())
             .filter(|&k| !run.glyphs[k].blank && !drawn[k])
@@ -3494,7 +3542,7 @@ pub fn do_flow_halves_an_outline_whose_halves_are_not_numbers_lays_no_undrawn_gl
             .map(|line| {
                 placed.glyphs[line.glyphs.clone()]
                     .iter()
-                    .map(|g| run.glyphs[g.glyph as usize].bytes.start.checked_sub(4 * before))
+                    .map(|g| run.glyphs[g.glyph as usize].bytes.start.checked_sub(before))
                     .collect()
             })
             .collect();
