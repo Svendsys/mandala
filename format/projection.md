@@ -359,10 +359,10 @@ of 6 degrees either way. Clear is:
   drawn along their paths that leave it, and of the voices placed before
   it round the node, a text by at least the air between the line's own
   glyphs;
-- its words and its label, of every other node, rings included, and of
-  the words and the labels of voices at other nodes. Each of those counts
-  where it would be if it gave way to nothing, not where it ends up, so a
-  voice that gives way moves none elsewhere;
+- its words and its label, of every other node, rings included;
+- its trail, its words and its label, of those of the voices at other
+  nodes that stay where they are, by the same air, as "Two voices at
+  different nodes" below says;
 - its words and its label, of every line drawn along its path, wherever
   its ends are: of its glyphs and its label, and of the way between two
   glyphs up to eight of the line's sizes apart, for words with a line
@@ -371,10 +371,24 @@ of 6 degrees either way. Clear is:
   by. No line bends for a voice.
 
 Where no place is clear, it takes the one that meets the least of the
-first two, and of those the one with the fewest texts a line runs
+first three, and of those the one with the fewest texts a line runs
 through: words cross a line before they touch a node or another voice's
 words, and are not left out for either. A trail may pass behind another
 node, and may cross a line that belongs elsewhere.
+
+*Two voices at different nodes.* Every voice first takes its place as if
+there were none at any other node. Where two at different nodes then come
+too near each other, trail, words and label alike, one stays and the
+other looks again. The one that starts nearer the middle of the other's
+place stays, for the other runs over where it starts; of two as near, the
+one further left, then the one higher. The one that looks again keeps
+clear of every voice at another node that stays. It goes behind no other
+node for that, and where it has the choice its trail crosses no line
+drawn along its path and takes no place that another voice has given up.
+So which one moves does not hang on the order of the nodes in the file,
+and a voice that moves makes none elsewhere move in turn. Two that both
+gave way may still meet where they went. A voice with more than 256
+others near it stays.
 
 The voices round one node try 4,096 places between them at most, past
 the first of each (one less for every 128 boxes a place is held

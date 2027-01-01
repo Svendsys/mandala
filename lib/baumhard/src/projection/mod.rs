@@ -167,14 +167,19 @@ pub struct Projector {
     /// Where each drawn connector's and link's glyphs and label are:
     /// what a node's region finds the paths it hides by (#332).
     pub(crate) path_cells: behind::PathCells,
-    /// Where each far line's four texts would be with nothing in their way
-    /// ([`state::FarState::still`]), by the line, an index a text: what the
-    /// voices at other nodes keep theirs clear of (#427).
-    pub(crate) stills: [hit::BodyIndex; 4],
-    /// By each node with voices, the box round every place they last
-    /// looked for other nodes, other voices' texts and lines drawn whole
-    /// in: where a change of any leans them again (#427).
+    /// The box round the place each far line's voice took as if no voice were
+    /// elsewhere ([`state::FarState::places`]), by the line, an index an end:
+    /// what the voices at other nodes give way to (#453).
+    pub(crate) places: [hit::BodyIndex; 2],
+    /// By each node with voices, the box round every place they looked for
+    /// other nodes and lines drawn whole in before they took their places:
+    /// where a change of any has them take them again (#427).
     pub(crate) looks: hit::BodyIndex,
+    /// By each node with voices, the box round their places and every place
+    /// they looked in to give way to voices elsewhere: where a change of a
+    /// place, of a node or of a line drawn whole has them give way anew
+    /// (#453).
+    pub(crate) gives: hit::BodyIndex,
     /// Where each line drawn whole is: what a voice's texts are not laid
     /// over while there is room elsewhere (#427).
     pub(crate) whole: whole::WholeLines,

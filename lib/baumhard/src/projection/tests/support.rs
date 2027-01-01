@@ -162,16 +162,20 @@ impl Projected {
                 .path_cells
                 .same_as(&full.path_cells)
                 .map_err(|d| format!("path cells: {d}"))?;
-            // What the voices keep clear of elsewhere, and where each node's
-            // looked for it (#427): the first is what leans the others, and
-            // one place too few of the second would leave a voice as it was.
-            for (i, (kept, whole)) in self.projector.stills.iter().zip(&full.stills).enumerate() {
-                kept.same_as(whole).map_err(|d| format!("stills {i}: {d}"))?;
+            // What the voices give way to elsewhere, and where each node's
+            // looked (#427, #453): the first is what leans the others, and
+            // one place too few of the others would leave a voice as it was.
+            for (i, (kept, whole)) in self.projector.places.iter().zip(&full.places).enumerate() {
+                kept.same_as(whole).map_err(|d| format!("places {i}: {d}"))?;
             }
             self.projector
                 .looks
                 .same_as(&full.looks)
                 .map_err(|d| format!("looks: {d}"))?;
+            self.projector
+                .gives
+                .same_as(&full.gives)
+                .map_err(|d| format!("gives: {d}"))?;
             self.projector
                 .whole
                 .same_as(&full.whole)

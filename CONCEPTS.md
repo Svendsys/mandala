@@ -2022,12 +2022,16 @@ the layers to learn what the document is, and nothing flows back.
     are tried, one that looks at very much counting as several
     (`LOOKS_A_TRY`), and the voices past it go their own way and look at
     nothing.
-  - *What its texts keep clear of elsewhere.* The regions of other
-    nodes, rings included, and the texts of other nodes' voices — each
-    of those where it would be with nothing in its way
-    (`FarState::still`, on the hit grid as `Projector::stills`), not
-    where it ended up, so one voice giving way moves no other and nothing
-    cascades. And, as the weakest wish, every line drawn whole
+  - *What it keeps clear of elsewhere.* Its texts, of the regions of
+    other nodes, rings included; the whole of it, of the voices at other
+    nodes (#453), in three steps so that nothing cascades. Each voice
+    takes its place as if there were none elsewhere
+    (`Projector::take_places`; `FarState::first`, on the hit grid as
+    `Projector::places`); of two at different nodes that come too near,
+    `voice::stays` says from those two places alone which one gives way
+    (`settle_ways`, `FarState::gives`); and those that do are leaned again
+    clear of the ones that stay (`give_way`). And, as the weakest wish of
+    its texts, every line drawn whole
     (`Projector::whole`, `projection/whole.rs`: the ink of its glyphs,
     its label, and the way between glyphs, on the same grid), for words
     with a line through them read as struck out: of the ways that meet
@@ -2036,8 +2040,8 @@ the layers to learn what the document is, and nothing flows back.
     for within a budget of its own (`MOST_ASKS`). No line is laid by
     where a voice is, so this starts no cascade either. The box round
     every place a node's voices looked at is kept (`Projector::looks`),
-    and a region, such a text or a line that comes or goes there leans
-    that node's voices again, and no other's. A trail may pass behind a
+    and a region, a voice that comes to stay or to give way, or a line that
+    comes or goes there leans that node's voices again, and no other's. A trail may pass behind a
     node, and may cross a line elsewhere, its beats between the line's
     glyphs.
 
