@@ -33,6 +33,7 @@ use crate::font::fonts::FontSystemLease;
 use crate::gfx_structs::run::{GlyphOverrides, GlyphRunData, RunShape};
 use crate::gfx_structs::shape::NodeShape;
 use crate::projection::behind::drawn_wherever;
+use crate::projection::fade::{self, mixed, Levels};
 use crate::projection::geometry::{self, drawn_rect, label_center, points, Sides};
 use crate::projection::input::{Dependent, ProjectionInput, Reads, Stage};
 use crate::projection::rows::{hidden_sides, try_turn, Beside};
@@ -1380,6 +1381,13 @@ impl Projector {
             ProjectionInput::Reach(from),
             ProjectionInput::Reach(to),
         ];
+        // How far it pushes the paths beside it aside, and what its place
+        // draws it at: this stage queues that one.
+        reads.extend(
+            self.units
+                .get(&id)
+                .map(|unit| ProjectionInput::Opacity(unit.node)),
+        );
         let hidden = self.hidden_of(from, to, &mut reads);
         let tag = self.tag(tree, id, &mut reads);
         self.deps.record(Dependent::new(id, Stage::Geometry), &reads);
@@ -1460,7 +1468,7 @@ impl Projector {
         line.apart = far || start.distance(end) > f64::from(line.beyond);
         let apart = line.apart;
         if apart {
-            (line.fans, line.tags) = Default::default();
+            (line.fans, line.among, line.tags) = Default::default();
         }
         line.tag = tag;
         let old = std::mem::replace(&mut line.attach, attach.map(Some));
@@ -1505,6 +1513,7 @@ impl Projector {
             line: id,
             at: 0,
             aside: [0.0; 2],
+            opacity: 1.0,
             size: flow.shaped.size,
             free: match resolved.t {
                 Some(_) => None,
@@ -1693,7 +1702,9 @@ impl Projector {
     /// differ. Fewer rounds when the members too near in every round to
     /// come are certain, from the samples no halving moves, to be as many
     /// as the fewest so far; members that meet only along curves a halving
-    /// moves may take every round, while they stay too near (#346).
+    /// moves may take every round, while they stay too near (#346). All of it
+    /// once where its members are as opaque, and once more for each other
+    /// opacity among them, up to a fixed count ([`Levels`]).
     ///
     /// [`UNTANGLE_ROUNDS`]: geometry::UNTANGLE_ROUNDS
     fn refan(&mut self, tree: &Tree<DocElement>, key: JunctionKey, work: &mut PhaseWork) -> Vec<NodeId> {
@@ -1705,7 +1716,7 @@ impl Projector {
         let (mut changed, mut far): (Vec<NodeId>, Vec<NodeId>) = (Vec::new(), Vec::new());
         let filed = filed(tree, members.iter().copied());
         // Each path's end here and its other end.
-        let mut fan: Vec<FanEnd> = members
+        let fan: Vec<FanEnd> = members
             .iter()
             .filter_map(|p| match at(p) {
                 Some(UnitBody::Line(line)) => line.attach.iter().enumerate().find_map(|(k, a)| {
@@ -1719,6 +1730,67 @@ impl Projector {
                 _ => None,
             })
             .collect();
+        // A line pushes the others aside in proportion to its opacity (#453),
+        // and a braid as one.
+        let mut drawn: Vec<f32> = fan.iter().map(|m| self.opacity(m.0)).collect();
+        if drawn.iter().any(|opacity| *opacity != drawn[0]) {
+            let bands = bands_of(key.0, &fan);
+            fade::together(&mut drawn, |i| {
+                bands.iter().position(|band| band.weave(&fan[i]).is_some())
+            });
+        }
+        let levels = Levels::of(drawn.iter().copied());
+        let sets: Vec<_> = (0..levels.count())
+            .map(|at| {
+                let held = fan.iter().zip(&drawn).filter(|(_, w)| levels.holds(at, **w));
+                self.fanned(key.0, held.map(|(m, _)| m.clone()).collect())
+            })
+            .collect();
+        for (m, opacity) in fan.iter().zip(drawn) {
+            let parts: Vec<(f32, &Ending)> = (levels.parts(opacity).into_iter())
+                .filter_map(|(at, share)| Some((share, sets[at].get(&(m.0, m.1))?)))
+                .collect();
+            let fans: Vec<(f32, Fanned)> = parts.iter().map(|(share, end)| (*share, end.0)).collect();
+            let mut value = Fanned::mixed(&fans);
+            let tags = parts.last().map(|part| part.1 .1.clone()).unwrap_or_default();
+            let among: Vec<(f32, Fanned)> = (levels.sets())
+                .filter(|(at, _)| levels.count() > 1 && levels.holds(*at, opacity))
+                .filter_map(|(at, least)| Some((least, sets[at].get(&(m.0, m.1))?.0)))
+                .collect();
+            if let Some(UnitBody::Line(line)) = self.units.get_mut(&m.0).map(|u| &mut u.body) {
+                // Its room is settled once all sides are fanned.
+                if let (Some(band), Some(was)) = (&mut value.band, line.fans[m.1].band) {
+                    band.room = was.room;
+                }
+                if line.fans[m.1] != value || line.tags != tags {
+                    (line.fans[m.1], line.tags) = (value, tags);
+                    changed.push(m.0);
+                    far.push(m.3.node);
+                }
+                // What its band has room for is found from each.
+                if line.among[m.1] != among {
+                    line.among[m.1] = among;
+                    far.push(m.3.node);
+                }
+            }
+        }
+        for id in changed {
+            self.queue(work, Dependent::new(id, Stage::Place));
+        }
+        far
+    }
+
+    /// How opaque the line `id` is drawn, from `0` to `1`: as the node that
+    /// holds it is. O(1).
+    fn opacity(&self, id: NodeId) -> f32 {
+        let owner = self.units.get(&id).and_then(|unit| self.nodes.get(&unit.node));
+        owner.map_or(1.0, |node| node.opacity)
+    }
+
+    /// How each of the ends `fan` on one side of `node` leaves it, and the
+    /// labels of its band, were no other path there ([`Self::refan`], which
+    /// says what it costs).
+    fn fanned(&self, node: NodeId, mut fan: Vec<FanEnd>) -> BTreeMap<(NodeId, usize), Ending> {
         // Its control points, from here on.
         let onward = |m: &FanEnd| -> Vec<Vec2> {
             let mut via = m.4.clone();
@@ -1729,7 +1801,7 @@ impl Projector {
         };
         // A straight path leaves in its one segment's direction,
         // which no fan turns: the others fan round it.
-        let bands = bands_of(key.0, &fan);
+        let bands = bands_of(node, &fan);
         let band_of = |m: &FanEnd| bands.binary_search_by_key(&far_side(&m.3), |b| b.far).ok();
         // Where a path goes from here: its other end, or the first of its
         // own control points; and the turn it runs in there.
@@ -1740,10 +1812,7 @@ impl Projector {
         };
         let toward = |m: &FanEnd| geometry::turn_to(m.2.normal, next(m)[0] - m.2.point);
         // Whether a path is a line of words, and one of them is (#431).
-        let words = |p: &NodeId| match at(p) {
-            Some(UnitBody::Line(line)) => line.end_air().is_some(),
-            _ => false,
-        };
+        let words = |p: &NodeId| self.line(*p).is_some_and(|line| line.end_air().is_some());
         let worded = fan.iter().any(|m| words(&m.0));
         let alone = fan.len() == 1;
         // How the side at a path's other end stands to this one, where
@@ -1972,45 +2041,36 @@ impl Projector {
                     Some(Tag {
                         at,
                         aside,
+                        opacity: self.opacity(id),
                         ..self.line(id)?.tag?
                     })
                 };
                 band.lines.iter().enumerate().filter_map(of).collect()
             })
             .collect();
-        for ((((m, &(turn, hold)), &handles), place), &short) in
-            fan.iter().zip(&turns).zip(&untangled).zip(&places).zip(&shorts)
-        {
-            if let Some(UnitBody::Line(line)) = self.units.get_mut(&m.0).map(|u| &mut u.body) {
-                // Its room is settled once all sides are fanned.
-                let room = line.fans[m.1].band.map_or(geometry::Room::ALL, |b| b.room);
-                let value = Fanned {
+        (fan.iter().zip(&turns).zip(&untangled).zip(&places).zip(&shorts))
+            .map(|((((m, &(turn, hold)), &handles), place), &short)| {
+                let fanned = Fanned {
                     turn,
                     hold,
                     handles,
                     short,
-                    alone: alone && !worded,
-                    worded,
+                    alone: f32::from(alone && !worded),
+                    lean: if alone && !worded { turn } else { 0.0 },
+                    worded: f32::from(worded),
                     band: place.map(|(b, aside)| Banded {
                         aside,
-                        room,
+                        share: 1.0,
+                        room: geometry::Room::ALL,
                         turn: middle(b),
                         lead: bands[b].lead,
                         weave: bands[b].weave(m),
                     }),
                 };
                 let tags = place.map(|(b, _)| tags[b].clone()).unwrap_or_default();
-                if line.fans[m.1] != value || line.tags != tags {
-                    (line.fans[m.1], line.tags) = (value, tags);
-                    changed.push(m.0);
-                    far.push(m.3.node);
-                }
-            }
-        }
-        for id in changed {
-            self.queue(work, Dependent::new(id, Stage::Place));
-        }
-        far
+                ((m.0, m.1), (fanned, tags))
+            })
+            .collect()
     }
 
     /// What room the bands at `node` have ([`geometry::band_room`], #438)
@@ -2019,7 +2079,8 @@ impl Projector {
     /// all of it, so that no node's answer hangs on another's. Queues each
     /// line whose room changed to be laid again, and returns the nodes at
     /// their other ends. O(the paths there); where one is in a band, as
-    /// `band_room` says.
+    /// `band_room` says, for each opacity among them up to a fixed count
+    /// ([`Levels`]).
     fn settle(&mut self, tree: &Tree<DocElement>, node: NodeId, work: &mut PhaseWork) -> Vec<NodeId> {
         let mut lines: BTreeMap<NodeId, &LineState> = BTreeMap::new();
         for side in [Anchor::Top, Anchor::Right, Anchor::Bottom, Anchor::Left] {
@@ -2043,37 +2104,83 @@ impl Projector {
             let k = usize::from(start.node != node);
             let (here, there) = if k == 0 { (start, end) } else { (end, start) };
             let count = bands.len();
-            let band = line.fans[k]
-                .band
-                .map(|_| *bands.entry((here.side as u8, far_side(&there))).or_insert(count));
-            paths.push(geometry::Passing {
-                width: match line.end_air() {
-                    Some(_) => here.clear / geometry::CLEARANCE,
-                    None => 0.5 * here.lead,
-                },
-                hold: line.fans[0].hold.max(line.fans[1].hold),
-                band,
-                arrives: k == 1,
-            });
+            // In one of its sets is enough: beside a line at no opacity it
+            // has no share of the band, and that one's room is beside it.
+            let mut fans = line.among[k].iter().map(|among| &among.1).chain([&line.fans[k]]);
+            let band = fans.any(|fan| fan.band.is_some());
+            let band = band.then(|| (here.side as u8, far_side(&there)));
+            let band = band.map(|sides| *bands.entry(sides).or_insert(count));
+            let width = match line.end_air() {
+                Some(_) => here.clear / geometry::CLEARANCE,
+                None => 0.5 * here.lead,
+            };
+            paths.push((width, band));
             ways.push((id, k, there.node, start, end, line));
         }
-        if bands.is_empty() {
-            return Vec::new();
-        }
-        let rooms = geometry::band_room(&paths, bands.len(), |i, room| {
-            let (_, k, _, start, end, line) = &ways[i];
-            let mut fans = line.fans;
-            for (end, fan) in fans.iter_mut().enumerate() {
-                if let Some(band) = &mut fan.band {
-                    band.room = if end == *k { room } else { geometry::Room::ALL };
-                }
-            }
-            line_curves(start, end, fans, &line.via, line.straight)
+        // A path takes from a band's room in proportion to its opacity.
+        let mut drawn: Vec<f32> = ways.iter().map(|way| self.opacity(way.0)).collect();
+        fade::together(&mut drawn, |i| {
+            let weave = ways[i].5.fans[ways[i].1].band?.weave;
+            paths[i].1.filter(|_| weave.is_some())
         });
-        let changed: Vec<(NodeId, usize, NodeId, geometry::Room)> = (paths.iter().zip(&ways))
-            .filter_map(|(path, &(id, k, far, _, _, line))| {
-                let room = rooms[path.band?];
-                (line.fans[k].band?.room != room).then_some((id, k, far, room))
+        let levels = Levels::of(drawn.iter().copied());
+        // How a path leaves both its ends among those at least as opaque as
+        // `least`: no opacity of the others says anything of it.
+        let fans = |i: usize, least: f32| -> [Fanned; 2] {
+            let line = ways[i].5;
+            [0, 1].map(|end| {
+                let among = &line.among[end];
+                let held = among.partition_point(|fan| fan.0 >= least).max(1);
+                among.get(held - 1).map_or(line.fans[end], |fan| fan.1)
+            })
+        };
+        let rooms: Vec<Vec<Option<geometry::Room>>> = (levels.sets())
+            .map(|(at, least)| {
+                let held: Vec<usize> = (0..paths.len()).filter(|&i| levels.holds(at, drawn[i])).collect();
+                // One beside lines less opaque alone is in no band yet.
+                let held_paths: Vec<geometry::Passing> = (held.iter())
+                    .map(|&i| {
+                        let fans = fans(i, least);
+                        geometry::Passing {
+                            width: paths[i].0,
+                            hold: fans[0].hold.max(fans[1].hold),
+                            band: paths[i].1.filter(|_| fans[ways[i].1].band.is_some()),
+                            arrives: ways[i].1 == 1,
+                        }
+                    })
+                    .collect();
+                let rooms = geometry::band_room(&held_paths, bands.len(), |i, room| {
+                    let (_, k, _, start, end, line) = &ways[held[i]];
+                    let mut fans = fans(held[i], least);
+                    for (end, fan) in fans.iter_mut().enumerate() {
+                        if let Some(band) = &mut fan.band {
+                            band.room = if end == *k { room } else { geometry::Room::ALL };
+                        }
+                    }
+                    line_curves(start, end, fans, &line.via, line.straight)
+                });
+                let mut room = vec![None; paths.len()];
+                for (path, i) in held_paths.iter().zip(held) {
+                    room[i] = path.band.map(|band| rooms[band]);
+                }
+                room
+            })
+            .collect();
+        let changed: Vec<(NodeId, usize, NodeId, geometry::Room)> = (ways.iter().zip(&drawn).enumerate())
+            .filter_map(|(i, (&(id, k, far, _, _, line), &opacity))| {
+                let parts: Vec<(f32, geometry::Room)> = (levels.parts(opacity).into_iter())
+                    .filter_map(|(at, share)| Some((share, rooms[at][i]?)))
+                    .collect();
+                // Its share of its band is all of it there.
+                let all: f32 = parts.iter().map(|part| part.0).sum();
+                let mix = |of: fn(&geometry::Room) -> f32| {
+                    mixed(parts.iter().map(|(share, room)| (share / all, of(room))))
+                };
+                let room = geometry::Room {
+                    air: mix(|room| room.air),
+                    handles: mix(|room| room.handles),
+                };
+                (!parts.is_empty() && line.fans[k].band?.room != room).then_some((id, k, far, room))
             })
             .collect();
         for &(id, k, _, room) in &changed {
@@ -2167,7 +2274,8 @@ impl Projector {
         let Some(opacity) = self.nodes.get(&owner).map(|o| o.opacity) else {
             return;
         };
-        let mut reads = vec![ProjectionInput::Opacity(owner)];
+        // Its opacity is its geometry stage's to read, which queues this one.
+        let mut reads = Vec::new();
         let (fans, mut far) = (line.fans, line.apart);
         let (curves, openings) = line_way(&start, &end, fans, &path.control_points, path.straight);
         let label_at = line
@@ -2250,10 +2358,8 @@ impl Projector {
                     }
                     _ => 0.0,
                 };
-                let held = [(0, &start), (1, &end)].map(|(k, a)| match fans[k].worded {
-                    true => fans[k].hold - own(k, a.normal),
-                    false => 0.0,
-                });
+                let held =
+                    [(0, &start), (1, &end)].map(|(k, a)| fans[k].worded * (fans[k].hold - own(k, a.normal)));
                 let laid_along = &geometry::cut_back(&curves, held);
                 let own = label_center_at
                     .zip(label_size.as_ref())
@@ -2368,7 +2474,7 @@ impl Projector {
         // For the voices (#427): at an opacity of 0 it draws nothing.
         let shown = line.laid.iter().flatten().filter(|_| opacity > 0.0);
         let (shown, points) = (shown.cloned().collect(), line_points(line));
-        let fanned = !line.fans.iter().all(|fan| fan.alone);
+        let fanned = !line.fans.iter().all(|fan| fan.alone == 1.0);
         self.whole.set(id, shown, points, fanned, &mut work.unsettled);
     }
 
@@ -3550,18 +3656,19 @@ fn line_way(
 /// end `there`: where it is alone on a side that faces the other, no less than
 /// the answer to the turn it leaves the other in ([`geometry::answer`]), but
 /// for one that leaves it among lines of words, whose letters it would meet.
+/// As far as either is so, where not every path there is as opaque.
 fn answered(here: &Attach, there: &Attach, fans: [Fanned; 2]) -> f32 {
     let [own, other] = fans;
-    if !own.alone || other.worded || !matches!(Sides::of(here.normal, there.normal), Sides::Facing(..)) {
+    let share = own.alone * (1.0 - other.worded);
+    if share <= 0.0 || !matches!(Sides::of(here.normal, there.normal), Sides::Facing(..)) {
         return own.turn;
     }
     let to = there.point - here.point;
-    geometry::answer(
-        own.turn,
-        other.turn,
-        to.dot(here.normal),
-        here.normal.perp_dot(to),
-    )
+    // What it answers from is the turn it has alone, not the mixed one: the
+    // answer to a turn that only a line beside it asks for can be far off.
+    let lean = own.lean / own.alone;
+    let answer = geometry::answer(lean, other.turn, to.dot(here.normal), here.normal.perp_dot(to));
+    own.turn - share * lean + share * answer
 }
 
 /// The way out of a node where a path attaches, `turn` from the normal.
@@ -3580,12 +3687,24 @@ fn band_middle(
     let (a, b) = (fans[0].band?, fans[1].band?);
     let room = a.room.least(b.room);
     let bend = a.weave.map_or(1.0, |_| geometry::WOVEN_BEND);
+    // As far as the lines beside it are not drawn, its own way alone.
+    let own = 1.0 - a.share.min(b.share);
+    let way = |k: usize, band: Banded, here: &Attach, there: &Attach| {
+        let alone = answered(here, there, [fans[k], fans[1 - k]]);
+        let lead = here.lead + fans[k].hold;
+        (
+            here.point,
+            turned(here, band.turn + own * (alone - band.turn)),
+            band.lead + own * (lead - band.lead),
+        )
+    };
+    let (handles, alone) = (room.handles * bend, fans[0].handles.min(fans[1].handles));
     let middle = geometry::path_through(
-        (start.point, turned(start, a.turn), a.lead),
-        (end.point, turned(end, b.turn), b.lead),
+        way(0, a, start, end),
+        way(1, b, end, start),
         &[],
-        room.handles * bend,
-        Sides::of(start.normal, end.normal),
+        handles + own * (alone - handles),
+        Sides::of(start.normal, end.normal).short(fans.map(|fan| own * fan.short)),
     );
     Some((a, middle, room))
 }
@@ -3620,16 +3739,23 @@ fn label_stand(
         let seat = weave.label_seats(&middle, room.air, &labels)[own];
         return Some(geometry::label_at(curves, seat).0);
     }
-    let labels: Vec<_> = (free.iter())
-        .map(|(tag, beside)| {
-            (
-                tag.aside[0] + (tag.aside[1] - tag.aside[0]) * room.air + beside,
-                tag.size,
-            )
-        })
-        .collect();
-    let apart = geometry::labels_apart(&middle, &labels);
-    let along = (own as f32 - 0.5 * (free.len() - 1) as f32) * apart;
+    // Each parts the others as far as its line is drawn.
+    let levels = Levels::of(free.iter().map(|(tag, _)| tag.opacity));
+    let parted = |(at, share): (usize, f32)| {
+        let held = |tag: &Tag| levels.holds(at, tag.opacity);
+        let before = free[..own].iter().filter(|(tag, _)| held(tag)).count();
+        let labels: Vec<_> = (free.iter().filter(|(tag, _)| held(tag)))
+            .map(|(tag, beside)| {
+                (
+                    tag.aside[0] + (tag.aside[1] - tag.aside[0]) * room.air + beside,
+                    tag.size,
+                )
+            })
+            .collect();
+        let apart = geometry::labels_apart(&middle, &labels);
+        share * (before as f32 - 0.5 * (labels.len() - 1) as f32) * apart
+    };
+    let along: f32 = (levels.parts(free[own].0.opacity).into_iter()).map(parted).sum();
     let length = geometry::path_length(curves);
     (along != 0.0 && length > 0.0).then(|| 0.5 + if forth { along } else { -along } / length)
 }
@@ -3639,6 +3765,10 @@ fn label_stand(
 /// nodes, its control points, whether it is straight, how often it is to
 /// cross the lines beside it, and where the map's file has it.
 type FanEnd = (NodeId, usize, Attach, Attach, Vec<Vec2>, bool, u8, Filed);
+
+/// How a path's end leaves its junction, and the labels of the band it is in
+/// there.
+type Ending = (Fanned, Arc<[Tag]>);
 
 /// Where a map's file has a line: the node that holds it, and the line's
 /// place among the lines there. What the order of lines that nothing else

@@ -255,6 +255,16 @@ node to the node it leads to.
   ([`fit`](./schema.md#fit) `repeat`): beside a path of another fit they
   run side by side, as do more than eight. A path with control points of
   its own, a straight and a far one cross none.
+- **Lines that fade.** A path pushes the others of its fan and of its band
+  aside in proportion to the [opacity](#how) it is drawn at. At none it
+  leaves them as they are without it, itself where it will fade in from;
+  at 1 it counts in full; paths that are all as opaque stand as opaque ones
+  do. So the others make room as one fades in, and close up as it fades
+  away, and no curve jumps. More than eight opacities at one node count in
+  eight even steps. What is a choice and not a place does not fade: lines
+  that cross one another come and go as a whole, a side that a path turns
+  to clear a sibling turns at once, and a label among words goes from one
+  gap between two words to the next.
 - **Its glyphs.** A `repeat` path whose text has ink to measure — an
   ornament, `·` or `~` — holds a whole number of glyphs: as many as
   bring every gap between two inks, box to box, nearest the gap its font

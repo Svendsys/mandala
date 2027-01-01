@@ -268,7 +268,7 @@ fn meet(p: &Projected, a: (NodeId, bool), b: (NodeId, bool)) -> Option<String> {
 /// from it, the middle one in the `turn`th sixteenth of a turn: each other
 /// one with its connector, and the middle one with `count` lines, started
 /// from either node by turns. All of words of one `size`.
-fn beside(turn: usize, away: f32, step: f32, count: usize, size: f32) -> Value {
+pub(crate) fn beside(turn: usize, away: f32, step: f32, count: usize, size: f32) -> Value {
     let said = ["the first day ", "joy and gladness ", "light by day "];
     let line = |to: u32, k: usize| json!({"size": size, "to": to, "spans": [{"text": said[k]}]});
     let from = |odd: usize| (0..count).filter(move |k| k % 2 == odd);

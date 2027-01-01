@@ -14,6 +14,7 @@ use crate::document::resolve::{CarriedBinding, ResolvedText};
 use crate::document::values::{Align, Anchor, Shape, ZoomWindow};
 use crate::flow::{Curve, EndAir, Outline, PlacedRun, Reading, Rect, ShapedBox, ShapedRun, TrailEnd};
 use crate::gfx_structs::run::GlyphRunData;
+use crate::projection::fade::mixed;
 use crate::projection::layers::Layer;
 use crate::projection::voice::Cover;
 
@@ -315,6 +316,10 @@ pub(crate) struct LineState {
     /// How each end leaves its junction, as the junction was last fanned
     /// (#296).
     pub(crate) fans: [Fanned; 2],
+    /// What `fans` mixes, for each end that leaves beside lines of another
+    /// opacity (#453): how it leaves among those at least as opaque as each
+    /// number, from the highest down. None of an end among lines as opaque.
+    pub(crate) among: [Vec<(f32, Fanned)>; 2],
     /// Its control points, whether it is straight, and how often it is to
     /// cross the lines beside it, as its geometry stage read them: what its
     /// junctions are untangled by.
@@ -359,6 +364,8 @@ pub(crate) struct Tag {
     /// middle it runs ([`Banded::aside`]).
     pub(crate) at: usize,
     pub(crate) aside: [f32; 2],
+    /// How opaque the line is drawn: it parts the labels beside its own as far.
+    pub(crate) opacity: f32,
     /// Its box.
     pub(crate) size: Vec2,
     /// How far beside its line it stands, positive as `aside` is, where the
@@ -378,7 +385,9 @@ pub(crate) struct Lean {
 }
 
 /// How one end of a path leaves its junction (#296), as the junction's
-/// fan and [`untangle`](super::geometry::untangle) set it.
+/// fan and [`untangle`](super::geometry::untangle) set it: where the paths
+/// there are not all as opaque, mixed of what it is among those of each
+/// opacity ([`Levels`](super::fade::Levels)).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Fanned {
     /// The turn from the side's normal.
@@ -392,12 +401,16 @@ pub(crate) struct Fanned {
     /// How much of the room ahead of it it leaves to the path's other end, as
     /// [`shorts`](super::geometry::shorts) says.
     pub(crate) short: f32,
-    /// Whether the path is alone on its side, and one of marks: it then
-    /// answers the turn of its other end ([`answer`](super::geometry::answer)).
-    pub(crate) alone: bool,
-    /// Whether a line of words leaves the junction, this path or another:
-    /// what is not laid as whole glyphs is then held out as they are (#431).
-    pub(crate) worded: bool,
+    /// How far the path is alone on its side, and one of marks: `1`, or as
+    /// far as those beside it are not drawn. It answers the turn of its other
+    /// end as far ([`answer`](super::geometry::answer)).
+    pub(crate) alone: f32,
+    /// What of `turn` is from as far as it is alone.
+    pub(crate) lean: f32,
+    /// How far a line of words leaves the junction, this path or another:
+    /// `1` beside one drawn whole, `0` beside none. What is not laid as whole
+    /// glyphs is held out as they are as far (#431).
+    pub(crate) worded: f32,
     /// Its place among the lines between the same two sides, where there
     /// are more than it (#438).
     pub(crate) band: Option<Banded>,
@@ -412,6 +425,10 @@ pub(crate) struct Banded {
     /// from the node of the lower ident to the other, seen on the screen: with
     /// the least air between the band's lines, and with all of it.
     pub(crate) aside: [f32; 2],
+    /// How far there is a band: `1`, or as far as the lines beside it are
+    /// drawn. As far its middle is the band's, and the line's own way alone
+    /// for the rest.
+    pub(crate) share: f32,
     /// What the other paths at this end's node leave the band
     /// ([`band_room`](super::geometry::band_room)); the line keeps to the smaller
     /// of its two ends'.
@@ -432,9 +449,43 @@ impl Default for Fanned {
             hold: 0.0,
             handles: 1.0,
             short: 0.0,
-            alone: false,
-            worded: false,
+            alone: 0.0,
+            lean: 0.0,
+            worded: 0.0,
             band: None,
+        }
+    }
+}
+
+impl Fanned {
+    /// What an end is that has its share of each of `parts`, in the order of
+    /// [`Levels::parts`](super::fade::Levels::parts). Nothing of none.
+    pub(crate) fn mixed(parts: &[(f32, Fanned)]) -> Fanned {
+        let last = parts.last().map_or_else(Fanned::default, |part| part.1);
+        let mix = |of: fn(&Fanned) -> f32| mixed(parts.iter().map(|(share, fan)| (*share, of(fan))));
+        let banded = || parts.iter().filter_map(|(share, fan)| Some((*share, fan.band?)));
+        // Lines alone in the other parts stand beside nothing there.
+        let share = mix(|fan| fan.band.map_or(0.0, |band| band.share));
+        let aside = [
+            mix(|fan| fan.band.map_or(0.0, |band| band.aside[0])),
+            mix(|fan| fan.band.map_or(0.0, |band| band.aside[1])),
+        ];
+        let within = |of: fn(&Banded) -> f32| mixed(banded().map(|(part, band)| (part / share, of(&band))));
+        Fanned {
+            turn: mix(|fan| fan.turn),
+            hold: mix(|fan| fan.hold),
+            handles: mix(|fan| fan.handles),
+            short: mix(|fan| fan.short),
+            alone: mix(|fan| fan.alone),
+            lean: mix(|fan| fan.lean),
+            worded: mix(|fan| fan.worded),
+            band: last.band.map(|band| Banded {
+                aside,
+                share,
+                turn: within(|band| band.turn),
+                lead: within(|band| band.lead),
+                ..band
+            }),
         }
     }
 }

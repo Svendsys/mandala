@@ -75,6 +75,8 @@
 
 /// Nodes hide the paths behind them (#332).
 mod behind;
+/// What the lines at a node ask of one another, by how opaque each is.
+mod fade;
 /// The geometry rules: drawn rectangles, anchors, curves, labels.
 pub(crate) mod geometry;
 /// The node bodies' hit index and the hit test.

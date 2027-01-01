@@ -23,7 +23,7 @@ use crate::projection::tests::support::Projected;
 use crate::projection::tests::weave_tests::crosses;
 
 /// The shipped map at `maps/<name>.mandala.json`.
-fn shipped(name: &str) -> Projected {
+pub(crate) fn shipped(name: &str) -> Projected {
     let path = crate::util::doc_fixtures::repo_path(&format!("maps/{name}.mandala.json"));
     let text = std::fs::read_to_string(&path).unwrap();
     let doc = crate::document::format::load(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -54,7 +54,7 @@ fn curved(p: &Projected) -> Vec<(NodeId, &LineState)> {
 }
 
 /// Every line of `p` that is drawn and has two ends.
-fn lined(p: &Projected) -> Vec<(NodeId, &LineState)> {
+pub(crate) fn lined(p: &Projected) -> Vec<(NodeId, &LineState)> {
     let mut lines = Vec::new();
     for (id, unit) in &p.projector.units {
         let UnitBody::Line(line) = &unit.body else { continue };
@@ -68,7 +68,7 @@ fn lined(p: &Projected) -> Vec<(NodeId, &LineState)> {
 }
 
 /// The way a line's curves take, as points a few units apart.
-fn way(path: &[Curve]) -> Vec<Vec2> {
+pub(crate) fn way(path: &[Curve]) -> Vec<Vec2> {
     let of = |c: &Curve| (0..=48).map(|k| c.point(k as f32 / 48.0)).collect::<Vec<_>>();
     path.iter().flat_map(of).collect()
 }
@@ -91,12 +91,12 @@ fn leaves(way: &[Vec2], normal: Vec2) -> f32 {
 /// `count` children in a row, `apart` from middle to middle, their tops `gap`
 /// below their parent's foot and the row's middle `aside` of the parent's; the
 /// connectors draw `content` from the parent's bottom to each child's top.
-fn row(count: usize, gap: f32, apart: f32, aside: f32, content: &str) -> Projected {
+pub(crate) fn row(count: usize, gap: f32, apart: f32, aside: f32, content: &str) -> Projected {
     Projected::new(load_map(row_map(count, gap, apart, aside, content)))
 }
 
 /// The map of [`row`].
-fn row_map(count: usize, gap: f32, apart: f32, aside: f32, content: &str) -> Value {
+pub(crate) fn row_map(count: usize, gap: f32, apart: f32, aside: f32, content: &str) -> Value {
     let square = json!({"min_size": [60.0, 60.0], "sections": []});
     let first = merged(square.clone(), json!({"position": [-30.0, -60.0]}));
     let mut nodes = vec![node(1, None, first)];
@@ -838,7 +838,7 @@ fn mixed_crossings(rows: u32, uneven: f32, content: &str, most: usize) -> [usize
 
 /// A parent, 140 by 50 about the origin, with a child of 120 by 44 at each of
 /// `places`, its line of `content` from the side `from` to the side `to`.
-fn beside(content: &str, places: &[(f32, f32)], from: &str, to: &str) -> Projected {
+pub(crate) fn beside(content: &str, places: &[(f32, f32)], from: &str, to: &str) -> Projected {
     let blank =
         |x: f32, y: f32, size: [f32; 2]| json!({"sections": [], "position": [x, y], "min_size": size});
     let mut nodes = vec![node(1, None, blank(-70.0, -25.0, [140.0, 50.0]))];

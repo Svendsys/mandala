@@ -22,6 +22,9 @@ mod dependency_tests;
 /// The oracle's comparison, and its controls.
 #[cfg(test)]
 mod equivalent_tests;
+/// Lines that fade in beside others (#453).
+#[cfg(test)]
+mod fade_tests;
 /// Far lines: drawn at their two ends alone (#316, #427).
 #[cfg(test)]
 mod far_line_tests;

@@ -1971,7 +1971,11 @@ the layers to learn what the document is, and nothing flows back.
   `geometry::band_room`); where one of them asks for `crossings` they
   wind about each other as a cord instead (`geometry::Weave`, #443), and
   their labels stand clear of each other along the band
-  (`Weave::label_seats`).
+  (`Weave::label_seats`). A line pushes the others aside in proportion to
+  its opacity (#453): each junction is fanned, and each band given its
+  room, once for each opacity among its lines, of those at least as opaque,
+  and a line mixes what it is given in each (`projection/fade.rs`,
+  `Levels`), so that nothing jumps as one fades in.
   Each junction is fanned once an update, after every path's ends are
   found, and only the paths whose fan changed are laid again.
 - **Far lines** (#316, #427, `Projector::line_place`). A connector or a
