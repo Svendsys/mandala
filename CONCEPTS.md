@@ -1978,7 +1978,10 @@ the layers to learn what the document is, and nothing flows back.
   its opacity (#453): each junction is fanned, and each band given its
   room, once for each opacity among its lines, of those at least as opaque,
   and a line mixes what it is given in each (`projection/fade.rs`,
-  `Levels`), so that nothing jumps as one fades in.
+  `Levels`), so that nothing jumps as one fades in, up to eight opacities
+  at a junction. Before that each side says which of its paths run through
+  a nearer node that another of them goes to, and those arch past it
+  (`Projector::pass`, `geometry::Past`, B74.11).
   Each junction is fanned once an update, after every path's ends are
   found, and only the paths whose fan changed are laid again.
 - **Far lines** (#316, #427, `Projector::line_place`). A connector or a

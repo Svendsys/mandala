@@ -131,25 +131,27 @@ node to the node it leads to.
   further out than the turn from which one arch would take it there. So of
   two paths that both go down the outer leaves straight out and the other
   leans from there (three or more make a fountain, below), and a path whose
-  two ends are level stays level. A path that turns one corner, between two sides a quarter turned, turns out half
-  the way to its other end at most, so that it is one arc and never
-  flattens before its corner, except beside a path nearer the middle that
-  goes over to a facing side. Each two neighbors are apart
-  by the turn at which their first glyphs clear each other by their own
-  gap — the widest any of them needs — and none turns more than 40° from
-  the side's normal: past that the fan is narrowed to hold it. It is
+  two ends are level stays level, while its way is free (below). A path
+  that turns one corner, between two sides a quarter turned, turns out
+  half the way to its other end at most, so that it is one arc and never
+  flattens before its corner, except beside a path nearer the middle
+  that goes over to a facing side. Each two neighbors are apart by the
+  turn at which their first glyphs clear each other by their own gap —
+  the widest any of them needs — and none turns more than 40° from the
+  side's normal: past that the fan is narrowed to hold it. It is
   narrowed as well as far as gives every path a turn it may leave in: to
   half, or to 15° where that is less and the fan holds no line of words.
-  Where even that finds none, the paths turn out up to twice as far. Three paths or more that go to one half then
-  rise as a fountain does: the outermost past the normal by up to 23°, the
-  others spaced evenly down from it, and marks wider than their gap come
-  nearer each other by what they are wider, until they only just clear. So
-  the first glyph of each stands about as near the node as in the even fan. A
-  path whose end is all but level rises less, and a level one not at all.
-  Then the fan is narrowed on, to 5°; and only
-  where there is still no room does a path step past the normal, each alike
-  and by as little as finds it. Every path stands as near its place in the
-  even fan as this lets it. Their first glyphs are held out until they clear. A straight
+  Where even that finds none, the paths turn out up to twice as far.
+  Three paths or more that go to one half then rise as a fountain does:
+  the outermost past the normal by up to 23°, the others spaced evenly
+  down from it, and marks wider than their gap come nearer each other by
+  what they are wider, until they only just clear. So the first glyph of
+  each stands about as near the node as in the even fan. A path whose
+  end is all but level rises less, and a level one not at all. Then the
+  fan is narrowed on, to 5°; and only where there is still no room does
+  a path step past the normal, each alike and by as little as finds it.
+  Every path stands as near its place in the even fan as this lets it.
+  Their first glyphs are held out until they clear. A straight
   path is not turned: it takes its place in the order by the direction
   it leaves in, and the others fan round it, as near the even fan as
   keeps them that far from it (between it and the normal they may turn
@@ -200,6 +202,24 @@ node to the node it leads to.
   own way. A path alone on its side leaves it in no less a turn than the
   one the fan at its other end gives it, where it bends both ways: so both
   bends of an S are equally full.
+- **Past a node in the way.** A path between two facing sides, neither
+  straight nor with control points, that leaves a side beside a path to
+  a nearer node does not run through that node where its own straight
+  way would: it arches past it, as a link from the first step of a row to
+  the third does, and the path to the step between stays level. It
+  leaves and arrives on one half, the one where its way lies nearer the
+  node's edge, or where there is little between them, as in an aligned
+  row, over the row and to the right of a column, up to 55° from the
+  side's normal. The arch opens by degrees as the node comes into the
+  way and closes as it leaves it, and is as open as the nearer node's path
+  is opaque. It goes over to the other half at once, where its way passes
+  the node's middle. Of two that arch on one half the longer
+  turns out 10° further, so that they nest; in a row whose steps stand
+  far off a line they may still cross. A way more than 20° from the
+  normal asks for less of it, and one of 35° for none, as its bends carry
+  it past by themselves. Only the nodes that the paths of its own two
+  sides go to count: a path alone on both goes straight on, behind what
+  stands there.
 - **Coming round.** A path between a side and one turned a quarter from
   it arrives square to it where it lies ahead, in one arch. However
   crowded its side is, its handles keep three quarters of their reach while
@@ -266,8 +286,9 @@ node to the node it leads to.
   leaves them as they are without it, itself where it will fade in from;
   at 1 it counts in full; paths that are all as opaque stand as opaque ones
   do. So the others make room as one fades in, and close up as it fades
-  away, and no curve jumps. More than eight opacities at one node count in
-  eight even steps.
+  away, and no curve jumps while no more than eight opacities stand at one
+  node. More count in eight even steps, and there the others move in small
+  steps too.
 
   The sides do not ask for the opacity: a child counts among its siblings
   at any, 0 included, so showing it turns no other path to another side. A

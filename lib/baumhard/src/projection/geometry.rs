@@ -99,6 +99,40 @@ const CLOSE: f32 = 5.0 * std::f32::consts::PI / 180.0;
 /// to bend on in the same sense to arrive ([`range`]).
 const ONE_ARC: f32 = 0.5;
 
+/// Where the nodes in a path's straight way ask it to arch past them
+/// ([`Past`]): of a way up to the first from its side's normal, in radians, all
+/// of it, and past the second nothing.
+const STEEP: (f32, f32) = (
+    20.0 * std::f32::consts::PI / 180.0,
+    35.0 * std::f32::consts::PI / 180.0,
+);
+
+/// The furthest from its side's normal a path leaves that arches past a node
+/// in its way ([`Past`]), where others stop at [`SPLAY_CAP`]: so two that nest
+/// on a way that slopes a little do not both stop there, and leave as one.
+const ARCH_CAP: f32 = 55.0 * std::f32::consts::PI / 180.0;
+
+/// How far inside a node a straight way runs that is to arch past it all the
+/// way ([`Past::of`]), as a part of how wide the node is across the way. Along
+/// its middle it is a half.
+const INSIDE: f32 = 1.0 / 3.0;
+
+/// How much fuller than a parabola the curve of a path that arches is: by this
+/// times the square of what the parabola has of the height, a quarter of the
+/// way at most.
+const ARCHED: f32 = 10.0;
+
+/// How much further a path arches than a shorter one from the same side on the
+/// same half ([`nested`]): about what it takes for both to show from near
+/// their node, and for the two not to cross where the nodes of a row stand a
+/// little unevenly.
+const NESTED: f32 = 10.0 * std::f32::consts::PI / 180.0;
+
+/// How much further round a node one half may be than the other, as times of
+/// it, for the two to be as good as even ([`Past::out`]): at an ordinary box, a
+/// unit and a half off its middle.
+const TIPS: f32 = 1.1;
+
 /// How a path leans toward its other end, where that lies far aside and
 /// little ahead (#450), all in radians. It leaves [`SHORT_OF_WAY`] short of
 /// the way there, so that its bend is spread over all of it, but never
@@ -201,7 +235,8 @@ pub(crate) fn spread(gap: f32, size: f32) -> f32 {
 /// straight line from its end here to its other end (`chord`), a quarter of
 /// which is as far as it can be held out, as a lead is ([`path_through`]); the
 /// turns that do not lead away from where it goes
-/// (`range`, [`range`]) and the one it asks for (`lean`, [`lean`]); how far
+/// (`range`, [`range`]) and the one it asks for (`lean`, [`lean`]); how it
+/// arches past a node in its way, if it does (`arch`, [`Arch`]); how far
 /// along the normal it can be held out between two facing sides (`room`,
 /// [`hold_room`]); and the band it is in (`band`, #438), whose paths stand
 /// side by side in the order.
@@ -214,8 +249,127 @@ pub(crate) struct FanMember {
     pub(crate) chord: f32,
     pub(crate) range: (f32, f32),
     pub(crate) lean: f32,
+    pub(crate) arch: Option<Arch>,
     pub(crate) room: Option<f32>,
     pub(crate) band: Option<usize>,
+}
+
+/// How a path leaves that arches past a node in its way ([`Past`]): `turn`
+/// from its side's normal, of which `out` is what takes it off its straight
+/// way; and how far it does, `open`, `0` to `1`: as far as it does not, it
+/// leaves as its range and its lean say.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Arch {
+    pub(crate) turn: f32,
+    pub(crate) out: f32,
+    pub(crate) open: f32,
+}
+
+impl Arch {
+    /// Where a path that goes `to` from its start is seen to go among the
+    /// others of its side: to the top of its arch, as far as it arches. So it
+    /// takes the place between them that it arches through. O(1).
+    pub(crate) fn top(&self, to: Vec2) -> Vec2 {
+        let height = 0.25 * (1.0 + ARCHED / 16.0) * self.out.tan();
+        to * (1.0 - 0.5 * self.open) + to.perp() * height
+    }
+}
+
+/// What the nodes in the straight way of a path ask of it (V1-B74.11 on
+/// #453): how far it is to turn off that way at both its ends to arch past
+/// all of them, on the half to the left of the way from its start and on the
+/// half to the right of it, and how far it arches at all, `open`, `0` to `1`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Past {
+    pub(crate) turns: [f32; 2],
+    pub(crate) open: f32,
+}
+
+impl Past {
+    /// What `node` asks of a path that goes straight from `start` to `end`
+    /// and keeps `air` clear of it, and nothing of one that clears it. It
+    /// asks for more the further the way runs inside the node ([`INSIDE`]),
+    /// and for less the more of the node stands past either end, down to
+    /// nothing where its middle does: so the arch opens by degrees as a node
+    /// comes into the way. So too from a level way to a steep one
+    /// ([`STEEP`]), whose bends carry it past by themselves. O(1).
+    pub(crate) fn of(start: Vec2, end: Vec2, steep: f32, node: Rect, air: f32) -> Past {
+        let way = end - start;
+        let long = way.length();
+        let along = way / long;
+        let (low, high) = (node.origin - air, node.max() + air);
+        let corners = [low, Vec2::new(high.x, low.y), high, Vec2::new(low.x, high.y)]
+            .map(|corner| (along.dot(corner - start), along.perp_dot(corner - start)));
+        let most = |of: &dyn Fn(&(f32, f32)) -> f32| corners.iter().map(of).fold(f32::MIN, f32::max);
+        // How far the way runs inside the nearer edge, as a part of how wide
+        // the node is across it, and how far the node's middle stands before
+        // the nearer end, as a part of half its length.
+        let (left, right) = (most(&|c| -c.1), most(&|c| c.1));
+        let deep = left.min(right) / (left + right);
+        let (first, last) = (-most(&|c| -c.0), most(&|c| c.0));
+        let middle = 0.5 * (first + last);
+        let between = middle.min(long - middle) / (0.5 * (last - first));
+        let open = smoothstep((0.0, INSIDE), deep)
+            * smoothstep((0.0, 1.0), between)
+            * (1.0 - smoothstep(STEEP, steep.abs()));
+        if !(open > 0.0) {
+            return Past::default();
+        }
+        // An arch is, `at` of its way, about as far from it as a parabola that
+        // leaves it in the same turn, and [`ARCHED`] further.
+        let turn = |side: f32| {
+            let need = |c: &(f32, f32)| {
+                let at = (c.0 / long).clamp(0.01, 0.99);
+                let even = at * (1.0 - at);
+                (side * c.1 / (long * even * (1.0 + ARCHED * even * even))).atan()
+            };
+            open * most(&need).clamp(0.0, ARCH_CAP)
+        };
+        Past {
+            turns: [turn(-1.0), turn(1.0)],
+            open,
+        }
+    }
+
+    /// What `self` and `other` ask for together. O(1).
+    pub(crate) fn and(self, other: Past) -> Past {
+        let [a, b] = [0, 1].map(|half| self.turns[half].max(other.turns[half]));
+        Past {
+            turns: [a, b],
+            open: self.open.max(other.open),
+        }
+    }
+
+    /// As far as `opacity` of it.
+    pub(crate) fn faded(self, opacity: f32) -> Past {
+        Past {
+            turns: self.turns.map(|turn| turn * opacity),
+            open: self.open * opacity,
+        }
+    }
+
+    /// The turn off the straight way `way` that the path leaves its start in,
+    /// and the mirrored one its end: on the half where it has less to go round,
+    /// and where that is as good as even ([`TIPS`]), over a row and to the
+    /// right of a column, so that an aligned one does not turn on rounding.
+    /// Where the other half takes over, and only there, the arch goes over to
+    /// it at once. O(1).
+    pub(crate) fn out(&self, way: Vec2) -> f32 {
+        let [left, right] = self.turns;
+        let first = match way.x.abs() >= way.y.abs() {
+            true => way.x >= 0.0,
+            false => way.y >= 0.0,
+        };
+        let on_left = match first {
+            true => left <= TIPS * right,
+            false => right > TIPS * left,
+        };
+        if on_left {
+            -left
+        } else {
+            right
+        }
+    }
 }
 
 /// What a path of marks lays along itself: the gap between two of them, and
@@ -312,6 +466,10 @@ fn held_out(step: f32, widest: f32, clear: f32) -> f32 {
 /// holds one is held out whether narrowed or not (#431), all of it by the
 /// widest `clear`. A path alone leaves at its lean, held nowhere.
 ///
+/// A path that arches past a node in its way (`arch`) leaves as its arch says,
+/// as far as that is open, and may go past the cap for it, to [`ARCH_CAP`]; the
+/// others keep their places beside it.
+///
 /// A straight path keeps the turn its segment leaves in (`fixed`), and
 /// the others fan round it. Those before the first straight path and
 /// after the last take the widest step, up to the widest spread, at
@@ -337,7 +495,7 @@ fn held_out(step: f32, widest: f32, clear: f32) -> f32 {
 /// allocations, each O(members), and none for a trial.
 pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, f32)> {
     if members.len() < 2 {
-        let alone = |m: &FanMember| m.fixed.unwrap_or(m.lean);
+        let alone = |m: &FanMember| m.fixed.unwrap_or(m.arched(m.lean));
         return members.iter().map(|m| (alone(m), 0.0)).collect();
     }
     let last = (members.len() - 1) as f32;
@@ -379,6 +537,11 @@ pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, f32)> {
         let turn = fixed(rank).unwrap_or(0.0);
         low = low.min(turn - rank as f32 * even);
         high = high.max(turn + (last - rank as f32) * even);
+    }
+    // Past the cap by itself goes only a path that arches past a node.
+    for arch in members.iter().filter_map(|m| m.arch) {
+        let most = SPLAY_CAP + arch.open * (ARCH_CAP - SPLAY_CAP);
+        (low, high) = (low.min(-most), high.max(most));
     }
     // What the room between two straight paths shares out to each step from
     // the first to the second; without bound for a path not between two.
@@ -499,6 +662,8 @@ pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, f32)> {
                 l if l > 0.0 => place.max(lean),
                 _ => place.min(lean),
             };
+            let aside = own[rank] * even;
+            let place = members[rank].arched(place - aside) + aside;
             fixed(rank).unwrap_or(place.clamp(least, most.max(least)))
         })
         .collect();
@@ -532,6 +697,30 @@ pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, f32)> {
         .collect()
 }
 
+/// How far off its straight way a path arches that goes `aside` from the way
+/// of a shorter one that arches past a node on the same half, `out` off its
+/// own: [`NESTED`] further, as far as both do (`open`), and less the more their
+/// ways part by themselves. O(1).
+pub(crate) fn nested(out: f32, open: f32, aside: f32) -> f32 {
+    open * (out + NESTED) - 2.0 * aside.abs()
+}
+
+/// Between which turns from `normal` the ways from `from` lie that pass
+/// `node` within `air`: any, where it reaches round behind `from`. O(1).
+pub(crate) fn turns_to(from: Vec2, normal: Vec2, node: Rect, air: f32) -> (f32, f32) {
+    let (low, high) = (node.origin - air, node.max() + air);
+    let corners = [low, Vec2::new(high.x, low.y), high, Vec2::new(low.x, high.y)];
+    if corners.iter().any(|corner| !((*corner - from).dot(normal) > 0.0)) {
+        return (f32::NEG_INFINITY, f32::INFINITY);
+    }
+    corners
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(least, most), corner| {
+            let turn = turn_to(normal, *corner - from);
+            (least.min(turn), most.max(turn))
+        })
+}
+
 impl FanMember {
     /// The turns it may leave in, its lean among them, where the fan needs it
     /// to turn out `give` times as far toward where it goes, to rise past the
@@ -540,16 +729,28 @@ impl FanMember {
     fn turns(&self, give: f32, rise: [f32; 2], slack: f32) -> (f32, f32) {
         let (least, most) = self.range;
         let past = |out: f32, rise: f32| rise * (FOUNTAIN_SHARE * out).min(FOUNTAIN_RISE);
-        (
+        let (mut least, mut most) = (
             (least * give - past(most, rise[1]))
                 .max(-SPLAY_CAP)
-                .min(self.lean)
-                - slack,
+                .min(self.lean),
             (most * give + past(-least, rise[0]))
                 .min(SPLAY_CAP)
-                .max(self.lean)
-                + slack,
-        )
+                .max(self.lean),
+        );
+        if let Some(arch) = self.arch {
+            let [inner, outer] = [-1.0, 1.0]
+                .map(|more| (arch.turn + more * (give - 1.0) * arch.out).clamp(-ARCH_CAP, ARCH_CAP));
+            least += arch.open * (inner.min(outer) - least);
+            most += arch.open * (inner.max(outer) - most);
+        }
+        (least - slack, most + slack)
+    }
+
+    /// `turn`, or as far as it arches past a node in its way, its arch's.
+    fn arched(&self, turn: f32) -> f32 {
+        self.arch.map_or(turn, |arch| {
+            turn + arch.open * (arch.turn.clamp(-ARCH_CAP, ARCH_CAP) - turn)
+        })
     }
 }
 
@@ -602,8 +803,11 @@ impl Sides {
 /// to a facing side, which would swing out across it: the further out that
 /// one's end lies (`within`, the turn to it; 0 for none), the further out it
 /// may turn itself. Where the way it arrives is all but the way back, an arch
-/// may go round either way, and the range opens as it nears that, so that it
-/// never jumps. O(1).
+/// may go round either way, and the range opens as it nears that. It changes
+/// over at once in one place: where the other end passes straight behind the
+/// side, as only a side the file fixes lets it, and `to` goes from a half turn
+/// one way to one the other way, a path beside others goes round the other way
+/// from there. O(1).
 pub(crate) fn range(to: f32, arrives: f32, within: f32) -> (f32, f32) {
     use std::f32::consts::{FRAC_PI_4, PI, TAU};
     let by = (to - arrives + PI).rem_euclid(TAU) - PI;

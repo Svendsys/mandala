@@ -3,6 +3,9 @@
 //! The projection's tests: the oracle, the dependency kinds, reshaping
 //! against re-placing, hit testing, depth, and the bench bodies.
 
+/// Lines that arch past the nodes in their way (#453).
+#[cfg(test)]
+mod arch_tests;
 /// `cascade` lays out family trees (#339).
 #[cfg(test)]
 mod cascade_tests;

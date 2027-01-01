@@ -320,6 +320,10 @@ pub(crate) struct LineState {
     /// opacity (#453): how it leaves among those at least as opaque as each
     /// number, from the highest down. None of an end among lines as opaque.
     pub(crate) among: [Vec<(f32, Fanned)>; 2],
+    /// What the nodes that stand in its straight way ask of it, at the other
+    /// ends of the lines it leaves each of its nodes beside (V1-B74.11 on
+    /// #453).
+    pub(crate) past: [super::geometry::Past; 2],
     /// Its control points, whether it is straight, and how often it is to
     /// cross the lines beside it, as its geometry stage read them: what its
     /// junctions are untangled by.

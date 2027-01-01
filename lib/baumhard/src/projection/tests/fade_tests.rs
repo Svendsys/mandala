@@ -34,7 +34,7 @@ type Line = [NodeIdent; 3];
 type Ways = BTreeMap<Line, Vec<Vec2>>;
 
 /// The points at 64 even steps along `way`, and its first.
-fn evenly(way: &[Vec2]) -> Vec<Vec2> {
+pub(crate) fn evenly(way: &[Vec2]) -> Vec<Vec2> {
     let mut so_far = vec![0.0];
     for leg in way.windows(2) {
         so_far.push(so_far[so_far.len() - 1] + leg[0].distance(leg[1]));

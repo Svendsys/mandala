@@ -153,7 +153,7 @@ fn corners(path: &[Curve]) -> f32 {
 
 /// How often `way` changes the side it bends to; a bend of under two degrees
 /// counts for nothing.
-fn changes(way: &[Vec2]) -> usize {
+pub(crate) fn changes(way: &[Vec2]) -> usize {
     let (mut side, mut turned, mut changes) = (0.0_f32, 0.0_f32, 0);
     for legs in way.windows(3) {
         let (a, b) = (legs[1] - legs[0], legs[2] - legs[1]);
