@@ -240,6 +240,109 @@ pub fn do_flow_a_rect_grown_past_f32_saturates_and_covers_what_it_reaches() {
 }
 
 #[test]
+fn test_flow_a_rect_grown_covers_the_rect_it_grew_from() {
+    do_flow_a_rect_grown_covers_the_rect_it_grew_from();
+}
+
+/// The far edge `origin + size` exactly, as an `f64` sum and the rest it
+/// rounded off, the larger of the two taken first: pairs compare as the
+/// edges do. `+∞` has no rest.
+fn far_edge(origin: f32, size: f32) -> (f64, f64) {
+    let (a, b) = (f64::from(origin), f64::from(size));
+    let (large, small) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
+    let sum = large + small;
+    if sum.is_infinite() {
+        return (sum, 0.0);
+    }
+    (sum, small - (sum - large))
+}
+
+/// `Rect::grown` by `d ≥ 0` covers the rectangle it grew from (#381), on
+/// every axis of a grid of origins, sizes and growths: from `0` and the
+/// subnormals, over the coordinates maps have — thirds and tenths, which
+/// round, up to `MAX_CANVAS_COORD` — to ±`f32::MAX`. *Covers* is read
+/// exactly, not as an `f32` rounds the far corner (`far_edge`). Grown by
+/// `0` or `−0` it is the rectangle, bit for bit; an axis the arithmetic
+/// about the center covers is that arithmetic's, bit for bit; and one it
+/// misses moves outward no further than it must: the near edge to the
+/// nearer of the two origins, the far one by the least size that reaches
+/// the farther of the two far edges. The grid holds axes missed at the
+/// near edge and at the far one, by `d = 0` and by more.
+///
+/// Controls: with `grown` computed about the center alone, as it was, red
+/// on a growth by 0; with `covering` handing back the axis grown by 0 and
+/// what the center gave otherwise, red on cover; with the far edge read as
+/// one `f64`, its rest dropped, red on cover, at two `f32`s too far apart
+/// for it; with the width left at the `f32` nearest it, red on cover; and
+/// with a step more, red on the least size.
+pub fn do_flow_a_rect_grown_covers_the_rect_it_grew_from() {
+    let max = f32::MAX;
+    let tiny = f32::from_bits(1);
+    let marks = [
+        0.0,
+        tiny,
+        f32::MIN_POSITIVE,
+        0.1,
+        1.0 / 3.0,
+        13.7,
+        1000.3,
+        8191.9,
+        1_000_000.1,
+        1.0e9,
+        1.0e30,
+        max,
+    ];
+    let origins = marks.iter().flat_map(|&at| [at, -at]);
+    let growths = [0.0, -0.0, tiny, 0.001, 0.5, 4.0, 24.3, 1.0e9, max];
+    let (mut missed_near, mut missed_far) = ([0; 2], [0; 2]);
+    for origin in origins {
+        for (size, d) in marks.iter().flat_map(|&size| growths.map(|d| (size, d))) {
+            // The other axis is an ordinary one, which covers.
+            let r = rect(origin, 10.0, size, 30.0);
+            let g = r.grown(d);
+            let (near, width) = (g.origin.x, g.size.x);
+            let at = format!("[{origin:e}, {size:e} long] grown by {d:e}: {near:e}, {width:e} long");
+            let (from, reached) = (far_edge(origin, size), far_edge(near, width));
+            assert!(near <= origin, "{at}: its near edge covers");
+            assert!(reached >= from, "{at}: its far edge covers");
+            assert!(g.max().x >= r.max().x, "{at}: as does its far corner in f32");
+
+            let plain_width = (size + 2.0 * d).max(0.0);
+            let plain_near = r.center().x - plain_width * 0.5;
+            let (by_near, by_far) = (plain_near > origin, far_edge(plain_near, plain_width) < from);
+            let more = usize::from(d != 0.0);
+            missed_near[more] += usize::from(by_near);
+            missed_far[more] += usize::from(by_far);
+            let bits = |near: f32, width: f32| (near.to_bits(), width.to_bits());
+            if d == 0.0 {
+                assert_eq!(bits(near, width), bits(origin, size), "{at}: grown by 0, itself");
+            } else if !(plain_near.is_finite() && plain_width.is_finite()) {
+                // Past f32, saturated: the test above holds its edges.
+            } else if !(by_near || by_far) {
+                assert_eq!(
+                    bits(near, width),
+                    bits(plain_near, plain_width),
+                    "{at}: about the center, where that covers"
+                );
+            } else {
+                assert_eq!(near, plain_near.min(origin), "{at}: no nearer than it must");
+                let plain_far = far_edge(plain_near, plain_width);
+                let target = if plain_far > from { plain_far } else { from };
+                assert!(
+                    reached >= target && far_edge(near, width.next_down()) < target,
+                    "{at}: the least size that reaches {target:?}"
+                );
+            }
+        }
+    }
+    assert!(
+        missed_near.iter().chain(&missed_far).all(|&count| count > 0),
+        "the grid holds axes the center misses at each edge, by 0 and by more: \
+         {missed_near:?} near, {missed_far:?} far"
+    );
+}
+
+#[test]
 fn test_flow_ring_offset_sums_inner_rings_and_gaps() {
     do_flow_ring_offset_sums_inner_rings_and_gaps();
 }

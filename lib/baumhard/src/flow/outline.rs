@@ -66,10 +66,22 @@ impl Rect {
     /// the origin and the far corner. So `grown` of a rectangle, by any
     /// `d`, is a rectangle: grown again, it covers what it reaches.
     ///
-    /// Computed as it always was, to the bit:
+    /// **Grown by `d ≥ 0`, it covers the rectangle it grew from** (#381).
+    /// Grown by `0` it is that rectangle, to the bit. By more, the edges
+    /// come from the center, whose rounding can leave one inside the edge
+    /// it grew from by a unit in the last place, wherever `d` is not far
+    /// past the spacing of `f32` there; such an edge moves outward to the
+    /// edge it must cover and no further, the far one by the least size
+    /// that reaches it. *Covers* is meant exactly: the near edge is the
+    /// origin, and the far one the sum `origin + size` of real numbers,
+    /// which no `f32` need hold (`FarEdge`). [`max`](Self::max), that sum
+    /// rounded to an `f32`, then covers the other's too, as rounding keeps
+    /// the order.
     ///
-    /// - an axis that grows within `f32`, which is every axis of a
-    ///   loadable map;
+    /// Computed from the center and a size `2·d` more, to the bit:
+    ///
+    /// - an axis that grows within `f32` and covers what it grew from, or
+    ///   that shrinks within `f32`;
     /// - a shrink to nothing, or a `d` that is no number, which leaves the
     ///   axis empty at its center — `+∞` where the center is past `f32`,
     ///   as a box reaching `+∞` shrunk by `+∞` is;
@@ -82,6 +94,26 @@ impl Rect {
     /// it stays a point there, its width `0`, and at +∞ its origin stays
     /// +∞ whatever its width. O(1).
     pub fn grown(&self, d: f32) -> Rect {
+        let grown = self.grown_about_the_center(d);
+        // A shrink, or a `d` that is no number, owes no cover.
+        if d.is_nan() || d < 0.0 {
+            return grown;
+        }
+        let cover = |k: usize| {
+            let (origin, size) = (self.origin[k], self.size[k]);
+            covering((origin, size), d, (grown.origin[k], grown.size[k]))
+        };
+        let ((x, width), (y, height)) = (cover(0), cover(1));
+        Rect {
+            origin: Vec2::new(x, y),
+            size: Vec2::new(width, height),
+        }
+    }
+
+    /// [`grown`](Self::grown) before what a `d ≥ 0` owes: the edges about
+    /// the center as an `f32` rounds them, saturated where they are past
+    /// `f32`. O(1).
+    fn grown_about_the_center(&self, d: f32) -> Rect {
         let size = (self.size + Vec2::splat(2.0 * d)).max(Vec2::ZERO);
         let center = self.center();
         let origin = center - size * 0.5;
@@ -95,6 +127,60 @@ impl Rect {
             size: Vec2::new(width, height),
         }
     }
+}
+
+/// The far edge of an axis, `origin + size`, held exactly: the sum as an
+/// `f64` rounds it and what that rounding left out (Knuth's two-sum). An
+/// `f64` alone does not hold the sum of two `f32`s whose exponents lie
+/// more than its 53 bits apart. Ordered by the sum and then by the rest,
+/// which is the order of the edges themselves. `+∞` has no rest.
+#[derive(Copy, Clone, Debug, PartialEq, PartialOrd)]
+struct FarEdge {
+    sum: f64,
+    rest: f64,
+}
+
+impl FarEdge {
+    /// The far edge of the axis from `origin`, `size` long: `origin`
+    /// finite, `size` not negative. O(1).
+    fn of(origin: f32, size: f32) -> Self {
+        let (origin, size) = (f64::from(origin), f64::from(size));
+        let sum = origin + size;
+        if sum.is_infinite() {
+            return FarEdge { sum, rest: 0.0 };
+        }
+        let of_size = sum - origin;
+        let rest = (origin - (sum - of_size)) + (size - of_size);
+        FarEdge { sum, rest }
+    }
+}
+
+/// One axis of [`Rect::grown`] by `d ≥ 0`: `grown`, its origin and size
+/// about the center, moved outward to cover `axis`, the one it grew from,
+/// where it does not — each edge no further than it must, and neither
+/// inward. `axis` itself where `d` is `0`; `grown` as it is where it
+/// covers, or where `axis` is no rectangle with a finite origin. O(1).
+fn covering(axis: (f32, f32), d: f32, grown: (f32, f32)) -> (f32, f32) {
+    let ((origin, size), (near, width)) = (axis, grown);
+    if !origin.is_finite() || size.is_nan() || size < 0.0 {
+        return grown;
+    }
+    if d == 0.0 {
+        return axis;
+    }
+    let (from, reached) = (FarEdge::of(origin, size), FarEdge::of(near, width));
+    if near <= origin && reached >= from {
+        return grown;
+    }
+    let near = near.min(origin);
+    let far = if reached > from { reached } else { from };
+    // The least `f32` that reaches `far` from `near`: the one nearest that
+    // width, or the next one up where the nearest lies short of it.
+    let mut width = (far.sum - f64::from(near) + far.rest) as f32;
+    while FarEdge::of(near, width) < far {
+        width = width.next_up();
+    }
+    (near, width)
 }
 
 /// One axis of [`Rect::grown`] that the plain arithmetic does not hold:
