@@ -988,7 +988,7 @@ impl Projector {
                 let clear = matches!(ring.fit, FitMode::Repeat) && !layout.directional.is_set();
                 let inked = clear.then(|| ring_inked(&input, true, was_inked.take(), fonts));
                 let params = (&path, frame.start, frame.direction, &ring.fit, &layout, &text);
-                let (replaced, placed, last_pass) = memo::placed(&input, &params, || {
+                let mut lay = || {
                     if let Some(inked) = &inked {
                         let (start, direction) = (frame.start, frame.direction);
                         return place_ring_clear(
@@ -1006,7 +1006,10 @@ impl Projector {
                         &text,
                         fonts,
                     )
-                });
+                };
+                #[cfg(any(test, fuzzing))]
+                let mut lay = || note_ring_lay(id, &mut lay);
+                let (replaced, placed, last_pass) = memo::placed(&input, &params, &mut lay);
                 was_inked = inked.map(|inked| (input.clone(), inked)).or(was_inked);
                 // A filler or a side ornament, shaped as it is placed.
                 if last_pass {
@@ -3819,6 +3822,28 @@ pub(crate) fn cut_short() -> bool {
     ]
     .into_iter()
     .any(|cut| cut.with(std::cell::Cell::get))
+}
+
+#[cfg(any(test, fuzzing))]
+thread_local! {
+    /// Every lay of a ring on this thread since a harness last emptied it
+    /// (#397): the ring, and the most glyph steps one placement of it took
+    /// — a `repeat` ring is placed again at each push tried. `None`, as it
+    /// is unless a harness asks, records nothing. Test and fuzz builds only.
+    pub(crate) static RING_LAYS: std::cell::RefCell<Option<Vec<(NodeId, usize)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// `lay`, the lay of the ring `id`, recorded in [`RING_LAYS`]. O(`lay`).
+#[cfg(any(test, fuzzing))]
+fn note_ring_lay<R>(id: NodeId, lay: impl FnOnce() -> R) -> R {
+    let (laid, steps) = crate::flow::steps_of(&crate::flow::MOST_RING_LAY, lay);
+    RING_LAYS.with_borrow_mut(|lays| {
+        if let Some(lays) = lays {
+            lays.push((id, steps));
+        }
+    });
+    laid
 }
 
 /// The oracle's shaping memo (#241, Tests). A test's check compares the

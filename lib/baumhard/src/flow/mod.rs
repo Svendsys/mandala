@@ -102,10 +102,6 @@ pub(crate) use place::halves::SHAPE_NOTDEF_STEPS;
 /// The projection harness's ceiling on a frame's work, and its mark (#400).
 #[cfg(any(test, fuzzing))]
 pub(crate) use place::halves::{FRAME_CEILING, FRAME_CUT};
-/// What a connector's or a link's body may take, its one reshape
-/// included: what the projection harness holds each body to (#387).
-#[cfg(any(test, fuzzing))]
-pub(crate) use place::open_work_steps;
 /// The last pitched lay's work and how it was left, a test counter: what
 /// tells the projection's tests which connectors say they are uneven
 /// (#358).
@@ -148,6 +144,11 @@ pub use place::{
     pattern_gap, place_at_point, place_on_closed, place_on_open, place_pitched, PathEnd, PlacedGlyph,
     PlacedRun, RingLayout, MAX_LINE_GLYPHS, MAX_PLACED_GLYPHS,
 };
+/// The steps one placement took, and every placement along an open path
+/// with what it took and the most it may: what the projection harness holds
+/// each ring's and each body's lay to its own bound by (#397).
+#[cfg(any(test, fuzzing))]
+pub(crate) use place::{steps_of, OPEN_LAYS};
 /// The projection harness's ceiling on what a check's lines are laid with,
 /// and its mark (#424).
 #[cfg(any(test, fuzzing))]

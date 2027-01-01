@@ -378,7 +378,7 @@ fn left_the_bound(p: &Projected) -> bool {
 fn laid_within(p: &Projected) -> Result<usize, String> {
     #[cfg(any(test, fuzzing))]
     if HELD.with(Cell::get) {
-        return rings_within_their_work(p, crate::flow::MOST_RING_LAY.with(Cell::get));
+        return rings_within_their_work(p);
     }
     let _ = p;
     Ok(0)
@@ -1789,93 +1789,143 @@ pub(crate) fn under_ceiling<R>(check: impl FnOnce() -> R) -> (R, bool) {
 /// Clears what this thread's lays have counted, for a projection whose
 /// lays are to be held ([`rings_within_their_work`]): the most steps of a
 /// lay round a closed path, of a `repeat` ring's lays in search of its
-/// push, and of a lay along an open path. O(1).
+/// push, and of a lay along an open path; and records every ring's and
+/// every body's lay from here on, with what it took (#397). O(the lays
+/// recorded before it).
 #[cfg(any(test, fuzzing))]
 pub(crate) fn count_lays_afresh() {
     crate::flow::MOST_RING_LAY.with(|most| most.set(0));
     crate::flow::MOST_RING_SEARCH.with(|most| most.set(0));
     crate::flow::MOST_OPEN_LAY.with(|most| most.set(0));
+    crate::flow::OPEN_LAYS.set(Some(Vec::new()));
+    crate::projection::stages::RING_LAYS.set(Some(Vec::new()));
+}
+
+/// What each lay along an open path — a connector's or a link's body —
+/// recorded since [`count_lays_afresh`] took, and the most it may take: its
+/// own budget and what may run past it, its one reshape included
+/// (`flow::OpenLay::allowed`, #387), read of what that lay was given, its run
+/// as shaped, its fit, spacing and style, and its curves as its stage laid
+/// them. A body laid twice, along two paths, is two lays, each held to its
+/// own. A body laid as whole glyphs (`stages::laid_pitched`) is not laid
+/// along its path, and is none of them. O(the lays), each a prediction of
+/// its reshape: a shaping for a `Once` with a filler.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn bodies_laid() -> Vec<(usize, usize)> {
+    crate::font::fonts::init();
+    let mut lease = FontSystemLease::new("the projection's work bound");
+    crate::flow::OPEN_LAYS.with_borrow(|lays| {
+        let lays = lays.iter().flatten();
+        lays.map(|lay| (lay.steps, lay.allowed(lease.fonts()))).collect()
+    })
+}
+
+/// What each lay of a ring of `p` recorded since [`count_lays_afresh`] took,
+/// and the most one may take: [`FRAME_STEPS_A_LAY`] for a ring laid by
+/// halves, [`ring_steps`] for a `Repeat` one, and the larger setup for one
+/// of no text. A ring `p` no longer holds has no bound to be read, and is
+/// none of them. O(the lays × their texts).
+#[cfg(any(test, fuzzing))]
+pub(crate) fn rings_laid(p: &Projected) -> Vec<(NodeId, usize, usize)> {
+    use crate::projection::state::UnitBody;
+    let tree = p.doc.tree();
+    let of_ring = |&(id, steps): &(NodeId, usize)| {
+        let UnitBody::Ring(ring) = &p.projector.units.get(&id)?.body else {
+            return None;
+        };
+        let frame = ring.frame?;
+        let allowed = match frame_glyphs(tree, frame, id) {
+            Some(_) => FRAME_STEPS_A_LAY,
+            None => ring_steps(tree, frame, id).unwrap_or(RING_SETUP_STEPS.max(FRAME_SETUP_STEPS)),
+        };
+        Some((id, steps, allowed))
+    };
+    crate::projection::stages::RING_LAYS
+        .with_borrow(|lays| lays.iter().flatten().filter_map(of_ring).collect())
 }
 
 /// The work bound's end-to-end property (ruling B47.3), read from the
-/// projection `p` of a map inside the bound, whose rings' placements took
-/// at most `most` glyph steps each (`flow::MOST_RING_LAY`, cleared before
-/// it, [`count_lays_afresh`]): every `Repeat` ring lays no more glyphs than
-/// [`repeat_glyphs`] read for it, and no ring's lay took more steps than the most the bound
-/// allows any ring of the map — [`RING_STEPS_A_GLYPH`] a glyph of a
-/// `Repeat` ring's bound and [`RING_SETUP_STEPS`], [`FRAME_STEPS_A_LAY`]
-/// for a ring laid by halves, and the larger setup for a ring of no text.
-/// In a check no frame's lay can fail that: one that takes more is cut
-/// short there, and the check abandoned ([`under_ceiling`]). The
-/// map holds one ring of text at most, so the most of its lays is that
-/// ring's, or a ring's of no text. The steps and the rates are stated
-/// from measurement, which an input no sweep tried can break: this is
-/// where a fuzz run finds it: a loader check reads it after its first
-/// projection, and after every update and full projection its edit makes
-/// of a map still inside the bound (`laid_within`). `Ok(most)`, the steps
-/// it held. A placement the test build shares from an earlier projection
-/// (`stages::memo`) is not laid again, and counts nothing.
+/// projection `p` of a map inside the bound and from what was counted of
+/// its lays since [`count_lays_afresh`]: every `Repeat` ring lays no more
+/// glyphs than [`repeat_glyphs`] read for it, and every lay of a ring and
+/// of a body took no more steps than that lay's own bound (#397):
+///
+/// - a ring's, [`RING_STEPS_A_GLYPH`] a glyph of a `Repeat` ring's bound
+///   and [`RING_SETUP_STEPS`], [`FRAME_STEPS_A_LAY`] for a ring laid by
+///   halves, and the larger setup for a ring of no text ([`rings_laid`]).
+///   In a check no frame's lay can fail that: one that takes more is cut
+///   short there, and the check abandoned ([`under_ceiling`]);
+/// - a connector's or a link's body's, its budget and what may run past
+///   it, its one reshape included ([`bodies_laid`], #387). The map's bodies
+///   together are held to the timeout by [`MAX_LINE_STEPS`].
+///
+/// The steps and the rates are stated from measurement, which an input no
+/// sweep tried can break: this is where a fuzz run finds it: a loader check
+/// reads it after its first projection, and after every update and full
+/// projection its edit makes of a map still inside the bound
+/// (`laid_within`). `Ok` with the most steps of a ring's lay. A placement
+/// the test build shares from an earlier projection (`stages::memo`) is not
+/// laid again, and counts nothing.
+///
+/// No lay escapes its record: the most the engine counted of any one
+/// (`flow::MOST_RING_LAY`, `flow::MOST_OPEN_LAY`) is no more than the most
+/// recorded.
 ///
 /// And no `repeat` ring's lays in search of its push took more steps
 /// together than [`RING_SEARCH_STEPS`] (`flow::MOST_RING_SEARCH`, #400).
 ///
-/// And every connector's and link's body laid along its open path,
-/// as the projection laid them since `flow::MOST_OPEN_LAY` was last
-/// cleared, which it is wherever `MOST_RING_LAY` is: no body's lay took
-/// more steps than the most any body of the map may take
-/// ([`line_body_steps`], #387) — its budget and what may run past it, its
-/// one reshape included. Before #387 no property of the projection read a
-/// body's lay at all. What is checked is the most any body's lay took
-/// against the most any body of the map may take, as for rings: a body
-/// that runs past its own bound passes beside a body of the same map
-/// whose bound is larger. Holding each lay to its own bound, rings' and
-/// bodies' alike, is #397's; the map's bodies together held to the
-/// timeout by the glyph limit of each (`flow::MAX_LINE_GLYPHS`, #316).
-///
-/// O(its rings and their texts, and its lines' bodies, each predicted).
+/// O(its rings and their texts, and the lays of its bodies, each
+/// predicted).
 #[cfg(any(test, fuzzing))]
-pub(crate) fn rings_within_their_work(p: &Projected, most: usize) -> Result<usize, String> {
-    let open = crate::flow::MOST_OPEN_LAY.with(Cell::get);
-    if open > 0 {
-        let allowed = line_body_steps(p).unwrap_or(0);
-        if open > allowed {
+pub(crate) fn rings_within_their_work(p: &Projected) -> Result<usize, String> {
+    use crate::flow::{MOST_OPEN_LAY, MOST_RING_LAY, MOST_RING_SEARCH, OPEN_LAYS};
+    use crate::projection::stages::RING_LAYS;
+    use crate::projection::state::UnitBody;
+    for (steps, allowed) in bodies_laid() {
+        if steps > allowed {
             return Err(format!(
-                "a body's lay along an open path took {open} glyph steps, past the {allowed} the bound allows its map's bodies (#387)"
+                "a body's lay along an open path took {steps} glyph steps, past the {allowed} its own bound allows it (#387, #397)"
             ));
         }
     }
-    let search = crate::flow::MOST_RING_SEARCH.with(Cell::get);
+    let search = MOST_RING_SEARCH.with(Cell::get);
     if search > RING_SEARCH_STEPS {
         return Err(format!(
             "a ring's lays in search of its push took {search} glyph steps, past {RING_SEARCH_STEPS} (#400)"
         ));
     }
-    use crate::projection::state::UnitBody;
     let tree = p.doc.tree();
-    let mut allowed = RING_SETUP_STEPS.max(FRAME_SETUP_STEPS);
     for (&id, unit) in &p.projector.units {
         let UnitBody::Ring(ring) = &unit.body else {
             continue;
         };
-        let Some(frame) = ring.frame else {
+        let Some(bound) = ring.frame.and_then(|frame| repeat_glyphs(tree, frame, id)) else {
             continue;
         };
-        if let Some(bound) = repeat_glyphs(tree, frame, id) {
-            let placed = ring.flow.placed.as_ref().map_or(0, |p| p.placed.glyphs.len());
-            if placed > bound {
-                return Err(format!("ring {id:?} laid {placed} glyphs, its bound {bound}"));
-            }
+        let placed = ring.flow.placed.as_ref().map_or(0, |p| p.placed.glyphs.len());
+        if placed > bound {
+            return Err(format!("ring {id:?} laid {placed} glyphs, its bound {bound}"));
         }
-        let steps = match frame_glyphs(tree, frame, id) {
-            Some(_) => Some(FRAME_STEPS_A_LAY),
-            None => ring_steps(tree, frame, id),
-        };
-        allowed = allowed.max(steps.unwrap_or(0));
     }
-    if most > allowed {
-        return Err(format!(
-            "a ring's lay took {most} glyph steps, past the {allowed} the bound allows its map"
-        ));
+    for (id, steps, allowed) in rings_laid(p) {
+        if steps > allowed {
+            return Err(format!(
+                "a lay of ring {id:?} took {steps} glyph steps, past the {allowed} its own bound allows it (#397)"
+            ));
+        }
+    }
+    let most = MOST_RING_LAY.with(Cell::get);
+    let rings = RING_LAYS.with_borrow(|lays| lays.iter().flatten().map(|&(_, steps)| steps).max());
+    let bodies = OPEN_LAYS.with_borrow(|lays| lays.iter().flatten().map(|lay| lay.steps).max());
+    for (what, most, recorded) in [
+        ("ring's", most, rings),
+        ("body's", MOST_OPEN_LAY.with(Cell::get), bodies),
+    ] {
+        if most > recorded.unwrap_or(0) {
+            return Err(format!(
+                "a {what} lay took {most} glyph steps that no record holds, {recorded:?} the most recorded (#397)"
+            ));
+        }
     }
     #[cfg(test)]
     LAID_AFTER.with(|laid| laid.set(laid.get().map(|_| most)));
@@ -1988,55 +2038,6 @@ fn lines_within_their_limits(p: &Projected) -> Result<(), String> {
 /// allows it past the outline: the sums that place it and read it back.
 const CLEAR_STEPS: f32 = 16.0;
 
-/// The most glyph steps any connector's or link's body in `p` laid
-/// along its open path may take (#387): `flow::open_work_steps` of each,
-/// read as the projector holds it — its input as shaped, its resolved fit,
-/// spacing and style, and its curves as its stage built and placed them,
-/// whose tables it builds again as the placement does — the largest of
-/// them. One whose lay stopped at its glyph limit is a far line and
-/// keeps no curves (#316), so they are built again as its stage built
-/// them. A body laid as whole glyphs (`stages::laid_pitched`, the stage's
-/// own test) is not laid along its path, and counts nothing; nor does one
-/// not yet attached, or one too far apart to be laid at all. One that is
-/// not drawn is counted all the same: its place stage lays it
-/// (`stages::line_place` reads no `drawn`). `None` where none is laid along its path.
-/// O(its lines' bodies), each a prediction of its reshape: a shaping for
-/// a `Once` with a filler.
-#[cfg(any(test, fuzzing))]
-pub(crate) fn line_body_steps(p: &Projected) -> Option<usize> {
-    use crate::projection::state::UnitBody;
-    crate::font::fonts::init();
-    let mut lease = FontSystemLease::new("the projection's work bound");
-    let mut most: Option<usize> = None;
-    for (&id, unit) in &p.projector.units {
-        let UnitBody::Line(line) = &unit.body else {
-            continue;
-        };
-        let (Some((resolved, style)), Some(body)) = (&line.resolved, line.flows[0].flow.as_ref()) else {
-            continue;
-        };
-        if line.apart || crate::projection::stages::laid_pitched(&body.shaped, resolved) {
-            continue;
-        }
-        let path = p.doc.tree().get(id).and_then(|n| n.get().as_path());
-        let (Some(path), [Some(start), Some(end)]) = (path, &line.attach) else {
-            continue;
-        };
-        let (via, straight) = (&path.control_points, path.straight);
-        let curves = crate::projection::stages::line_curves(start, end, line.fans, via, straight);
-        let steps = crate::flow::open_work_steps(
-            &body.shaped,
-            &curves,
-            &resolved.fit,
-            resolved.spacing,
-            style,
-            lease.fonts(),
-        );
-        most = Some(most.map_or(steps, |most| most.max(steps)));
-    }
-    most
-}
-
 /// The most glyph steps one lay of `ring`, a ring of `frame`, may take
 /// inside the bound (ruling B47.3): a `Repeat` ring's
 /// [`RING_STEPS_A_GLYPH`] a glyph of its bound ([`repeat_glyphs`]) and
@@ -2077,7 +2078,7 @@ fn check_within_ceiling(doc: &Document) -> Result<(), String> {
     // What the bound read of each ring holds of how it was laid (ruling
     // B47.3): a fuzz run finds the next ring past it.
     #[cfg(any(test, fuzzing))]
-    rings_within_their_work(&p, crate::flow::MOST_RING_LAY.with(Cell::get))?;
+    rings_within_their_work(&p)?;
     rings_clear_their_outlines(&p)?;
     lines_within_their_limits(&p)?;
     for layer in Layer::ALL {

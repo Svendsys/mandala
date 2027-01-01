@@ -572,8 +572,7 @@ fn test_every_ring_the_bound_admits_lies_within_the_extent() {
         if let Err(why) = rings_within_the_extent(&p, &mut reached) {
             past.push(format!("{what}: {why}"));
         }
-        let most = crate::flow::MOST_RING_LAY.with(std::cell::Cell::get);
-        if let Err(why) = rings_within_their_work(&p, most) {
+        if let Err(why) = rings_within_their_work(&p) {
             past.push(format!("{what}: {why}"));
         }
     }
@@ -969,8 +968,7 @@ fn test_every_repeat_ring_the_bound_admits_fits_the_share() {
         let projected = Projected::new(doc);
         rings_within_the_extent(&projected, &mut reached).unwrap_or_else(|why| panic!("{what}: {why}"));
         // What every check of a fuzz run holds the ring to.
-        let most = crate::flow::MOST_RING_LAY.with(std::cell::Cell::get);
-        rings_within_their_work(&projected, most).unwrap_or_else(|why| panic!("{what}: {why}"));
+        rings_within_their_work(&projected).unwrap_or_else(|why| panic!("{what}: {why}"));
         drop(projected);
         let (placed, spent) = LAST_RING
             .with(std::cell::Cell::get)
@@ -1172,8 +1170,7 @@ fn test_every_text_frame_the_bound_admits_fits_the_share() {
         count_lays_afresh();
         let projected = Projected::new(doc);
         // What every check of a fuzz run holds the frame to.
-        let most = crate::flow::MOST_RING_LAY.with(std::cell::Cell::get);
-        rings_within_their_work(&projected, most).unwrap_or_else(|why| panic!("{what}: {why}"));
+        rings_within_their_work(&projected).unwrap_or_else(|why| panic!("{what}: {why}"));
         drop(projected);
         let spent = LAST_FRAME
             .with(std::cell::Cell::get)
@@ -1906,9 +1903,9 @@ fn test_voices_with_no_room_look_at_what_their_tries_pay_for() {
 /// counted** (#387). Before #387 no property of the projection read a
 /// connector's or a link's body at all: `MOST_RING_LAY` is a closed
 /// path's, and a body is laid along an open one. Now every body's lay is
-/// recorded (`flow::MOST_OPEN_LAY`) and held to the most any body of its
-/// map may take ([`line_body_steps`](crate::projection::tests::projection_fuzz::line_body_steps):
-/// `flow::open_work_steps` of each, its one reshape included).
+/// recorded (`flow::OPEN_LAYS`) and held to the most it may take
+/// ([`bodies_laid`](crate::projection::tests::projection_fuzz::bodies_laid),
+/// its one reshape included).
 ///
 /// A connector in `fit` of "Ἐν ἀρχῇ\tἦν ὁ λόγος", 30 points across, whose tab
 /// makes each round of its fit shape again, laid at every budget from what
@@ -1919,7 +1916,7 @@ fn test_voices_with_no_room_look_at_what_their_tries_pay_for() {
 /// and the lay is past its bound read with no reshape.
 ///
 /// Controls, each run and seen red: `open_work_steps` with no reshape,
-/// the body's lay past its bound; `place` recording no open lay
+/// the body's lay past its bound; `place` counting no open lay
 /// (`MOST_OPEN_LAY`), nothing laid to hold; `fit_to` charging no
 /// reshape, no budget crossed by one.
 #[test]
@@ -1928,22 +1925,24 @@ fn test_a_connector_body_that_reshapes_is_held_to_its_bound() {
     use crate::flow::tests::halves_tests::with_seam;
     use crate::flow::BUDGET_OVERRIDE;
     use crate::projection::state::UnitBody;
-    use crate::projection::tests::projection_fuzz::line_body_steps;
+    use crate::projection::tests::projection_fuzz::bodies_laid;
     let doc = load_map(json!({"nodes": [
         node(1, None, json!({"min_size": [40.0, 40.0]})),
         node(2, Some(1), json!({"position": [0.0, 90.0], "min_size": [40.0, 40.0], "connector": {
             "fit": "fit", "size": 16.0, "spans": [{"text": "Ἐν ἀρχῇ\tἦν ὁ λόγος"}]
         }})),
     ]}));
-    // The body's lay at `budget`: the projection, the most a body's lay
-    // took, and under the same seam, its bound and the map's property.
+    // The body's lay at `budget`: the projection, what its lay took, and
+    // under the same seam, its bound and the map's property.
     let laid_at = |budget: usize| {
         with_seam(&BUDGET_OVERRIDE, budget, || {
             count_lays_afresh();
             let p = Projected::new(doc.clone());
-            let laid = crate::flow::MOST_OPEN_LAY.with(std::cell::Cell::get);
-            let bound = line_body_steps(&p);
-            let held = rings_within_their_work(&p, crate::flow::MOST_RING_LAY.with(std::cell::Cell::get));
+            let bodies = bodies_laid();
+            let [(laid, bound)] = bodies[..] else {
+                panic!("precondition: its one body is laid once along its path: {bodies:?}");
+            };
+            let held = rings_within_their_work(&p);
             (p, laid, bound, held)
         })
     };
@@ -1983,7 +1982,6 @@ fn test_a_connector_body_that_reshapes_is_held_to_its_bound() {
     for step in 0..=40 {
         let budget = first + (whole - first) * step / 40;
         let (_, laid, bound, held) = laid_at(budget);
-        let bound = bound.expect("precondition: its body is laid along its path");
         assert!(
             laid <= bound,
             "budget {budget}: the body's lay within its bound, {laid} against {bound}"
@@ -2001,4 +1999,132 @@ fn test_a_connector_body_that_reshapes_is_held_to_its_bound() {
         crossed > 0,
         "precondition: at some budget the body's reshape runs past it, past its bound with no reshape"
     );
+}
+
+/// **Each ring's lay and each body's is held to its own bound** (#397): of
+/// two in one map, a long one and a short one, the short one's lay a step
+/// past its own bound is found, far within the long one's as it is. Before
+/// #397 each was held to the most any ring, or any body, of the map may
+/// take, which a longer one beside it hid.
+///
+/// What a lay took is its own count, and not the most so far: each one's is
+/// what it takes in a map of its own (projected on a thread of its own,
+/// whose memos hold no placement), whichever of the two is laid first.
+///
+/// Controls, each run and seen red: a ring, and a body, held to the most
+/// allowed any of its map, each on the short one's step past; `steps_of`
+/// leaving the count as it stood, each one's own count; no ring's lay, and
+/// no body's, recorded, its map's property.
+#[test]
+fn test_each_lay_is_held_to_its_own_bound() {
+    use crate::flow::OPEN_LAYS;
+    use crate::projection::stages::RING_LAYS;
+    use crate::projection::tests::projection_fuzz::{bodies_laid, rings_laid};
+    use std::thread;
+    let words = |times: usize| "the long way round ".repeat(times);
+    let ring = |id: u32, size: f64, text: &str| {
+        node(
+            id,
+            None,
+            json!({
+                "position": [size * 8.0, 0.0],
+                "min_size": [size, size],
+                "frame": {"inset": 4.0, "gap": 0.0, "rings": [
+                    {"fit": "repeat", "spans": [{"text": text}]}
+                ]},
+            }),
+        )
+    };
+    let rings = |sizes: &[(u32, f64, &str)]| json!({"nodes": sizes.iter().map(|&(id, size, text)| ring(id, size, text)).collect::<Vec<_>>()});
+    let body = |id: u32, far: f64, text: String| {
+        node(
+            id,
+            Some(1),
+            json!({"position": [far, 0.0], "min_size": [40.0, 40.0], "connector": {
+                "fit": "once", "size": 16.0, "spans": [{"text": text}]
+            }}),
+        )
+    };
+    let bodies = |texts: &[(u32, f64, usize)]| {
+        let hub = node(1, None, json!({"min_size": [40.0, 40.0]}));
+        let lines = texts.iter().map(|&(id, far, times)| body(id, far, words(times)));
+        json!({"nodes": std::iter::once(hub).chain(lines).collect::<Vec<_>>()})
+    };
+    type Read = fn(&Projected) -> Vec<(usize, usize)>;
+    let laid = |map: serde_json::Value, read: Read| {
+        count_lays_afresh();
+        let p = Projected::new(load_map(map));
+        let lays = read(&p);
+        (p, lays)
+    };
+    let of_rings: Read = |p| {
+        rings_laid(p)
+            .into_iter()
+            .map(|(_, steps, allowed)| (steps, allowed))
+            .collect()
+    };
+    let of_bodies: Read = |_| bodies_laid();
+    // A ring is the shorter by the glyphs its bound reads of it, and not by
+    // its way round: a pattern of two fills its whole with copies.
+    let (short, long) = ((1, 1500.0, "the long way round "), (2, 40.0, "· "));
+    let (near, far) = ((3, 300.0, 1), (2, -3000.0, 12));
+    for (what, both, alone, read) in [
+        (
+            "ring",
+            [rings(&[short, long]), rings(&[long, short])],
+            [rings(&[short]), rings(&[long])],
+            of_rings,
+        ),
+        (
+            "body",
+            [bodies(&[near, far]), bodies(&[far, near])],
+            [bodies(&[near]), bodies(&[far])],
+            of_bodies,
+        ),
+    ] {
+        // A thread of its own holds no placement memoized for another map.
+        let alone = alone.map(|map| thread::scope(|s| s.spawn(|| laid(map, read).1).join().unwrap()));
+        let own = alone.concat();
+        let [(steps, allowed), (most, room)] = own[..] else {
+            panic!("precondition: {what}: each alone, laid once: {own:?}");
+        };
+        assert!(
+            steps != most && allowed + 1 < room,
+            "precondition: {what}: a short one and a long, of counts apart: {own:?}"
+        );
+        let held = |map: serde_json::Value| {
+            let (p, lays) = laid(map, read);
+            let mut by_bound = lays.clone();
+            by_bound.sort_by_key(|&(_, allowed)| allowed);
+            assert_eq!(by_bound, own, "{what}: each one's own count");
+            assert_eq!(rings_within_their_work(&p).map(|_| ()), Ok(()), "{what}: as laid");
+            // The short one's lay, a step past its own bound.
+            let past = allowed + 1;
+            RING_LAYS.with_borrow_mut(|lays| {
+                lays.iter_mut()
+                    .flatten()
+                    .filter(|lay| what == "ring" && lay.1 == steps)
+                    .for_each(|lay| lay.1 = past);
+            });
+            OPEN_LAYS.with_borrow_mut(|lays| {
+                lays.iter_mut()
+                    .flatten()
+                    .filter(|lay| what == "body" && lay.steps == steps)
+                    .for_each(|lay| lay.steps = past);
+            });
+            let why = rings_within_their_work(&p).map(|_| ()).expect_err(&format!(
+                "{what}: a step past its own bound, within the long one's"
+            ));
+            assert!(
+                why.contains(&format!("took {past} glyph steps, past the {allowed} its own")),
+                "{what}: {why}"
+            );
+            lays
+        };
+        let [one, other] = both.map(|map| thread::scope(|s| s.spawn(|| held(map)).join().unwrap()));
+        assert_ne!(
+            one, other,
+            "precondition: {what}: each is laid first in one of the maps"
+        );
+    }
 }

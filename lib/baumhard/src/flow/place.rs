@@ -1040,6 +1040,13 @@ thread_local! {
     /// (`place::open_work_steps`), in a fuzz build as in a test.
     #[cfg(any(test, fuzzing))]
     pub(crate) static MOST_OPEN_LAY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test and fuzz record (#397): every placement along an open path laid
+    /// on this thread since a harness last emptied it, with what each took
+    /// ([`OpenLay`]), so that each can be held to its own bound. `None`, as
+    /// it is unless a harness asks, records nothing.
+    #[cfg(any(test, fuzzing))]
+    pub(crate) static OPEN_LAYS: std::cell::RefCell<Option<Vec<OpenLay>>> =
+        const { std::cell::RefCell::new(None) };
     /// The fuzz harness's ceiling on the glyph steps the placements along
     /// open paths laid on this thread may take, together: what is left of
     /// it, or `None`, as it is unless a harness sets it, for no ceiling.
@@ -3347,11 +3354,86 @@ pub(crate) fn place_on_open_capped(
     )
 }
 
+/// One placement along an open path, as a harness holds it to its own bound
+/// (#397): what it was given, and the glyph steps it took. Test and fuzz
+/// builds only.
+#[cfg(any(test, fuzzing))]
+#[derive(Clone, Debug)]
+pub(crate) struct OpenLay {
+    run: ShapedRun,
+    curves: Vec<Curve>,
+    fit: FitMode,
+    spacing: f32,
+    flow: ResolvedText,
+    /// The glyph steps it took, its reshapes included.
+    pub(crate) steps: usize,
+}
+
+#[cfg(any(test, fuzzing))]
+impl OpenLay {
+    /// The most glyph steps it may take: [`open_work_steps`] of what it was
+    /// given, which states the cost.
+    pub(crate) fn allowed(&self, fs: &mut FontSystem) -> usize {
+        open_work_steps(&self.run, &self.curves, &self.fit, self.spacing, &self.flow, fs)
+    }
+}
+
+/// `lay`, and the glyph steps its one placement took by `most`, a counter of
+/// the most a placement took ([`MOST_RING_LAY`], [`MOST_OPEN_LAY`]), which
+/// still holds the most of all after it. Of several placements, the most any
+/// one took. Test and fuzz builds only. O(`lay`).
+#[cfg(any(test, fuzzing))]
+pub(crate) fn steps_of<R>(
+    most: &'static std::thread::LocalKey<std::cell::Cell<usize>>,
+    lay: impl FnOnce() -> R,
+) -> (R, usize) {
+    let before = most.replace(0);
+    let laid = lay();
+    let steps = most.get();
+    most.set(before.max(steps));
+    (laid, steps)
+}
+
 /// [`place_on_open_capped`], a line of letters that repeats laying nothing
 /// where it is `clear` (#443): it opens there for a line that crosses it or
 /// for a label, between two of its words.
 #[allow(clippy::too_many_arguments)] // `place_on_open_capped`'s, and the openings.
 pub(crate) fn place_on_open_parted(
+    run: &ShapedRun,
+    curve: &(impl AsRef<[Curve]> + ?Sized),
+    clear: Clearings<'_>,
+    fit: &FitMode,
+    spacing: f32,
+    flow: &ResolvedText,
+    fs: &mut FontSystemLease,
+    cap: usize,
+    trace: Option<&mut Trace>,
+) -> (Option<ShapedRun>, PlacedRun) {
+    let lay = || lay_on_open(run, curve, clear, fit, spacing, flow, fs, cap, trace);
+    #[cfg(any(test, fuzzing))]
+    let lay = || {
+        let (laid, steps) = steps_of(&MOST_OPEN_LAY, lay);
+        OPEN_LAYS.with_borrow_mut(|lays| {
+            if let Some(lays) = lays {
+                lays.push(OpenLay {
+                    run: run.clone(),
+                    curves: curve.as_ref().to_vec(),
+                    fit: fit.clone(),
+                    spacing,
+                    flow: flow.clone(),
+                    steps,
+                });
+            }
+        });
+        laid
+    };
+    lay()
+}
+
+/// [`place_on_open_parted`]'s lay, which a harness's record is made round
+/// (`OpenLay`).
+#[allow(clippy::too_many_arguments)] // `place_on_open_parted`'s.
+fn lay_on_open(
     run: &ShapedRun,
     curve: &(impl AsRef<[Curve]> + ?Sized),
     clear: Clearings<'_>,
