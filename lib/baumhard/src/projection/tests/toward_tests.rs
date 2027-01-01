@@ -13,6 +13,7 @@ use crate::arena::NodeId;
 use crate::document::element::DocKind;
 use crate::document::mutation::ops::{DocMutation, NodeOp};
 use crate::document::tests::writer_support::{request, single};
+use crate::document::values::Anchor;
 use crate::flow::Curve;
 use crate::projection::geometry::{self, Sides};
 use crate::projection::state::{LineState, UnitBody};
@@ -631,9 +632,9 @@ fn mixed(seed: u32, uneven: f32, content: &str, anchors: [&str; 2]) -> (Projecte
     (Projected::new(load_map(json!({ "nodes": nodes }))), count)
 }
 
-/// The lines of rows of mixed widths from a bottom to a top, from each seed of `seeds`, that have a
-/// fault ([`faults`]), as `seed: fault`; rows of more than `most` children are
-/// left out.
+/// The lines of rows of mixed widths from a bottom to a top, from each seed of
+/// `seeds`, that have a fault ([`faults`]), as `seed: fault`; rows of more
+/// than `most` children are left out.
 fn mixed_faults(
     seeds: std::ops::RangeInclusive<u32>,
     uneven: f32,
@@ -689,12 +690,13 @@ fn test_projection_a_line_to_a_deeper_top_passes_its_sibling() {
 }
 
 /// Where the tops of a row stand uneven, by up to 40 and by up to 120, each
-/// line from the bottom to one of them is still one gesture, and none crosses its sibling but in the rows
-/// named here: one of the 450 whose tops differ by 40 at most, nine of the 600
-/// by 120. In each of those the outer child of two lies so much deeper, or so
-/// little farther out, that the straight way to it runs through the top of the
-/// nearer or right at it: to go round below runs through the nearer child, and
-/// to go round above takes a line laid flat and then dropped.
+/// line from the bottom to one of them is still one gesture, and none crosses
+/// its sibling but in the rows named here: one of the 450 whose tops differ by
+/// 40 at most, nine of the 600 by 120. In each of those the outer child of two
+/// lies so much deeper, or so little farther out, that the straight way to it
+/// runs through the top of the nearer or right at it: to go round below runs
+/// through the nearer child, and to go round above takes a line laid flat and
+/// then dropped.
 ///
 /// Control: siblings put in order by where each line ends, red.
 #[test]
@@ -723,75 +725,86 @@ fn test_projection_the_lines_of_a_row_of_uneven_tops_stand_clear() {
     assert_eq!(up_to_120, [marked, vec![]]);
 }
 
-/// In a row of seven the second child is entered at its side, and the line to
-/// the third, from the bottom to its top, passes above that one's: it crosses
-/// no sibling. The second's own runs beneath the third and the fourth to that
-/// side, and so crosses the fourth's.
+/// A row of seven of mixed widths under its parent, the connector of the
+/// child `at` with `more` over the others'.
+fn row_of_seven(at: usize, more: Value) -> Projected {
+    let blank = |x: f32, y: f32, w: f32| json!({"sections": [], "position": [x, y], "min_size": [w, 50.0]});
+    let line = json!({"size": 14.0, "content": "\u{2726} \u{b7} "});
+    let mut nodes = vec![node(1, None, blank(-70.0, -25.0, 140.0))];
+    let mut x = -732.0;
+    let widths = [155.0, 65.0, 144.0, 177.0, 168.0, 176.0, 122.0];
+    for (k, wide) in widths.into_iter().enumerate() {
+        let own = if k == at { more.clone() } else { json!({}) };
+        let own = json!({"connector": merged(line.clone(), own)});
+        nodes.push(node(10 + k as u32, Some(1), merged(blank(x, 209.0, wide), own)));
+        x += wide + 40.0;
+    }
+    Projected::new(load_map(json!({ "nodes": nodes })))
+}
+
+/// In a row of seven whose map enters the second child at its side, the line
+/// to the third, from the bottom to its top, passes above that one's: it
+/// crosses no sibling. The second's own runs beneath the third and the fourth
+/// to that side, and so crosses the fourth's.
 ///
 /// Control: lines to facing sides put among the others by the turn they are
 /// seen in from farther behind, red: five pairs cross.
 #[test]
 fn test_projection_a_line_to_a_top_stays_outside_one_that_comes_round() {
-    let at = |x: f32, y: f32, w: f32| json!({"sections": [], "position": [x, y], "min_size": [w, 50.0]});
-    let line = json!({"connector": {"size": 14.0, "content": "\u{2726} \u{b7} "}});
-    let mut nodes = vec![node(1, None, at(-70.0, -25.0, 140.0))];
-    let mut x = -732.0;
-    for (k, wide) in [155.0, 65.0, 144.0, 177.0, 168.0, 176.0, 122.0]
-        .into_iter()
-        .enumerate()
-    {
-        let child = merged(at(x, 209.0, wide), line.clone());
-        nodes.push(node(10 + k as u32, Some(1), child));
-        x += wide + 40.0;
-    }
-    let p = Projected::new(load_map(json!({ "nodes": nodes })));
+    let p = row_of_seven(1, json!({"anchors": ["bottom", "right"]}));
     let round: Vec<bool> = spray(&p, 7).iter().map(|line| onward(line).is_none()).collect();
     assert_eq!(round, [false, true, false, false, false, false, false]);
     assert_eq!(crossed(&p, 7), ["1 crosses 3"]);
 }
 
 /// How many pairs of lines cross in rows of mixed widths whose lines choose
-/// their own sides, so that many an outer child is entered at its side, and in
-/// how many of the rows: from the first `rows` seeds, with rows of more than
-/// `most` children left out. Every pair counts, and the rows have to hold
-/// lines that come round.
+/// their own sides, and in how many of the rows: from the first `rows` seeds,
+/// with rows of more than `most` children left out. Every pair counts, and
+/// the rows have to hold children whose ray comes in at a flank.
 fn mixed_crossings(rows: u32, uneven: f32, content: &str, most: usize) -> [usize; 2] {
-    let (mut pairs, mut crossing, mut round) = (0, 0, 0);
+    let (mut pairs, mut crossing, mut aslant) = (0, 0, 0);
     for seed in 1..=rows {
         let (p, count) = mixed(seed, uneven, content, ["auto", "auto"]);
         if count <= most {
             let of = crossed(&p, count).len();
             pairs += of;
             crossing += usize::from(of > 0);
-            round += spray(&p, count)
-                .iter()
-                .filter(|line| onward(line).is_none())
+            aslant += (0..count as u32)
+                .filter(|&k| {
+                    let own = p.projector.reach(ident(&p.doc, 10 + k)).unwrap();
+                    let parent = p.projector.reach(ident(&p.doc, 1)).unwrap();
+                    geometry::side_toward(own, Anchor::Auto, parent.center()) != Anchor::Top
+                })
                 .count();
         }
     }
-    assert!(round > rows as usize / 10, "only {round} lines come round");
+    assert!(
+        aslant > rows as usize / 10,
+        "only {aslant} children are met aslant"
+    );
     [pairs, crossing]
 }
 
-/// Where lines of a fan come round into sides and others face theirs, few of
-/// them cross: no more pairs, and in no more rows, than stand here. The
-/// line that comes round runs beneath nearer siblings to a side that they
-/// hide, so not every such pair can be kept apart by the turns they leave in.
+/// Where the lines of a row choose their own sides, siblings cross nowhere
+/// in a level row, and in no more pairs and rows than stand here in one
+/// whose tops differ. By 40 at most, it is the one pair that crosses from
+/// bottom to top too. By 120, a child that lies higher than its neighbor
+/// toward the middle stands in no one's way and keeps the side the ray says,
+/// and its line runs beneath the deeper one's.
 ///
 /// Controls, both red: the lines to facing sides put among the others by the
-/// turn they are seen in from farther behind (361 pairs in the level rows);
-/// and all lines by the one turn as soon as one comes round (141 pairs of
-/// marks where the tops differ by 40).
+/// turn they are seen in from farther behind; and every `auto` end left on
+/// the ray's side (84 pairs of marks in the level rows).
 #[test]
-fn test_projection_lines_that_come_round_leave_the_others_in_order() {
+fn test_projection_lines_that_choose_their_sides_cross_in_few_rows() {
     let (marks, words) = ("\u{2726} \u{b7} ", "a time to plant ");
     let limits = [
-        (0.0, marks, 300, 7, [84, 63]),
-        (0.0, words, 150, 5, [11, 11]),
-        (40.0, marks, 300, 7, [129, 88]),
-        (40.0, words, 150, 5, [14, 12]),
-        (120.0, marks, 300, 7, [107, 70]),
-        (120.0, words, 300, 5, [18, 18]),
+        (0.0, marks, 300, 7, [0, 0]),
+        (0.0, words, 150, 5, [0, 0]),
+        (40.0, marks, 300, 7, [1, 1]),
+        (40.0, words, 150, 5, [0, 0]),
+        (120.0, marks, 300, 7, [26, 22]),
+        (120.0, words, 300, 5, [4, 4]),
     ];
     let mut over = Vec::new();
     for (uneven, content, rows, most, limit) in limits {

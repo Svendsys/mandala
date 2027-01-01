@@ -35,9 +35,10 @@ Ids are unique within each tier. Across tiers the later one wins by
 id of a bundled handler edit replaces it outright. `edit help` names the
 tier the running definition came from.
 
-A User file that does not read is logged and ignored as a whole, as the
-other user config files are; a Map edit that does not read refuses the
-map, with its path, as every other key of the map does.
+In a user file each edit stands on its own: one that does not read is
+logged, by its place and id, and skipped, and the others load. A file
+that is no edits file at all is logged and ignored. A Map edit that does
+not read refuses the map, with its path, as every other key of the map does.
 
 ### Edits file
 

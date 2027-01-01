@@ -414,10 +414,7 @@ impl Footprint {
     /// Whether the segment from `a` to `b` passes through the inside of any
     /// part: touching an edge or a corner does not count. O(1).
     pub fn crossed_by(&self, a: Vec2, b: Vec2) -> bool {
-        self.parts().any(|(part, shape)| match shape {
-            NodeShape::Rectangle => crosses_box(a, b, &part),
-            NodeShape::Ellipse => crosses_ellipse(a, b, &part),
-        })
+        self.parts().any(|part| crosses(a, b, part))
     }
 }
 
@@ -432,6 +429,15 @@ fn fills((within, shape): (Rect, NodeShape), rect: Rect) -> bool {
     let min = within.origin;
     shape == NodeShape::Rectangle
         || shape.intersects_local_aabb(rect.origin - min, rect.max() - min, within.size)
+}
+
+/// Whether the segment from `a` to `b` passes through the inside of
+/// `shape`, filling `within`. O(1).
+pub(crate) fn crosses(a: Vec2, b: Vec2, (within, shape): (Rect, NodeShape)) -> bool {
+    match shape {
+        NodeShape::Rectangle => crosses_box(a, b, &within),
+        NodeShape::Ellipse => crosses_ellipse(a, b, &within),
+    }
 }
 
 /// Whether the segment from `a` to `b` passes through the inside of
