@@ -3,6 +3,9 @@
 //! The projection's tests: the oracle, the dependency kinds, reshaping
 //! against re-placing, hit testing, depth, and the bench bodies.
 
+/// A band opens for its caps (#386).
+#[cfg(test)]
+mod band_cap_tests;
 /// Caps stand where their line ends (#386).
 #[cfg(test)]
 mod cap_tests;

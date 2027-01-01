@@ -394,8 +394,11 @@ pub(crate) struct Lean {
 pub(crate) struct Fanned {
     /// The turn from the side's normal.
     pub(crate) turn: f32,
-    /// How far out its first glyph is held, its center along the path.
+    /// How far out the path runs as it leaves, and how far out its first
+    /// glyph is held, its center along the path: as far, but in a band with
+    /// caps, as [`fan`](super::geometry::fan) says.
     pub(crate) hold: f32,
+    pub(crate) first: f32,
     /// The share of its handles it keeps, from `1`; the path takes the
     /// smaller of its two ends'. All of it for a line of a band, which eases
     /// by its room.
@@ -431,6 +434,9 @@ pub(crate) struct Banded {
     /// How it winds about the middle, where the band's lines cross (#443):
     /// it runs side by side with them otherwise.
     pub(crate) weave: Option<super::geometry::Weave>,
+    /// How the band opens at this end, where one of its lines has a cap here
+    /// (ruling V1-B49.5); `None` where it ends as the fan has it.
+    pub(crate) open: Option<super::geometry::Opening>,
 }
 
 impl Default for Fanned {
@@ -438,6 +444,7 @@ impl Default for Fanned {
         Fanned {
             turn: 0.0,
             hold: 0.0,
+            first: 0.0,
             handles: 1.0,
             short: 0.0,
             worded: false,
@@ -452,7 +459,8 @@ pub(crate) type JunctionKey = (NodeId, Option<crate::document::values::Anchor>);
 
 /// Where one end of a connector or a link leaves its node (#296):
 /// the side of the node's reach box, the side's midpoint and outward
-/// normal, and what the paths that share the side are fanned by.
+/// normal, and what the paths that share the side are fanned by, each read
+/// of its body alone: what its cap asks for is beside them (`cap`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Attach {
     /// The node.
@@ -489,6 +497,50 @@ pub(crate) struct Attach {
     /// What it is made of where the lines beside it cross it (#443); `None`
     /// for one whose text is not repeated, which none crosses.
     pub(crate) strand: Option<super::geometry::Strand>,
+    /// What changes with its cap here, where it has one that draws.
+    pub(crate) cap: Option<Capped>,
+}
+
+/// What the end of a path with a cap is fanned by, the cap its first glyph
+/// (ruling V1-B49.5): as the fields of [`Attach`] of the same names, which
+/// its body alone gives.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Capped {
+    /// How much room the cap takes along the side, and away from it.
+    pub(crate) size: Vec2,
+    pub(crate) spread: f32,
+    pub(crate) clear: f32,
+    pub(crate) mark: Option<super::geometry::Mark>,
+    pub(crate) lead: f32,
+}
+
+impl Attach {
+    /// The end as its cap has it, if it has one: what a path in no band
+    /// leaves by. The lines of a band run by their bodies, and only open for
+    /// a cap ([`Opening`](super::geometry::Opening)). O(1).
+    pub(crate) fn with_cap(self) -> Attach {
+        let Some(cap) = self.cap else { return self };
+        Attach {
+            spread: cap.spread,
+            clear: cap.clear,
+            mark: cap.mark,
+            lead: cap.lead,
+            ..self
+        }
+    }
+
+    /// The gap it keeps to a line beside it, and how much room its first
+    /// glyph, its cap if it has one, takes across a way that leaves the side
+    /// `turn` from its normal. O(1).
+    pub(crate) fn beside(&self, turn: f32) -> (f32, f32) {
+        let (ahead, across) = turn.sin_cos();
+        let over = |size: Vec2| across.abs() * size.x + ahead.abs() * size.y;
+        let (gap, body) = match self.mark {
+            Some(mark) => (mark.gap, over(Vec2::new(mark.across, mark.ahead))),
+            None => ((self.clear - self.tall).max(0.0), self.tall),
+        };
+        (gap, body.max(self.cap.map_or(0.0, |cap| over(cap.size))))
+    }
 }
 
 /// One end of a far line (#421): a voice.
