@@ -8,10 +8,15 @@
 //! first face lacks; the patch is in `vendor/cosmic-text/src/shape.rs`,
 //! and `font::tests::shape_work_tests` holds the merge itself. This holds
 //! the projection to it, end to end, through the loader.
+//!
+//! And what projecting many spans costs, counted (V1-B62, #424): a
+//! section's text or a frame's ring of `n` short spans is read in step
+//! with `n`, where it was read in step with its square.
 
 use cosmic_text::ShapeWork;
 
 use crate::document::format::load;
+use crate::flow::BAND_GLYPHS;
 use crate::projection::tests::support::fonts;
 use crate::projection::{GlyphLayers, Projector};
 
@@ -52,16 +57,12 @@ fn at_three_lengths(n: usize, font: Option<&str>) -> [ShapeWork; 3] {
 }
 
 /// Whether `count` is affine in the length over `works` (at `n`, `2n`,
-/// `4n`): what `n` more letters add, `2n` more add twice over. Its slope
-/// per letter, or why not.
+/// `4n`): what `n` more letters, or spans, add, `2n` more add twice over.
+/// Its slope per letter or span, or why not.
 fn slope(works: &[ShapeWork; 3], n: usize, count: fn(&ShapeWork) -> u64) -> Result<u64, String> {
     let [one, two, four] = works.each_ref().map(count);
     if four - two != 2 * (two - one) || (two - one) % n as u64 != 0 {
-        return Err(format!(
-            "{one}, {two} and {four} at {n}, {} and {} letters",
-            2 * n,
-            4 * n
-        ));
+        return Err(format!("{one}, {two} and {four} at {n}, {} and {}", 2 * n, 4 * n));
     }
     Ok((two - one) / n as u64)
 }
@@ -108,4 +109,69 @@ fn test_the_linear_slope_is_one_the_published_merge_does_not_have() {
         slope(&works, N, |work| work.merge_steps).is_err(),
         "the published merge's work on a span its face lacks grows faster than the span: {works:?}"
     );
+}
+
+/// A map of one node with `n` spans of an ornament and a blank, three
+/// colors by turns, as its section's text or around it as its frame's one
+/// ring, of the fit `fit`.
+fn many_spans(n: usize, ring: Option<&str>) -> String {
+    let spans: Vec<String> = (0..n)
+        .map(|k| {
+            let color = ["#ff5050", "#ffd040", "#40b0ff"][k % 3];
+            format!(r#"{{"text":"✦ ","color":"{color}"}}"#)
+        })
+        .collect();
+    let spans = spans.join(",");
+    let (frame, text) = match ring {
+        Some(fit) => (
+            format!(r#""frame":{{"fit":"{fit}","rings":[{{"spans":[{spans}]}}]}},"#),
+            r#"{"text":"ring"}"#.to_string(),
+        ),
+        None => (String::new(), spans),
+    };
+    format!(
+        r#"{{"format":1,"name":"m","nodes":[{{"id":1,"position":[0,0],"min_size":[400,200],{frame}"sections":[{{"spans":[{text}]}}]}}]}}"#
+    )
+}
+
+/// The attribute spans the shaper reads and the glyphs a ring's band
+/// centers read, projecting [`many_spans`] at `n`, `2n` and `4n` spans, are
+/// both affine in their count: the shaper read every span of a line for
+/// each of its words, and a ring that goes round once its every glyph for
+/// each of its spans (#424).
+///
+/// Controls: `ShapeWord::build` reading the line's spans, red in all four
+/// forms; and the band centers' pass walking the run once a span, red in
+/// the two that go round once (`repeat` reads no band centers).
+#[test]
+fn test_many_spans_are_read_in_step_with_their_count() {
+    const N: usize = 250;
+    for (ring, bands) in [
+        (None, false),
+        (Some("repeat"), false),
+        (Some("spread"), true),
+        (Some("fit"), true),
+    ] {
+        let mut glyphs = [0; 3];
+        let mut works = [ShapeWork::default(); 3];
+        for (at, n) in [N, 2 * N, 4 * N].into_iter().enumerate() {
+            let before = BAND_GLYPHS.with(std::cell::Cell::get);
+            works[at] = projected(&many_spans(n, ring));
+            glyphs[at] = BAND_GLYPHS.with(std::cell::Cell::get) - before;
+        }
+        let read = slope(&works, N, |work| work.attr_spans)
+            .unwrap_or_else(|why| panic!("{ring:?}: the shaper's reads are not linear in the spans: {why}"));
+        assert!(read > 0, "precondition: {ring:?}: the shaper reads the spans");
+        let [one, two, four] = glyphs;
+        assert_eq!(
+            two > one,
+            bands,
+            "precondition: {ring:?}: whether its band centers are read: {glyphs:?}"
+        );
+        assert_eq!(
+            four - two,
+            2 * (two - one),
+            "{ring:?}: the band centers' reads are not linear in the spans: {glyphs:?}"
+        );
+    }
 }

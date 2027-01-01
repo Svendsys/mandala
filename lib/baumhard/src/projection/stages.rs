@@ -3806,6 +3806,21 @@ fn clearance(inset: f32, gap: f32, (heights, rings): (f32, u32)) -> f32 {
     inset + heights + rings as f32 * gap
 }
 
+/// Whether a ceiling the fuzz harness sets has cut this thread's check
+/// short: its untangling (`geometry::UNTANGLE_CUT`), a lay of a frame
+/// ([`FRAME_CUT`](crate::flow::FRAME_CUT)) or the lays of its lines
+/// ([`LINE_CUT`](crate::flow::LINE_CUT)). Test and fuzz builds only. O(1).
+#[cfg(any(test, fuzzing))]
+pub(crate) fn cut_short() -> bool {
+    [
+        &geometry::UNTANGLE_CUT,
+        &crate::flow::FRAME_CUT,
+        &crate::flow::LINE_CUT,
+    ]
+    .into_iter()
+    .any(|cut| cut.with(std::cell::Cell::get))
+}
+
 /// The oracle's shaping memo (#241, Tests). A test's check compares the
 /// layers an update kept with a full projection of the same document,
 /// after every change, and a full projection shapes every flow: in a
@@ -3881,6 +3896,12 @@ pub(crate) mod memo {
         params: &P,
         place: impl FnOnce() -> (Option<ShapedRun>, PlacedRun, bool, Option<Vec2>),
     ) -> Laid {
+        // Of a check cut short nothing is asserted, so its lines are laid
+        // no longer: they are most of what is left of its work.
+        #[cfg(any(test, fuzzing))]
+        if super::cut_short() {
+            return (None, PlacedRun::default(), false, false, None);
+        }
         let place = || {
             let before = shapings_in_every_face();
             let (run, placed, too_long, seat) = place();

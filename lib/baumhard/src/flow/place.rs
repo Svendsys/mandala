@@ -1040,6 +1040,21 @@ thread_local! {
     /// (`place::open_work_steps`), in a fuzz build as in a test.
     #[cfg(any(test, fuzzing))]
     pub(crate) static MOST_OPEN_LAY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The fuzz harness's ceiling on the glyph steps the placements along
+    /// open paths laid on this thread may take, together: what is left of
+    /// it, or `None`, as it is unless a harness sets it, for no ceiling.
+    /// The placement that takes more than is left is laid whole, and sets
+    /// [`LINE_CUT`]: so what they take is at most the ceiling and that one
+    /// placement. Test and fuzz builds only, as `geometry::UNTANGLE_CEILING`:
+    /// a shipped build has no ceiling and reads none (#424).
+    #[cfg(any(test, fuzzing))]
+    pub(crate) static LINE_CEILING: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// Whether [`LINE_CEILING`] has been passed on this thread since it was
+    /// last cleared: the projection lays no further line from then on, and
+    /// what it laid out is not what the map lays out. Test and fuzz builds
+    /// only.
+    #[cfg(any(test, fuzzing))]
+    pub(crate) static LINE_CUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Test counter (ruling B17.2c): what the last `Repeat` ring laid round
     /// a closed path on this thread estimated its glyphs from — its glyphs
     /// a copy, a copy's advance and its path's length
@@ -3269,6 +3284,20 @@ pub fn place_on_open(
     place_on_open_traced(run, curve, fit, spacing, flow, fs, None)
 }
 
+/// Take the `steps` one placement along an open path took from
+/// [`LINE_CEILING`], and set [`LINE_CUT`] where that is more than it has
+/// left. Test and fuzz builds only. O(1).
+#[cfg(any(test, fuzzing))]
+fn take_from_line_ceiling(steps: usize) {
+    LINE_CEILING.with(|ceiling| {
+        let Some(left) = ceiling.get() else { return };
+        ceiling.set(Some(left.saturating_sub(steps)));
+        if steps > left {
+            LINE_CUT.with(|cut| cut.set(true));
+        }
+    });
+}
+
 /// [`place_on_open`], filling `trace` with what the walk did: the test
 /// seam for the readable rule (#291).
 pub(crate) fn place_on_open_traced(
@@ -3822,6 +3851,7 @@ fn place(
         CLOSED_STEPS.with(|steps| steps.set(steps.get().saturating_add(spent)));
     } else {
         MOST_OPEN_LAY.with(|most| most.set(most.get().max(spent)));
+        take_from_line_ceiling(spent);
     }
     let (budget, glyphs, _) = work.budget();
     if let Some(trace) = trace {

@@ -295,6 +295,7 @@ fn told(work: &Work, told: Told, placed: &PlacedRun, trace: Option<&mut Trace>) 
         super::super::CLOSED_STEPS.with(|steps| steps.set(steps.get().saturating_add(spent)));
     } else {
         super::super::MOST_OPEN_LAY.with(|most| most.set(most.get().max(spent)));
+        super::super::take_from_line_ceiling(spent);
     }
     #[cfg(test)]
     super::super::note_laid(

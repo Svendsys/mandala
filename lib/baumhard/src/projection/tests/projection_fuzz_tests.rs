@@ -1528,11 +1528,11 @@ fn test_a_map_whose_untangling_reaches_the_ceiling_is_abandoned_and_counted() {
     // `MAX_UNTANGLE_SAMPLES`, and is projected and checked; three take
     // more, and the check is abandoned when they reach it, counted as cut
     // short and not as projected, and no more samples are taken than the
-    // ceiling and the one lane that reached it — here at most three curves
-    // at the sampling's cap (#346).
+    // ceiling, nor fewer by more than the lane that would have passed it —
+    // here at most three curves at the sampling's cap (#346).
     // The failing inputs are a ceiling of 900,000, which abandons the
     // one copy; samples never taken from it, which projects the three; and
-    // samples not counted, though a cut means more than the ceiling was
+    // samples not counted, though a cut means about the ceiling was
     // sampled.
     for doc in [seed_copies(1), seed_copies(3)] {
         assert!(within_bound(&doc), "precondition: inside the coordinate bound");
@@ -1544,7 +1544,7 @@ fn test_a_map_whose_untangling_reaches_the_ceiling_is_abandoned_and_counted() {
     );
     let (projected, cut, taken) = checked(&seed_copies(3));
     assert!(
-        !projected && cut && MAX_UNTANGLE_SAMPLES < taken && taken <= MAX_UNTANGLE_SAMPLES + 3 * 65_536,
+        !projected && cut && (MAX_UNTANGLE_SAMPLES - 3 * 65_536..=MAX_UNTANGLE_SAMPLES).contains(&taken),
         "three copies: projected {projected}, cut {cut}, {taken} samples"
     );
 }
@@ -1554,10 +1554,10 @@ fn test_the_untangle_ceiling_is_unset_but_for_a_check() {
     // A test that does not set the harness's ceiling untangles in full:
     // unset on a fresh thread, unset and unmarked again once a check is
     // done — one cut short, and one that panics — and so a frame's
-    // ceiling (#400). The failing inputs are either ceiling left set after
-    // a check, and a ceiling and its mark cleared only when a check
-    // returns.
-    use crate::flow::{FRAME_CEILING, FRAME_CUT};
+    // ceiling (#400) and the lines' (#424). The failing inputs are any
+    // ceiling left set after a check, and a ceiling and its mark cleared
+    // only when a check returns.
+    use crate::flow::{FRAME_CEILING, FRAME_CUT, LINE_CEILING, LINE_CUT};
     use crate::projection::geometry::{UNTANGLE_CEILING, UNTANGLE_CUT};
     let clear = || {
         (
@@ -1569,9 +1569,13 @@ fn test_the_untangle_ceiling_is_unset_but_for_a_check() {
                 FRAME_CEILING.with(std::cell::Cell::get),
                 FRAME_CUT.with(std::cell::Cell::get),
             ),
+            (
+                LINE_CEILING.with(std::cell::Cell::get),
+                LINE_CUT.with(std::cell::Cell::get),
+            ),
         )
     };
-    let unset = ((None, false), (None, false));
+    let unset = ((None, false), (None, false), (None, false));
     assert_eq!(clear(), unset, "unset on a fresh thread");
     let (_, cut, _) = checked(&seed_copies(3));
     assert!(cut, "precondition: the check was cut short");
@@ -1580,11 +1584,98 @@ fn test_the_untangle_ceiling_is_unset_but_for_a_check() {
         under_ceiling(|| {
             UNTANGLE_CUT.with(|cut| cut.set(true));
             FRAME_CUT.with(|cut| cut.set(true));
+            LINE_CUT.with(|cut| cut.set(true));
             panic!("a check that panics");
         })
     });
     assert!(panicked.is_err(), "precondition: the check panicked");
     assert_eq!(clear(), unset, "unset after a check that panicked");
+}
+
+/// `lines` links at size 1, each between two nodes of its own 5,000 apart,
+/// so that no two of them meet at a node and none is untangled.
+fn lone_lines(lines: u32) -> crate::document::ids::Document {
+    let nodes: Vec<_> = (0..lines)
+        .flat_map(|k| {
+            let (y, id) = (30.0 * f64::from(k) - 4000.0, 2 * k + 1);
+            [
+                json!({"id": id, "position": [-2500.0, y],
+                    "links": [{"to": id + 1, "size": 1.0, "spans": [{"text": "a line of words "}]}]}),
+                json!({"id": id + 1, "position": [2500.0 + f64::from(k), y]}),
+            ]
+        })
+        .collect();
+    load_map(json!({ "nodes": nodes }))
+}
+
+/// **The lines of a check are held together to `MAX_LINE_STEPS`** (#424):
+/// a map of a few long lines is projected and checked, one of many is
+/// abandoned when their lays pass the ceiling and counted as cut short,
+/// though nothing in it is untangled.
+///
+/// Controls, each run and seen red: what a line's lay takes not taken from
+/// the ceiling; the ceiling at 20,000, which abandons the few.
+#[test]
+fn test_a_map_whose_lines_pass_their_ceiling_is_abandoned_and_counted() {
+    for (lines, whole) in [(2, true), (250, false)] {
+        let doc = lone_lines(lines);
+        assert!(within_bound(&doc), "precondition: inside the bound");
+        assert_eq!(checked(&doc), (whole, !whole, 0), "{lines} lines");
+    }
+}
+
+/// **A check cut short lays no line any more** (#424): whichever ceiling
+/// marked it, what is left of the projection under way lays no line's
+/// body, which is most of its work.
+///
+/// Controls, each run and seen red: `memo::laid` laying whatever is
+/// marked; and `cut_short` not reading one of the marks, one at a time.
+#[test]
+fn test_a_check_cut_short_lays_no_further_line() {
+    use crate::flow::{FRAME_CUT, LINE_CUT, MOST_OPEN_LAY};
+    use crate::projection::geometry::UNTANGLE_CUT;
+    let doc = lone_lines(3);
+    let most = |mark: Option<&'static std::thread::LocalKey<std::cell::Cell<bool>>>| {
+        let (steps, cut) = under_ceiling(|| {
+            if let Some(mark) = mark {
+                mark.set(true);
+            }
+            MOST_OPEN_LAY.set(0);
+            Projected::new(doc.clone());
+            MOST_OPEN_LAY.get()
+        });
+        assert_eq!(cut, mark.is_some());
+        steps
+    };
+    assert!(most(None) > 1000, "precondition: the lines take steps");
+    for (mark, of) in [
+        (&UNTANGLE_CUT, "untangling"),
+        (&FRAME_CUT, "a frame"),
+        (&LINE_CUT, "the lines"),
+    ] {
+        assert_eq!(most(Some(mark)), 0, "cut short by {of}");
+    }
+}
+
+/// **The seed of 400 near links is abandoned before a line is laid**
+/// (#424): one node with a link to each of 400 nodes 5,000 away, whose
+/// untangling and lays took 24 s of a fuzz run's 20. Its untangling
+/// reaches the ceiling in the first projection, which then lays none of
+/// its lines.
+///
+/// Control, run and seen red: `memo::laid` laying whatever is marked.
+#[test]
+fn test_the_seed_of_many_near_links_is_abandoned_early() {
+    use crate::projection::geometry::UNTANGLE_SAMPLED;
+    let path = crate::util::doc_fixtures::repo_path("fuzz/seeds/load_raw/many_near_links.mandala.json");
+    let bytes = std::fs::read(path).unwrap();
+    let (projected, skipped, cut) = projection_counts();
+    UNTANGLE_SAMPLED.with(|sampled| sampled.set(0));
+    crate::flow::LAST_PITCHED.set(None);
+    crate::document::tests::format_fuzz::check_load_bytes(&bytes).unwrap();
+    assert_eq!(projection_counts(), (projected, skipped, cut + 1), "cut short");
+    assert!(UNTANGLE_SAMPLED.with(std::cell::Cell::get) <= MAX_UNTANGLE_SAMPLES);
+    assert_eq!(crate::flow::LAST_PITCHED.get(), None, "no line is laid");
 }
 
 /// A frame laid by halves is held to its share of a check however it was
@@ -1676,15 +1767,14 @@ fn test_a_frame_past_its_share_of_a_check_is_cut_short_and_counted() {
 }
 
 #[test]
-fn test_the_untangle_ceiling_is_overshot_by_one_lane_at_most() {
+fn test_the_untangle_ceiling_is_not_overshot() {
     // A junction of 128 thin straight paths, each sampled at the cap, so
-    // that its first round alone would take four times the ceiling: under
-    // the ceiling, `untangle` takes at most the ceiling and the one lane
-    // that reaches it, and marks the check; it takes more than the
-    // ceiling, since that is what cuts it. The failing inputs are the
-    // ceiling taken from once a round, after every lane of it is sampled,
-    // and samples not counted.
-    use crate::projection::geometry::{untangle, Lane, Sides, UNTANGLE_SAMPLED};
+    // that its first round alone would take twice the ceiling and more: under
+    // the ceiling, `untangle` takes at most the ceiling, less at most what
+    // it holds at once, whose taking would have passed it, and marks the
+    // check. The failing inputs are the ceiling taken from after a part's
+    // samples are, and samples not counted.
+    use crate::projection::geometry::{untangle, Lane, Sides, HELD_SAMPLES, UNTANGLE_SAMPLED};
     use glam::Vec2;
     let lanes: Vec<Lane> = (0..128)
         .map(|k| Lane {
@@ -1702,11 +1792,11 @@ fn test_the_untangle_ceiling_is_overshot_by_one_lane_at_most() {
     let (_, cut) = under_ceiling(|| untangle(&lanes, false));
     let sampled = UNTANGLE_SAMPLED.with(std::cell::Cell::get);
     assert!(
-        cut && 128 * 65_536 > 4 * MAX_UNTANGLE_SAMPLES,
-        "precondition: cut, and one round four times the ceiling"
+        cut && 128 * 65_536 > 2 * MAX_UNTANGLE_SAMPLES,
+        "precondition: cut, and one round twice the ceiling"
     );
     assert!(
-        MAX_UNTANGLE_SAMPLES < sampled && sampled <= MAX_UNTANGLE_SAMPLES + 65_536,
+        (MAX_UNTANGLE_SAMPLES - HELD_SAMPLES..=MAX_UNTANGLE_SAMPLES).contains(&sampled),
         "{sampled} samples taken under a ceiling of {MAX_UNTANGLE_SAMPLES}"
     );
 }
@@ -1717,8 +1807,8 @@ fn test_the_untangle_ceiling_is_overshot_by_one_lane_at_most() {
 /// no compiled face holds one (#401), and the wider its node is drawn, the
 /// fewer samples the check takes.
 ///
-/// Controls, each run and seen red: the ceiling at 700,000, the first cut
-/// short with its `x`; at 90,000, the first cut short as it was found.
+/// Controls, each run and seen red: the ceiling set at 400,000, the first
+/// cut short with its `x`; at 90,000, the first cut short as it was found.
 #[test]
 fn test_both_seeds_of_the_untangling_timeout_are_projected_in_full() {
     use crate::document::tests::format_fuzz::{check_structured, structured_map};

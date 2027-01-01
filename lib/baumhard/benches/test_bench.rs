@@ -1244,6 +1244,15 @@ fn criterion_benchmark(c: &mut Criterion) {
         "a_word_its_face_lacks_costs_fallback_work_linear_in_its_length",
         |b| b.iter(do_a_word_its_face_lacks_costs_fallback_work_linear_in_its_length),
     );
+    // A line of many short spans, left to right and in mixed direction, at
+    // three lengths each: its words and bidi runs read the spans they
+    // cover (V1-B62, #424).
+    c.bench_function("a_line_of_many_spans_reads_them_in_step_with_their_count", |b| {
+        b.iter(do_a_line_of_many_spans_reads_them_in_step_with_their_count)
+    });
+    c.bench_function("a_word_of_two_faces_draws_each_letter_in_its_own", |b| {
+        b.iter(do_a_word_of_two_faces_draws_each_letter_in_its_own)
+    });
     // A code point no face draws, in a font system of its own built for
     // each call: asked of its faces once, then kept; a face loaded into
     // such a font system draws what none drew; and a hundred of them in a

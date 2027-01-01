@@ -85,6 +85,11 @@ pub(crate) use place::halves::inked;
 /// What a frame may take past its budget, and past a harness's ceiling.
 #[cfg(test)]
 pub(crate) use place::halves::overshoot_steps;
+/// The glyphs read on this thread to find the faces of runs' spans, a
+/// test counter: what the projection's test of a ring of many spans
+/// counts (#424).
+#[cfg(test)]
+pub(crate) use place::halves::BAND_GLYPHS;
 /// The last frame laid by halves on this thread, its text's glyphs and its
 /// work, a test counter: what the projection harness's bound holds a text
 /// frame's work to (ruling B47.3).
@@ -143,6 +148,10 @@ pub use place::{
     pattern_gap, place_at_point, place_on_closed, place_on_open, place_pitched, PathEnd, PlacedGlyph,
     PlacedRun, RingLayout, MAX_LINE_GLYPHS, MAX_PLACED_GLYPHS,
 };
+/// The projection harness's ceiling on what a check's lines are laid with,
+/// and its mark (#424).
+#[cfg(any(test, fuzzing))]
+pub(crate) use place::{LINE_CEILING, LINE_CUT};
 /// Whether shaping hands a character to cosmic-text as a space, a run
 /// being one line: what the projection harness's bound reads a ring's
 /// line breaks as (#387).

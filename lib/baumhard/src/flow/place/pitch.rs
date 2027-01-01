@@ -1055,6 +1055,8 @@ pub(crate) fn place_pitched_capped(
         work.lose(RingLoss::Short);
     }
     let spent = spent();
+    #[cfg(any(test, fuzzing))]
+    super::take_from_line_ceiling(spent);
     if let Some(trace) = trace {
         trace.spent = spent;
         trace.tables = work.tables();

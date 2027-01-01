@@ -5,7 +5,9 @@
 //! glyphs makes the glyphs the published merge made, and costs work
 //! linear in the run where the published one's was quadratic; and a code
 //! point no face draws is asked of the faces once per font system, after
-//! which a run holding it tries no fallback face for it.
+//! which a run holding it tries no fallback face for it. And a line's words
+//! and bidi runs read the attribute spans they cover, not the line's
+//! (V1-B62, #424).
 //!
 //! Work is read off the shaper's own counters
 //! ([`cosmic_text::ShapeWork`]), never a clock. They count this thread's
@@ -13,7 +15,8 @@
 //! reads of a difference does not move it.
 
 use cosmic_text::{
-    set_reference_merge, shape_work, Attrs, Buffer, Family, FontSystem, Metrics, ShapeWork, Wrap,
+    set_reference_merge, shape_work, Attrs, Buffer, Color, Family, FontSystem, Metrics, ShapeWork,
+    UnderlineStyle, Wrap,
 };
 
 use crate::font::fonts::{acquire_font_system_write, pinned_family, AppFont};
@@ -243,6 +246,135 @@ pub fn do_a_word_its_face_lacks_costs_fallback_work_linear_in_its_length() {
         merged_per_byte > 0,
         "precondition: the merge did the fallback's work"
     );
+}
+
+#[test]
+fn test_a_line_of_many_spans_reads_them_in_step_with_their_count() {
+    do_a_line_of_many_spans_reads_them_in_step_with_their_count();
+}
+
+/// One line of `n` spans, a letter and a blank each, every other one
+/// underlined in a color of its own, at `n`, `2n` and `4n`: the attribute spans the shaper
+/// reads ([`ShapeWork::attr_spans`]) are affine in `n` (#424). Of letters
+/// left to right, whose every word asks whether its style is one; and of
+/// letters left to right and right to left by turns, whose every bidi run
+/// asks which decorations are over it too. The published shaper read
+/// every span of the line at each of those questions.
+///
+/// And no fewer are read than the line needs: the underlines drawn are
+/// over the glyphs of the underlined spans, and no others.
+///
+/// Controls, each red here: `covering` answering with every span of the
+/// line, for the words alone (the first line), for the question whether a
+/// run has decorations alone, and for their loop alone (the second line);
+/// and `covering` answering with a range's first span alone (an underline
+/// is lost).
+pub fn do_a_line_of_many_spans_reads_them_in_step_with_their_count() {
+    crate::font::fonts::init();
+    const N: usize = 200;
+    for letters in [["a ", "b "], ["a ", "\u{05d0} "]] {
+        let [one, two, four] = [N, 2 * N, 4 * N].map(|n| {
+            let attrs = Attrs::new();
+            let spans = (0..n).map(|k| {
+                let span = attrs.clone().metadata(k);
+                if k % 2 == 0 {
+                    return (letters[0], span);
+                }
+                let underlined = span.underline(UnderlineStyle::Single);
+                (letters[1], underlined.underline_color(Color(k as u32)))
+            });
+            let (buffer, work) = under_lock(|fs| {
+                let mut buffer = Buffer::new(fs, Metrics::new(20.0, 24.0));
+                buffer.set_wrap(Wrap::None);
+                buffer.set_size(None, None);
+                let before = shape_work();
+                buffer.set_rich_text(spans, &attrs, SHAPING_ADVANCED, None);
+                buffer.shape_until_scroll(fs, false);
+                let work = shape_work().since(before);
+                #[cfg(test)]
+                crate::util::test_faces::hold_buffer(&buffer, fs);
+                (buffer, work)
+            });
+            let mut glyphs = 0;
+            for run in buffer.layout_runs() {
+                glyphs += run.glyphs.len();
+                for (at, glyph) in run.glyphs.iter().enumerate() {
+                    let lines: Vec<_> = run
+                        .decorations
+                        .iter()
+                        .filter(|over| over.glyph_range.contains(&at))
+                        .map(|over| over.data.text_decoration.underline_color_opt)
+                        .collect();
+                    let own = (glyph.metadata % 2 == 1).then_some(Some(Color(glyph.metadata as u32)));
+                    assert!(
+                        lines.iter().eq(own.iter()),
+                        "{letters:?}: glyph {at}, of span {} of {n}, is underlined as its span is: {lines:?}",
+                        glyph.metadata
+                    );
+                }
+            }
+            assert_eq!(
+                glyphs,
+                2 * n,
+                "precondition: {letters:?}: a letter and a blank a span"
+            );
+            work.attr_spans
+        });
+        assert!(
+            two > one,
+            "precondition: {letters:?}: the line's spans are read ({one}, {two})"
+        );
+        assert_eq!(
+            four - two,
+            2 * (two - one),
+            "{letters:?}: {one}, {two} and {four} spans read of {N}, {} and {} are not linear in the count",
+            2 * N,
+            4 * N
+        );
+    }
+}
+
+#[test]
+fn test_a_word_of_two_faces_draws_each_letter_in_its_own() {
+    do_a_word_of_two_faces_draws_each_letter_in_its_own();
+}
+
+/// One ASCII word of two spans, in two faces that each hold its letters:
+/// each letter is drawn in its own span's face, whichever comes first, as
+/// where the word is of one span. A word is shaped whole, in its first
+/// span's face, only where no span over it asks for another.
+///
+/// Control: `ShapeWord::build` reading the word's first span alone (the
+/// second letter is drawn in the first's face).
+pub fn do_a_word_of_two_faces_draws_each_letter_in_its_own() {
+    crate::font::fonts::init();
+    // The faces a word's glyphs are drawn in, the word being `spans`.
+    let faces = |spans: [(AppFont, &str); 2]| {
+        under_lock(|fs| {
+            let mut names = [String::new(), String::new()];
+            let [first, second] = &mut names;
+            let attrs = [attrs_of(fs, spans[0].0, first), attrs_of(fs, spans[1].0, second)];
+            let mut buffer = Buffer::new(fs, Metrics::new(20.0, 24.0));
+            let text = [(spans[0].1, attrs[0].clone()), (spans[1].1, attrs[1].clone())];
+            // Neither span is the line's default, which the line keeps no span of.
+            buffer.set_rich_text(text, &Attrs::new(), SHAPING_ADVANCED, None);
+            buffer.shape_until_scroll(fs, false);
+            #[cfg(test)]
+            crate::util::test_faces::hold_buffer(&buffer, fs);
+            let runs = buffer.layout_runs();
+            runs.flat_map(|run| run.glyphs.iter().map(|glyph| glyph.font_id))
+                .collect::<Vec<_>>()
+        })
+    };
+    let [pixel, serif] = [AppFont::PublicPixel, AppFont::GalatiaSIL];
+    let in_pixel = faces([(pixel, "a"), (pixel, "b")]);
+    let in_serif = faces([(serif, "a"), (serif, "b")]);
+    assert!(
+        in_pixel.len() == 2 && in_serif.len() == 2 && in_pixel.iter().all(|face| !in_serif.contains(face)),
+        "precondition: each face draws both letters: {in_pixel:?}, {in_serif:?}"
+    );
+    assert_eq!(faces([(pixel, "a"), (serif, "b")]), [in_pixel[0], in_serif[1]]);
+    assert_eq!(faces([(serif, "a"), (pixel, "b")]), [in_serif[0], in_pixel[1]]);
 }
 
 /// A code point no face draws, for the tests below: a noncharacter,
@@ -984,12 +1116,14 @@ fn test_the_shape_work_bodies_repeat() {
     }
     for _ in 0..3 {
         do_a_word_its_face_lacks_costs_fallback_work_linear_in_its_length();
+        do_a_line_of_many_spans_reads_them_in_step_with_their_count();
     }
     for _ in 0..2 {
         do_the_fallback_merge_lays_out_what_the_published_merge_did();
         do_a_seeded_random_differential_finds_no_merge_divergence();
     }
     for _ in 0..20 {
+        do_a_word_of_two_faces_draws_each_letter_in_its_own();
         do_two_font_systems_never_answer_each_others_outlines();
         do_a_run_the_merge_cannot_reason_about_is_merged_as_published();
         do_a_fallback_the_merge_cannot_reason_about_is_merged_as_published();
