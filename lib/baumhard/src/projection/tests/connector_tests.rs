@@ -15,9 +15,9 @@ use crate::document::element::DocKind;
 use crate::document::values::Anchor;
 use crate::flow::{place_pitched, Curve, PathEnd, Rect, LAST_PITCHED};
 use crate::projection::geometry::{
-    fixed_samples, near_lanes, path_through, sample, side_point, side_toward, untangle, Lane, Sides,
-    CLEARANCE, SPLAY_CAP, UNTANGLE_CLOSE, UNTANGLE_GRIDDED, UNTANGLE_GRIDS, UNTANGLE_LISTED,
-    UNTANGLE_MEASURED, UNTANGLE_ROUNDS, UNTANGLE_SCRATCH,
+    path_through, side_point, side_toward, untangle, untangle_holding, Lane, NearGrid, Nearby, Samples,
+    Sides, CLEARANCE, HELD_SAMPLES, SPLAY_CAP, UNTANGLE_CLOSE, UNTANGLE_GRIDDED, UNTANGLE_GRIDS,
+    UNTANGLE_HELD, UNTANGLE_LISTED, UNTANGLE_MEASURED, UNTANGLE_ROUNDS, UNTANGLE_SAMPLED, UNTANGLE_SCRATCH,
 };
 use crate::projection::state::{Attach, LineState, Placed, UnitBody};
 use crate::projection::tests::maps::{ident, kid, load_map, node, text_section};
@@ -1012,9 +1012,35 @@ fn test_projection_a_moved_branch_turns_its_neighbors() {
     p.check().unwrap();
 }
 
+/// Every point of [`Samples::along`].
+fn sample(curves: &[Curve], step: f32, skip: f32) -> Vec<Vec2> {
+    let taken = Samples::along(curves, step, skip);
+    taken.points(0..taken.len()).collect()
+}
+
+/// Every point of a lane's fixed samples.
+fn fixed_points(lane: &Lane) -> Vec<Vec2> {
+    let fixed = crate::projection::geometry::fixed_samples(lane);
+    fixed.points(0..fixed.len()).collect()
+}
+
+/// [`NearGrid::near_lanes`] of a grid filled with `samples`.
+fn near_lanes(
+    samples: &[Vec<Vec2>],
+    widths: &[f32],
+    fresh: &[bool],
+    before: &[Option<usize>],
+) -> Vec<Option<usize>> {
+    let mut grid = NearGrid::new(widths);
+    for (k, points) in samples.iter().enumerate() {
+        grid.insert(k, points);
+    }
+    grid.near_lanes(samples, fresh, before)
+}
+
 /// The pairs of `samples`, each `(lower, higher)`, nearer than
 /// [`CLEARANCE`] times the wider of their `widths`, each pair measured
-/// point by point: what [`near_lanes`] answers from one grid, for each
+/// point by point: what [`NearGrid::near_lanes`] answers from one grid, for each
 /// lane one of them.
 fn near_pairwise(samples: &[Vec<Vec2>], widths: &[f32]) -> rustc_hash::FxHashSet<(usize, usize)> {
     let mut pairs = rustc_hash::FxHashSet::default();
@@ -1140,6 +1166,121 @@ fn test_projection_near_lanes_finds_a_lane_near_each_as_measured_point_by_point(
         "precondition: lanes near ({some_near}), clear ({some_clear}), carried ({some_carried}), \
          without the lane they were near ({some_lost}) and newly met ({some_met})"
     );
+}
+
+#[test]
+fn test_projection_nearby_answers_a_part_at_a_time_as_from_one_grid() {
+    // Short lanes scattered over some forty cells each way, of one to three
+    // curves, thin and wide: with every lane fresh, the plane gone through
+    // in parts of at most 60 samples gives each the very lane that one grid
+    // of them all gives it; with some moved since, and what was
+    // found of the others carried, a lane near it exactly where measuring
+    // each pair point by point finds one. The failing inputs, each run and
+    // seen red, are the parts gridded with no cell round them, the first
+    // lane near taken from whichever part is read first, and a curve's bend
+    // left out of where a stretch of it may lie.
+    let mut next = scatter(0x2545_f491);
+    let (mut some_near, mut some_clear, mut some_carried, mut parted) = (0, 0, 0, 0);
+    for case in 0..300 {
+        let count = 2 + next() as usize % 8;
+        let widths: Vec<f32> = (0..count).map(|_| 1.0 + next() * 0.03).collect();
+        let lay = |next: &mut dyn FnMut() -> f32, width: f32| {
+            let mut from = Vec2::new(next() * 3.0 - 150.0, next() * 3.0 - 150.0);
+            let round = from;
+            let of = 1 + next() as usize % 3;
+            let mut at = || round + Vec2::new(next() - 50.0, next() - 50.0);
+            let mut curves = Vec::new();
+            for of in 0..of {
+                let to = at();
+                curves.push(match of {
+                    0 => Curve::Cubic(from, at(), at(), to),
+                    1 => Curve::Quadratic(from, at(), to),
+                    _ => Curve::Line(from, to),
+                });
+                from = to;
+            }
+            Samples::along(&curves, 0.25 * width, width)
+        };
+        let lanes: Vec<Samples> = widths.iter().map(|&w| lay(&mut next, w)).collect();
+        let points = |lanes: &[Samples]| -> Vec<Vec<Vec2>> {
+            (lanes.iter())
+                .map(|of| of.points(0..of.len()).collect())
+                .collect()
+        };
+        let near = |held: usize, fresh: &[bool], before: &[Option<usize>]| {
+            Nearby::new(&widths, Vec::new(), lanes.clone(), held).lanes(fresh, before)
+        };
+        let (all, none) = (vec![true; count], vec![None; count]);
+        parted += usize::from(lanes.iter().map(Samples::len).sum::<usize>() > 60);
+        let got = near(60, &all, &none);
+        assert_eq!(
+            got,
+            near(usize::MAX, &all, &none),
+            "case {case}: {lanes:?}, widths {widths:?}"
+        );
+        let want = near_pairwise(&points(&lanes), &widths);
+        assert_near(&got, &want, &format!("case {case}: {lanes:?}, widths {widths:?}"));
+
+        let fresh: Vec<bool> = (0..count).map(|_| next() < 40.0).collect();
+        let moved: Vec<Samples> = (lanes.iter().zip(&widths).zip(&fresh))
+            .map(|((lane, &w), &f)| if f { lay(&mut next, w) } else { lane.clone() })
+            .collect();
+        let before = one_near(&near_pairwise(&points(&moved), &widths), count);
+        let got = near(60, &fresh, &before);
+        assert_near(
+            &got,
+            &want,
+            &format!("case {case}, fresh {fresh:?}: {lanes:?}, widths {widths:?}"),
+        );
+        some_near += got.iter().flatten().count();
+        some_clear += count - got.iter().flatten().count();
+        some_carried += (0..count)
+            .filter(|&k| !fresh[k] && before[k].is_some_and(|j| !fresh[j]))
+            .count();
+    }
+    assert!(
+        [some_near, some_clear, some_carried].iter().all(|&n| n > 20) && parted > 100,
+        "precondition: lanes near ({some_near}), clear ({some_clear}) and carried ({some_carried}), \
+         and maps read in parts ({parted})"
+    );
+}
+
+#[test]
+fn test_projection_untangle_holds_no_more_however_long_its_lanes_are() {
+    // A hundred paths fanned from one point to a row 5,000 and 60,000 long:
+    // the samples along them grow with their length, to many times what a
+    // junction may hold, and what it holds does not pass that and a few
+    // stretches of each path. Nor are they taken many times over for that:
+    // a round takes them at most one and a half times, the cells round each
+    // part twice. The failing inputs, each run and seen red, are every
+    // lane's samples held at once, however many they are, and each part
+    // read with forty cells round it, not two.
+    for (wide, times) in [(5_000.0, 4), (60_000.0, 40)] {
+        let lanes = fanned_lanes(100, wide, 40.0);
+        let all: usize = (lanes.iter())
+            .map(|lane| {
+                let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.sides);
+                Samples::along(&curves, 0.25 * lane.width, CLEARANCE * lane.hold).len()
+            })
+            .sum();
+        for counter in [&UNTANGLE_HELD, &UNTANGLE_SAMPLED, &UNTANGLE_GRIDS] {
+            counter.set(0);
+        }
+        untangle(&lanes, false);
+        let (most, sampled, rounds) = (UNTANGLE_HELD.get(), UNTANGLE_SAMPLED.get(), UNTANGLE_GRIDS.get());
+        assert!(
+            all > times * HELD_SAMPLES && sampled > all,
+            "precondition: {wide} wide: {all} samples, {sampled} taken"
+        );
+        assert!(
+            most <= HELD_SAMPLES + 16 * lanes.len(),
+            "{wide} wide: {most} samples and stretches held at once, of {all}"
+        );
+        assert!(
+            2 * sampled <= 3 * rounds * all,
+            "{wide} wide: {sampled} samples taken in {rounds} rounds, of {all}"
+        );
+    }
 }
 
 /// [`untangle`] as it reads, each round measuring every pair of lanes
@@ -1268,6 +1409,8 @@ fn test_projection_untangle_answers_as_measuring_every_pair_each_round() {
         let widths = vec![3.0; straight.len()];
         carried += usize::from(!near_pairwise(&straight, &widths).is_empty());
         assert_eq!(got, untangle_afresh(&lanes), "case {case}: {lanes:?}");
+        let by_parts = untangle_holding(&lanes, false, 100);
+        assert_eq!(by_parts, got, "case {case}, a part at a time: {lanes:?}");
     }
     assert!(
         carried > 0 && rounds > 400,
@@ -1306,7 +1449,8 @@ fn test_projection_untangle_measures_again_only_what_it_moved() {
     // runs and halves those two alone: a round after the first grids and
     // measures again only the lanes it halved, so the whole untangling
     // grids no more points than the first round and that pair's own
-    // untangling between them — not every lane's, every round.
+    // untangling between them, and once the samples of the others that no
+    // halving moves — not every lane's, every round.
     let mut lanes = fanned_lanes(8, 1600.0, 40.0);
     lanes[1].end.0 = lanes[0].end.0 * 0.5;
     lanes[1].start.1 = lanes[0].start.1;
@@ -1314,7 +1458,7 @@ fn test_projection_untangle_measures_again_only_what_it_moved() {
     let gridded = |lanes: &[Lane]| {
         UNTANGLE_GRIDS.with(|count| count.set(0));
         UNTANGLE_GRIDDED.with(|count| count.set(0));
-        let handles = untangle(lanes, false);
+        let handles = untangle_holding(lanes, false, usize::MAX);
         (
             handles,
             UNTANGLE_GRIDS.with(std::cell::Cell::get),
@@ -1338,15 +1482,17 @@ fn test_projection_untangle_measures_again_only_what_it_moved() {
             sample(&curves, 0.25 * lane.width, CLEARANCE * lane.hold.max(lane.width)).len()
         })
         .sum();
+    let fixed: usize = lanes[2..].iter().map(|lane| fixed_points(lane).len()).sum();
     assert!(
-        points == first + pair_points,
-        "{points} points gridded: the six clear lanes' {first} once, and the pair's {pair_points}"
+        points == first + fixed + pair_points,
+        "{points} points gridded: the six clear lanes' {first} and {fixed} once, and the pair's {pair_points}"
     );
 }
 
 /// [`untangle`] of `lanes`, and what it did: its rounds, the samples it
 /// gridded, the points it measured another lane's against, and the points
-/// of another lane it measured them against.
+/// of another lane it measured them against. In one grid, however many
+/// samples they have.
 fn untangle_counted(lanes: &[Lane]) -> (Vec<f32>, [usize; 4]) {
     for counter in [
         &UNTANGLE_GRIDS,
@@ -1356,7 +1502,7 @@ fn untangle_counted(lanes: &[Lane]) -> (Vec<f32>, [usize; 4]) {
     ] {
         counter.with(|c| c.set(0));
     }
-    let handles = untangle(lanes, false);
+    let handles = untangle_holding(lanes, false, usize::MAX);
     let read =
         |counter: &'static std::thread::LocalKey<std::cell::Cell<usize>>| counter.with(std::cell::Cell::get);
     (
@@ -1543,11 +1689,12 @@ fn test_projection_untangle_stops_when_no_round_can_part_its_paths() {
     // Two paths that arrive at one point along one line meet in every
     // round, whatever their handles, along the leads they arrive on: no
     // round can part them, so the first is the only one, and its samples
-    // the only ones gridded — not fourteen rounds of each path's, the
-    // thin one at the sampling's cap (#346: 140 rounds and 9.3 million
-    // points sampled, gridded and taken out again in one check of the
-    // loader's fuzz target). A third path clear of them leaves the count
-    // as it is. The pair keeps its curves, as every round would keep them.
+    // the only ones gridded, but for those no halving moves, once more —
+    // not fourteen rounds of each path's, the thin one at the sampling's
+    // cap (#346: 140 rounds and 9.3 million points sampled, gridded and
+    // taken out again in one check of the loader's fuzz target). A third
+    // path clear of them leaves the count as it is. The pair keeps its
+    // curves, as every round would keep them.
     //
     // Junctions drawn at random, some of their paths sharing one far end
     // along one lead, as many from them sharing a far end on another lead
@@ -1574,6 +1721,7 @@ fn test_projection_untangle_stops_when_no_round_can_part_its_paths() {
                 sample(&curves, 0.25 * lane.width, CLEARANCE * lane.hold.max(lane.width)).len()
             })
             .sum();
+        let fixed: usize = lanes.iter().map(|lane| fixed_points(lane).len()).sum();
         let (handles, [rounds, gridded, _, _]) = untangle_counted(&lanes);
         assert!(
             handles[..2] == [1.0, 1.0] && first > 65_536,
@@ -1581,8 +1729,8 @@ fn test_projection_untangle_stops_when_no_round_can_part_its_paths() {
             lanes.len()
         );
         assert!(
-            rounds == 1 && gridded == first,
-            "{} paths: {rounds} rounds, {gridded} points gridded, {first} in the first",
+            rounds == 1 && gridded == first + fixed,
+            "{} paths: {rounds} rounds, {gridded} points gridded, {first} in the first, {fixed} fixed",
             lanes.len()
         );
     }
@@ -1620,6 +1768,8 @@ fn test_projection_untangle_stops_when_no_round_can_part_its_paths() {
             .collect();
         let (handles, [rounds, ..]) = untangle_counted(&lanes);
         assert_eq!(handles, untangle_afresh(&lanes), "case {case}: {lanes:?}");
+        let by_parts = untangle_holding(&lanes, false, 100);
+        assert_eq!(by_parts, handles, "case {case}, a part at a time: {lanes:?}");
         let kept: Vec<Vec<Vec2>> = lanes
             .iter()
             .zip(&handles)
@@ -1833,7 +1983,7 @@ fn test_projection_a_lanes_fixed_samples_are_in_every_round() {
             straight: false,
             band: None,
         };
-        let fixed = fixed_samples(&lane);
+        let fixed = fixed_points(&lane);
         let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.sides);
         let first = match curves.first() {
             Some(lead @ Curve::Line(..)) => sample(&[*lead], 0.25 * width, skip).len(),
@@ -1947,7 +2097,7 @@ fn test_projection_fixed_samples_keeps_its_rounding_margin_back() {
             ..lane.clone()
         };
         for (lane, clear) in [(&lane, false), (&nearer, true)] {
-            let fixed = fixed_samples(lane);
+            let fixed = fixed_points(lane);
             for k in 0..=12 {
                 let round = taken(lane, k);
                 assert!(
@@ -2110,7 +2260,7 @@ fn test_projection_fixed_samples_keeps_a_margin_for_each_curve() {
         ..lane.clone()
     };
     for (lane, clear) in [(&lane, false), (&nearer, true)] {
-        let fixed = fixed_samples(lane);
+        let fixed = fixed_points(lane);
         for k in 0..=12 {
             let round: rustc_hash::FxHashSet<(u32, u32)> = taken(lane, k).iter().map(bits).collect();
             assert!(
@@ -2184,7 +2334,7 @@ fn test_projection_fixed_samples_reads_no_last_lead_past_a_skipped_curve() {
         taken(&lane, 2).iter().any(|q| same(q, &last.point(0.0))),
         "precondition: the round at a quarter of the handles takes the last lead"
     );
-    let fixed = fixed_samples(&lane);
+    let fixed = fixed_points(&lane);
     assert!(
         !fixed.iter().any(|p| same(p, &last.point(0.0))),
         "the last lead of a lane a round skips a curve of is read: {fixed:?}"
@@ -2201,7 +2351,7 @@ fn test_projection_fixed_samples_reads_no_last_lead_past_a_skipped_curve() {
     let lane = overreaching_lane(5.7e18, -Vec2::X);
     let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.sides);
     let last = curves[2];
-    let fixed = fixed_samples(&lane);
+    let fixed = fixed_points(&lane);
     assert!(
         fixed.iter().any(|p| same(p, &last.point(0.0))),
         "the last lead of a lane 5.7e18 long, which every round walks, is not read"
@@ -2280,7 +2430,7 @@ fn test_projection_fixed_samples_holds_its_bound_on_a_curves_polygon() {
         bound.to_bits(),
         "precondition: the first lane's polygon is the bound"
     );
-    let fixed = fixed_samples(&at_bound);
+    let fixed = fixed_points(&at_bound);
     for k in 0..=12 {
         let points = taken(&at_bound, k);
         let round: rustc_hash::FxHashSet<(u32, u32)> = points.iter().map(bits).collect();
@@ -2316,7 +2466,7 @@ fn test_projection_fixed_samples_holds_its_bound_on_a_curves_polygon() {
         taken(&past_bound, 2).iter().any(|q| bits(q) == bits(&last)),
         "precondition: the round at a quarter of the handles takes its last lead"
     );
-    let fixed = fixed_samples(&past_bound);
+    let fixed = fixed_points(&past_bound);
     assert!(
         !fixed.iter().any(|p| bits(p) == bits(&last)),
         "the last lead of a lane whose polygon reads 2^64, which two rounds pass over, is read"

@@ -19,6 +19,7 @@ use crate::document::mutation::ops::{DefaultsOp, DocMutation, NodeOp, PathOp};
 use crate::document::tests::writer_support::{request, single};
 use crate::document::writer::EditRequest;
 use crate::flow::MAX_LINE_GLYPHS;
+use crate::projection::geometry::UNTANGLE_SAMPLED;
 use crate::projection::stages::{LINE_LAYS, NODE_READS, VOICE_LAYS};
 use crate::projection::state::{LineState, UnitBody};
 use crate::projection::tests::maps::{ident, kid, kids, load_map, merged, node, text_section};
@@ -327,6 +328,36 @@ fn test_far_line_by_choice_leaves_the_others_their_course() {
     let alone = course(json!([near]));
     assert_eq!(alone, course(json!([near, {"to": 3, "far": true}])));
     assert_ne!(alone, course(json!([near, {"to": 3}])), "two whole lines fan");
+}
+
+/// Lines drawn far are kept clear of one another by nothing along their
+/// length (#424): two whose ends are farther apart than `far_beyond` have no
+/// point taken there, which the same two drawn whole have thousands of. The
+/// failing input, run and seen red, is a far line given its place in the
+/// fan.
+#[test]
+fn test_far_line_takes_no_part_in_untangling_along_its_length() {
+    let taken = |far_beyond: f32| {
+        let small = json!({"min_size": [100.0, 50.0]});
+        let at = |x: f32, y: f32| merged(small.clone(), json!({"position": [x, y]}));
+        UNTANGLE_SAMPLED.set(0);
+        let p = Projected::new(load_map(
+            json!({"defaults": {"far_beyond": far_beyond}, "nodes": [
+                node(1, None, merged(small.clone(), json!({"links": [{"to": 2}, {"to": 3}]}))),
+                node(2, None, at(5_000.0, 200.0)),
+                node(3, None, at(5_000.0, -100.0)),
+            ]}),
+        ));
+        let far = |of: usize| line(&p, kids(&p.doc, ident(&p.doc, 1), DocKind::Link)[of]).apart;
+        assert_eq!([far(0), far(1)], [far_beyond < 5_000.0; 2], "precondition");
+        UNTANGLE_SAMPLED.get()
+    };
+    let whole = taken(20_000.0);
+    assert!(
+        whole > 1_000,
+        "precondition: two whole lines are sampled: {whole}"
+    );
+    assert_eq!(taken(1_000.0), 0);
 }
 
 /// What the ends carry (#421): the first words of the node the line leads

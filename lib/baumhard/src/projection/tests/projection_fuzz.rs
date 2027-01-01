@@ -220,19 +220,31 @@
 //! measures it: it sets `projection::geometry::UNTANGLE_CEILING` to
 //! [`MAX_UNTANGLE_SAMPLES`](crate::projection::tests::projection_fuzz::MAX_UNTANGLE_SAMPLES)
 //! samples for the whole check, every projection of it together;
-//! `untangle` and `band_room` take from it what each lane samples, and
-//! when a lane's samples would take more than is left they grid no
-//! further lane and take no further round, and no samples at all after
-//! that in the check, and mark the check. A marked check is abandoned:
-//! what it found is not this map's, so nothing is asserted of it, and
-//! it is counted as cut short. The ceiling and the mark are compiled
-//! into test and fuzz builds only (`cfg(test)`, `cfg(fuzzing)`). So one
-//! check's work in the two is at most the ceiling and the one lane that
-//! reaches it. The rest of the check is bounded by the bound above and
-//! the engine's own caps, but for shaping: every full projection shapes
-//! every flow again — a section's, a ring's, a path's — and no step
-//! counts it (#383), so what a check's projections spend shaping text
-//! in many faces is not held here.
+//! `untangle` and `band_room` take from it what they are about to sample,
+//! and where that is more than is left they sample nothing more in the
+//! check, and mark it. So one check's work in the two is at most the
+//! ceiling.
+//!
+//! **The lines' ceiling** (#424). What the bodies of the lines take goes
+//! by their glyphs, which the bound above does not count either: 400
+//! links at size 1 to nodes 5,000 units away are laid with over a
+//! thousand glyph steps each, in every projection of the check, and with
+//! their untangling took 24 s. So the check holds all of them together to
+//! [`MAX_LINE_STEPS`](crate::projection::tests::projection_fuzz::MAX_LINE_STEPS)
+//! glyph steps (`flow::LINE_CEILING`): the line that passes it is laid
+//! whole, and marks the check.
+//!
+//! A check marked by either, or by a frame's lay past
+//! [`FRAME_STEPS_A_LAY`](crate::projection::tests::projection_fuzz::FRAME_STEPS_A_LAY),
+//! is abandoned: what it found is not this map's, so nothing is asserted
+//! of it, it is counted as cut short, and no line is laid any more in what
+//! is left of the projection under way (`stages::memo::laid`). The
+//! ceilings and the marks are compiled into test and fuzz builds only
+//! (`cfg(test)`, `cfg(fuzzing)`). The rest of the check is bounded by the
+//! bound above and the engine's own caps, but for shaping: every full
+//! projection shapes every flow again — a section's, a ring's, a path's —
+//! and no step counts it (#383), so what a check's projections spend
+//! shaping text in many faces is not held here.
 
 use std::cell::Cell;
 use std::sync::OnceLock;
@@ -256,6 +268,8 @@ use crate::flow::{Rect, LINE_HEIGHT_FACTOR, MAX_PLACED_GLYPHS};
 use crate::font::fallback::DEFAULT_FACE;
 use crate::font::fonts::{AppFont, FontSystemLease, COMPILED_FONT_ID_MAP, MAX_FONT_SIZE_PT};
 use crate::projection::geometry;
+#[cfg(any(test, fuzzing))]
+use crate::projection::stages::cut_short;
 use crate::projection::tests::corpus::{edit, edit_named, generated, EDITS};
 use crate::projection::tests::support::Projected;
 use crate::projection::Layer;
@@ -277,8 +291,20 @@ pub const MAX_UNITS: usize = 2048;
 /// Chosen from counts: of the two seeds this bound was made for, each a
 /// link beside a connector (`line_link_beside_connector_*`), the first
 /// takes 1,405,461 in a check, where a face draws its keycap narrow;
-/// the input that timed the target out took 9,326,695 (#346).
-pub const MAX_UNTANGLE_SAMPLES: usize = 2_000_000;
+/// the input that timed the target out took 9,326,695 (#346). A junction
+/// of more samples than `geometry::HELD_SAMPLES` is read in parts, and a
+/// stretch of a lane sampled again for each part that reads it: that
+/// seed's map then takes 1,908,732 (#424).
+pub const MAX_UNTANGLE_SAMPLES: usize = 3_000_000;
+
+/// The most glyph steps the bodies of the lines, connectors and links, may
+/// be laid with in one check of a map, every projection of the check
+/// together, but for the one line that passes it (`flow::LINE_CEILING`,
+/// #424): past it the check is abandoned as one past
+/// [`MAX_UNTANGLE_SAMPLES`] is. One input's share, `flow_fuzz::INPUT_STEPS`.
+/// No seed, shipped map or fixture takes more than 28,590 in a check, but
+/// for the seed it is for (`many_near_links`).
+pub const MAX_LINE_STEPS: usize = INPUT_STEPS;
 
 thread_local! {
     static PROJECTED: Cell<usize> = const { Cell::new(0) };
@@ -357,8 +383,9 @@ fn laid_within(p: &Projected) -> Result<usize, String> {
 
 /// How many loaded maps [`check_projects`] has projected, how many it
 /// skipped as outside the bound, and how many it abandoned when their
-/// untangling reached [`MAX_UNTANGLE_SAMPLES`] or a lay of their frame
-/// passed [`FRAME_STEPS_A_LAY`], on this thread: what a fuzz run reports
+/// untangling reached [`MAX_UNTANGLE_SAMPLES`], their lines' lays passed
+/// [`MAX_LINE_STEPS`] or a lay of their frame passed
+/// [`FRAME_STEPS_A_LAY`], on this thread: what a fuzz run reports
 /// (ruling B7.3), and, since a test runs on a thread of its own, exactly
 /// what a test's own sweep made.
 pub fn projection_counts() -> (usize, usize, usize) {
@@ -1666,8 +1693,9 @@ fn face_advances(data: &[u8], index: u32) -> Option<FaceAdvances> {
 
 /// The projection properties of a map the loader accepted (see the module
 /// docs): `Ok` when they hold, when the map is outside the bound, when its
-/// untangling reaches [`MAX_UNTANGLE_SAMPLES`] or a lay of its frame
-/// passes [`FRAME_STEPS_A_LAY`], or when the check's own edit takes it out
+/// untangling reaches [`MAX_UNTANGLE_SAMPLES`], its lines' lays pass
+/// [`MAX_LINE_STEPS`] or a lay of its frame passes [`FRAME_STEPS_A_LAY`],
+/// or when the check's own edit takes it out
 /// of the bound — each skipped, and counted apart.
 pub fn check_projects(doc: &Document) -> Result<(), String> {
     if !within_bound(doc) {
@@ -1723,14 +1751,14 @@ fn held<R>(check: impl FnOnce() -> R) -> (R, bool) {
     (checked, GONE.with(Cell::get))
 }
 
-/// `check` under the untangling ceiling, [`MAX_UNTANGLE_SAMPLES`], and a
-/// frame's, [`FRAME_STEPS_A_LAY`] a lay, and whether either cut it short
-/// ([`cut_short`]). The ceilings and their marks are clear again however
-/// `check` ends, by return or by panic. Test and fuzz builds only.
-/// O(`check`).
+/// `check` under the untangling ceiling, [`MAX_UNTANGLE_SAMPLES`], the
+/// lines', [`MAX_LINE_STEPS`], and a frame's, [`FRAME_STEPS_A_LAY`] a lay,
+/// and whether any of them cut it short ([`cut_short`]). The ceilings and
+/// their marks are clear again however `check` ends, by return or by panic.
+/// Test and fuzz builds only. O(`check`).
 #[cfg(any(test, fuzzing))]
 pub(crate) fn under_ceiling<R>(check: impl FnOnce() -> R) -> (R, bool) {
-    use crate::flow::{FRAME_CEILING, FRAME_CUT};
+    use crate::flow::{FRAME_CEILING, FRAME_CUT, LINE_CEILING, LINE_CUT};
     use crate::projection::geometry::{UNTANGLE_CEILING, UNTANGLE_CUT};
     /// Clears the ceilings and their marks when it goes.
     struct Clear;
@@ -1740,6 +1768,8 @@ pub(crate) fn under_ceiling<R>(check: impl FnOnce() -> R) -> (R, bool) {
             UNTANGLE_CUT.with(|cut| cut.set(false));
             FRAME_CEILING.with(|ceiling| ceiling.set(None));
             FRAME_CUT.with(|cut| cut.set(false));
+            LINE_CEILING.with(|ceiling| ceiling.set(None));
+            LINE_CUT.with(|cut| cut.set(false));
         }
     }
     let _clear = Clear;
@@ -1747,16 +1777,10 @@ pub(crate) fn under_ceiling<R>(check: impl FnOnce() -> R) -> (R, bool) {
     UNTANGLE_CUT.with(|cut| cut.set(false));
     FRAME_CEILING.with(|ceiling| ceiling.set(Some(FRAME_STEPS_A_LAY)));
     FRAME_CUT.with(|cut| cut.set(false));
+    LINE_CEILING.with(|ceiling| ceiling.set(Some(MAX_LINE_STEPS)));
+    LINE_CUT.with(|cut| cut.set(false));
     let checked = check();
     (checked, cut_short())
-}
-
-/// Whether a ceiling [`under_ceiling`] sets has cut this thread's check
-/// short: its untangling, or a lay of a frame. Test and fuzz builds only.
-/// O(1).
-#[cfg(any(test, fuzzing))]
-fn cut_short() -> bool {
-    crate::projection::geometry::UNTANGLE_CUT.with(Cell::get) || crate::flow::FRAME_CUT.with(Cell::get)
 }
 
 /// Clears what this thread's lays have counted, for a projection whose
