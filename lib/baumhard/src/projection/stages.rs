@@ -1780,9 +1780,7 @@ impl Projector {
     /// its square.
     fn hold_aside(&mut self, key: JunctionKey) -> Vec<JunctionKey> {
         let members: Vec<NodeId> = self.junctions.get(&key).into_iter().flatten().copied().collect();
-        // How long each path's way is, its end here, its ends, how far it
-        // is to arch, the node it goes to, and how far it holds one past that.
-        let mut ways: Vec<(f32, NodeId, usize, [Attach; 2], geometry::Past, Rect, f32)> = (members.iter())
+        let mut ways: Vec<Way> = (members.iter())
             .filter_map(|&id| {
                 let line = self.line(id)?;
                 let [start, end] = [line.attach[0]?, line.attach[1]?];
@@ -1791,37 +1789,41 @@ impl Projector {
                 if !facing || !line.via.is_empty() || line.straight {
                     return None;
                 }
+                let (here, there) = if k == 0 { (start, end) } else { (end, start) };
+                let way = there.point - here.point;
                 let past = line.past[0].and(line.past[1]);
-                // All the way by the time a quarter of its arch is open.
-                let weight = 0.5 + 0.5 * (4.0 * past.open).min(1.0);
-                let to = self.reach([end, start][k].node)?;
-                let long = start.point.distance(end.point);
-                Some((long, id, k, [start, end], past, to, weight))
+                let to = self.reach(there.node)?;
+                let ends = [start.point, end.point];
+                Some(Way {
+                    id,
+                    k,
+                    ends,
+                    way,
+                    past,
+                    there,
+                    to,
+                })
             })
             .collect();
-        ways.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        ways.sort_by(|a, b| a.long().total_cmp(&b.long()).then(a.id.cmp(&b.id)));
         let mut changed = Vec::new();
-        for (at, (long, id, k, [start, end], past, ..)) in ways.iter().enumerate() {
+        for (at, one) in ways.iter().enumerate() {
             let mut held = [0.0_f32; 2];
             let shorter = ways[..at]
                 .iter()
-                .filter(|other| past.open > 0.0 && other.0 < *long);
-            let way = |k: usize, [start, end]: [Attach; 2]| match k {
-                0 => end.point - start.point,
-                _ => start.point - end.point,
-            };
-            for (_, other, j, ends, _, to, weight) in shorter {
-                let by = geometry::Past::beside(start.point, end.point, *to);
-                let ways = [way(*k, [*start, *end]), way(*j, *ends)];
-                let near = geometry::Past::reaches(ways, past.widest(by));
-                let counts = self.opacity(*other) * near;
+                .filter(|other| one.past.open > 0.0 && other.long() < one.long());
+            for other in shorter {
+                let by = geometry::Past::beside(one.ends[0], one.ends[1], other.to);
+                let near = geometry::Past::reaches([one.way, other.way], one.past.widest(by));
+                let counts = self.opacity(other.id) * near;
+                // All the way by the time a quarter of its own arch is open.
+                let weight = 0.5 + 0.5 * (4.0 * other.past.open).min(1.0);
                 held = [0, 1].map(|half| (1.0 - counts) * held[half] + counts * weight * by[half]);
             }
-            if let Some(UnitBody::Line(line)) = self.units.get_mut(id).map(|u| &mut u.body) {
-                if line.past[*k].held != held {
-                    line.past[*k].held = held;
-                    let there = [end, start][*k];
-                    changed.push((there.node, Some(there.side)));
+            if let Some(UnitBody::Line(line)) = self.units.get_mut(&one.id).map(|u| &mut u.body) {
+                if line.past[one.k].held != held {
+                    line.past[one.k].held = held;
+                    changed.push((one.there.node, Some(one.there.side)));
                 }
             }
         }
@@ -3969,6 +3971,31 @@ type Ending = (Fanned, Arc<[Tag]>);
 /// tells apart is read from: a [`NodeId`] hangs on the edits since the map was
 /// opened, and after a save and a load they would stand otherwise (#453).
 type Filed = (NodeIdent, usize);
+
+/// A path that leaves a side, as [`Projector::hold_aside`] sees it.
+struct Way {
+    /// The path.
+    id: NodeId,
+    /// Which of its ends stands on the side.
+    k: usize,
+    /// Its ends, from its start to its end.
+    ends: [Vec2; 2],
+    /// From its end on the side to the other.
+    way: Vec2,
+    /// How far it is to arch, as both its ends say.
+    past: geometry::Past,
+    /// Its other end.
+    there: Attach,
+    /// The reach of the node it goes to.
+    to: Rect,
+}
+
+impl Way {
+    /// How long its straight way is.
+    fn long(&self) -> f32 {
+        self.way.length()
+    }
+}
 
 /// Where the map's file has each of `lines`. The lines at one node that are
 /// not in `lines` are counted only as far as the last that is. O(the lines of
