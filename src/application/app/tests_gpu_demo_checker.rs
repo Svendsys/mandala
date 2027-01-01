@@ -944,9 +944,9 @@ struct End {
 /// a path's lean (`lean`) let to 75° and to 2° short of its way, red on (g);
 /// with a path carried on past its end level instead of straight (`Open::at`),
 /// red on (a) and (g) at testament's rings of diamonds;
-/// with a line let past a ring's own line as far as its node's drawn
-/// rectangle (`Projector::stop` with no line), red on (a) at the gaps in
-/// rings;
+/// with a line stopped at its node's drawn rectangle instead of the ring's
+/// own line (`Projector::stop`), red on the precondition that some end
+/// stands over a hole in a ring;
 /// with a text ring's inks read as its glyphs' boxes, red on (a) and (g) at
 /// ecclesiastes' text frame; with no fan, red on the precondition that some
 /// end is fanned. On genesis' lines of words:

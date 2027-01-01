@@ -293,6 +293,9 @@ fn test_projection_a_drag_moves_a_near_end_evenly_and_a_far_one_by_no_more_than_
 /// Every edit that moves the line a ring runs on, or its beads, lays the
 /// lines that end there again: the layers kept up to date equal a full
 /// projection, for a line drawn whole and for the far one's voices.
+///
+/// Controls: an edited ring not told to the lines there (`reach_changed`);
+/// for the ring put inside it, the last added ring's line (`rings_of`).
 #[test]
 fn test_projection_an_edited_ring_moves_the_end_over_its_hole_as_a_reload_does() {
     for far in [false, true] {
