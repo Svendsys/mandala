@@ -1957,7 +1957,8 @@ the layers to learn what the document is, and nothing flows back.
   turns one way (`geometry::range`, #453); one whose way is
   much further aside than ahead leans toward it at both ends
   (`geometry::lean`), one that has to come round into a side a quarter
-  turned leans there and reaches further (`geometry::lean_round`), and
+  turned leans there and reaches further (`geometry::lean_round`), one with
+  control points leans toward the nearest of them (`geometry::lean_to`), and
   between two facing sides a handle stops short
   of the room ahead, so no line runs back (`geometry::path_through`,
   #450). Along

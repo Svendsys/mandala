@@ -1089,7 +1089,8 @@ of `n` is that offset from the point `k / (n + 1)` of the way along the
 straight line from the path's start to its end. `[[0, -30], [0, 30]]`
 is a wave, up a third of the way along and down two thirds. The path is
 one curve through them, leaving its start and arriving at its end
-square to the side it attaches to ([projection](./projection.md#where)),
+square to the side it attaches to, or leaning toward the nearest of its
+points where that lies far aside ([projection](./projection.md#where)),
 so the points shape it and move with its two nodes. With none, the
 path is that curve between its two ends alone.
 

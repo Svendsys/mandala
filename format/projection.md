@@ -139,7 +139,7 @@ node to the node it leads to.
   gap — the widest any of them needs — and none turns more than 40° from
   the side's normal: past that the fan is narrowed to hold it. It is
   narrowed as well as far as gives every path a turn it may leave in: to
-  half, or to 15° where that is less. Where even that finds none, the paths
+  half, or to 15° where that is less and the fan holds no line of words. Where even that finds none, the paths
   turn out up to twice as far; then the fan is narrowed on, to 5°; and only
   where there is still no room does a path step past the normal, each alike
   and by as little as finds it. Every path stands as near its place in the
@@ -162,7 +162,13 @@ node to the node it leads to.
   two that would turn toward their other ends sooner, their curves'
   handles shortened until they keep clear. A path alone on its side
   leaves along the normal, unless its way is a shallow one or it has to
-  come round.
+  come round. One with
+  [control points](./schema.md#control-points) leaves along the normal where
+  the first of them lies ahead. The further aside that lies, the more the
+  path leans toward it, to 65° where it lies level with the side or behind
+  it, so it does not run out and turn on the spot. At its other end it comes
+  in from the last of them alike. Only where that point lies straight behind
+  the side does it leave along the normal again.
 
   A line of words clears its neighbors by its whole height, not by its
   first letter: where a path of the fan holds letters, each path of the

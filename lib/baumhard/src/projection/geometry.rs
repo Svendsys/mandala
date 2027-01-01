@@ -578,9 +578,28 @@ pub(crate) fn range(to: f32, arrives: f32, within: f32) -> (f32, f32) {
 /// its side. Continuous. O(1).
 pub(crate) fn lean(ahead: f32, aside: f32, words: bool) -> f32 {
     let leaning = if words { LEANING_WORDS } else { LEANING };
+    lean_over(ahead, aside, leaning, BEHIND)
+}
+
+/// The turn an end of a path with control points of its own asks for (B74.5
+/// on #453): toward the point the path passes first from there, `ahead` of
+/// its lead along the side's normal and `aside` across it, as [`lean`] turns
+/// one toward a facing side. But it leans on to a point that lies behind the
+/// side it leaves, where a path that left straight out would turn on the
+/// spot, and lets go only where that point lies straight behind
+/// ([`ROUND_BEHIND`]). Continuous. O(1).
+pub(crate) fn lean_to(ahead: f32, aside: f32) -> f32 {
+    lean_over(ahead, aside, LEANING, ROUND_BEHIND)
+}
+
+/// The turn toward a point `ahead` and `aside`: [`SHORT_OF_WAY`] short of the
+/// way there and no more than [`LEAN_CAP`], from none to all of it over the
+/// ways `leaning`, and to none again over `behind`. None where the way is not
+/// finite. O(1).
+fn lean_over(ahead: f32, aside: f32, leaning: (f32, f32), behind: (f32, f32)) -> f32 {
     let way = aside.abs().atan2(ahead);
     let turn = (way - SHORT_OF_WAY).clamp(0.0, LEAN_CAP);
-    let lean = turn * smoothstep(leaning, way) * (1.0 - smoothstep(BEHIND, way));
+    let lean = turn * smoothstep(leaning, way) * (1.0 - smoothstep(behind, way));
     if lean.is_finite() {
         lean.copysign(aside)
     } else {

@@ -1787,7 +1787,11 @@ impl Projector {
             match sides(m) {
                 Some(Sides::Facing(..)) => geometry::lean(ahead, aside, alone && worded),
                 Some(Sides::Round(..)) => geometry::lean_round(ahead, aside),
-                Some(Sides::Alike) | None => 0.0,
+                None => {
+                    let to = next(m)[0] - m.2.point;
+                    geometry::lean_to(to.dot(m.2.normal), m.2.normal.perp_dot(to))
+                }
+                Some(Sides::Alike) => 0.0,
             }
         };
         let member = |(m, &short): (&FanEnd, &f32)| geometry::FanMember {

@@ -965,3 +965,85 @@ fn test_projection_lines_that_choose_their_sides_cross_in_few_rows() {
     }
     assert!(over.is_empty(), "{}", over.join("\n"));
 }
+
+/// The most that a line which leaves along `way` turns within `reach` of its
+/// start, in degrees.
+fn turned_at_start(way: &[Vec2], reach: f32) -> f32 {
+    let mut gone = 0.0;
+    let mut turned = 0.0;
+    let mut was: Option<Vec2> = None;
+    for leg in way
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .filter(|leg| leg.length() > 1e-3)
+    {
+        turned += was.map_or(0.0, |was| was.angle_to(leg).abs());
+        gone += leg.length();
+        was = Some(leg);
+        if gone > reach {
+            break;
+        }
+    }
+    turned.to_degrees()
+}
+
+/// A line with control points of its own sets out toward the first of them
+/// (B74.5 on #453), on either hand, also where that lies behind the side it
+/// leaves. Carried round the start, the point takes the turn with it and
+/// nothing jumps.
+///
+/// Controls, both red: a line with control points that never leans; and one
+/// that lets go where a line to a facing side does ([`geometry::lean`]).
+#[test]
+fn test_projection_a_line_sets_out_toward_its_first_control_point() {
+    let square = json!({"min_size": [60.0, 60.0], "sections": []});
+    let turn = |angle: f32| {
+        // Down from (0, 0) and on to (-240, 130), through a point 120 away.
+        let to = Vec2::from_angle(angle.to_radians()).perp() * 120.0;
+        let at = to - Vec2::new(-120.0, 65.0);
+        let line = json!({
+            "content": "\u{b7}", "anchors": ["bottom", "top"], "control_points": [[at.x, at.y]],
+        });
+        let parent = merged(square.clone(), json!({"position": [-30.0, -60.0]}));
+        let child = merged(
+            square.clone(),
+            json!({"position": [-270.0, 130.0], "connector": line}),
+        );
+        let nodes = [node(1, None, parent), node(2, Some(1), child)];
+        let p = Projected::new(load_map(json!({ "nodes": nodes })));
+        let lines = curved(&p);
+        lines[0].1.fans[0].turn.to_degrees()
+    };
+    let mut was = 0.0;
+    for angle in 0..=170 {
+        let [now, back] = [1.0, -1.0].map(|hand| turn(hand * angle as f32));
+        assert!((now + back).abs() < 0.01, "{angle}: {now} and {back}");
+        assert!((now - was).abs() < 7.0, "{angle}: from {was} to {now}");
+        let leans = match angle {
+            0..=30 => now.abs() < 0.01,
+            80..=164 => now > 55.0,
+            _ => now >= 0.0,
+        };
+        assert!(leans, "{angle}: {now}");
+        was = now;
+    }
+}
+
+/// No line of the testament map that goes through control points of its own
+/// runs out of its node, or into one, and turns on the spot (B74.5 on #453).
+/// Isaac's to Esau did, by 83 degrees in its first 20 units.
+///
+/// Control: a line with control points that never leans, red at four ends.
+#[test]
+fn test_projection_no_line_with_control_points_turns_on_the_spot() {
+    let p = shipped("testament");
+    let mut lines = curved(&p);
+    lines.retain(|(_, line)| !line.via.is_empty());
+    assert!(lines.len() > 12, "{}", lines.len());
+    for (id, line) in lines {
+        let out = way(&line.path);
+        let back: Vec<Vec2> = out.iter().rev().copied().collect();
+        let turned = [&out, &back].map(|way| turned_at_start(way, 20.0));
+        assert!(turned.iter().all(|t| *t < 65.0), "{id:?}: {turned:?}");
+    }
+}
