@@ -2761,6 +2761,7 @@ fn ends_read(p: &Projected, state: &LineState, at_least: usize) -> Option<([EndR
         inks: &boxes[k],
         stop: stops[k],
         hold: state.fans[k].hold,
+        joined: false,
     });
     let spacing = state
         .resolved

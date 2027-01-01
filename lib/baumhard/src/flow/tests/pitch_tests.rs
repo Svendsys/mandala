@@ -12,7 +12,7 @@ use glam::Vec2;
 
 use crate::flow::shape::Ink;
 use crate::flow::tests::support::{close, synthetic};
-use crate::flow::{place_pitched, Curve, PathEnd, PlacedRun, Rect, ShapedRun};
+use crate::flow::{past, place_caps, place_pitched, CapLay, Curve, PathEnd, PlacedRun, Rect, ShapedRun};
 
 /// The fixture's advance, ink square and the gap they leave.
 const ADVANCE: f32 = 6.0;
@@ -58,6 +58,7 @@ const NO_END: PathEnd<'static> = PathEnd {
     inks: &[],
     stop: None,
     hold: 0.0,
+    joined: false,
 };
 
 #[test]
@@ -275,11 +276,13 @@ pub fn do_flow_pitched_measures_each_end_to_the_boxes_beside_it() {
                 inks: &start,
                 stop,
                 hold: 0.0,
+                joined: false,
             },
             PathEnd {
                 inks: &end,
                 stop: Some(0.5 * INK - 5.0),
                 hold: 0.0,
+                joined: false,
             },
         ];
         inks(&run, &place_pitched(&run, &path, 0.0, ends))
@@ -338,6 +341,7 @@ pub fn do_flow_pitched_measures_the_far_end_of_a_long_path() {
                 inks: &end,
                 stop: Some(0.5 * INK - 5.0),
                 hold: 0.0,
+                joined: false,
             },
         ];
         let boxes = inks(&run, &place_pitched(&run, &path, 0.0, ends));
@@ -643,6 +647,7 @@ fn test_flow_pitched_solves_round_a_turn_as_tight_as_its_inks() {
                         inks: &boxes[end],
                         stop: Some(0.5 * INK - 6.0),
                         hold: 0.0,
+                        joined: false,
                     }
                 } else {
                     NO_END
@@ -720,6 +725,7 @@ pub fn do_flow_pitched_says_where_an_end_gap_is_not_kept() {
             inks,
             stop: None,
             hold: 0.0,
+            joined: false,
         });
         let mut trace = Trace::default();
         let placed = place_pitched_capped(
@@ -991,6 +997,7 @@ pub fn do_flow_pitched_calls_no_long_line_uneven_for_its_rounding() {
                     inks: &beyond,
                     stop: Some(0.5 * INK - 8.0),
                     hold: 6.0 + 0.0137 * (k % 100.0),
+                    joined: false,
                 };
                 let mut trace = Trace::default();
                 let placed = place_pitched_capped(
@@ -1269,11 +1276,13 @@ fn laid_between(
             inks: &first,
             stop: Some(-back),
             hold: 0.0,
+            joined: false,
         },
         PathEnd {
             inks: &last,
             stop: Some(-back),
             hold: 0.0,
+            joined: false,
         },
     ];
     let placed = place_pitched_capped(run, path, spacing, ends, cap, None);
@@ -1659,6 +1668,7 @@ pub fn do_flow_pitched_leaves_no_end_gap_below_none() {
         inks: &[],
         stop: Some(f32::NEG_INFINITY),
         hold: 0.0,
+        joined: false,
     };
     let placed = place_pitched(
         &run,
@@ -1815,4 +1825,109 @@ fn test_flow_pitched_says_where_it_passes_a_loop() {
         turned >= 400,
         "precondition: {turned} of 724 turns laid with one gap"
     );
+}
+
+/// What is left of a path past a place along it is the same path: it starts
+/// there, goes through the same points and keeps its end, whatever it is
+/// made of; past a place before it, it runs on straight before its start;
+/// past its end nothing is left.
+///
+/// Controls: a cubic cut in the middle of its first half (`Curve::from`),
+/// and the place read along the curve it lies in as its parameter (`past`).
+#[test]
+fn test_flow_what_is_left_of_a_path_is_the_same_path() {
+    do_flow_what_is_left_of_a_path_is_the_same_path();
+}
+
+/// Benchmarkable body of [`test_flow_what_is_left_of_a_path_is_the_same_path`].
+pub fn do_flow_what_is_left_of_a_path_is_the_same_path() {
+    let at = |x, y| Vec2::new(x, y);
+    let curves = [
+        Curve::Line(at(0.0, 0.0), at(0.0, 40.0)),
+        Curve::Quadratic(at(0.0, 40.0), at(0.0, 90.0), at(60.0, 90.0)),
+        Curve::Cubic(at(60.0, 90.0), at(140.0, 90.0), at(90.0, 150.0), at(160.0, 200.0)),
+    ];
+    let points = |curves: &[Curve]| -> Vec<Vec2> {
+        let along = |c: &Curve| {
+            (0..=400_u16)
+                .map(|k| c.point(f32::from(k) / 400.0))
+                .collect::<Vec<_>>()
+        };
+        curves.iter().flat_map(along).collect()
+    };
+    let length = |points: &[Vec2]| points.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+    let whole = points(&curves);
+    let long = length(&whole);
+    for cut in [0.0, 13.0, 40.0, 75.0, 130.0, 200.0, 250.0] {
+        let (before, left) = past(&curves, cut, 2.0);
+        let left_points = points(&left);
+        assert_eq!(before, Some(curves.len() - left.len()), "{cut}");
+        assert!(
+            (length(&left_points) - (long - cut)).abs() < 0.1,
+            "{cut} of {long}: {} left",
+            length(&left_points)
+        );
+        for p in &left_points {
+            let off = whole.iter().map(|q| p.distance(*q)).fold(f32::INFINITY, f32::min);
+            assert!(off < 0.5, "{cut}: {p} is {off} off the path");
+        }
+    }
+    let (before, left) = past(&curves, -7.0, 2.0);
+    assert_eq!((before, left.len()), (None, curves.len() + 1));
+    close(left[0].point(0.0).y, -7.0, 1e-3, "a start 7 before it");
+    assert_eq!(left[1..], curves);
+    assert!(past(&curves, long + 1.0, 2.0).1.is_empty());
+}
+
+/// Two caps on a straight line stand each its gap from its end's box where
+/// there is room, share what there is where there is less, and are centered
+/// on the line's ends where they do not fit along it; one alone never goes
+/// past the middle.
+///
+/// Controls: two caps that do not share (`most`), one let past the middle.
+#[test]
+fn test_flow_caps_share_a_line_too_short_for_both() {
+    do_flow_caps_share_a_line_too_short_for_both();
+}
+
+/// Benchmarkable body of [`test_flow_caps_share_a_line_too_short_for_both`].
+pub fn do_flow_caps_share_a_line_too_short_for_both() {
+    let boxes = |long: f32| {
+        [
+            [Rect::new(Vec2::new(-10.0, -10.0), Vec2::new(10.0, 20.0))],
+            [Rect::new(Vec2::new(long, -10.0), Vec2::new(10.0, 20.0))],
+        ]
+    };
+    let centers = |long: f32, have: [bool; 2]| {
+        let inks = boxes(long);
+        let caps = [0, 1].map(|at| {
+            have[at].then(|| CapLay {
+                size: Vec2::new(6.0, 4.0),
+                end: PathEnd {
+                    inks: &inks[at],
+                    stop: None,
+                    hold: 0.0,
+                    joined: false,
+                },
+                gap: 5.0,
+                beat: 0.0,
+            })
+        });
+        let path = [Curve::Line(Vec2::ZERO, Vec2::new(long, 0.0))];
+        place_caps(&path, 2.0, caps).map(|cap| cap.map(|cap| cap.ink.center().x))
+    };
+    for (long, have, want) in [
+        (100.0, [true, true], [Some(8.0), Some(92.0)]),
+        (100.0, [false, true], [None, Some(92.0)]),
+        (18.0, [true, true], [Some(5.0), Some(13.0)]),
+        (10.0, [true, true], [Some(0.0), Some(10.0)]),
+        (10.0, [true, false], [Some(5.0), None]),
+    ] {
+        for (got, want) in centers(long, have).into_iter().zip(want) {
+            assert_eq!(got.is_some(), want.is_some(), "{long} {have:?}");
+            if let Some((got, want)) = got.zip(want) {
+                close(got, want, 0.02, &format!("{long} {have:?}"));
+            }
+        }
+    }
 }

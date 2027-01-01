@@ -336,6 +336,31 @@ fn gallop_by(n: usize, holds: impl Fn(usize) -> bool, hint: usize) -> usize {
     low.saturating_sub(1)
 }
 
+/// What is left of `curves` past the place `s` along them, measured by
+/// tables sampled `spacing` apart, and how many of them lie whole before
+/// it: none of them left where they are no longer than that, and for an `s`
+/// below 0 all of them, run on that far straight before they start, and
+/// `None` before it. Cost: their tables; one allocation.
+pub(crate) fn past(curves: &[Curve], s: f32, spacing: f32) -> (Option<usize>, Vec<Curve>) {
+    let arc = ArcPath::open(curves, spacing.max(super::place::MIN_TABLE_SPACING));
+    if s < 0.0 {
+        let (point, along) = arc.at(0.0);
+        let before = Curve::Line(point + along * s, point);
+        return (
+            None,
+            std::iter::once(before).chain(curves.iter().copied()).collect(),
+        );
+    }
+    let before = (1..=curves.len())
+        .take_while(|&k| arc.begins(curves, k) <= s)
+        .count();
+    let mut left = curves[before..].to_vec();
+    if let Some(first) = left.first_mut() {
+        *first = first.from(arc.parameter(curves, before, s));
+    }
+    (Some(before), left)
+}
+
 impl Stretch {
     /// Whether every point the stretch answers is finite: its geometry is
     /// finite and it has a finite, positive length. A table's distances
@@ -1236,6 +1261,33 @@ impl ArcPath {
         let before = curves.iter().take(k);
         let kept = before.filter(|c| !matches!(c, Curve::Line(a, b) if a == b));
         self.starts.get(kept.count()).copied().unwrap_or(self.length)
+    }
+
+    /// How far along curve `k` of `curves`, the path opened from them, the
+    /// place `s` along it lies, as the curve's own parameter: between two
+    /// samples of a table, by their distances. Cost: O(`k`) and a binary
+    /// search.
+    fn parameter(&self, curves: &[Curve], k: usize, s: f32) -> f32 {
+        let (from, to) = (self.begins(curves, k), self.begins(curves, k + 1));
+        let share = |low: f32, high: f32, at: f32| {
+            let share = (at - low) / (high - low);
+            if share.is_finite() {
+                share.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        let index = self.starts.partition_point(|&start| start <= s).saturating_sub(1);
+        match self.table(index) {
+            Some((params, distances)) if matches!(curves[k], Curve::Quadratic(..) | Curve::Cubic(..)) => {
+                let local = s - from;
+                let next = distances.partition_point(|&d| d <= local);
+                let next = next.clamp(1, distances.len().max(2) - 1);
+                let t = share(distances[next - 1], distances[next], local);
+                params[next - 1] + (params[next] - params[next - 1]) * t
+            }
+            _ => share(from, to, s),
+        }
     }
 
     /// The path walked from its end to its start, through the tables it

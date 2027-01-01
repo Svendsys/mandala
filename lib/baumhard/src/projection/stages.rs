@@ -24,10 +24,10 @@ use crate::document::values::{Align, Anchor, FitMode, FontSize};
 use crate::engine::tree::Tree;
 use crate::flow::inked as inked_run;
 use crate::flow::{
-    chain_point, offset as offset_outline, offset_keeping_corners, outline, pattern_gap, place_at_point,
-    place_on_closed, place_on_open_parted, place_pitched_capped, place_ring_clear, placed_inks, shape_box,
-    shape_run, Clearings, Curve, EndAir, FlowSpan, PathEnd, PlacedGlyph, PlacedRun, Rect, RingLayout,
-    ShapedRun, Trace, MAX_LINE_GLYPHS,
+    chain_point, offset as offset_outline, offset_keeping_corners, outline, pattern_beat, pattern_gap,
+    place_at_point, place_caps, place_on_closed, place_on_open_parted, place_pitched_capped,
+    place_ring_clear, placed_inks, shape_box, shape_run, CapAt, CapLay, Clearings, Curve, EndAir, FlowSpan,
+    PathEnd, PlacedGlyph, PlacedRun, Rect, RingLayout, ShapedRun, Trace, MAX_LINE_GLYPHS,
 };
 use crate::font::fonts::FontSystemLease;
 use crate::gfx_structs::run::{GlyphOverrides, GlyphRunData, RunShape};
@@ -1242,9 +1242,11 @@ impl Projector {
                     shaped_run(&mut flow.flow, RunKey { spans }, &mut self.shapes, fonts);
                     unit.slots[k + 1].element = Some(cap);
                     unit.slots[k + 1].spans = ids;
+                    line.read_cap(k, fonts);
                 }
                 None => {
                     *flow = PathFlow::default();
+                    line.cap_inks[k] = None;
                     unit.slots[k + 1].element = None;
                     unit.slots[k + 1].spans.clear();
                 }
@@ -1396,21 +1398,26 @@ impl Projector {
         };
         // How far apart two paths' first glyphs must leave one point to
         // clear each other by this one's own gap, and how far its first two
-        // glyphs reach, which leave along its side before it bends.
+        // glyphs reach, which leave along its side before it bends. At an
+        // end with a cap the first of them is that (ruling V1-B49.5).
         let (gap, ink) = gap_and_ink(line);
+        let caps = [0, 1].map(|k| line.cap_ink(k).map_or(Vec2::ZERO, |cap| cap.size));
         let size = ink.max_element();
         // Two first glyphs leave the point side by side or across a slope,
         // where an upright box reaches as far as its diagonal. Words are
         // held out to where the whole line clears its neighbors (#431).
         let air = line.end_air();
-        let apart = |normal: Vec2| match air {
-            Some(air) => (std::f32::consts::PI, air.across(normal)),
+        let apart = |normal: Vec2, cap: Vec2| match air {
+            Some(air) if cap == Vec2::ZERO => (std::f32::consts::PI, air.across(normal)),
+            Some(air) => {
+                let diagonal = cap.max_element() * std::f32::consts::SQRT_2;
+                (std::f32::consts::PI, air.across(normal).max(gap + diagonal))
+            }
             None => {
-                let diagonal = size * std::f32::consts::SQRT_2;
+                let diagonal = size.max(cap.max_element()) * std::f32::consts::SQRT_2;
                 (geometry::spread(gap, diagonal), gap + diagonal)
             }
         };
-        let lead = 2.0 * (gap + size);
         let tall = air.map_or(size, |air| air.tall());
         // One whose text is not repeated has nothing to go on with after an
         // opening: it is crossed by none.
@@ -1432,16 +1439,16 @@ impl Projector {
             },
         };
         let ends = [
-            (from, a, anchors.0, b, hidden[0]),
-            (to, b, anchors.1, a, hidden[1]),
+            (from, a, anchors.0, b, hidden[0], caps[0]),
+            (to, b, anchors.1, a, hidden[1], caps[1]),
         ];
-        let attach = ends.map(|(node, own, anchor, other, free)| {
+        let attach = ends.map(|(node, own, anchor, other, free, cap)| {
             let side = match (anchor, free) {
                 (Anchor::Auto, Some(side)) => side,
                 _ => geometry::side_toward(own, anchor, other.center()),
             };
             let (point, normal) = geometry::side_point(own, side);
-            let (spread, clear) = apart(normal);
+            let (spread, clear) = apart(normal, cap);
             Attach {
                 node,
                 side,
@@ -1452,10 +1459,10 @@ impl Projector {
                 clear,
                 mark: air.is_none().then(|| geometry::Mark {
                     gap,
-                    across: normal.perp().abs().dot(ink),
-                    ahead: normal.abs().dot(ink),
+                    across: normal.perp().abs().dot(ink.max(cap)),
+                    ahead: normal.abs().dot(ink.max(cap)),
                 }),
-                lead,
+                lead: 2.0 * (gap + size.max(cap.max_element())),
                 tall,
                 strand: repeats.then(|| strand(normal)),
             }
@@ -2125,10 +2132,11 @@ impl Projector {
 
     /// Phase C, a connector's or link's lay: its curves from end to
     /// end, each end leaving its side turned by its fan (#296), through
-    /// its control points; its body along them — an ornament `repeat` as
-    /// whole glyphs gapped evenly from frame to frame, anything else as its
-    /// fit mode walks it — its caps at its ends, its label at its position
-    /// along it.
+    /// its control points; its caps where its last glyphs would stand
+    /// (ruling V1-B49.5, [`LineState::caps_at`]); its body along them, from
+    /// cap to cap — an ornament `repeat` as whole glyphs gapped evenly,
+    /// from frame to frame at an end without one, anything else as its fit
+    /// mode walks it; its label at its position along it.
     ///
     /// Or, for one whose ends are farther apart than the map's
     /// `far_beyond`, or whose body needs more than [`MAX_LINE_GLYPHS`], a
@@ -2187,6 +2195,23 @@ impl Projector {
             .map(|f| (f.shaped.clone(), f.shaped.size));
         let mut label_at = label_at;
         let mut label_center_at = label_at.map(|(t, offset)| label_center(&curves, t, offset));
+        let inks = [self.reach_inks(from), self.reach_inks(to)];
+        let stops = [
+            self.stop(from, start.normal, curves.first(), false),
+            self.stop(to, end.normal, curves.last(), true),
+        ];
+        let ends = [0, 1].map(|k| PathEnd {
+            inks: &inks[k],
+            stop: stops[k],
+            hold: fans[k].hold,
+            joined: false,
+        });
+        let caps = if far {
+            [None, None]
+        } else {
+            line.caps_at(&curves, ends)
+        };
+        let cap_inks = [line.cap_ink(0), line.cap_ink(1)];
         let mut placed: [Option<Placed>; 3] = [None, None, None];
         if let Some(input) = flows[0].flow.as_ref().filter(|_| !far).map(|f| f.shaped.clone()) {
             let mut trace = Trace {
@@ -2195,17 +2220,23 @@ impl Projector {
             };
             let pitched = laid_pitched(&input, &resolved);
             let (replaced, p, last_pass, long, seat) = if pitched {
-                let inks = [self.reach_inks(from), self.reach_inks(to)];
-                let stops = [
-                    self.stop(from, start.normal, curves.first(), false),
-                    self.stop(to, end.normal, curves.last(), true),
-                ];
-                let params = (&curves, &openings, resolved.spacing, &inks, stops, fans);
+                let inks = [0, 1].map(|k| caps[k].map_or_else(|| inks[k].clone(), |cap| Arc::new([cap.ink])));
+                let stops = [0, 1].map(|k| caps[k].map_or(stops[k], |cap| Some(cap.place)));
+                let holds = [0, 1].map(|k| if caps[k].is_some() { 0.0 } else { fans[k].hold });
+                let joined = caps.map(|cap| cap.is_some());
+                let params = (
+                    &curves,
+                    &openings,
+                    resolved.spacing,
+                    &inks,
+                    (stops, holds, joined),
+                );
                 memo::laid(&input, &params, || {
                     let ends = [0, 1].map(|k| PathEnd {
                         inks: &inks[k],
                         stop: stops[k],
-                        hold: fans[k].hold,
+                        hold: holds[k],
+                        joined: joined[k],
                     });
                     // Where it opens for a line that crosses it, its parts
                     // are laid each for itself.
@@ -2213,6 +2244,7 @@ impl Projector {
                         inks: &[],
                         stop: None,
                         hold: 0.0,
+                        joined: false,
                     };
                     let mut placed = PlacedRun::default();
                     let mut capped = false;
@@ -2247,10 +2279,21 @@ impl Projector {
                     _ => 0.0,
                 };
                 let held = [(0, &start), (1, &end)].map(|(k, a)| match fans[k].worded {
-                    true => fans[k].hold - own(k, a.normal),
-                    false => 0.0,
+                    true if caps[k].is_none() => fans[k].hold - own(k, a.normal),
+                    _ => 0.0,
                 });
-                let laid_along = &geometry::cut_back(&curves, held);
+                let way = (geometry::cut_back(&curves, held), openings.clone());
+                // Between its caps; one that is not repeated brings no air
+                // of its own, and keeps its spacing to them.
+                let air = match resolved.fit {
+                    FitMode::Repeat => 0.0,
+                    _ => resolved.spacing.max(0.0),
+                };
+                let between = |more: f32| {
+                    let cuts = caps.map(|cap| cap.map(|cap| cap.place + cap.reach + air + more));
+                    between_caps(&way, cuts, input.line_height)
+                };
+                let (laid_along, openings) = &between(0.0);
                 let own = label_center_at
                     .zip(label_size.as_ref())
                     .and_then(|(center, (_, size))| {
@@ -2282,18 +2325,42 @@ impl Projector {
                     (on, center - on)
                 });
                 let clear = Clearings {
-                    openings: &openings,
+                    openings,
                     labels: &labels,
                     free,
                     in_eye,
                 };
-                let params = (laid_along, clear, &resolved.fit, resolved.spacing, &text);
+                let params = (laid_along, clear, &resolved.fit, resolved.spacing, &text, caps);
                 memo::laid(&input, &params, || {
                     let (fit, spacing, cap) = (&resolved.fit, resolved.spacing, MAX_LINE_GLYPHS);
-                    let trace_in = Some(&mut trace);
-                    let (replaced, placed) = place_on_open_parted(
-                        &input, laid_along, clear, fit, spacing, &text, fonts, cap, trace_in,
-                    );
+                    let mut lay = |along: &[Curve], trace: &mut Trace| {
+                        let trace = Some(trace);
+                        place_on_open_parted(&input, along, clear, fit, spacing, &text, fonts, cap, trace)
+                    };
+                    let count = caps.iter().flatten().count();
+                    if count > 0 && laid_along.is_empty() {
+                        return (None, PlacedRun::default(), false, None);
+                    }
+                    // What it is spread by it is spread from its caps by:
+                    // read from a lay with its steps.
+                    let spreads = count > 0 && matches!(fit, FitMode::Spread);
+                    trace.loss_only = !spreads;
+                    let laid = lay(laid_along, &mut trace);
+                    let spread = match trace.laid[..] {
+                        [(first, long), (next, _), ..] if spreads => next - first - long - spacing.max(0.0),
+                        _ => 0.0,
+                    };
+                    let (replaced, placed) = if spread > 0.0 {
+                        let inside = (trace.laid.len() - 1) as f32;
+                        let share = spread * inside / (inside + count as f32);
+                        trace = Trace {
+                            loss_only: true,
+                            ..Trace::default()
+                        };
+                        lay(&between(share).0, &mut trace)
+                    } else {
+                        laid
+                    };
                     (replaced, placed, trace.capped, trace.seat)
                 })
             };
@@ -2326,7 +2393,13 @@ impl Projector {
                 flows[k].flow.as_ref().map(|f| f.shaped.clone()),
                 chain_point(&curves, at),
             ) {
-                let p = place_at_point(&input, point);
+                let p = match cap_inks[k - 1].zip(caps[k - 1]) {
+                    Some((ink, cap)) => {
+                        let row = Rect::new(Vec2::ZERO, row_size(&input));
+                        place_at_point(&input, cap.ink.center() + row.center() - ink.center())
+                    }
+                    None => place_at_point(&input, point),
+                };
                 placed[k] = Some(settle(flows[k].placed.as_ref(), &input, None, p));
             }
         }
@@ -2879,6 +2952,7 @@ impl Projector {
                 inks,
                 stop,
                 hold: 0.0,
+                joined: false,
             },
             first,
             spacing,
@@ -3724,6 +3798,76 @@ impl LineState {
         }
     }
 
+    /// Read the box round the ink of its start cap, `k` 0, or of its end
+    /// cap, once that is shaped: of all its glyphs, set in a row from 0
+    /// ([`place_at_point`]). An inking of a cap with letters whose shaping
+    /// is new.
+    fn read_cap(&mut self, k: usize, fonts: &mut FontSystemLease) {
+        let Some(run) = self.flows[k + 1].flow.as_ref().map(|f| &f.shaped) else {
+            self.cap_inks[k] = None;
+            return;
+        };
+        if self.cap_inks[k]
+            .as_ref()
+            .is_some_and(|(of, _)| Arc::ptr_eq(of, run))
+        {
+            return;
+        }
+        let inked = ring_inked(run, true, None, fonts);
+        let row = place_at_point(&inked, row_size(run) * 0.5);
+        let inks = row.glyphs.iter().filter_map(|g| glyph_ink(&inked, g));
+        let ink = inks.reduce(|a, b| {
+            let (from, to) = (a.origin.min(b.origin), a.max().max(b.max()));
+            Rect::new(from, to - from)
+        });
+        let ink = ink.filter(|ink| ink.size.min_element() > 0.0);
+        self.cap_inks[k] = Some((run.clone(), ink));
+    }
+
+    /// Where its caps stand along `curves`, each keeping from what lies at
+    /// its end of them what the body would without it ([`place_caps`]):
+    /// `ends`, and its gap. `None` for one that draws nothing. Cost:
+    /// [`place_caps`]'s.
+    fn caps_at(&self, curves: &[Curve], ends: [PathEnd<'_>; 2]) -> [Option<CapAt>; 2] {
+        let inks = [self.cap_ink(0), self.cap_ink(1)];
+        if inks == [None, None] {
+            return [None, None];
+        }
+        let Some(height) = self.flows[1..]
+            .iter()
+            .flat_map(|f| &f.flow)
+            .map(|f| f.shaped.line_height)
+            .reduce(f32::min)
+        else {
+            return [None, None];
+        };
+        let body = self.flows[0].flow.as_ref().zip(self.resolved.as_ref());
+        let beat = body.map_or(0.0, |(f, (r, _))| pattern_beat(&f.shaped, r.spacing));
+        let ways = [
+            curves.first().map(|c| c.derivative(0.0)),
+            curves.last().map(|c| c.derivative(1.0)),
+        ];
+        let caps = [0, 1].map(|k| {
+            let way = ways[k].and_then(Vec2::try_normalize).unwrap_or(Vec2::X);
+            Some(CapLay {
+                size: inks[k]?.size,
+                end: ends[k],
+                gap: self
+                    .end_air()
+                    .map_or_else(|| gap_and_ink(self).0, |air| air.at(way)),
+                beat,
+            })
+        });
+        place_caps(curves, 0.25 * height, caps)
+    }
+
+    /// The box round the ink of its start cap, `k` 0, or of its end cap, in
+    /// the row its glyphs are set in; `None` for no cap, or one that draws
+    /// nothing. O(1).
+    fn cap_ink(&self, k: usize) -> Option<Rect> {
+        self.cap_inks[k].as_ref().and_then(|(_, ink)| *ink)
+    }
+
     /// What a line of its body keeps clear, where that draws a letter.
     /// O(1).
     pub(crate) fn end_air(&self) -> Option<EndAir> {
@@ -3737,6 +3881,36 @@ impl LineState {
         let repeats = (self.resolved.as_ref()).is_some_and(|(r, _)| matches!(r.fit, FitMode::Repeat));
         repeats && self.end_air().is_some()
     }
+}
+
+/// What is left of a line's `way` and its openings between its caps, past
+/// `cuts` in from its start and its end, one that is not cut left as it is;
+/// measured by tables sampled for a text `height` tall. Cost: its tables.
+fn between_caps(
+    way: &(Vec<Curve>, Vec<Range<usize>>),
+    cuts: [Option<f32>; 2],
+    height: f32,
+) -> (Vec<Curve>, Vec<Range<usize>>) {
+    let mut way = way.clone();
+    if cuts == [None, None] {
+        return way;
+    }
+    for cut in cuts {
+        if let Some(cut) = cut {
+            let (before, left) = crate::flow::past(&way.0, cut, 0.25 * height);
+            let on = |k: usize| before.map_or(k + 1, |before| k.saturating_sub(before));
+            let openings = way.1.iter().map(|o| on(o.start)..on(o.end));
+            way = (left, openings.filter(|o| !o.is_empty()).collect());
+        }
+        way = geometry::run_back(&way.0, &way.1);
+    }
+    way
+}
+
+/// How wide and how tall the row is that [`place_at_point`] sets `run` in.
+/// O(its glyphs).
+fn row_size(run: &ShapedRun) -> Vec2 {
+    Vec2::new(run.glyphs.iter().map(|g| g.advance).sum(), run.line_height)
 }
 
 /// Whether a connector's or a link's body of `input`, resolved as

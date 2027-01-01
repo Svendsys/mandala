@@ -89,9 +89,16 @@ impl Ink {
 /// it is a side ornament's (the filler span's).
 type Read = (Option<Ink>, f32, bool, bool);
 
+/// [`read_with`] under a font guard of its own: a checker that held one
+/// for a whole map would keep every other test from the fonts until it was
+/// done.
+fn read(run: &GlyphRunData, swash: &mut SwashCache) -> Vec<Read> {
+    with_fonts(|fs| read_with(run, fs.fonts(), swash))
+}
+
 /// Every placed glyph of a path run, read; a box run is one ink, its
 /// bounds.
-fn read(run: &GlyphRunData, fs: &mut glyphon::FontSystem, swash: &mut SwashCache) -> Vec<Read> {
+fn read_with(run: &GlyphRunData, fs: &mut glyphon::FontSystem, swash: &mut SwashCache) -> Vec<Read> {
     let RunShape::Path { run: shaped, placed } = run.shaped() else {
         let (min, max) = run.bounds();
         return vec![(Some(Ink { min, max }), min.x, false, false)];
@@ -221,14 +228,7 @@ fn test_demo_maps_hold_the_readable_structure() {
         let projected = with_fonts(|fs| project(&doc, fs));
         let zoom = camera_on(projected.bounds).zoom;
         let mut swash = SwashCache::new();
-        let read: Vec<Vec<Read>> = with_fonts(|fs| {
-            let fsys = fs.fonts();
-            projected
-                .runs
-                .iter()
-                .map(|run| read(run, fsys, &mut swash))
-                .collect()
-        });
+        let read: Vec<Vec<Read>> = projected.runs.iter().map(|run| read(run, &mut swash)).collect();
         // Each element's inks: a frame's text and its sides apart.
         let mut inks: Vec<(String, Vec<Ink>)> = Vec::new();
         for (glyphs, label) in read.iter().zip(&projected.labels) {
@@ -489,7 +489,8 @@ fn connector_texts() -> Vec<(String, String)> {
 /// Lines that arrive over the gaps in sparse rings (#386), which no
 /// shipped map draws: one outside its node's drawn rectangle, one whose
 /// beads stand on the node's own outline, and two of which the outer one
-/// is the sparse one.
+/// is the sparse one; each under a line of dots and under one of stars
+/// with an arrow at both its ends.
 fn gap_fixture() -> String {
     let sparse = |more: serde_json::Value| {
         let mut ring = json!({"fit": "repeat", "size": 0.25, "spacing": 26.0, "spans": [{"text": "◆"}]});
@@ -505,11 +506,19 @@ fn gap_fixture() -> String {
         json!({"inset": 0.0, "rings": [sparse(corners)]}),
         json!({"inset": 4.0, "gap": 4.0, "rings": [dots, sparse(json!({}))]}),
     ];
+    let dotted = json!({"content": "·"});
+    let arrowed = json!({"content": "✦", "spacing": 4.0, "cap_start": {"spans": [{"text": "▲"}]},
+        "cap_end": {"spans": [{"text": "▼"}]}});
+    let widths = [180.0, 190.0, 200.0, 210.0];
+    let lines: Vec<_> = [dotted, arrowed]
+        .into_iter()
+        .flat_map(|line| widths.map(|width| (line.clone(), width)))
+        .collect();
     // Each line from a hub of its own, so that no two share a side or cross.
     let mut nodes = Vec::new();
     for (at, frame) in frames.iter().enumerate() {
-        for (column, width) in [180.0, 190.0, 200.0, 210.0].into_iter().enumerate() {
-            let hub = 1 + 2 * (4 * at + column);
+        for (column, (line, width)) in lines.iter().enumerate() {
+            let hub = 1 + 2 * (lines.len() * at + column);
             let (x, y) = (300.0 * column as f64, 600.0 * at as f64);
             nodes.push(
                 json!({"id": hub, "position": [x - 80.0, y], "min_size": [160.0, 60.0],
@@ -518,7 +527,7 @@ fn gap_fixture() -> String {
             nodes.push(
                 json!({"id": hub + 1, "parent": hub, "position": [x - 0.5 * width, y + 320.0],
                 "min_size": [width, 80.0], "sections": [{"spans": []}], "frame": frame,
-                "connector": {"content": "·"}}),
+                "connector": line}),
             );
         }
     }
@@ -546,7 +555,8 @@ fn on_ring_line(ink: &Ink, frame: &[Ink], normal: Vec2, slack: f32) -> bool {
 }
 
 /// A drawn connector or link as the real projector drew it (#296):
-/// its body's inks in order as laid, its curves, its body's first glyph's
+/// its inks in order as laid, a cap one ink at its end of them, its curves,
+/// its body's first glyph's
 /// face and size, and at each end the node it attaches to; and the inks
 /// its layer holds: those laid, less the ones the nodes it does not end
 /// at hide (#332) and the ones within its gap of its own drawn label
@@ -555,6 +565,8 @@ struct DrawnPath {
     name: String,
     inks: Vec<Ink>,
     drawn: Vec<Ink>,
+    /// Whether a cap stands at each end.
+    capped: [bool; 2],
     curves: Vec<baumhard::flow::Curve>,
     style: String,
     /// Whether its pattern holds letters, and so runs as a line of words.
@@ -625,87 +637,100 @@ fn drawn_paths(doc: &Document) -> (Vec<DrawnPath>, Frames, f32) {
     let mut swash = SwashCache::new();
     let mut frames: Frames = Default::default();
     let mut paths = Vec::new();
-    with_fonts(|fs| {
-        let fsys = fs.fonts();
-        for layer in [Layer::Frames, Layer::Connections] {
-            let t = layers.tree(layer);
-            for glyph in t.root().descendants(t.arena()) {
-                let Some(run) = t.arena()[glyph].get().glyph_run() else {
-                    continue;
-                };
-                let Some(element) = projector.element_of(layer, glyph) else {
-                    continue;
-                };
-                let mut inks_of = |run: &GlyphRunData| -> Vec<Ink> {
-                    read(run, fsys, &mut swash)
-                        .into_iter()
-                        .filter_map(|g| g.0)
-                        .collect()
-                };
-                let inks = inks_of(run);
-                match (layer, doc.get(element)) {
-                    (Layer::Frames, _) => {
-                        if let Some(node) = node_of(element) {
-                            frames.entry(node).or_default().extend(inks);
-                        }
+    let mut lines: Vec<NodeId> = Vec::new();
+    let mut caps: Vec<(NodeId, usize, Ink)> = Vec::new();
+    for layer in [Layer::Frames, Layer::Connections] {
+        let t = layers.tree(layer);
+        for glyph in t.root().descendants(t.arena()) {
+            let Some(run) = t.arena()[glyph].get().glyph_run() else {
+                continue;
+            };
+            let Some(element) = projector.element_of(layer, glyph) else {
+                continue;
+            };
+            let mut inks_of = |run: &GlyphRunData| -> Vec<Ink> {
+                read(run, &mut swash).into_iter().filter_map(|g| g.0).collect()
+            };
+            let inks = inks_of(run);
+            match (layer, doc.get(element)) {
+                (Layer::Frames, _) => {
+                    if let Some(node) = node_of(element) {
+                        frames.entry(node).or_default().extend(inks);
                     }
-                    (_, Some(DocElement::Connector(_))) | (_, Some(DocElement::Link(_))) => {
-                        let Some(own) = node_of(element) else { continue };
-                        let ends = match doc.get(element) {
-                            Some(DocElement::Link(link)) => [own, link.to],
-                            _ => match parent(own).and_then(node_of) {
-                                Some(up) => [up, own],
-                                None => continue,
-                            },
-                        };
-                        let RunShape::Path { run: shaped, .. } = run.shaped() else { continue };
-                        let style = shaped.layout_glyphs().next().map_or(String::new(), |g| {
-                            format!(
-                                "glyph {} of face {:?} at {:.1}pt",
-                                g.glyph_id, g.font_id, g.font_size
-                            )
-                        });
-                        let ident = |n: NodeId| match doc.get(n) {
-                            Some(DocElement::Node(data)) => data.ident.0,
-                            _ => 0,
-                        };
-                        paths.push(DrawnPath {
-                            name: format!("{}>{}", ident(ends[0]), ident(ends[1])),
-                            inks: projector.laid(element).map_or_else(|| inks.clone(), &mut inks_of),
-                            drawn: inks,
-                            zoom: run.zoom(),
-                            label: projector.laid_label(element).and_then(text_cells).map(|text| {
-                                let drawn = projector
-                                    .glyphs_of(element)
-                                    .iter()
-                                    .any(|(layer, _)| *layer == Layer::Labels);
-                                (text, drawn)
-                            }),
-                            curves: projector.curve(element).map(<[_]>::to_vec).unwrap_or_default(),
-                            style,
-                            words: shaped
-                                .buffer
-                                .lines
-                                .iter()
-                                .any(|line| line.text().contains(char::is_alphabetic)),
-                            ends,
-                            straight: match doc.get(element) {
-                                Some(DocElement::Connector(c)) => c.path.straight,
-                                Some(DocElement::Link(l)) => l.path.straight,
-                                _ => false,
-                            },
-                            crossings: match doc.get(element) {
-                                Some(DocElement::Connector(c)) => c.path.crossings,
-                                Some(DocElement::Link(l)) => l.path.crossings,
-                                _ => 0,
-                            },
-                        });
-                    }
-                    _ => {}
                 }
+                (_, Some(cap @ (DocElement::CapStart(_) | DocElement::CapEnd(_)))) => {
+                    let end = usize::from(matches!(cap, DocElement::CapEnd(_)));
+                    if let (Some(line), false) = (parent(element), inks.is_empty()) {
+                        caps.push((line, end, ink_bounds(&inks)));
+                    }
+                }
+                (_, Some(DocElement::Connector(_))) | (_, Some(DocElement::Link(_))) => {
+                    let Some(own) = node_of(element) else { continue };
+                    let ends = match doc.get(element) {
+                        Some(DocElement::Link(link)) => [own, link.to],
+                        _ => match parent(own).and_then(node_of) {
+                            Some(up) => [up, own],
+                            None => continue,
+                        },
+                    };
+                    let RunShape::Path { run: shaped, .. } = run.shaped() else { continue };
+                    let style = shaped.layout_glyphs().next().map_or(String::new(), |g| {
+                        format!(
+                            "glyph {} of face {:?} at {:.1}pt",
+                            g.glyph_id, g.font_id, g.font_size
+                        )
+                    });
+                    let ident = |n: NodeId| match doc.get(n) {
+                        Some(DocElement::Node(data)) => data.ident.0,
+                        _ => 0,
+                    };
+                    lines.push(element);
+                    paths.push(DrawnPath {
+                        capped: [false; 2],
+                        name: format!("{}>{}", ident(ends[0]), ident(ends[1])),
+                        inks: projector.laid(element).map_or_else(|| inks.clone(), &mut inks_of),
+                        drawn: inks,
+                        zoom: run.zoom(),
+                        label: projector.laid_label(element).and_then(text_cells).map(|text| {
+                            let drawn = projector
+                                .glyphs_of(element)
+                                .iter()
+                                .any(|(layer, _)| *layer == Layer::Labels);
+                            (text, drawn)
+                        }),
+                        curves: projector.curve(element).map(<[_]>::to_vec).unwrap_or_default(),
+                        style,
+                        words: shaped
+                            .buffer
+                            .lines
+                            .iter()
+                            .any(|line| line.text().contains(char::is_alphabetic)),
+                        ends,
+                        straight: match doc.get(element) {
+                            Some(DocElement::Connector(c)) => c.path.straight,
+                            Some(DocElement::Link(l)) => l.path.straight,
+                            _ => false,
+                        },
+                        crossings: match doc.get(element) {
+                            Some(DocElement::Connector(c)) => c.path.crossings,
+                            Some(DocElement::Link(l)) => l.path.crossings,
+                            _ => 0,
+                        },
+                    });
+                }
+                _ => {}
             }
         }
-    });
+    }
+    for (line, end, ink) in caps {
+        let Some(p) = lines.iter().position(|&l| l == line).map(|at| &mut paths[at]) else {
+            continue;
+        };
+        p.capped[end] = true;
+        for inks in [&mut p.inks, &mut p.drawn] {
+            inks.insert(if end == 0 { 0 } else { inks.len() }, ink);
+        }
+    }
     for node in paths.iter().flat_map(|p| p.ends) {
         if let (std::collections::hash_map::Entry::Vacant(slot), Some(rect)) =
             (frames.entry(node), projector.node_rect(node))
@@ -935,6 +960,10 @@ struct End {
 /// their size; every threshold is the #291 checker's, the cone's widened
 /// by what that raster resolves.
 ///
+/// A cap is the last glyph of its line (ruling V1-B49.5): (a) measures the
+/// line's end by it, and asks the same of the gap between it and the glyph
+/// before it.
+///
 /// Controls: with the reach a node's drawn rectangle (`Projector::reach`
 /// ignoring the rings), red on (a), (g) and (h); with no lead
 /// (`path_through`'s `lead` 0), red on (g); with the pitch laid as a
@@ -967,7 +996,7 @@ fn test_maps_hold_the_connector_rules() {
     /// the raster resolves.
     const ON_LINE: f32 = 0.25;
     let (mut measured, mut fanned, mut held, mut held_words, mut worded, mut crossed) = (0, 0, 0, 0, 0, 0);
-    let mut over_holes = 0;
+    let mut over_holes = [0; 2];
     // Which `UNROUTED` entries a pair of paths that share a side met.
     let mut visited = vec![false; UNROUTED.len()];
     let mut maps = connector_texts();
@@ -1101,7 +1130,7 @@ fn test_maps_hold_the_connector_rules() {
                     ));
                 }
             } else if ratio > 1.2 && on_ring_line(&ink, &frames[&p.ends[end.k]], end.normal, ON_LINE) {
-                over_holes += 1;
+                over_holes[usize::from(p.capped[end.k])] += 1;
             } else if ratio > 1.2 && beside[e].is_finite() {
                 held += 1;
                 if beside[e] > HELD_BESIDE {
@@ -1114,6 +1143,12 @@ fn test_maps_hold_the_connector_rules() {
                 faults.push(format!(
                     "(a) {tag}: {near:.2} from its frame, ×{ratio:.2} its own gap {:.2} (canvas units)",
                     own[end.path]
+                ));
+            }
+            let step = ink.gap(&next) / own[end.path];
+            if p.capped[end.k] && !p.words && !(0.8..=1.2).contains(&step) {
+                faults.push(format!(
+                    "(a) {tag}: its cap ×{step:.2} the line's own gap from the glyph before it"
                 ));
             }
             // (g), but for the direction a straight path leaves and arrives
@@ -1256,16 +1291,17 @@ fn test_maps_hold_the_connector_rules() {
             "(h) {map} {x} and {y}: listed as unrouted, and no two paths that share a side are those"
         ));
     }
-    assert!(
-        measured > 0 && fanned > 0 && held > 0 && held_words > 0 && worded > 0 && crossed > 0 && over_holes > 2,
-        "precondition: ends are measured ({measured}), some over a hole in a ring ({over_holes}), some fanned ({fanned}), some held out ({held}), some beside a line of words ({held_words}), some a line of words' ({worded}) and some lines cross ({crossed})"
-    );
+    // The faults first: a break says which rule it breaks.
     faults.sort();
     assert!(
         faults.is_empty(),
         "{} faults:\n{}",
         faults.len(),
         faults.join("\n")
+    );
+    assert!(
+        measured > 0 && fanned > 0 && held > 0 && held_words > 0 && worded > 0 && crossed > 0 && over_holes.iter().all(|&n| n > 2),
+        "precondition: ends are measured ({measured}), some over a hole in a ring, bare and capped ({over_holes:?}), some fanned ({fanned}), some held out ({held}), some beside a line of words ({held_words}), some a line of words' ({worded}) and some lines cross ({crossed})"
     );
 }
 
@@ -1400,33 +1436,30 @@ fn regions(doc: &Document) -> std::collections::HashMap<NodeId, Region> {
         }))
     };
     let mut swash = SwashCache::new();
-    with_fonts(|fs| {
-        let fsys = fs.fonts();
-        for layer in [Layer::Sections, Layer::Frames] {
-            let t = layers.tree(layer);
-            for glyph in t.root().descendants(t.arena()) {
-                let Some(run) = t.arena()[glyph].get().glyph_run() else {
-                    continue;
-                };
-                let Some(node) = projector.element_of(layer, glyph).and_then(node_of) else {
-                    continue;
-                };
-                let entry = boxes.entry(node).or_default();
-                match run.shaped() {
-                    RunShape::Box(_) => {
-                        if let Some(cells) = text_cells(run) {
-                            entry.0 = join(entry.0, cells);
-                        }
+    for layer in [Layer::Sections, Layer::Frames] {
+        let t = layers.tree(layer);
+        for glyph in t.root().descendants(t.arena()) {
+            let Some(run) = t.arena()[glyph].get().glyph_run() else {
+                continue;
+            };
+            let Some(node) = projector.element_of(layer, glyph).and_then(node_of) else {
+                continue;
+            };
+            let entry = boxes.entry(node).or_default();
+            match run.shaped() {
+                RunShape::Box(_) => {
+                    if let Some(cells) = text_cells(run) {
+                        entry.0 = join(entry.0, cells);
                     }
-                    RunShape::Path { .. } => {
-                        for ink in read(run, fsys, &mut swash).into_iter().filter_map(|g| g.0) {
-                            entry.1 = join(entry.1, ink);
-                        }
+                }
+                RunShape::Path { .. } => {
+                    for ink in read(run, &mut swash).into_iter().filter_map(|g| g.0) {
+                        entry.1 = join(entry.1, ink);
                     }
                 }
             }
         }
-    });
+    }
     // A node's opacity times every ancestor's, carried down from the root.
     let opacity = |node: NodeId| {
         let mut product = 1.0f32;

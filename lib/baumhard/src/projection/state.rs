@@ -303,6 +303,9 @@ pub(crate) struct LineState {
     /// For a body that holds letters, its shaping and its spacing, and what
     /// a line of it so spaced keeps clear ([`EndAir`]), read of the two.
     pub(crate) air: Option<(Arc<ShapedRun>, f32, Option<EndAir>)>,
+    /// For its start and its end cap, its shaping and the box round its ink
+    /// ([`Self::cap_ink`](LineState::cap_ink)).
+    pub(crate) cap_inks: [Option<(Arc<ShapedRun>, Option<Rect>)>; 2],
     /// How far apart its ends may be: past that it is drawn as two
     /// voices (#316, #421), as it is at any distance by choice (#427).
     pub(crate) beyond: f32,

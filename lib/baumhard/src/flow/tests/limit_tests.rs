@@ -34,6 +34,7 @@ const NO_END: PathEnd<'static> = PathEnd {
     inks: &[],
     stop: None,
     hold: 0.0,
+    joined: false,
 };
 
 /// A kind of placement round a closed outline: its name, its text, its
@@ -226,11 +227,13 @@ fn lay_open_kinds(path: &[Curve], spacing: f32) -> Vec<(String, bool, PlacedRun,
             inks: &boxes[0],
             stop: Some(-3.0),
             hold: 0.0,
+            joined: false,
         },
         PathEnd {
             inks: &boxes[1],
             stop: Some(-3.0),
             hold: 0.0,
+            joined: false,
         },
     ];
     for (name, ends) in [

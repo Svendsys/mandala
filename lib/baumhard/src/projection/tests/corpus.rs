@@ -8,7 +8,7 @@
 use glam::Vec2;
 
 use crate::arena::NodeId;
-use crate::document::element::{DocElement, DocKind, PaletteGroup, RingData, SpanData};
+use crate::document::element::{CapData, DocElement, DocKind, PaletteGroup, RingData, SpanData};
 use crate::document::ids::Document;
 use crate::document::mutation::compose;
 use crate::document::mutation::ops::{
@@ -335,7 +335,12 @@ fn single(kind: DocKind, mutation: DocMutation, anchors: Vec<NodeId>) -> EditReq
 
 /// A request of the one structural `op` at `target`, a mutator of
 /// `kind`, named `name`.
-fn structure(op: StructOp<DocElement>, kind: DocKind, target: NodeId, name: &'static str) -> EditRequest {
+pub(super) fn structure(
+    op: StructOp<DocElement>,
+    kind: DocKind,
+    target: NodeId,
+    name: &'static str,
+) -> EditRequest {
     let mutator = DocMutatorTree::new_with(Mutator::new_structure(op, BranchKey::new(kind, 0)));
     EditRequest::new(
         vec![DocStep::fixed(DocWalk::new(
@@ -740,6 +745,43 @@ pub fn edit_named(
         }
         // A ring removed from its frame: the rings outside it move in.
         "structure::remove a ring" => structure(StructOp::Remove, K::Ring, pick(c, doc, K::Ring)?, name),
+        // A cap given to a line that has none at that end, and one taken.
+        "structure::insert a cap" => {
+            let of = if c.one_in(2) { K::Connector } else { K::Link };
+            let line = pick(c, doc, of)?;
+            let (kind, data) = (
+                if c.one_in(2) { K::CapStart } else { K::CapEnd },
+                CapData::default(),
+            );
+            if doc
+                .children(line)
+                .any(|id| doc.get(id).is_some_and(|e| e.kind() == kind))
+            {
+                return None;
+            }
+            let subtree = Subtree {
+                root: match kind {
+                    K::CapStart => DocElement::CapStart(data),
+                    _ => DocElement::CapEnd(data),
+                },
+                children: vec![Subtree::leaf(DocElement::Span(SpanData {
+                    text: words(c, 1),
+                    style: Default::default(),
+                    link: None,
+                }))],
+            };
+            let at = Placement::Last;
+            structure(
+                StructOp::Insert { subtree, at },
+                doc.get(line)?.kind(),
+                line,
+                name,
+            )
+        }
+        "structure::remove a cap" => {
+            let kind = if c.one_in(2) { K::CapStart } else { K::CapEnd };
+            structure(StructOp::Remove, kind, pick(c, doc, kind)?, name)
+        }
         // Several steps on one element in one request, so one record
         // carries them all: a structural step and a field step, or a
         // geometry field and a field its resolution reads (the review of
@@ -911,6 +953,8 @@ pub const EDITS: &[&str] = &[
     "compose::add_section",
     "structure::insert a ring",
     "structure::remove a ring",
+    "structure::insert a cap",
+    "structure::remove a cap",
     "multi::reparent and restyle",
     "multi::move and resize",
     "multi::nudge, align and restyle a section",

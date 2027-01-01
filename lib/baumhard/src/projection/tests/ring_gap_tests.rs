@@ -24,10 +24,10 @@ use crate::projection::state::UnitBody;
 
 /// How far off the level of the beads a glyph's middle may stand on them,
 /// canvas units.
-const LEVEL: f32 = 0.05;
+pub(super) const LEVEL: f32 = 0.05;
 
 /// A ring that repeats `text`, `spacing` apart.
-fn ring(text: &str, spacing: f32, more: Value) -> Value {
+pub(super) fn ring(text: &str, spacing: f32, more: Value) -> Value {
     let own = json!({
         "fit": "repeat", "size": 0.25, "spacing": spacing, "spans": [{"text": text}]
     });
@@ -48,28 +48,28 @@ fn arriving(at: [f32; 2], size: [f32; 2], frame: Value, content: &str) -> Projec
 
 /// How a line ends at a node.
 #[derive(Clone, Copy, Debug)]
-struct End {
+pub(super) struct End {
     /// The middle of its ink there, from the middle of the node.
-    at: Vec2,
+    pub(super) at: Vec2,
     /// From that ink to the nearest ink of the node's rings.
-    near: f32,
+    pub(super) near: f32,
     /// The gap it keeps: that between its own inks, a far trail's natural one.
-    own: f32,
+    pub(super) own: f32,
     /// How far out of the node its middle stands past the middles of the
     /// largest beads on that side; negative further in.
-    past: f32,
+    pub(super) past: f32,
     /// How deep that side's largest bead and that ink are together.
-    deep: f32,
+    pub(super) deep: f32,
 }
 
 impl End {
     /// Whether it keeps its own gap to the nearest bead.
-    fn keeps(&self) -> bool {
+    pub(super) fn keeps(&self) -> bool {
         (0.95..=1.05).contains(&(self.near / self.own))
     }
 
     /// Whether it stands level with the largest beads.
-    fn level(&self) -> bool {
+    pub(super) fn level(&self) -> bool {
         self.past.abs() <= LEVEL
     }
 }
@@ -87,7 +87,7 @@ fn end(p: &Projected, normal: Vec2) -> End {
 
 /// How the line whose inks are `own` stands by its end ink `last` at the
 /// node `id`, on the side that `normal` points out of.
-fn stands(p: &Projected, id: NodeId, normal: Vec2, own: &[Rect], last: Rect) -> End {
+pub(super) fn stands(p: &Projected, id: NodeId, normal: Vec2, own: &[Rect], last: Rect) -> End {
     let beads = ring_inks(&p.projector, id);
     let rect = p.projector.nodes[&id].rect;
     // The beads of that side: those whose middle lies beyond the node's own

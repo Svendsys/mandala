@@ -857,6 +857,7 @@ pub(super) fn place_directional(
             inks,
             stop: Some(f32::NEG_INFINITY),
             hold: 0.0,
+            joined: false,
         });
         // The lays held back for, and the glyphs of the inks the run would
         // then hold, which are counted once it is laid (#313, ruling

@@ -299,8 +299,20 @@ node to the node it leads to.
   ([labels](#labels-on-words)), and stays open for a label another node
   hides.
 
-**Caps** are centered on the path's start (`cap_start`) and end
-(`cap_end`).
+**Caps** are the last glyphs of their line (ruling V1-B49.5), at its
+start (`cap_start`) and its end (`cap_end`), of a connector and a link
+alike. A cap stands where the path's end glyph would stand without it, by
+its own ink: it goes in until that keeps the path's gap to the nearest
+ink of the node's rings, or until its center stands on the outermost
+ring's own line, whichever comes first; at a node that draws no ring it
+keeps the gap to the rectangle. The body ends at it: between the two lies
+the gap that lies between the body's own glyphs, so `·` and `│` run up to
+the arrow's back and `✦` stands a step off, and no glyph of the body
+lies over the cap or past it. A body of another fit is laid between its
+caps, its `spacing` off them. Where paths share a side, their caps are held out to
+stand clear of each other as their end glyphs are. A path too short for a
+body keeps its caps; on one too short for two, each is centered on its
+own end of the path. A cap is drawn as written, never turned.
 
 **A label on a path** centers at `t`, a fraction of the path's length
 (held to `0..1`), moved `offset` along the path's normal there — positive

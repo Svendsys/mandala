@@ -68,6 +68,22 @@ impl Curve {
         }
     }
 
+    /// What is left of it from `t` on, in `0.0..=1.0`: the same curve. O(1).
+    pub(crate) fn from(&self, t: f32) -> Self {
+        match *self {
+            Curve::Line(a, b) => Curve::Line(a.lerp(b, t), b),
+            Curve::Quadratic(a, c, b) => {
+                let on = c.lerp(b, t);
+                Curve::Quadratic(a.lerp(c, t).lerp(on, t), on, b)
+            }
+            Curve::Cubic(a, c1, c2, b) => {
+                let (mid, last) = (c1.lerp(c2, t), c2.lerp(b, t));
+                let on = mid.lerp(last, t);
+                Curve::Cubic(a.lerp(c1, t).lerp(mid, t).lerp(on, t), on, last, b)
+            }
+        }
+    }
+
     /// An upper bound on `|derivative(t)|` over `0..=1`: the degree
     /// times the longest leg of the control polygon (the derivative is a
     /// convex combination of the legs, scaled by the degree). Two points

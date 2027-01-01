@@ -3,6 +3,9 @@
 //! The projection's tests: the oracle, the dependency kinds, reshaping
 //! against re-placing, hit testing, depth, and the bench bodies.
 
+/// Caps stand where their line ends (#386).
+#[cfg(test)]
+mod cap_tests;
 /// `cascade` lays out family trees (#339).
 #[cfg(test)]
 mod cascade_tests;
