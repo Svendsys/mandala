@@ -14,10 +14,10 @@ use crate::flow::tests::flow_fuzz::MAX_FRAME_GLYPHS;
 use crate::flow::LINE_HEIGHT_FACTOR;
 use crate::projection::tests::maps::{load_map, node};
 use crate::projection::tests::projection_fuzz::{
-    check_projects, count_lays_afresh, frame_steps, projection_counts, repeat_glyphs,
-    rings_within_their_work, under_ceiling, widest_advance, within_bound, EXTENT, FRAME_STEPS_A_LAY,
-    MAX_UNITS, MAX_UNTANGLE_SAMPLES, MOST_RING_GLYPHS, MOST_RING_LINE_HEIGHT, RING_LAYS_A_CHECK, RING_PUSH,
-    RING_SETUP_STEPS, RING_STEPS_A_GLYPH,
+    check_projects, count_lays_afresh, frame_steps, lies_within, most_shaping, projection_counts,
+    repeat_glyphs, rings_within_their_work, under_ceiling, widest_advance, within_bound, EXTENT,
+    FRAME_STEPS_A_LAY, MAX_SHAPING, MAX_UNITS, MAX_UNTANGLE_SAMPLES, MOST_RING_GLYPHS, MOST_RING_LINE_HEIGHT,
+    RING_LAYS_A_CHECK, RING_PUSH, RING_SETUP_STEPS, RING_STEPS_A_GLYPH,
 };
 use crate::projection::tests::support::Projected;
 use crate::util::tests::choices::Choices;
@@ -442,10 +442,12 @@ fn bound_cases() -> Vec<(String, serde_json::Value, bool)> {
 /// their count nor the work.
 #[test]
 fn test_the_projection_bound_holds_a_nodes_drawn_rectangle_and_a_frames_outline() {
-    // Every case read, and every one the bound gets wrong named.
+    // Every case read, and every one the bound gets wrong named, whichever
+    // text of it shapes past its ceiling.
+    let read = |doc: &crate::document::ids::Document| (within_bound(doc), lies_within(doc));
     let wrong: Vec<String> = bound_cases()
         .into_iter()
-        .filter(|(_, map, inside)| within_bound(&load_map(map.clone())) != *inside)
+        .filter(|(_, map, inside)| read(&load_map(map.clone())) != (*inside, *inside))
         .map(|(what, _, inside)| format!("{what} (inside: {inside})"))
         .collect();
     assert!(wrong.is_empty(), "the bound reads these wrong: {wrong:#?}");
@@ -572,8 +574,7 @@ fn test_every_ring_the_bound_admits_lies_within_the_extent() {
         if let Err(why) = rings_within_the_extent(&p, &mut reached) {
             past.push(format!("{what}: {why}"));
         }
-        let most = crate::flow::MOST_RING_LAY.with(std::cell::Cell::get);
-        if let Err(why) = rings_within_their_work(&p, most) {
+        if let Err(why) = rings_within_their_work(&p) {
             past.push(format!("{what}: {why}"));
         }
     }
@@ -969,8 +970,7 @@ fn test_every_repeat_ring_the_bound_admits_fits_the_share() {
         let projected = Projected::new(doc);
         rings_within_the_extent(&projected, &mut reached).unwrap_or_else(|why| panic!("{what}: {why}"));
         // What every check of a fuzz run holds the ring to.
-        let most = crate::flow::MOST_RING_LAY.with(std::cell::Cell::get);
-        rings_within_their_work(&projected, most).unwrap_or_else(|why| panic!("{what}: {why}"));
+        rings_within_their_work(&projected).unwrap_or_else(|why| panic!("{what}: {why}"));
         drop(projected);
         let (placed, spent) = LAST_RING
             .with(std::cell::Cell::get)
@@ -1134,7 +1134,7 @@ fn test_every_text_frame_the_bound_admits_fits_the_share() {
     };
     for (k, (what, map)) in measured_frames().into_iter().enumerate() {
         let doc = load_map(map);
-        assert!(!within_bound(&doc), "{what}: inside the bound");
+        assert!(!lies_within(&doc), "{what}: inside the bound");
         let spent = lay(doc, what);
         eprintln!("{what}: {spent} steps a lay");
         assert!(
@@ -1152,7 +1152,7 @@ fn test_every_text_frame_the_bound_admits_fits_the_share() {
         }
     }
     assert!(
-        !within_bound(&load_map(seven_scripts_with_sides())),
+        !lies_within(&load_map(seven_scripts_with_sides())),
         "the seven scripts with a side ornament: inside the bound"
     );
     for (what, map) in densest_admitted_frames() {
@@ -1172,8 +1172,7 @@ fn test_every_text_frame_the_bound_admits_fits_the_share() {
         count_lays_afresh();
         let projected = Projected::new(doc);
         // What every check of a fuzz run holds the frame to.
-        let most = crate::flow::MOST_RING_LAY.with(std::cell::Cell::get);
-        rings_within_their_work(&projected, most).unwrap_or_else(|why| panic!("{what}: {why}"));
+        rings_within_their_work(&projected).unwrap_or_else(|why| panic!("{what}: {why}"));
         drop(projected);
         let spent = LAST_FRAME
             .with(std::cell::Cell::get)
@@ -1556,13 +1555,15 @@ fn test_the_untangle_ceiling_is_unset_but_for_a_check() {
     // A test that does not set the harness's ceiling untangles in full:
     // unset on a fresh thread, unset and unmarked again once a check is
     // done — one cut short, and one that panics — and so a frame's
-    // ceiling (#400) and the lines' (#424). The failing inputs are any
+    // ceiling (#400), the lines' (#424) and the shaping's (#383). The failing inputs are any
     // ceiling left set after a check, and a ceiling and its mark cleared
     // only when a check returns.
     use crate::flow::{FRAME_CEILING, FRAME_CUT, LINE_CEILING, LINE_CUT};
     use crate::projection::geometry::{UNTANGLE_CEILING, UNTANGLE_CUT};
+    use crate::projection::stages::SHAPE_CEILING;
     let clear = || {
         (
+            SHAPE_CEILING.get(),
             (
                 UNTANGLE_CEILING.with(std::cell::Cell::get),
                 UNTANGLE_CUT.with(std::cell::Cell::get),
@@ -1577,7 +1578,7 @@ fn test_the_untangle_ceiling_is_unset_but_for_a_check() {
             ),
         )
     };
-    let unset = ((None, false), (None, false), (None, false));
+    let unset = (None, (None, false), (None, false), (None, false));
     assert_eq!(clear(), unset, "unset on a fresh thread");
     let (_, cut, _) = checked(&seed_copies(3));
     assert!(cut, "precondition: the check was cut short");
@@ -1587,6 +1588,7 @@ fn test_the_untangle_ceiling_is_unset_but_for_a_check() {
             UNTANGLE_CUT.with(|cut| cut.set(true));
             FRAME_CUT.with(|cut| cut.set(true));
             LINE_CUT.with(|cut| cut.set(true));
+            assert!(SHAPE_CEILING.get().is_some(), "precondition: a check has one");
             panic!("a check that panics");
         })
     });
@@ -1636,11 +1638,15 @@ fn test_a_map_whose_lines_pass_their_ceiling_is_abandoned_and_counted() {
 fn test_a_check_cut_short_lays_no_further_line() {
     use crate::flow::{FRAME_CUT, LINE_CUT, MOST_OPEN_LAY};
     use crate::projection::geometry::UNTANGLE_CUT;
+    use crate::projection::stages::{shaping_counted, SHAPE_CEILING};
     let doc = lone_lines(3);
-    let most = |mark: Option<&'static std::thread::LocalKey<std::cell::Cell<bool>>>| {
+    // So that the count is past a ceiling of nothing.
+    Projected::new(doc.clone());
+    assert!(shaping_counted() > 0, "precondition: this thread has shaped");
+    let most = |mark: Option<fn()>| {
         let (steps, cut) = under_ceiling(|| {
             if let Some(mark) = mark {
-                mark.set(true);
+                mark();
             }
             MOST_OPEN_LAY.set(0);
             Projected::new(doc.clone());
@@ -1650,11 +1656,13 @@ fn test_a_check_cut_short_lays_no_further_line() {
         steps
     };
     assert!(most(None) > 1000, "precondition: the lines take steps");
-    for (mark, of) in [
-        (&UNTANGLE_CUT, "untangling"),
-        (&FRAME_CUT, "a frame"),
-        (&LINE_CUT, "the lines"),
-    ] {
+    let marks: [(fn(), &str); 4] = [
+        (|| UNTANGLE_CUT.set(true), "untangling"),
+        (|| FRAME_CUT.set(true), "a frame"),
+        (|| LINE_CUT.set(true), "the lines"),
+        (|| SHAPE_CEILING.set(Some(0)), "shaping"),
+    ];
+    for (mark, of) in marks {
         assert_eq!(most(Some(mark)), 0, "cut short by {of}");
     }
 }
@@ -1908,9 +1916,9 @@ fn test_voices_with_no_room_look_at_what_their_tries_pay_for() {
 /// counted** (#387). Before #387 no property of the projection read a
 /// connector's or a link's body at all: `MOST_RING_LAY` is a closed
 /// path's, and a body is laid along an open one. Now every body's lay is
-/// recorded (`flow::MOST_OPEN_LAY`) and held to the most any body of its
-/// map may take ([`line_body_steps`](crate::projection::tests::projection_fuzz::line_body_steps):
-/// `flow::open_work_steps` of each, its one reshape included).
+/// recorded (`flow::OPEN_LAYS`) and held to the most it may take
+/// ([`bodies_laid`](crate::projection::tests::projection_fuzz::bodies_laid),
+/// its one reshape included).
 ///
 /// A connector in `fit` of "Ἐν ἀρχῇ\tἦν ὁ λόγος", 30 points across, whose tab
 /// makes each round of its fit shape again, laid at every budget from what
@@ -1921,7 +1929,7 @@ fn test_voices_with_no_room_look_at_what_their_tries_pay_for() {
 /// and the lay is past its bound read with no reshape.
 ///
 /// Controls, each run and seen red: `open_work_steps` with no reshape,
-/// the body's lay past its bound; `place` recording no open lay
+/// the body's lay past its bound; `place` counting no open lay
 /// (`MOST_OPEN_LAY`), nothing laid to hold; `fit_to` charging no
 /// reshape, no budget crossed by one.
 #[test]
@@ -1930,22 +1938,24 @@ fn test_a_connector_body_that_reshapes_is_held_to_its_bound() {
     use crate::flow::tests::halves_tests::with_seam;
     use crate::flow::BUDGET_OVERRIDE;
     use crate::projection::state::UnitBody;
-    use crate::projection::tests::projection_fuzz::line_body_steps;
+    use crate::projection::tests::projection_fuzz::bodies_laid;
     let doc = load_map(json!({"nodes": [
         node(1, None, json!({"min_size": [40.0, 40.0]})),
         node(2, Some(1), json!({"position": [0.0, 90.0], "min_size": [40.0, 40.0], "connector": {
             "fit": "fit", "size": 16.0, "spans": [{"text": "Ἐν ἀρχῇ\tἦν ὁ λόγος"}]
         }})),
     ]}));
-    // The body's lay at `budget`: the projection, the most a body's lay
-    // took, and under the same seam, its bound and the map's property.
+    // The body's lay at `budget`: the projection, what its lay took, and
+    // under the same seam, its bound and the map's property.
     let laid_at = |budget: usize| {
         with_seam(&BUDGET_OVERRIDE, budget, || {
             count_lays_afresh();
             let p = Projected::new(doc.clone());
-            let laid = crate::flow::MOST_OPEN_LAY.with(std::cell::Cell::get);
-            let bound = line_body_steps(&p);
-            let held = rings_within_their_work(&p, crate::flow::MOST_RING_LAY.with(std::cell::Cell::get));
+            let bodies = bodies_laid();
+            let [(laid, bound)] = bodies[..] else {
+                panic!("precondition: its one body is laid once along its path: {bodies:?}");
+            };
+            let held = rings_within_their_work(&p);
             (p, laid, bound, held)
         })
     };
@@ -1985,7 +1995,6 @@ fn test_a_connector_body_that_reshapes_is_held_to_its_bound() {
     for step in 0..=40 {
         let budget = first + (whole - first) * step / 40;
         let (_, laid, bound, held) = laid_at(budget);
-        let bound = bound.expect("precondition: its body is laid along its path");
         assert!(
             laid <= bound,
             "budget {budget}: the body's lay within its bound, {laid} against {bound}"
@@ -2003,4 +2012,384 @@ fn test_a_connector_body_that_reshapes_is_held_to_its_bound() {
         crossed > 0,
         "precondition: at some budget the body's reshape runs past it, past its bound with no reshape"
     );
+}
+
+/// **Each ring's lay and each body's is held to its own bound** (#397): of
+/// two in one map, a long one and a short one, the short one's lay a step
+/// past its own bound is found, far within the long one's as it is. Before
+/// #397 each was held to the most any ring, or any body, of the map may
+/// take, which a longer one beside it hid.
+///
+/// What a lay took is its own count, and not the most so far: each one's is
+/// what it takes in a map of its own (projected on a thread of its own,
+/// whose memos hold no placement), whichever of the two is laid first.
+///
+/// Controls, each run and seen red: a ring, and a body, held to the most
+/// allowed any of its map, each on the short one's step past; `steps_of`
+/// leaving the count as it stood, each one's own count; no ring's lay, and
+/// no body's, recorded, its map's property.
+#[test]
+fn test_each_lay_is_held_to_its_own_bound() {
+    use crate::flow::OPEN_LAYS;
+    use crate::projection::stages::RING_LAYS;
+    use crate::projection::tests::projection_fuzz::{bodies_laid, rings_laid};
+    use std::thread;
+    let words = |times: usize| "the long way round ".repeat(times);
+    let ring = |id: u32, size: f64, text: &str| {
+        node(
+            id,
+            None,
+            json!({
+                "position": [size * 8.0, 0.0],
+                "min_size": [size, size],
+                "frame": {"inset": 4.0, "gap": 0.0, "rings": [
+                    {"fit": "repeat", "spans": [{"text": text}]}
+                ]},
+            }),
+        )
+    };
+    let rings = |sizes: &[(u32, f64, &str)]| json!({"nodes": sizes.iter().map(|&(id, size, text)| ring(id, size, text)).collect::<Vec<_>>()});
+    let body = |id: u32, far: f64, text: String| {
+        node(
+            id,
+            Some(1),
+            json!({"position": [far, 0.0], "min_size": [40.0, 40.0], "connector": {
+                "fit": "once", "size": 16.0, "spans": [{"text": text}]
+            }}),
+        )
+    };
+    let bodies = |texts: &[(u32, f64, usize)]| {
+        let hub = node(1, None, json!({"min_size": [40.0, 40.0]}));
+        let lines = texts.iter().map(|&(id, far, times)| body(id, far, words(times)));
+        json!({"nodes": std::iter::once(hub).chain(lines).collect::<Vec<_>>()})
+    };
+    type Read = fn(&Projected) -> Vec<(usize, usize)>;
+    let laid = |map: serde_json::Value, read: Read| {
+        count_lays_afresh();
+        let p = Projected::new(load_map(map));
+        let lays = read(&p);
+        (p, lays)
+    };
+    let of_rings: Read = |p| {
+        rings_laid(p)
+            .into_iter()
+            .map(|(_, steps, allowed)| (steps, allowed))
+            .collect()
+    };
+    let of_bodies: Read = |_| bodies_laid();
+    // A ring is the shorter by the glyphs its bound reads of it, and not by
+    // its way round: a pattern of two fills its whole with copies.
+    let (short, long) = ((1, 1500.0, "the long way round "), (2, 40.0, "· "));
+    let (near, far) = ((3, 300.0, 1), (2, -3000.0, 12));
+    for (what, both, alone, read) in [
+        (
+            "ring",
+            [rings(&[short, long]), rings(&[long, short])],
+            [rings(&[short]), rings(&[long])],
+            of_rings,
+        ),
+        (
+            "body",
+            [bodies(&[near, far]), bodies(&[far, near])],
+            [bodies(&[near]), bodies(&[far])],
+            of_bodies,
+        ),
+    ] {
+        // A thread of its own holds no placement memoized for another map.
+        let alone = alone.map(|map| thread::scope(|s| s.spawn(|| laid(map, read).1).join().unwrap()));
+        let own = alone.concat();
+        let [(steps, allowed), (most, room)] = own[..] else {
+            panic!("precondition: {what}: each alone, laid once: {own:?}");
+        };
+        assert!(
+            steps != most && allowed + 1 < room,
+            "precondition: {what}: a short one and a long, of counts apart: {own:?}"
+        );
+        let held = |map: serde_json::Value| {
+            let (p, lays) = laid(map, read);
+            let mut by_bound = lays.clone();
+            by_bound.sort_by_key(|&(_, allowed)| allowed);
+            assert_eq!(by_bound, own, "{what}: each one's own count");
+            assert_eq!(rings_within_their_work(&p).map(|_| ()), Ok(()), "{what}: as laid");
+            // The short one's lay, a step past its own bound.
+            let past = allowed + 1;
+            RING_LAYS.with_borrow_mut(|lays| {
+                lays.iter_mut()
+                    .flatten()
+                    .filter(|lay| what == "ring" && lay.1 == steps)
+                    .for_each(|lay| lay.1 = past);
+            });
+            OPEN_LAYS.with_borrow_mut(|lays| {
+                lays.iter_mut()
+                    .flatten()
+                    .filter(|lay| what == "body" && lay.steps == steps)
+                    .for_each(|lay| lay.steps = past);
+            });
+            let why = rings_within_their_work(&p).map(|_| ()).expect_err(&format!(
+                "{what}: a step past its own bound, within the long one's"
+            ));
+            assert!(
+                why.contains(&format!("took {past} glyph steps, past the {allowed} its own")),
+                "{what}: {why}"
+            );
+            lays
+        };
+        let [one, other] = both.map(|map| thread::scope(|s| s.spawn(|| held(map)).join().unwrap()));
+        assert_ne!(
+            one, other,
+            "precondition: {what}: each is laid first in one of the maps"
+        );
+    }
+}
+
+/// Sections of one text each, side by side, one on each of as many nodes.
+fn sections(texts: &[String]) -> crate::document::ids::Document {
+    let nodes: Vec<_> = texts
+        .iter()
+        .zip(1..)
+        .map(|(text, id)| {
+            json!({"id": id, "position": [0.0, 20.0 * f64::from(id) - 4000.0],
+                "sections": [{"spans": [{"text": text}]}]})
+        })
+        .collect();
+    load_map(json!({ "nodes": nodes }))
+}
+
+/// A letter under `marks` marks, 17 at least, more than the shaper keeps
+/// an answer for: shaped in every face at every shaping.
+fn marked(letter: u32, marks: u32) -> String {
+    let letter = char::from_u32('a' as u32 + letter % 26).unwrap();
+    let marks = (0..marks).map(|k| char::from_u32(0x300 + k % 0x40).unwrap());
+    std::iter::once(letter).chain(marks).collect()
+}
+
+/// `count` different letters from the `from`th on that no face draws: code
+/// points of a plane Unicode assigns none of.
+fn undrawn(from: u32, count: u32) -> String {
+    (from..from + count)
+        .map(|k| char::from_u32(0x5_0000 + k).unwrap())
+        .collect()
+}
+
+/// **What a check shapes is held to `MAX_SHAPING`** (#383), for the worst
+/// map the bound admits of each kind: sections of letters under many
+/// marks, shaped whole in every face, whose work is bytes; and sections of
+/// different letters no face draws, asked of every face, whose work is
+/// questions. A section or two of either is projected and checked; a
+/// hundred are abandoned and counted as cut short, and shape no more than
+/// the ceiling and one text past it, by the bound's reckoning of one. A
+/// second check of the map goes as the first: it is given none of the
+/// flows the first shaped as nothing.
+///
+/// Controls, each run and seen red: the ceiling reading the questions
+/// alone (the marks are projected) and the bytes alone (the undrawn
+/// letters are); `cut_short` not reading the ceiling; `to_shape` giving
+/// every text, whatever is cut (each kind shapes past the bound); and the
+/// flows of a check cut short shared with the next (the second check
+/// projects the map).
+#[test]
+fn test_a_map_whose_shaping_passes_its_ceiling_is_abandoned_and_counted() {
+    let _any = crate::util::test_faces::any_face();
+    let marks = |k: u32| marked(k, 17 + k / 26);
+    let letters = |k: u32| undrawn(40 * k, 40);
+    type Text<'a> = &'a dyn Fn(u32) -> String;
+    let kinds: [(&str, Text, bool); 2] = [("marks", &marks, true), ("undrawn letters", &letters, false)];
+    for (name, text, in_bytes) in kinds {
+        for (count, whole) in [(1, true), (100, false)] {
+            let texts: Vec<String> = (0..count).map(text).collect();
+            let doc = sections(&texts);
+            assert!(
+                within_bound(&doc),
+                "precondition: {count} {name} are inside the bound"
+            );
+            let before = cosmic_text::shape_work();
+            let (projected, cut, _) = checked(&doc);
+            let took = cosmic_text::shape_work().since(before);
+            let (bytes, asked) = (took.bytes_shaped, took.coverage_probes);
+            assert_eq!(
+                (projected, cut),
+                (whole, !whole),
+                "{count} {name}: {bytes} bytes, {asked} asked"
+            );
+            let other = if in_bytes { asked } else { bytes };
+            assert!(
+                whole || other < MAX_SHAPING / 2,
+                "precondition: {count} {name} pass it by one count: {bytes} bytes, {asked} asked"
+            );
+            let past = texts.iter().map(|text| most_shaping(text)).max().unwrap();
+            assert!(
+                bytes + asked <= MAX_SHAPING + past,
+                "{count} {name}: {bytes} bytes, {asked} asked"
+            );
+            let (projected, cut, _) = checked(&doc);
+            assert_eq!((projected, cut), (whole, !whole), "{count} {name}, again");
+        }
+    }
+}
+
+/// **No shaping of a text takes more than the bound reckons** (#383,
+/// `most_shaping`), as a run or a box, its first face one that draws most
+/// of it or one that draws next to none, no answer kept: words one face
+/// draws, many short lines, punctuation the shaper looks for ligatures in,
+/// words in scripts of several, letters no face draws, letters under more
+/// marks than an answer is kept for, and such a cluster making the shaper
+/// take the whole of a long word, or of what punctuation and a blank join
+/// to it, in every face.
+///
+/// Controls, each run and seen red: a word's plain bytes reckoned once
+/// beside a cluster that is not; a blank beside punctuation ending a word;
+/// the questions left out; the fallback families, which the shaper takes
+/// twice, left out; a plain byte reckoned once; the questions of the plain
+/// letters left out; a line's ellipsis left out; and the ligature probes left
+/// out, or reckoned at one a mark.
+#[test]
+fn test_no_text_shapes_for_more_than_the_bound_reckons() {
+    use crate::document::values::Align;
+    use crate::flow::{shape_box, shape_run, FlowSpan};
+    use crate::font::fallback::DEFAULT_FACE;
+    use crate::font::fonts::{AppFont, FontSystemLease};
+    use crate::projection::stages::shaping_counted;
+    let _any = crate::util::test_faces::any_face();
+    crate::font::fonts::init();
+    let run = |from: u32, count: u32, step: u32| -> String {
+        (0..count)
+            .filter_map(|k| char::from_u32(from + k * step))
+            .collect()
+    };
+    let marked_undrawn = format!("{}{}", undrawn(0, 1), &marked(0, 17)[1..]);
+    let texts = [
+        ("a letter", "a".into()),
+        ("ASCII", (' '..='~').collect()),
+        ("ASCII words", "a line of words, 12 (or so) ".repeat(20)),
+        ("words of one letter", "a 1 ".repeat(100)),
+        ("punctuation", "( ! ) - \" ".repeat(50)),
+        ("ligature probes", "-#".repeat(12_400)),
+        ("a probe a letter", "$".repeat(300)),
+        ("tabs and breaks", "a\tb\nc\t\t(\n\nd ".repeat(20)),
+        ("lines", "a\n\n".repeat(100)),
+        ("controls", (1..32).filter_map(char::from_u32).collect()),
+        ("Latin extended", run(0x1E00, 120, 1)),
+        ("Greek extended", run(0x1F80, 120, 1)),
+        ("Hebrew", "שלום עולם ".repeat(20)),
+        ("Hangul", run(0xAC00, 200, 29)),
+        ("two bytes a letter", run(0xA1, 340, 5)),
+        ("three bytes a letter", run(0x800, 200, 265)),
+        ("undrawn", undrawn(0, 200)),
+        ("a word each", (0..60).map(|k| undrawn(k, 1) + " ").collect()),
+        ("marked", marked(0, 17)),
+        ("marked undrawn", marked_undrawn.clone()),
+        ("many marks", marked(0, 150)),
+        ("marked in a long word", "a".repeat(40) + &marked_undrawn),
+        (
+            "a mark newer than the shaper's data",
+            "a".repeat(80) + "\u{113CE}",
+        ),
+        (
+            "marked past a bracket",
+            marked_undrawn.clone() + "( " + &"a".repeat(40),
+        ),
+        ("marked before a bracket", "a".repeat(40) + " )" + &marked_undrawn),
+        ("marked and undrawn", marked_undrawn.clone() + &undrawn(0, 60)),
+    ];
+    let first_faces = [
+        DEFAULT_FACE.0,
+        AppFont::MandalaOrnaments,
+        AppFont::MandalaEmoji,
+        AppFont::RCRocketRegular,
+        AppFont::Skullphabet,
+        AppFont::NotoSansEgyptianHieroglyphsRegular,
+    ];
+    for (name, text) in &texts {
+        let most = most_shaping(text);
+        let mut lease = FontSystemLease::new("a test of the projection's work bound");
+        let mut worst = (0, None);
+        for font in first_faces {
+            let style = crate::flow::tests::support::style_in(font, 20.0);
+            let spans = [FlowSpan {
+                text,
+                style: &style,
+                link: None,
+            }];
+            for boxed in [false, true] {
+                // Forgets the answers of the shapings before.
+                lease.fonts().db_mut();
+                let before = shaping_counted();
+                if boxed {
+                    drop(shape_box(&spans, None, Align::Center, &mut lease));
+                } else {
+                    drop(shape_run(&spans, 1.0, &mut lease));
+                }
+                let took = shaping_counted() - before;
+                if took > worst.0 {
+                    worst = (took, Some((font, boxed)));
+                }
+            }
+        }
+        // Before an assertion, which would leave the lock poisoned.
+        drop(lease);
+        assert!(worst.0 <= most, "{name}: {worst:?}, reckoned {most}");
+    }
+}
+
+/// **A map with a text that could pass the shaping ceiling in one shaping
+/// is outside the bound** (#383), wherever a flow takes the text from; the
+/// same map with a short one is inside it.
+///
+/// Controls, each run and seen red: the rule not read; the text of the
+/// spans, a ring's `vertical`, its `corners`, and each of a connector's, a
+/// link's and the defaults' two contents left out, one at a time.
+#[test]
+fn test_a_text_past_the_shaping_ceiling_takes_its_map_out_of_the_bound() {
+    use serde_json::Value;
+    let _any = crate::util::test_faces::any_face();
+    let on = |more: Value| {
+        let mut nodes = json!([{"id": 1, "position": [0.0, 0.0]},
+            {"id": 2, "parent": 1, "position": [400.0, 500.0]}, {"id": 3, "position": [900.0, 0.0]}]);
+        for (key, value) in more.as_object().unwrap() {
+            nodes[1][key] = value.clone();
+        }
+        json!({ "nodes": nodes })
+    };
+    fn halves(text: &str) -> (&str, &str) {
+        let half = text.chars().count() / 2;
+        text.split_at(text.chars().take(half).map(char::len_utf8).sum())
+    }
+    type Map<'a> = &'a dyn Fn(&str) -> Value;
+    let places: [(&str, Map); 8] = [
+        ("a section's spans", &|t| {
+            let (a, b) = halves(t);
+            on(json!({"sections": [{"spans": [{"text": a}, {"text": b}]}]}))
+        }),
+        ("a ring's vertical and a corner", &|t| {
+            let (a, b) = halves(t);
+            on(json!({"frame": {"rings": [{"fit": "spread", "vertical": a, "corners": ["a", b, "a", "a"]}]}}))
+        }),
+        ("a connector's content", &|t| {
+            on(json!({"connector": {"content": t}}))
+        }),
+        ("a link's content", &|t| {
+            on(json!({"links": [{"to": 3, "content": t}]}))
+        }),
+        ("a link's spans", &|t| {
+            on(json!({"links": [{"to": 3, "spans": [{"text": t}]}]}))
+        }),
+        ("a label", &|t| {
+            on(json!({"links": [{"to": 3, "label": {"spans": [{"text": t}]}}]}))
+        }),
+        (
+            "the connectors' default",
+            &|t| json!({"defaults": {"connector": {"content": t}}, "nodes": []}),
+        ),
+        (
+            "the links' default",
+            &|t| json!({"defaults": {"link": {"content": t}}, "nodes": []}),
+        ),
+    ];
+    // No longer than it has to be, in the faces there are.
+    let past = |count: &u32| most_shaping(&undrawn(0, *count)) > MAX_SHAPING;
+    let long = undrawn(0, (1..).find(past).unwrap());
+    for (name, map) in places {
+        assert!(within_bound(&load_map(map("éé"))), "{name}, short");
+        assert!(!within_bound(&load_map(map(&long))), "{name}, long");
+    }
 }

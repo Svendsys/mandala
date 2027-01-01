@@ -2294,6 +2294,9 @@ fn criterion_benchmark(c: &mut Criterion) {
         "flow_a_rect_grown_past_f32_saturates_and_covers_what_it_reaches",
         |b| b.iter(do_flow_a_rect_grown_past_f32_saturates_and_covers_what_it_reaches),
     );
+    c.bench_function("flow_a_rect_grown_covers_the_rect_it_grew_from", |b| {
+        b.iter(do_flow_a_rect_grown_covers_the_rect_it_grew_from)
+    });
     c.bench_function("flow_ring_offset_sums_inner_rings_and_gaps", |b| {
         b.iter(do_flow_ring_offset_sums_inner_rings_and_gaps)
     });
