@@ -126,6 +126,13 @@ fn onward(line: &LineState) -> Option<Vec2> {
     (ahead && line.via.is_empty()).then_some(a.normal)
 }
 
+/// Whether `line` goes from one side to one a quarter turn from it, with no
+/// point of its own between.
+fn rounds(line: &LineState) -> bool {
+    let [a, b] = [0, 1].map(|k| line.attach[k].expect("an end"));
+    line.via.is_empty() && a.normal.dot(b.normal).abs() < 0.5
+}
+
 /// How far `way` ever goes back along `normal` in one leg.
 fn back(way: &[Vec2], normal: Vec2) -> f32 {
     let legs = way.windows(2).map(|leg| (leg[0] - leg[1]).dot(normal));
@@ -163,35 +170,29 @@ fn changes(way: &[Vec2]) -> usize {
     changes
 }
 
-/// Where a line's end `k` may turn: from the normal, over the way to its next
-/// point, to the turn of the one arch that arrives there as it does; in
-/// degrees. Where it arrives all but the way it came, that arch may go round
-/// either way.
+/// The half a line's end `k` may turn to: the one its next point lies in, in
+/// degrees from the normal.
 fn toward(line: &LineState, k: usize) -> [f32; 2] {
     let [start, end] = [0, 1].map(|k| line.attach[k].expect("an end"));
     let mut knots = geometry::knots(start.point, end.point, &line.via);
-    let (here, there) = if k == 0 { (start, end) } else { (end, start) };
+    let here = if k == 0 { start } else { end };
     if k == 1 {
         knots.reverse();
     }
-    let to = |v: Vec2| here.normal.angle_to(v).to_degrees();
-    let goes = to(knots[1] - knots[0]);
-    let then = to(knots.get(2).map_or(-there.normal, |then| *then - knots[0]));
-    let by = (goes - then + 540.0).rem_euclid(360.0) - 180.0;
-    if by.abs() > 150.0 {
-        return [-180.0, 180.0];
-    }
-    let arch = goes + by;
-    [goes.min(arch).min(0.0), goes.max(arch).max(0.0)]
+    let goes = here.normal.angle_to(knots[1] - knots[0]);
+    [180.0 * goes.signum().min(0.0), 180.0 * goes.signum().max(0.0)]
 }
 
 /// How a line leaves its side: the turn it leaves in, those it may, the
 /// spread it asks for, and whether it is straight or in a band.
 type Left = (f32, [f32; 2], f32, bool);
 
-/// On every shipped map, no line leaves its side away from where it goes,
-/// while a step of half the even fan's leaves each line of the side a turn
-/// that is not.
+/// On every shipped map, no line leaves its side for the half where it does
+/// not go (#450, #453), while five degrees from line to line leave each line
+/// of the side a turn that is not.
+///
+/// Control: a fan that lets a line past the normal before its step has
+/// narrowed so far, red: on `testament`, the line from Ham to Canaan climbs.
 #[test]
 fn test_projection_no_line_of_a_shipped_map_leaves_away_from_where_it_goes() {
     let mut wrong = Vec::new();
@@ -221,7 +222,7 @@ fn test_projection_no_line_of_a_shipped_map_leaves_away_from_where_it_goes() {
             // the first as that and its range let it, all find a turn.
             let spread = ends.iter().map(|end| end.2).fold(0.0, f32::max).to_degrees();
             let even = spread.min(80.0 / (ends.len() - 1).max(1) as f32);
-            let step = 0.5 * even;
+            let step = (0.5 * even).min(5.0);
             let mut last = f32::NEG_INFINITY;
             let fits = ends.iter().filter(|end| !end.3).all(|(_, [least, most], ..)| {
                 last = (last + step).max(*least).max(-40.0);
@@ -237,8 +238,9 @@ fn test_projection_no_line_of_a_shipped_map_leaves_away_from_where_it_goes() {
 }
 
 /// The maps whose lines all led toward where they go before the rule was
-/// (#450): it moves none of them. Each side's fan stands evenly about its
-/// normal, and no handle is shorter for the room ahead.
+/// (#450): each side's fan stands evenly about its normal, and no handle is
+/// shorter for the room ahead. Where each line of a side turns one corner it
+/// stands closer than the even fan, as one arc asks (#453).
 #[test]
 fn test_projection_a_fan_that_hooks_nowhere_stands_evenly() {
     let mut read = 0;
@@ -250,7 +252,7 @@ fn test_projection_a_fan_that_hooks_nowhere_stands_evenly() {
         "demos/genesis",
     ] {
         let p = shipped(name);
-        let mut sides: HashMap<_, Vec<(f32, f32, bool)>> = HashMap::new();
+        let mut sides: HashMap<_, Vec<(f32, f32, bool, bool)>> = HashMap::new();
         for (id, line) in lined(&p) {
             let end = |k: usize| {
                 let (at, fan) = (line.attach[k].expect("an end"), line.fans[k]);
@@ -275,10 +277,12 @@ fn test_projection_a_fan_that_hooks_nowhere_stands_evenly() {
             for k in 0..2 {
                 let at = line.attach[k].expect("an end");
                 let side = (at.node, format!("{:?}", at.side));
-                sides
-                    .entry(side)
-                    .or_default()
-                    .push((line.fans[k].turn, at.spread, line.straight));
+                sides.entry(side).or_default().push((
+                    line.fans[k].turn,
+                    at.spread,
+                    line.straight,
+                    rounds(line),
+                ));
             }
         }
         for (side, mut ends) in sides {
@@ -290,10 +294,20 @@ fn test_projection_a_fan_that_hooks_nowhere_stands_evenly() {
             ends.sort_by(|a, b| a.0.total_cmp(&b.0));
             let last = (ends.len() - 1) as f32;
             let spread = ends.iter().map(|end| end.1).fold(0.0, f32::max);
-            let step = spread.min(2.0 * geometry::SPLAY_CAP / last.max(1.0));
+            let wide = spread.min(2.0 * geometry::SPLAY_CAP / last.max(1.0));
+            let step = match ends.iter().all(|end| end.3) {
+                true => (ends[ends.len() - 1].0 - ends[0].0) / last.max(1.0),
+                false => wide,
+            };
+            assert!(
+                step <= wide + 1e-3 && step >= 0.0,
+                "{name} {side:?}: {step}, {wide}"
+            );
             for (rank, (turn, ..)) in ends.iter().enumerate() {
                 let even = (rank as f32 - 0.5 * last) * step;
-                assert!((turn - even).abs() < 1e-3, "{name} {side:?}: {turn}, not {even}");
+                // Two arcs of a side each ask for their own share.
+                let off = if step < wide { 0.02 } else { 1e-3 };
+                assert!((turn - even).abs() < off, "{name} {side:?}: {turn}, not {even}");
             }
         }
     }
@@ -321,6 +335,43 @@ fn test_projection_a_line_of_a_shipped_map_is_one_gesture() {
             }
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// How far `way` bends to either side in all, in degrees.
+fn bends(way: &[Vec2]) -> [f32; 2] {
+    let legs: Vec<Vec2> = way.windows(2).map(|leg| leg[1] - leg[0]).collect();
+    let legs = legs.iter().filter(|leg| leg.length() > 0.01).collect::<Vec<_>>();
+    let turns = legs.windows(2).map(|two| two[0].angle_to(*two[1]).to_degrees());
+    turns.fold([0.0, 0.0], |[back, on], turn| {
+        [back + turn.min(0.0), on + turn.max(0.0)]
+    })
+}
+
+/// On every shipped map a line that turns one corner turns one way (#453): it
+/// bends no more than nine degrees the other way, where its two ends each lie
+/// ahead of the other's side.
+///
+/// Control: a path that turns out as far as the way to its end, red: on
+/// `testament`, Esau's line to Reuel flattens before its shoulder.
+#[test]
+fn test_projection_a_line_round_one_corner_is_one_arc() {
+    let (mut wrong, mut read) = (Vec::new(), 0);
+    for name in SHIPPED {
+        for (id, line) in curved(&shipped(name)) {
+            let [a, b] = [0, 1].map(|k| line.attach[k].expect("an end"));
+            let to = b.point - a.point;
+            if !rounds(line) || to.dot(a.normal) <= 0.0 || to.dot(b.normal) >= 0.0 {
+                continue;
+            }
+            read += 1;
+            let [back, on] = bends(&way(&line.path));
+            if on.min(-back) > 9.0 {
+                wrong.push(format!("{name} {id:?} from {:?}: {back} and {on}", a.node));
+            }
+        }
+    }
+    assert!(read > 30, "{read} lines");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
@@ -783,6 +834,105 @@ fn mixed_crossings(rows: u32, uneven: f32, content: &str, most: usize) -> [usize
         "only {aslant} children are met aslant"
     );
     [pairs, crossing]
+}
+
+/// A parent, 140 by 50 about the origin, with a child of 120 by 44 at each of
+/// `places`, its line of `content` from the side `from` to the side `to`.
+fn beside(content: &str, places: &[(f32, f32)], from: &str, to: &str) -> Projected {
+    let blank =
+        |x: f32, y: f32, size: [f32; 2]| json!({"sections": [], "position": [x, y], "min_size": size});
+    let mut nodes = vec![node(1, None, blank(-70.0, -25.0, [140.0, 50.0]))];
+    for (k, (x, y)) in places.iter().enumerate() {
+        let line = json!({"connector": {"size": 14.0, "content": content, "anchors": [from, to]}});
+        let child = merged(blank(*x, *y, [120.0, 44.0]), line);
+        nodes.push(node(10 + k as u32, Some(1), child));
+    }
+    Projected::new(load_map(json!({ "nodes": nodes })))
+}
+
+/// Of lines that all go down from one side, the outermost leaves it straight
+/// out, and the others lean from there, in order and none less than five
+/// degrees from the next (#453).
+///
+/// Control: the fan that stands evenly about the normal, its ranges giving
+/// way before its step, red: the outermost climbs.
+#[test]
+fn test_projection_the_outermost_of_lines_that_go_down_leaves_straight_out() {
+    let p = beside(
+        "\u{b7}",
+        &[(210.0, 100.0), (380.0, 100.0), (550.0, 100.0), (720.0, 100.0)],
+        "right",
+        "top",
+    );
+    let turns: Vec<f32> = spray(&p, 4)
+        .iter()
+        .map(|line| line.fans[0].turn.to_degrees())
+        .collect();
+    assert!(turns[3].abs() < 0.1, "{turns:?}");
+    assert!(turns.windows(2).all(|two| two[0] - two[1] > 4.9), "{turns:?}");
+}
+
+/// A line whose two ends are level stays level beside one that climbs, which
+/// makes the room (#453).
+///
+/// Control: as above, red: the level line sags.
+#[test]
+fn test_projection_a_level_line_stays_level_beside_one_that_climbs() {
+    let p = beside("\u{b7}", &[(400.0, -22.0), (400.0, -222.0)], "right", "left");
+    let lines = spray(&p, 2);
+    let off = way(&lines[0].path)
+        .iter()
+        .map(|at| at.y.abs())
+        .fold(0.0, f32::max);
+    assert!(off < 0.5, "it goes {off} off its level");
+    let climbs = lines[1].fans[0].turn.to_degrees();
+    assert!(climbs < -15.0, "the other leaves at {climbs}");
+}
+
+/// A line of a fan that is alone on the facing side where it ends arrives as
+/// it left, where the way there is steeper than that: both bends are equally
+/// full (#453). Where the way is flatter than the turn it leaves in, it has
+/// one bend, and arrives straight.
+///
+/// Controls, both red: no [`geometry::answer`], where the far end arrives in
+/// 22 degrees instead of 40; and one that answers a flat way too.
+#[test]
+fn test_projection_both_bends_of_a_line_are_equally_full() {
+    let p = beside("\u{b7}", &[(-230.0, 150.0), (110.0, 150.0)], "bottom", "top");
+    for line in spray(&p, 2) {
+        let [leaves, arrives] = [0, 1].map(|k| {
+            let here = line.attach[k].expect("an end");
+            leaves(&from_end(&line.path, k), here.normal)
+        });
+        assert!(
+            leaves.abs() > 20.0 && (leaves - arrives).abs() < 0.5,
+            "{leaves}, {arrives}"
+        );
+        let [back, on] = bends(&way(&line.path));
+        assert!((back + on).abs() < 1.0, "{back} and {on}");
+    }
+    let flat = beside("\u{b7}", &[(400.0, -22.0), (200.0, 40.0)], "right", "left");
+    let end = spray(&flat, 2)[1].attach[1].expect("an end");
+    let arrives = leaves(&from_end(&spray(&flat, 2)[1].path, 1), end.normal);
+    assert!(arrives.abs() < 1.0, "{arrives}");
+}
+
+/// Lines from a parent's bottom to a column of children below it come round in
+/// one full arc each: none draws a knee, a bend tighter than an eighth of its
+/// way (#453).
+///
+/// Control: a path round a corner that gives up as much of its handles as any
+/// other, red: the third draws one of a twelfth.
+#[test]
+fn test_projection_lines_down_to_a_column_draw_no_knee() {
+    let column: Vec<(f32, f32)> = (0..5).map(|k| (200.0, 85.0 + 80.0 * k as f32)).collect();
+    let p = beside("\u{2726} \u{b7} ", &column, "bottom", "left");
+    let tight: Vec<f32> = spray(&p, 5)
+        .iter()
+        .map(|line| tightest(&way(&line.path)))
+        .collect();
+    assert!(tight.iter().all(|t| *t > 0.125), "{tight:?}");
+    assert_eq!(crossed(&p, 5), Vec::<String>::new());
 }
 
 /// Where the lines of a row choose their own sides, siblings cross nowhere

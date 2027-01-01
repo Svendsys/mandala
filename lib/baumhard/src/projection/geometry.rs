@@ -71,6 +71,19 @@ pub(crate) const SPLAY_CAP: f32 = 40.0 * std::f32::consts::PI / 180.0;
 /// leaves away from where it goes (#450).
 const NARROWED: f32 = 0.5;
 
+/// The step a fan narrows to before its paths turn out further toward where
+/// they go than one arc would (#453): a step at which they still part at
+/// once, if that is less than [`NARROWED`] of the even fan's.
+const NARROW: f32 = 15.0 * std::f32::consts::PI / 180.0;
+
+/// And the step it narrows to after that, before a path leaves away from the
+/// half where it goes: one at which two paths only just part.
+const CLOSE: f32 = 5.0 * std::f32::consts::PI / 180.0;
+
+/// How much of the way to its other end a path turns out toward it that has
+/// to bend on in the same sense to arrive ([`range`]).
+const ONE_ARC: f32 = 0.5;
+
 /// How a path leans toward its other end, where that lies far aside and
 /// little ahead (#450), all in radians. It leaves [`SHORT_OF_WAY`] short of
 /// the way there, so that its bend is spread over all of it, but never
@@ -97,6 +110,11 @@ const BEHIND: (f32, f32) = (
     90.0 * std::f32::consts::PI / 180.0,
     110.0 * std::f32::consts::PI / 180.0,
 );
+
+/// How much further from a side's normal than the turn a path leaves the
+/// other in the way there lies, in radians, where the path starts to
+/// [`answer`] that turn, and where it answers it in full.
+const ANSWER: (f32, f32) = (0.0, 10.0 * std::f32::consts::PI / 180.0);
 
 /// The ways, in radians from a side's normal, over which a path's handles
 /// lose reach to its room ahead ([`HANDLE_AHEAD_SHALLOW`]): none at the
@@ -250,11 +268,13 @@ fn held_out(step: f32, widest: f32, clear: f32) -> f32 {
 /// order (#296, rule 4; #450). The even fan stands them the widest spread
 /// among them apart, about the normal, and none more than [`SPLAY_CAP`]
 /// from it — the fan narrowed to hold it. No path leaves away from where it
-/// goes: each keeps within its `range`. The step narrows where the even
-/// fan's leaves one of them no turn there, as little as gives each one, and
-/// no further than [`NARROWED`] of it; where even that finds none, all
-/// ranges give way alike. Within that, each stands as near its place in the
-/// even fan as it can, or its own `lean`, where that is further the way it
+/// goes: each keeps within its `range`. Where the even fan leaves one of them
+/// no turn there, the fan gives way, one thing after the other and each as
+/// little as gives every path one (#453): its step, to [`NARROWED`] of it or
+/// [`NARROW`]; the ranges, which reach up to twice as far out toward where
+/// the paths go; its step again, to [`CLOSE`]; and only then the normal, which
+/// the paths step past alike. Within that, each stands as near its place in
+/// the even fan as it can, or its own `lean`, where that is further the way it
 /// goes; where one leans past the cap, the even fan opens on that side as
 /// far, and the paths between with it.
 ///
@@ -364,11 +384,11 @@ pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, f32)> {
     // `slack` either way, each straight path at its own. Whether the paths
     // that are not straight fit.
     let mut turns = vec![(0.0_f32, 0.0_f32); members.len()];
-    let mut packed = |step: f32, inner: f32, slack: f32| -> bool {
+    let mut packed = |step: f32, inner: f32, give: f32, slack: f32| -> bool {
         let reach = |rank: usize| {
-            let (least, most) = members[rank].turns();
+            let (least, most) = members[rank].turns(give, slack);
             let aside = own[rank] * inner;
-            ((least - slack + aside).max(low), (most + slack + aside).min(high))
+            ((least + aside).max(low), (most + aside).min(high))
         };
         for rank in 0..members.len() {
             turns[rank].0 = match fixed(rank) {
@@ -386,35 +406,44 @@ pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, f32)> {
         }
         turns.iter().all(|(least, most)| *least <= *most + 1e-5)
     };
-    // The most of `least..=most` at which `fits` holds, as at `least`.
-    let most = |fits: &mut dyn FnMut(f32) -> bool, least: f32, most: f32| {
-        if fits(most) {
-            return most;
+    // The least of `0..=most` at which `fits` holds, as at `most`.
+    let least = |fits: &mut dyn FnMut(f32) -> bool, most: f32| {
+        if fits(0.0) {
+            return 0.0;
         }
-        let (mut lo, mut hi) = (least, most);
+        let (mut lo, mut hi) = (0.0, most);
         for _ in 0..24 {
             let mid = 0.5 * (lo + hi);
             if fits(mid) {
-                lo = mid;
-            } else {
                 hi = mid;
+            } else {
+                lo = mid;
             }
         }
-        lo
+        hi
     };
     let anywhere = std::f32::consts::TAU;
     let even = if pins.is_empty() {
         widest.min(2.0 * SPLAY_CAP / last)
     } else {
-        most(&mut |step| packed(step, step, anywhere), 0.0, widest)
+        widest - least(&mut |by| packed(widest - by, widest - by, 1.0, anywhere), widest)
     };
-    // The widest step, up to the even fan's, at which each path has a turn in
-    // its range; where even the narrowest finds none, all ranges give way by
-    // as little as lets it.
-    let floor = even * NARROWED;
-    let step = most(&mut |step| step <= floor || packed(step, even, 0.0), floor, even);
-    let tight = most(&mut |t| packed(step, even, anywhere - t), 0.0, anywhere);
-    if !packed(step, even, anywhere - tight) {
+    // What the fan gives so that each path has a turn in its range, one thing
+    // after the other, each as little as it takes: a step of the even fan's
+    // share, how far a path turns out toward where it goes, a step so narrow
+    // that two lines only just part, and at last the half it goes to.
+    let (narrow, close) = ((even * NARROWED).min(NARROW), (even * NARROWED).min(CLOSE));
+    let given = |gives: f32| {
+        let [first, out, second, back] = [0.0, 1.0, 2.0, 3.0].map(|from| (gives - from).clamp(0.0, 1.0));
+        let step = even - (even - narrow) * first - (narrow - close) * second;
+        (step, 1.0 + out, back * anywhere)
+    };
+    let mut fits = |gives: f32| {
+        let (step, give, slack) = given(gives);
+        packed(step, even, give, slack)
+    };
+    let gives = least(&mut fits, 4.0);
+    if !fits(gives) {
         return members.iter().map(|m| (m.fixed.unwrap_or(0.0), 0.0)).collect();
     }
     let room = turns;
@@ -459,9 +488,15 @@ pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, f32)> {
 }
 
 impl FanMember {
-    /// The turns it may leave in, its lean among them.
-    fn turns(&self) -> (f32, f32) {
-        (self.range.0.min(self.lean), self.range.1.max(self.lean))
+    /// The turns it may leave in, its lean among them, where the fan needs it
+    /// to turn out `give` times as far toward where it goes, and `slack` past
+    /// that and past the normal.
+    fn turns(&self, give: f32, slack: f32) -> (f32, f32) {
+        let (least, most) = self.range;
+        (
+            (least * give).max(-SPLAY_CAP).min(self.lean) - slack,
+            (most * give).min(SPLAY_CAP).max(self.lean) + slack,
+        )
     }
 }
 
@@ -500,24 +535,34 @@ impl Sides {
 }
 
 /// The turns a path may leave in without leaving away from where it goes
-/// (#450): from its side's normal, over the way to its other end, to the
-/// turn one arch would leave in, the way it arrives mirrored about the way
-/// to its end. `to` is the turn to its other end and `arrives` the turn of
-/// the way it runs in there, both from the normal.
+/// (#450, #453): from its side's normal, toward the half where its other end
+/// lies and never past it, so a path whose other end lies straight ahead
+/// leaves straight. `to` is the turn to its other end and `arrives` the turn
+/// of the way it runs in there, both from the normal.
 ///
-/// Where the way it arrives is all but the way back, an arch may go round
-/// either way, and the range opens to both as it nears that, so that it
+/// It turns out as far as the turn one arch would leave in, the way it
+/// arrives mirrored about the way to its end, but no more than twice the way
+/// there. Where that arch bends the other way, as between two sides a quarter
+/// turn apart, a path that leaves too near the way to its end runs almost
+/// straight and then turns a corner: there it turns out only [`ONE_ARC`] of
+/// the way. It gives up that where a path between it and the normal goes over
+/// to a facing side, which would swing out across it: the further out that
+/// one's end lies (`within`, the turn to it; 0 for none), the further out it
+/// may turn itself. Where the way it arrives is all but the way back, an arch
+/// may go round either way, and the range opens as it nears that, so that it
 /// never jumps. O(1).
-pub(crate) fn range(to: f32, arrives: f32) -> (f32, f32) {
+pub(crate) fn range(to: f32, arrives: f32, within: f32) -> (f32, f32) {
     use std::f32::consts::{FRAC_PI_4, PI, TAU};
     let by = (to - arrives + PI).rem_euclid(TAU) - PI;
-    let arch = to + by;
-    let other = (arch - TAU.copysign(by)).clamp(-SPLAY_CAP, SPLAY_CAP);
-    let either = ((by.abs() - 3.0 * FRAC_PI_4) / FRAC_PI_4).clamp(0.0, 1.0);
-    let ways = [0.0, to, arch, other * either];
-    let least = ways.into_iter().fold(0.0, f32::min).max(-SPLAY_CAP);
-    let most = ways.into_iter().fold(0.0, f32::max).min(SPLAY_CAP);
-    (least, most)
+    let arch = (to + by) * to.signum();
+    let out = ONE_ARC * to.abs() + (1.0 - ONE_ARC) * within.clamp(0.0, to.abs());
+    let either = SPLAY_CAP * ((by.abs() - 3.0 * FRAC_PI_4) / FRAC_PI_4).clamp(0.0, 1.0);
+    let most = arch.max(either).min(2.0 * to.abs()).max(out).min(SPLAY_CAP);
+    if to < 0.0 {
+        (-most, 0.0)
+    } else {
+        (0.0, most)
+    }
 }
 
 /// The turn a path between two facing sides asks for (#450): toward its other
@@ -535,6 +580,24 @@ pub(crate) fn lean(ahead: f32, aside: f32, words: bool) -> f32 {
         lean.copysign(aside)
     } else {
         0.0
+    }
+}
+
+/// The turn a path alone on its side leaves it in, to a facing side that it
+/// leaves in `other` (#453): its `own` lean, and where the path bends both
+/// ways no less than `other`, so that both bends are equally full. Its other
+/// end lies `ahead` along the side's normal and `aside` across it. Where the
+/// way there is hardly further from the normal than `other`, the path is one
+/// arc, which bends at this end alone: so it answers over [`ANSWER`] of how
+/// much further it is. Continuous. O(1).
+pub(crate) fn answer(own: f32, other: f32, ahead: f32, aside: f32) -> f32 {
+    let other = other * aside.signum();
+    let past = aside.abs().atan2(ahead) - other;
+    let answer = other * smoothstep(ANSWER, past);
+    if answer > own.abs() {
+        answer.copysign(aside)
+    } else {
+        own
     }
 }
 
@@ -1579,6 +1642,17 @@ const LEAST_HANDLES: f32 = 1.0 / 4096.0;
 /// less would only draw knees (#450).
 const LEAST_FACING: f32 = 0.125;
 
+/// And a path between two sides a quarter turn apart (#453): it comes round in
+/// one arc, which less would draw as a knee at each lead, and it bends past
+/// its siblings where its other end lies further ahead than aside. So it keeps
+/// the most up to the first of [`LATE`] from its normal to that end, and from
+/// the second on no more than any other.
+const LEAST_ROUND: f32 = 0.75;
+const LATE: (f32, f32) = (
+    45.0 * std::f32::consts::PI / 180.0,
+    52.0 * std::f32::consts::PI / 180.0,
+);
+
 /// One path of a junction, as [`untangle`] reads it.
 #[derive(Clone, Debug)]
 pub(crate) struct Lane {
@@ -1627,6 +1701,10 @@ impl Lane {
     fn least(&self) -> f32 {
         match self.sides {
             Sides::Facing(..) if self.via.is_empty() => LEAST_FACING,
+            Sides::Round(normal, _) if self.via.is_empty() => {
+                let to = turn_to(normal, self.end.0 - self.start.0).abs();
+                (LEAST_ROUND * (1.0 - smoothstep(LATE, to))).max(LEAST_HANDLES)
+            }
             _ => LEAST_HANDLES,
         }
     }

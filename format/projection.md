@@ -127,15 +127,23 @@ node to the node it leads to.
   a node is dragged until its path comes round into another side, that
   path takes a new place, and the others keep their order unless its
   end was the nearest. None leaves away from where it goes: it may turn
-  from the side's normal, over the way to its other end, to the turn
-  from which one arch would take it there. Each two neighbors are apart
+  from the side's normal toward the half where its other end lies, and no
+  further out than the turn from which one arch would take it there. So of
+  paths that all go down the outermost leaves straight out and the others
+  lean from there, and a path whose two ends are level stays level. A path
+  that turns one corner, between two sides a quarter turned, turns out half
+  the way to its other end at most, so that it is one arc and never
+  flattens before its corner, except beside a path nearer the middle that
+  goes over to a facing side. Each two neighbors are apart
   by the turn at which their first glyphs clear each other by their own
   gap — the widest any of them needs — and none turns more than 40° from
   the side's normal: past that the fan is narrowed to hold it. It is
-  narrowed as well as far as gives every path a turn it may leave in, to
-  no less than half, and where even that finds none, each gives way
-  alike; every path stands as near its place in the even fan as this
-  lets it. Their first glyphs are held out until they clear. A straight
+  narrowed as well as far as gives every path a turn it may leave in: to
+  half, or to 15° where that is less. Where even that finds none, the paths
+  turn out up to twice as far; then the fan is narrowed on, to 5°; and only
+  where there is still no room does a path step past the normal, each alike
+  and by as little as finds it. Every path stands as near its place in the
+  even fan as this lets it. Their first glyphs are held out until they clear. A straight
   path is not turned: it takes its place in the order by the direction
   it leaves in, and the others fan round it, as near the even fan as
   keeps them that far from it (between it and the normal they may turn
@@ -177,9 +185,14 @@ node to the node it leads to.
   toward its ends; for a line of words alone on its side from 70° to 84°,
   so that its words stay as level as they can. A fan opens as far as its
   outermost paths lean, and each of the others asks for the turn of its
-  own way.
+  own way. A path alone on its side leaves it in no less a turn than the
+  one the fan at its other end gives it, where it bends both ways: so both
+  bends of an S are equally full.
 - **Coming round.** A path between a side and one turned a quarter from
-  it arrives square to it where it lies ahead, in one arch. Where the way
+  it arrives square to it where it lies ahead, in one arch. However
+  crowded its side is, its handles keep three quarters of their reach while
+  the way is less than 45° from the side's normal, so that no child of a
+  column below its parent is reached through a knee. Where the way
   to a path's other end lies beside or behind the side instead — from a
   node's foot into the left of a child further left — that end leans
   toward the other, alone on its side too: from 82° between the way and the

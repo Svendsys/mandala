@@ -392,6 +392,9 @@ pub(crate) struct Fanned {
     /// How much of the room ahead of it it leaves to the path's other end, as
     /// [`shorts`](super::geometry::shorts) says.
     pub(crate) short: f32,
+    /// Whether the path is alone on its side, and one of marks: it then
+    /// answers the turn of its other end ([`answer`](super::geometry::answer)).
+    pub(crate) alone: bool,
     /// Whether a line of words leaves the junction, this path or another:
     /// what is not laid as whole glyphs is then held out as they are (#431).
     pub(crate) worded: bool,
@@ -429,6 +432,7 @@ impl Default for Fanned {
             hold: 0.0,
             handles: 1.0,
             short: 0.0,
+            alone: false,
             worded: false,
             band: None,
         }

@@ -1730,14 +1730,7 @@ impl Projector {
             knots.push(m.3.point - m.3.normal);
             [knots[1], knots[2]]
         };
-        let ranged = |m: &FanEnd| {
-            let ([first, then], from) = (next(m), m.2.point);
-            let to = |v: Vec2| geometry::turn_to(m.2.normal, v);
-            geometry::range(
-                to(first - from),
-                to(then - if m.4.is_empty() { first } else { from }),
-            )
-        };
+        let toward = |m: &FanEnd| geometry::turn_to(m.2.normal, next(m)[0] - m.2.point);
         // Whether a path is a line of words, and one of them is (#431).
         let words = |p: &NodeId| match at(p) {
             Some(UnitBody::Line(line)) => line.end_air().is_some(),
@@ -1748,6 +1741,24 @@ impl Projector {
         // How the side at a path's other end stands to this one, where
         // no control point bends the path between them.
         let sides = |m: &FanEnd| m.4.is_empty().then(|| Sides::of(m.2.normal, m.3.normal));
+        // Where the paths to facing sides go, in order.
+        let facing = |m: &&FanEnd| matches!(sides(m), Some(Sides::Facing(..)));
+        let mut over: Vec<f32> = fan.iter().filter(facing).map(toward).collect();
+        over.sort_by(f32::total_cmp);
+        let ranged = |m: &FanEnd| {
+            let ([first, then], from, to) = (next(m), m.2.point, toward(m));
+            // The furthest out of them that lies within this one.
+            let within = match to < 0.0 {
+                true => over.get(over.partition_point(|&t| t <= to)),
+                false => over.partition_point(|&t| t < to).checked_sub(1).map(|i| &over[i]),
+            };
+            let within = match sides(m) {
+                Some(Sides::Round(..)) => within.map_or(0.0, |t| (t * to.signum()).max(0.0)),
+                _ => 0.0,
+            };
+            let runs = then - if m.4.is_empty() { first } else { from };
+            geometry::range(to, geometry::turn_to(m.2.normal, runs), within)
+        };
         // How far ahead of its side a fan may hold a path out that goes
         // on to a side facing it.
         let room = |m: &FanEnd, short: f32| {
@@ -1966,6 +1977,7 @@ impl Projector {
                     hold,
                     handles,
                     short,
+                    alone: alone && !worded,
                     worded,
                     band: place.map(|(b, aside)| Banded {
                         aside,
@@ -3438,7 +3450,14 @@ fn line_way(
     if straight {
         return (vec![Curve::Line(start.point, end.point)], Vec::new());
     }
-    let ways = [turned(start, fans[0].turn), turned(end, fans[1].turn)];
+    let turns = match via.is_empty() {
+        true => [
+            answered(start, end, fans),
+            answered(end, start, [fans[1], fans[0]]),
+        ],
+        false => fans.map(|fan| fan.turn),
+    };
+    let ways = [turned(start, turns[0]), turned(end, turns[1])];
     if let Some((a, middle, room)) = band_middle(start, end, fans) {
         let mut ends = [(ways[0], fans[0].hold), (ways[1], fans[1].hold)];
         if let Some(weave) = a.weave {
@@ -3463,6 +3482,23 @@ fn line_way(
         Sides::of(start.normal, end.normal).short([fans[0].short, fans[1].short]),
     );
     (curves, Vec::new())
+}
+
+/// The turn a path leaves `here` in, `fans` its fan's there and at its other
+/// end `there`: where it is alone on a side that faces the other, no less than
+/// the answer to the turn it leaves the other in ([`geometry::answer`]).
+fn answered(here: &Attach, there: &Attach, fans: [Fanned; 2]) -> f32 {
+    let [own, other] = fans;
+    if !own.alone || !matches!(Sides::of(here.normal, there.normal), Sides::Facing(..)) {
+        return own.turn;
+    }
+    let to = there.point - here.point;
+    geometry::answer(
+        own.turn,
+        other.turn,
+        to.dot(here.normal),
+        here.normal.perp_dot(to),
+    )
 }
 
 /// The way out of a node where a path attaches, `turn` from the normal.
