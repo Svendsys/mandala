@@ -135,14 +135,456 @@
      /// Reset shaping and layout caches
      pub fn reset_shaping(&mut self) {
          self.shape_opt.set_unused();
+--- /dev/null
++++ b/src/coverage.rs
+@@ -0,0 +1,439 @@
++// SPDX-License-Identifier: MIT OR Apache-2.0
++
++//! MANDALA PATCH (V1-B76, #456). Which faces can draw the clusters a run
++//! still lacks, told from their character maps, so that the fallback loop
++//! (`shape::shape_run`) does not ask a face to shape a run it can add
++//! nothing to.
++//!
++//! The published loop shapes the whole run in every face, in fallback
++//! order, until no cluster is missing. A letter no face has is never
++//! found, so it cost one shaping in each face held.
++//!
++//! **The maps rule a face out and never in.** A missing cluster is turned
++//! into what a face must have to draw it ([`Need`]), and a face that lacks
++//! that is passed over. Any other face shapes the run as published, and
++//! its shaping decides. So the faces shaped in, and the order of them, are
++//! the published loop's with some left out that would have changed
++//! nothing, and the run's glyphs are the published loop's. This rests on
++//! one property of fonts: none turns the missing glyph into a glyph that draws.
++//!
++//! **Each face is asked about each letter once** ([`Coverage`]), and the
++//! answer kept with the font system that holds the faces.
++
++use alloc::{vec, vec::Vec};
++use core::ops::Range;
++
++use crate::{Font, FontSystem, HashMap};
++
++/// A code point, with the variation selector right after it, if one is: a
++/// face can map the two together and not the code point alone.
++pub(crate) type Letter = (char, Option<char>);
++
++/// The most letters a font system keeps answers for. At the next one all
++/// are let go, and asked again when they are next wanted.
++pub(crate) const MOST_LETTERS: usize = 16_384;
++
++/// What the faces of one font system answered about letters. Its faces
++/// must not change under it: the font system clears it when they may
++/// ([`FontSystem::db_mut`], [`FontSystem::set_face_ranks`],
++/// [`FontSystem::read_faces_again`]).
++///
++/// Holds at most [`MOST_LETTERS`] letters, each with two bits a face asked.
++#[derive(Default)]
++pub(crate) struct Coverage {
++    /// The place of each face's bits in an [`Answers`], by when it was
++    /// first asked about a letter.
++    faces: HashMap<fontdb::ID, usize>,
++    letters: HashMap<Letter, Answers>,
++}
++
++/// What has been answered about one letter.
++#[derive(Default)]
++struct Answers {
++    /// Which faces were asked, and which of them have it: a bit for each.
++    faces: Vec<(u64, u64)>,
++    /// Whether no face has it, once every face was asked.
++    nobody: Option<bool>,
++}
++
++impl Coverage {
++    pub(crate) fn clear(&mut self) {
++        self.faces.clear();
++        self.letters.clear();
++    }
++
++    /// How many letters answers are kept for.
++    pub(crate) fn letters(&self) -> usize {
++        self.letters.len()
++    }
++
++    /// The answers about `letter`, made room for.
++    fn answers(&mut self, letter: Letter) -> &mut Answers {
++        if self.letters.len() >= MOST_LETTERS && !self.letters.contains_key(&letter) {
++            self.letters.clear();
++        }
++        self.letters.entry(letter).or_default()
++    }
++
++    /// Whether `font` may draw `letter` ([`Font::maps`]), asked of it at
++    /// most once and each time it is asked counted in `probes`.
++    fn has(&mut self, font: &Font, letter: Letter, probes: &mut u64) -> bool {
++        let next = self.faces.len();
++        let face = *self.faces.entry(font.id()).or_insert(next);
++        let (word, bit) = (face / 64, 1 << (face % 64));
++        let answers = self.answers(letter);
++        if answers.faces.len() <= word {
++            answers.faces.resize(word + 1, (0, 0));
++        }
++        let (asked, has) = &mut answers.faces[word];
++        if *asked & bit == 0 {
++            *probes += 1;
++            *asked |= bit;
++            if font.maps(letter) {
++                *has |= bit;
++            }
++        }
++        *has & bit != 0
++    }
++
++    /// Whether it is known that no face has `letter`.
++    fn nobody_has(&self, letter: Letter) -> bool {
++        self.letters
++            .get(&letter)
++            .is_some_and(|answers| answers.nobody == Some(true))
++    }
++
++    /// Learn whether any face of `font_system` has `letter`, asking those
++    /// not asked yet until one has. O(1) once it is known, and until then
++    /// O(faces).
++    fn ask_every_face(
++        font_system: &mut FontSystem,
++        letter: Letter,
++        weight: fontdb::Weight,
++        probes: &mut u64,
++    ) {
++        let answers = font_system.shape_buffer.coverage.answers(letter);
++        if answers.nobody.is_some() {
++            return;
++        }
++        if answers.faces.iter().any(|(_, has)| *has != 0) {
++            answers.nobody = Some(false);
++            return;
++        }
++        let ids: Vec<fontdb::ID> = font_system.db().faces().map(|face| face.id).collect();
++        let nobody = !ids.into_iter().any(|id| {
++            font_system
++                .get_font(id, weight)
++                .is_some_and(|font| font_system.shape_buffer.coverage.has(&font, letter, probes))
++        });
++        font_system.shape_buffer.coverage.answers(letter).nobody = Some(nobody);
++    }
++}
++
++/// What a face must have to draw one missing cluster: a letter of each
++/// set. With no set, nothing is known, and every face may draw it.
++pub(crate) struct Need(Vec<Vec<Letter>>);
++
++impl Need {
++    /// Whether `font` may draw the cluster.
++    pub(crate) fn may_be_met(&self, coverage: &mut Coverage, font: &Font, probes: &mut u64) -> bool {
++        self.0
++            .iter()
++            .all(|set| set.iter().any(|&letter| coverage.has(font, letter, probes)))
++    }
++
++    /// Whether it is known that no face draws the cluster: of one set, no
++    /// face has any letter.
++    fn is_hopeless(&self, coverage: &Coverage) -> bool {
++        self.0
++            .iter()
++            .any(|set| set.iter().all(|&letter| coverage.nobody_has(letter)))
++    }
++
++    /// Learn whether any face has what the cluster needs, so that
++    /// [`Self::is_hopeless`] answers it from then on.
++    pub(crate) fn settle(&self, font_system: &mut FontSystem, weight: fontdb::Weight, probes: &mut u64) {
++        for &letter in self.0.iter().flatten() {
++            Coverage::ask_every_face(font_system, letter, weight, probes);
++        }
++    }
++
++    /// What `cluster` ([`cluster`]) needs, in text that runs right to left
++    /// if `rtl`.
++    #[cfg(feature = "swash")]
++    fn of(cluster: &str, rtl: bool) -> Self {
++        letters::need(cluster, rtl).map_or(Self(Vec::new()), Self)
++    }
++
++    /// Without `swash`'s character data nothing is told of a cluster.
++    #[cfg(not(feature = "swash"))]
++    fn of(_cluster: &str, _rtl: bool) -> Self {
++        Self(Vec::new())
++    }
++}
++
++/// What the clusters of `line`'s run `run` that start at `missing` need to
++/// be drawn, those known to be drawn by no face left out: with none left,
++/// no further face changes the run.
++///
++/// O(missing), and one analysis for each cluster that differs from those
++/// before it.
++pub(crate) fn needs(
++    coverage: &Coverage,
++    line: &str,
++    run: Range<usize>,
++    missing: &[usize],
++    rtl: bool,
++) -> Vec<Need> {
++    let mut seen: HashMap<&str, ()> = HashMap::default();
++    let mut needs = Vec::new();
++    for &at in missing {
++        let text = if at < run.start {
++            None
++        } else {
++            line.get(at..run.end)
++        };
++        let Some(text) = text.filter(|text| !text.is_empty()) else {
++            // Not a place shaping gives a cluster: nothing is known of it.
++            return vec![Need(Vec::new())];
++        };
++        let cluster = cluster(text);
++        if seen.insert(cluster, ()).is_none() {
++            needs.push(Need::of(cluster, rtl));
++        }
++    }
++    needs.retain(|need| !need.is_hopeless(coverage));
++    needs
++}
++
++/// The start of `text` up to where its first character's cluster ends at
++/// the latest: that character, the marks and joiners after it, and the
++/// Hangul vowels and finals, which may compose with it or not. Marks with
++/// no character before them may be shaped with the one after them, which
++/// is taken in too; and so is a character too new to tell a mark by.
++#[cfg(feature = "swash")]
++fn cluster(text: &str) -> &str {
++    let mut alone = text.chars().next().is_some_and(letters::is_mark);
++    let mut follows = |c: char| {
++        letters::is_mark(c)
++            || letters::is_too_new(c)
++            || c == '\u{200D}'
++            || matches!(c, '\u{1160}'..='\u{11FF}')
++            || core::mem::take(&mut alone)
++    };
++    let end = text.char_indices().skip(1).find(|&(_, c)| !follows(c));
++    end.map_or(text, |(at, _)| &text[..at])
++}
++
++#[cfg(not(feature = "swash"))]
++fn cluster(text: &str) -> &str {
++    text
++}
++
++/// What a letter can be drawn through other than its own entry in a
++/// character map, as harfrust has it: the parts it decomposes to and the
++/// letters it composes to with the marks on it, the one it is mirrored
++/// to, and the few it is replaced by.
++#[cfg(feature = "swash")]
++mod letters {
++    use super::{Letter, Vec};
++    use crate::notdef::is_ignorable;
++    use alloc::vec;
++    use swash::text::{Category, Codepoint as _};
++
++    /// Most characters of a cluster that is analyzed; of a longer one
++    /// nothing is known.
++    const LONGEST: usize = 16;
++
++    /// Compositions `swash`'s tables lack and harfrust makes, or passes
++    /// through: a first part, a second and what they make. Those newer
++    /// than Unicode 13, then those that normalization never composes.
++    #[rustfmt::skip]
++    const COMPOSED: [(char, char, char); 24] = [
++        ('\u{105D2}', '\u{307}', '\u{105C9}'), ('\u{105DA}', '\u{307}', '\u{105E4}'),
++        ('\u{11382}', '\u{113C9}', '\u{11383}'), ('\u{11384}', '\u{113BB}', '\u{11385}'),
++        ('\u{1138B}', '\u{113C2}', '\u{1138E}'), ('\u{11390}', '\u{113C9}', '\u{11391}'),
++        ('\u{113C2}', '\u{113C2}', '\u{113C5}'), ('\u{113C2}', '\u{113B8}', '\u{113C7}'),
++        ('\u{113C2}', '\u{113C9}', '\u{113C8}'), ('\u{1611E}', '\u{1611E}', '\u{16121}'),
++        ('\u{1611E}', '\u{16129}', '\u{16122}'), ('\u{1611E}', '\u{1611F}', '\u{16123}'),
++        ('\u{16129}', '\u{1611F}', '\u{16124}'), ('\u{1611E}', '\u{16120}', '\u{16125}'),
++        ('\u{16121}', '\u{1611F}', '\u{16126}'), ('\u{16122}', '\u{1611F}', '\u{16127}'),
++        ('\u{16121}', '\u{16120}', '\u{16128}'), ('\u{16D67}', '\u{16D67}', '\u{16D68}'),
++        ('\u{16D63}', '\u{16D67}', '\u{16D69}'), ('\u{16D69}', '\u{16D67}', '\u{16D6A}'),
++        ('\u{9AF}', '\u{9BC}', '\u{9DF}'),
++        ('\u{1D158}', '\u{1D165}', '\u{1D15F}'), ('\u{1D1B9}', '\u{1D165}', '\u{1D1BB}'),
++        ('\u{1D1BA}', '\u{1D165}', '\u{1D1BC}'),
++    ];
++
++    pub(super) fn is_mark(c: char) -> bool {
++        matches!(
++            c.category(),
++            Category::NonspacingMark | Category::SpacingMark | Category::EnclosingMark
++        )
++    }
++
++    /// Whether `swash` has no category for `c`, which it says as `Other`,
++    /// where harfrust, whose tables are newer, may have it for a mark: it
++    /// is assigned after Unicode 13. The ideographs are none, nor is
++    /// anything from U+1F000 on, pictures and ideographs again.
++    pub(super) fn is_too_new(c: char) -> bool {
++        c < '\u{1F000}'
++            && !matches!(c, '\u{3400}'..='\u{9FFF}')
++            && c.category() == Category::Other
++    }
++
++    fn is_variation_selector(c: char) -> bool {
++        matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
++    }
++
++    /// The canonical composition of `a` and `b`.
++    ///
++    /// A Hangul syllable is made here: `swash` 0.2.10 makes an invalid
++    /// `char` of some pairs of jamo.
++    fn compose(a: char, b: char) -> Option<char> {
++        let (first, second) = (u32::from(a), u32::from(b));
++        match (first, second) {
++            (0x1100..=0x1112, 0x1161..=0x1175) => {
++                char::from_u32(0xAC00 + ((first - 0x1100) * 21 + (second - 0x1161)) * 28)
++            }
++            (0xAC00..=0xD7A3, 0x11A8..=0x11C2) if (first - 0xAC00) % 28 == 0 => {
++                char::from_u32(first + second - 0x11A7)
++            }
++            (_, 0x1100..=0x11FF) => None,
++            _ => COMPOSED
++                .iter()
++                .find(|row| (row.0, row.1) == (a, b))
++                .map(|row| row.2)
++                .or_else(|| char::compose(a, b)),
++        }
++    }
++
++    /// The full canonical decomposition of `c`, added to `parts`.
++    fn decompose(c: char, parts: &mut Vec<char>) {
++        match COMPOSED.iter().find(|row| row.2 == c) {
++            Some(&(a, b, _)) => {
++                decompose(a, parts);
++                decompose(b, parts);
++            }
++            None => parts.extend(c.decompose()),
++        }
++    }
++
++    fn add(set: &mut Vec<char>, c: char) {
++        if !set.contains(&c) {
++            set.push(c);
++        }
++    }
++
++    /// What a face must have to draw `cluster`, a letter of each set, or
++    /// `None` where nothing is known.
++    ///
++    /// The first character is needed: itself, its first part, one it
++    /// composes to, or one it is replaced by. So is each mark right after
++    /// it that takes part in no composition, for a cluster with any glyph
++    /// missing is missing. What a face lacks beyond that is for its
++    /// shaping to say. Nothing is known with a character in it that may be
++    /// a mark and may be none ([`is_too_new`]).
++    pub(super) fn need(cluster: &str, rtl: bool) -> Option<Vec<Vec<Letter>>> {
++        let chars: Vec<char> = cluster.chars().take(LONGEST + 1).collect();
++        let first = *chars.first()?;
++        if chars.len() > LONGEST || is_ignorable(first) || chars[1..].iter().any(|&c| is_too_new(c)) {
++            return None;
++        }
++
++        let parts_of = |c: char| {
++            let mut parts = Vec::new();
++            decompose(c, &mut parts);
++            parts
++        };
++        // A character is mirrored before it is composed with its marks.
++        let mirrored = |c: char| if rtl { mirrors(c) } else { Vec::new() };
++        let mut all = Vec::new();
++        for c in chars.iter().flat_map(|&c| [vec![c], mirrored(c)].concat()) {
++            add(&mut all, c);
++            for part in parts_of(c) {
++                add(&mut all, part);
++            }
++        }
++        // Every composition of any two of them, and what takes part in one.
++        let (mut made, mut used) = (Vec::new(), Vec::new());
++        let mut next = 0;
++        while next < all.len() {
++            for other in 0..=next {
++                for (a, b) in [(all[next], all[other]), (all[other], all[next])] {
++                    if let Some(c) = compose(a, b) {
++                        add(&mut all, c);
++                        add(&mut made, c);
++                        used.extend([a, b]);
++                    }
++                }
++            }
++            next += 1;
++        }
++
++        let mut base = Vec::new();
++        for c in [vec![first], mirrored(first)].concat() {
++            add(&mut base, c);
++            add(&mut base, parts_of(c)[0]);
++        }
++        for c in made.into_iter().chain(stand_ins(first)) {
++            add(&mut base, c);
++        }
++        let is_thai = |c: char| matches!(c, '\u{E00}'..='\u{E7F}');
++        let thai = is_thai(first);
++        let hebrew = matches!(first, '\u{590}'..='\u{5FF}' | '\u{FB1D}'..='\u{FB4F}');
++        let marked = chars.len() > 1 || is_mark(first);
++        // A mark moves these to the forms old fonts have for them.
++        if thai && marked {
++            base.extend(('\u{F700}'..='\u{F71A}').chain('\u{F884}'..='\u{F89E}'));
++        }
++        // And these have forms that are parts of one another, which
++        // normalization never composes.
++        if hebrew && (marked || parts_of(first).len() > 1) {
++            base.extend('\u{FB1D}'..='\u{FB4F}');
++        }
++
++        let selected = |at: usize| {
++            let selector = chars.get(at + 1).copied().filter(|&c| is_variation_selector(c));
++            selector.map(|selector| (chars[at], Some(selector)))
++        };
++        let letters = |set: Vec<char>, at: usize| -> Vec<Letter> {
++            set.into_iter().map(|c| (c, None)).chain(selected(at)).collect()
++        };
++        let mut sets = vec![letters(base, 0)];
++        let in_cluster = |&(_, &c): &(usize, &char)| is_mark(c) || c == '\u{200D}';
++        for (at, &mark) in chars.iter().enumerate().skip(1).take_while(in_cluster) {
++            let parts = parts_of(mark);
++            let composes = used.contains(&mark) || parts.iter().any(|part| used.contains(part));
++            // A Thai mark is moved to such a form on any base.
++            let other_form = thai || hebrew || is_thai(mark);
++            if is_mark(mark) && !is_ignorable(mark) && !composes && !other_form {
++                let mut set = vec![mark];
++                add(&mut set, parts[0]);
++                sets.push(letters(set, at));
++            }
++        }
++        Some(sets)
++    }
++
++    /// What harfrust draws for `c` where a face lacks it.
++    fn stand_ins(c: char) -> Vec<char> {
++        match c {
++            '\t' | '\u{A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}' => vec![' '],
++            '\u{2011}' => vec!['\u{2010}'],
++            '\u{E33}' => vec!['\u{E4D}'],
++            '\u{EB3}' => vec!['\u{ECD}'],
++            _ => Vec::new(),
++        }
++    }
++
++    /// What harfrust may draw `c` as in text that runs right to left.
++    fn mirrors(c: char) -> Vec<char> {
++        let mut mirrors: Vec<char> = c.mirror().into_iter().collect();
++        if matches!(c, '\u{2E55}'..='\u{2E5C}') {
++            // Newer than `swash`'s tables, and each other's mirror.
++            mirrors.extend('\u{2E55}'..='\u{2E5C}');
++        }
++        mirrors
++    }
++}
 --- a/src/font/fallback/mod.rs
 +++ b/src/font/fallback/mod.rs
 @@ -269,6 +269,19 @@
          &mut self.font_system.shape_buffer
      }
  
-+    /// MANDALA PATCH: the font system the iterator walks, for a question
-+    /// of every face (`shape::drawn_by_no_face`) asked between two steps.
++    /// MANDALA PATCH: the font system the iterator walks, for the
++    /// questions asked of its faces (`coverage`) between two steps.
 +    pub(crate) fn font_system(&mut self) -> &mut FontSystem {
 +        self.font_system
 +    }
@@ -157,6 +599,71 @@
      fn face_contains_family(&self, id: fontdb::ID, family_name: &str) -> bool {
          self.font_system
              .db()
+--- a/src/font/mod.rs
++++ b/src/font/mod.rs
+@@ -2,6 +2,7 @@
+ 
+ use harfrust::Shaper;
+ use linebender_resource_handle::{Blob, FontData};
++use skrifa::raw::tables::cmap::{CmapSubtable, MapVariant, PlatformId};
+ use skrifa::raw::{ReadError, TableProvider as _};
+ use skrifa::{metrics::Metrics, prelude::*};
+ // re-export skrifa
+@@ -90,6 +91,54 @@
+         self.data.data.data()
+     }
+ 
++    /// MANDALA PATCH (V1-B76, #456): the font's tables.
++    pub(crate) fn font_ref(&self) -> Option<FontRef<'_>> {
++        FontRef::from_index(self.data(), self.data.index).ok()
++    }
++
++    /// MANDALA PATCH (V1-B76, #456): whether the face's character map may
++    /// give `letter` a glyph when harfrust reads it, and `false` only when
++    /// it surely gives none (`coverage`): harfrust reads one subtable, and
++    /// this answers for any of them.
++    ///
++    /// A few searches in a sorted table, and no shaping.
++    pub(crate) fn maps(&self, (c, selector): (char, Option<char>)) -> bool {
++        const MISSING: GlyphId = GlyphId::new(0);
++        let c = u32::from(c);
++        let Some(Ok(cmap)) = self.font_ref().map(|font| font.cmap()) else {
++            return false;
++        };
++        // Whether a subtable keyed by Unicode was read. harfrust reads a
++        // Mac Roman one only where there is none, through a table of its
++        // own, so then nothing is known past ASCII.
++        let mut unicode = false;
++        for record in cmap.encoding_records() {
++            let Ok(subtable) = record.subtable(cmap.offset_data()) else {
++                continue;
++            };
++            if let CmapSubtable::Format14(variants) = &subtable {
++                let variant = selector.and_then(|selector| variants.map_variant(c, selector));
++                if matches!(variant, Some(MapVariant::Variant(glyph)) if glyph != MISSING) {
++                    return true;
++                }
++                continue;
++            }
++            let maps = |c: u32| subtable.map_codepoint(c).is_some_and(|glyph| glyph != MISSING);
++            let kind = (record.platform_id(), record.encoding_id());
++            // A symbol font holds its characters at U+F000 and up.
++            if maps(c) || (kind == (PlatformId::Windows, 0) && c <= 0xFF && maps(0xF000 + c)) {
++                return true;
++            }
++            let read = !matches!(subtable, CmapSubtable::Format2(_) | CmapSubtable::Format8(_));
++            unicode |= read
++                && matches!(
++                    kind,
++                    (PlatformId::Windows, 0 | 1 | 10) | (PlatformId::Unicode, 0..=4 | 6)
++                );
++        }
++        !unicode && c > 0x7F
++    }
++
+     pub fn shaper(&self) -> &harfrust::Shaper<'_> {
+         self.harfrust.borrow_dependent()
+     }
 --- a/src/font/system.rs
 +++ b/src/font/system.rs
 @@ -25,12 +25,21 @@
@@ -306,7 +813,7 @@
      pub fn db_mut(&mut self) -> &mut fontdb::Database {
          self.font_matches_cache.clear();
 +        // MANDALA PATCH: which faces draw a code point may change with it.
-+        self.shape_buffer.undrawn.clear();
++        self.shape_buffer.coverage.clear();
          &mut self.db
      }
  
@@ -326,7 +833,7 @@
 +    /// kept match list is dropped.
 +    pub fn set_face_ranks(&mut self, ranks: impl IntoIterator<Item = (fontdb::ID, u32)>) {
 +        self.font_matches_cache.clear();
-+        self.shape_buffer.undrawn.clear();
++        self.shape_buffer.coverage.clear();
 +        self.face_ranks = ranks.into_iter().collect();
 +        let held = |id: &fontdb::ID| self.db.face(*id).is_some();
 +        self.font_cache.retain(|(id, _), _| held(id));
@@ -393,7 +900,7 @@
 +            self.font_cache
 +                .retain(|(id, _), font| font.is_some() || !read.contains(id));
 +            self.font_matches_cache.clear();
-+            self.shape_buffer.undrawn.clear();
++            self.shape_buffer.coverage.clear();
 +        }
 +        read
 +    }
@@ -455,9 +962,196 @@
                          font_match_keys.insert(0, match_key);
                      } else {
                          log::error!("Could not get face from db, that should've been there.");
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -109,6 +109,11 @@
+ pub use self::glyph_cache::*;
+ mod glyph_cache;
+ 
++// MANDALA PATCH (V1-B76, #456).
++mod coverage;
++// MANDALA PATCH (V1-B76.6, #456).
++mod notdef;
++
+ pub use self::cursor::*;
+ mod cursor;
+ 
+--- /dev/null
++++ b/src/notdef.rs
+@@ -0,0 +1,170 @@
++// SPDX-License-Identifier: MIT OR Apache-2.0
++
++//! MANDALA PATCH (V1-B76.6, #456). A letter no face has is seen.
++//!
++//! The published shaper leaves such a letter as glyph 0 of the run's first
++//! face. Most faces draw a box for it, but some draw nothing, and then the
++//! letter is a gap, or not even that, and the text seems to be gone. There
++//! the default face's box is laid in its place, at that face's advance. A
++//! face with a box of its own keeps it, and a character that is meant not
++//! to be seen ([`is_seen`]) stays as it was shaped.
++
++use core::ops::Range;
++
++use alloc::sync::Arc;
++use skrifa::outline::{DrawSettings, OutlinePen};
++use skrifa::prelude::*;
++
++use crate::fallback::FontFallbackIter;
++use crate::shape::{override_fake_italic, ShapeGlyph};
++use crate::{AttrsList, Family, Font, FontSystem};
++
++/// Whether harfrust draws nothing for `c` where a face lacks it.
++pub(crate) fn is_ignorable(c: char) -> bool {
++    matches!(c, '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{17B4}'..='\u{17B5}' | '\u{180B}'..='\u{180F}'
++        | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}'
++        | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFF0}'..='\u{FFF8}'
++        | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}')
++}
++
++/// Whether a reader is to see `c`: not a space, a control character, a
++/// joiner, a variation selector or another default ignorable, and not one
++/// of the fillers and format controls that harfrust does not hide.
++fn is_seen(c: char) -> bool {
++    !(is_ignorable(c)
++        || c.is_control()
++        || c.is_whitespace()
++        || matches!(c, '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}' | '\u{2800}'
++            | '\u{FFF9}'..='\u{FFFB}' | '\u{13430}'..='\u{13440}' | '\u{1BCA0}'..='\u{1BCA3}'))
++}
++
++/// Whether an outline holds an area.
++#[derive(Default)]
++struct Extent(Option<[f32; 4]>);
++
++impl Extent {
++    fn add(&mut self, x: f32, y: f32) {
++        let [left, bottom, right, top] = self.0.unwrap_or([x, y, x, y]);
++        self.0 = Some([left.min(x), bottom.min(y), right.max(x), top.max(y)]);
++    }
++
++    fn is_area(&self) -> bool {
++        self.0.is_some_and(|[left, bottom, right, top]| right > left && top > bottom)
++    }
++}
++
++impl OutlinePen for Extent {
++    fn move_to(&mut self, x: f32, y: f32) {
++        self.add(x, y);
++    }
++    fn line_to(&mut self, x: f32, y: f32) {
++        self.add(x, y);
++    }
++    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
++        self.add(cx, cy);
++        self.add(x, y);
++    }
++    fn curve_to(&mut self, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
++        self.add(ax, ay);
++        self.add(bx, by);
++        self.add(x, y);
++    }
++    fn close(&mut self) {}
++}
++
++/// The advance of `font`'s glyph 0 in em at `weight`, as harfrust gives
++/// it, or `None` where the glyph draws nothing.
++fn advance_drawn(font: &Font, weight: fontdb::Weight) -> Option<f32> {
++    const MISSING: GlyphId = GlyphId::new(0);
++    let font_ref = font.font_ref()?;
++    let location = font_ref.axes().location([(Tag::new(b"wght"), f32::from(weight.0))]);
++    let drawn = font_ref.outline_glyphs().get(MISSING).is_some_and(|outline| {
++        let mut extent = Extent::default();
++        let settings = DrawSettings::unhinted(Size::unscaled(), &location);
++        outline.draw(settings, &mut extent).is_ok() && extent.is_area()
++    }) || font_ref.color_glyphs().get(MISSING).is_some()
++        || font_ref.bitmap_strikes().glyph_for_size(Size::unscaled(), MISSING).is_some();
++    let advance = font_ref.glyph_metrics(Size::unscaled(), &location).advance_width(MISSING)?;
++    // harfrust's advances are whole font units.
++    drawn.then(|| advance.round() / f32::from(font.metrics().units_per_em))
++}
++
++/// The face every generic family names, for the style the run has.
++fn default_face(font_system: &mut FontSystem, attrs_list: &AttrsList, at: usize) -> Option<Arc<Font>> {
++    let attrs = attrs_list.get_span(at).family(Family::SansSerif);
++    let fonts = font_system.get_font_matches(&attrs);
++    FontFallbackIter::new(font_system, &fonts, &[&Family::SansSerif], &[], "", attrs.weight).next()
++}
++
++/// Lay the default face's box for each letter of the shaped run `glyphs`
++/// that no face drew, where the face that lacks it draws nothing for it.
++///
++/// A box stays glyph 0, so whoever counts the letters no face has still
++/// finds it. Nothing is laid where the default face draws no box either.
++/// A run with no such letter costs one look at each of its glyphs.
++pub(crate) fn box_unseen(
++    glyphs: &mut [ShapeGlyph],
++    font_system: &mut FontSystem,
++    line: &str,
++    attrs_list: &AttrsList,
++    run: Range<usize>,
++) {
++    let Some(first) = glyphs.iter().find(|glyph| glyph.glyph_id == 0) else {
++        return;
++    };
++    // The letters left are the run's first face's, but for a round of the
++    // published merge, so the last answer is the one wanted.
++    let weight = attrs_list.get_span(run.start).weight;
++    let draws = |font_system: &mut FontSystem, id| {
++        font_system.get_font(id, weight).is_none_or(|font| advance_drawn(&font, weight).is_some())
++    };
++    let mut asked = (first.font_id, draws(font_system, first.font_id));
++    let mut default = None;
++
++    let mut next = 0;
++    while next < glyphs.len() {
++        let cluster = glyphs[next].start..glyphs[next].end;
++        let len = glyphs[next..].iter().take_while(|glyph| glyph.start == cluster.start).count();
++        let of_cluster = &mut glyphs[next..next + len];
++        next += len;
++        if of_cluster.iter().all(|glyph| glyph.glyph_id != 0) {
++            continue;
++        }
++        // A box for each missing character that is to be seen. A control
++        // character or a filler is a missing glyph too, and is not.
++        let missing = of_cluster.iter().filter(|glyph| glyph.glyph_id == 0).count();
++        let text = line.get(cluster).unwrap_or_default();
++        let hidden = text.chars().filter(|&c| !is_seen(c) && !is_ignorable(c) && !c.is_whitespace());
++        let seen = missing
++            .saturating_sub(hidden.count())
++            .min(text.chars().filter(|&c| is_seen(c)).count());
++        for glyph in of_cluster.iter_mut().filter(|glyph| glyph.glyph_id == 0).take(seen) {
++            if asked.0 != glyph.font_id {
++                asked = (glyph.font_id, draws(font_system, glyph.font_id));
++            }
++            if asked.1 {
++                continue;
++            }
++            let found = default.get_or_insert_with(|| {
++                let font = default_face(font_system, attrs_list, run.start)?;
++                let advance = advance_drawn(&font, weight)?;
++                Some((font, advance))
++            });
++            let Some((font, advance)) = found else {
++                return;
++            };
++            let attrs = attrs_list.get_span(glyph.start);
++            let metrics = font.metrics();
++            let em = f32::from(metrics.units_per_em);
++            glyph.font_id = font.id();
++            glyph.font_monospace_em_width = font.monospace_em_width();
++            glyph.ascent = metrics.ascent / em;
++            glyph.descent = -metrics.descent / em;
++            glyph.x_advance = *advance + attrs.letter_spacing_opt.map_or(0.0, |spacing| spacing.0);
++            glyph.y_advance = 0.0;
++            glyph.x_offset = 0.0;
++            glyph.y_offset = 0.0;
++            glyph.cache_key_flags = override_fake_italic(attrs.cache_key_flags, font, &attrs);
++        }
++    }
++}
 --- a/src/shape.rs
 +++ b/src/shape.rs
-@@ -1,10 +1,61 @@
+@@ -1,10 +1,67 @@
  // SPDX-License-Identifier: MIT OR Apache-2.0
  
 +//! MANDALA PATCH (V1-B14, #304). Shaping as published in cosmic-text
@@ -479,15 +1173,20 @@
 +//!   shapings, bytes shaped, fallback rounds and merge steps, per
 +//!   thread, so a caller can show cost growing with its input without
 +//!   timing anything.
-+//! - **A code point no face draws is found once per font system**
-+//!   ([`drawn_by_no_face`]). The published loop tries every face of the
-+//!   font system before it gives a missing glyph up, shaping the whole
-+//!   run in each, and it did so at every shaping of a run that holds
-+//!   one. The loop here stops as soon as every glyph still missing is a
-+//!   cluster of one code point that no face draws, which is asked of
-+//!   every face once per code point, direction and weight, and kept in
-+//!   the font system's shape buffer ([`ShapeBuffer`]) until its
-+//!   database changes.
++//! - **A face that cannot add to a run does not shape it** (`coverage`,
++//!   V1-B76, #456). The published loop shapes the whole run in every face
++//!   of the font system until no glyph is missing, and for a letter no
++//!   face has, in all of them, at every shaping of a run that holds one.
++//!   The loop here asks each face's character map first whether it has
++//!   what a cluster still missing needs, each letter of each face once,
++//!   and keeps the answers in the font system's shape buffer
++//!   ([`ShapeBuffer`]) until its faces change. A face whose map rules
++//!   every such cluster out is passed over, and the loop stops when it is
++//!   known that no face draws any of them.
++//! - **A letter no face has is seen** ([`notdef`](crate::notdef),
++//!   V1-B76.6, #456). Where the face a missing letter is left in draws
++//!   nothing for it, the published shaper leaves a gap or nothing at all.
++//!   Here the default face's box is laid, at its advance.
 +//! - **A line can take another's shaping at other sizes**
 +//!   ([`ShapeLine::with_sizes_of`], [`BufferLine::adopt_shape`](crate::BufferLine::adopt_shape)), so a
 +//!   text rescaled is laid out again without being shaped again.
@@ -508,11 +1207,12 @@
 +//!   they are the ones the published walks do not pass over.
 +//! - **The published merge stays selectable per thread**
 +//!   ([`set_reference_merge`]), so a test can hold the linear merge, and
-+//!   the early stop, to the same glyphs and see the counted work they
-+//!   removed. With it on, neither is used.
++//!   the faces passed over, to the same glyphs and see the counted work
++//!   they removed. With it on, neither is used.
 +
  #![allow(clippy::too_many_arguments)]
  
++use crate::coverage;
  use crate::fallback::FontFallbackIter;
  use crate::{
 -    math, Align, Attrs, AttrsList, CacheKeyFlags, Color, DecorationMetrics, DecorationSpan,
@@ -520,7 +1220,7 @@
      Ellipsize, EllipsizeHeightLimit, Family, Font, FontSystem, GlyphDecorationData, Hinting,
      LayoutGlyph, LayoutLine, Metrics, Wrap,
  };
-@@ -83,6 +134,137 @@
+@@ -83,6 +140,144 @@
  
  const NUM_SHAPE_PLANS: usize = 6;
  
@@ -535,23 +1235,27 @@
 +#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 +pub struct ShapeWork {
 +    /// Text shaped by harfrust: one per run shaped in one face,
-+    /// fallback faces and probes included.
++    /// fallback faces included.
 +    pub shapes: u64,
 +    /// The bytes of text those shapings were handed.
 +    pub bytes_shaped: u64,
 +    /// Fallback faces a run was shaped in after its first face, because
 +    /// the faces before them left some of its glyphs missing.
 +    pub fallback_rounds: u64,
++    /// Fallback faces taken for a run in their order, whether it was then
++    /// shaped in them (`fallback_rounds`) or they were passed over as
++    /// having nothing it lacks (`coverage`).
++    pub fallback_faces: u64,
 +    /// Steps of the fallback merge: each glyph it visits or moves and
 +    /// each byte of a cluster it clears. A merge round over a run of
 +    /// `n` bytes and `g` glyphs costs O(n + g) of them here; the
 +    /// published merge ([`set_reference_merge`]) counts each comparison
 +    /// of its scans and each element its removes and inserts shift.
 +    pub merge_steps: u64,
-+    /// One-code-point shapings that asked whether any face draws a code
-+    /// point ([`drawn_by_no_face`]): at most one per face, per code point,
-+    /// direction and weight, per font system. Counted in
-+    /// [`shapes`](Self::shapes) too.
++    /// Questions to a face's character map whether it has a letter
++    /// (`coverage`), none of them a shaping: at most one per letter and
++    /// face while the font system's faces stay the same and it keeps the
++    /// answers.
 +    pub coverage_probes: u64,
 +    /// Runs with a glyph neither the span's own face nor the fallback
 +    /// lists hold, looked for in every other face, whether one drew it or
@@ -574,6 +1278,7 @@
 +            shapes: self.shapes - before.shapes,
 +            bytes_shaped: self.bytes_shaped - before.bytes_shaped,
 +            fallback_rounds: self.fallback_rounds - before.fallback_rounds,
++            fallback_faces: self.fallback_faces - before.fallback_faces,
 +            merge_steps: self.merge_steps - before.merge_steps,
 +            coverage_probes: self.coverage_probes - before.coverage_probes,
 +            last_pass: self.last_pass - before.last_pass,
@@ -586,6 +1291,7 @@
 +        self.shapes += other.shapes;
 +        self.bytes_shaped += other.bytes_shaped;
 +        self.fallback_rounds += other.fallback_rounds;
++        self.fallback_faces += other.fallback_faces;
 +        self.merge_steps += other.merge_steps;
 +        self.coverage_probes += other.coverage_probes;
 +        self.last_pass += other.last_pass;
@@ -601,6 +1307,7 @@
 +            shapes: 0,
 +            bytes_shaped: 0,
 +            fallback_rounds: 0,
++            fallback_faces: 0,
 +            merge_steps: 0,
 +            coverage_probes: 0,
 +            last_pass: 0,
@@ -658,17 +1365,15 @@
  /// A set of buffers containing allocations for shaped text.
  #[derive(Default)]
  pub struct ShapeBuffer {
-@@ -108,6 +290,28 @@
+@@ -108,6 +303,26 @@
  
      /// Buffer for sets of layout glyphs.
      glyph_sets: Vec<Vec<LayoutGlyph>>,
 +
-+    /// MANDALA PATCH: whether any face of the font system draws a code
-+    /// point, by code point, direction (right to left) and weight
-+    /// ([`drawn_by_no_face`]): `true` for one that none draws. Cleared
-+    /// when the font system's database is handed out to change
-+    /// ([`FontSystem::db_mut`]).
-+    pub(crate) undrawn: crate::HashMap<(char, bool, u16), bool>,
++    /// MANDALA PATCH (V1-B76, #456): which faces of the font system have
++    /// which letters. The font system clears it when its faces may have
++    /// changed.
++    pub(crate) coverage: crate::coverage::Coverage,
 +}
 +
 +impl ShapeBuffer {
@@ -687,7 +1392,7 @@
  }
  
  impl fmt::Debug for ShapeBuffer {
-@@ -127,6 +331,12 @@
+@@ -127,6 +342,12 @@
      span_rtl: bool,
  ) -> Vec<usize> {
      let run = &line[start_run..end_run];
@@ -700,7 +1405,7 @@
  
      let font_scale = font.metrics().units_per_em as f32;
      let ascent = font.metrics().ascent / font_scale;
-@@ -271,6 +481,500 @@
+@@ -271,6 +492,400 @@
      missing
  }
  
@@ -964,8 +1669,8 @@
 +
 +/// MANDALA PATCH: entry points to the patched fallback's decisions, for
 +/// the tests that need each of its guards (baumhard's
-+/// `font::tests::shape_work_tests`): one merge round, and the early stop's
-+/// question, on glyphs a test builds. Not API.
++/// `font::tests::shape_work_tests`): one merge round on glyphs a test
++/// builds, and whether a face is passed over. Not API.
 +#[doc(hidden)]
 +pub mod mandala_test_hooks {
 +    use super::*;
@@ -996,24 +1701,31 @@
 +        *missing = merge.list();
 +    }
 +
-+    /// Whether the patched loop stops before another fallback face
-+    /// ([`only_undrawn`]), for a run of `line`'s bytes `start..end` whose
-+    /// glyphs are `glyphs` and whose missing glyphs start at `missing`,
-+    /// with `font_system`'s faces.
-+    pub fn stops_early(
++    /// Whether the patched loop passes over the face `id` for a run of
++    /// `line`'s bytes `start..end` whose missing glyphs start at
++    /// `missing`, as its character map rules each of them out
++    /// (`coverage`). `None` when the face cannot be read.
++    pub fn passes_over(
 +        font_system: &mut FontSystem,
-+        glyphs: &[ShapeGlyph],
-+        missing: &[usize],
++        id: fontdb::ID,
 +        line: &str,
 +        start: usize,
 +        end: usize,
++        missing: &[usize],
 +        rtl: bool,
 +        weight: fontdb::Weight,
-+    ) -> bool {
-+        let merge = FallbackMerge::new(start, end, missing);
-+        let mut work = ShapeWork::default();
-+        let mut font_iter = FontFallbackIter::new(font_system, &[], &[], &[], line, weight);
-+        only_undrawn(&mut font_iter, &merge, glyphs, line, rtl, weight, &mut work)
++    ) -> Option<bool> {
++        let font = font_system.get_font(id, weight)?;
++        let coverage = &mut font_system.shape_buffer.coverage;
++        let needs = coverage::needs(coverage, line, start..end, missing, rtl);
++        let mut may = |need: &coverage::Need| need.may_be_met(coverage, &font, &mut 0);
++        Some(!needs.iter().any(&mut may))
++    }
++
++    /// How many letters `font_system` keeps its faces' answers about, and
++    /// the most it keeps.
++    pub fn letters_kept(font_system: &FontSystem) -> (usize, usize) {
++        (font_system.shape_buffer.coverage.letters(), coverage::MOST_LETTERS)
 +    }
 +}
 +
@@ -1091,117 +1803,10 @@
 +    }
 +}
 +
-+/// MANDALA PATCH: whether every glyph of `glyphs` (a run's, in `line`)
-+/// that is still missing (`merge`) is a cluster of one code point that no
-+/// face of the font system draws, in the run's direction and at its
-+/// weight ([`drawn_by_no_face`]). The published loop would try every face
-+/// left and keep each such glyph as it is, so the loop can stop.
-+///
-+/// `false` when some missing glyph is a cluster of several code points,
-+/// whose composition a face could draw though it draws none of them, and
-+/// when the missing list and the run's missing glyphs do not match one to
-+/// one (a case shaping does not make), so that only the published reasoning
-+/// decides those.
-+fn only_undrawn(
-+    font_iter: &mut FontFallbackIter<'_>,
-+    merge: &FallbackMerge,
-+    glyphs: &[ShapeGlyph],
-+    line: &str,
-+    rtl: bool,
-+    weight: fontdb::Weight,
-+    work: &mut ShapeWork,
-+) -> bool {
-+    if !merge.outside.is_empty() {
-+        return false;
-+    }
-+    let font_system = font_iter.font_system();
-+    let mut matched = 0;
-+    for glyph in glyphs {
-+        work.merge_steps += 1;
-+        if glyph.glyph_id != 0 || !merge.has(glyph.start) {
-+            continue;
-+        }
-+        matched += 1;
-+        let mut cluster = match line.get(glyph.start..glyph.end) {
-+            Some(cluster) => cluster.chars(),
-+            None => return false,
-+        };
-+        // The first glyph that some face may draw ends the question, so
-+        // a run of letters that fall back is asked about one of them.
-+        match (cluster.next(), cluster.next()) {
-+            (Some(ch), None) if drawn_by_no_face(font_system, ch, rtl, weight, work) => {}
-+            _ => return false,
-+        }
-+    }
-+    matched == merge.count
-+}
-+
-+/// MANDALA PATCH: whether no face of `font_system` draws `ch`: shaped
-+/// alone, in the given direction and at `weight`, every face gives it the
-+/// missing glyph. Asked of every face once per code point, direction and
-+/// weight, and kept ([`ShapeBuffer`]'s `undrawn`); each face asked is a
-+/// [`ShapeWork::coverage_probes`].
-+///
-+/// Shaping the code point, rather than reading each face's character map,
-+/// is what makes the answer the shaper's: a face can draw a code point its
-+/// map lacks (a decomposition it holds the parts of, a space it widens).
-+/// It is the same shaping of the code point, in each face, that a run's
-+/// fallback makes, but alone: with no font features, and its script and
-+/// language guessed from the code point, not the run's. Neither is part of
-+/// the key, and neither decides whether a face maps a code point at all:
-+/// a character-map miss is the missing glyph whatever the features, and
-+/// normalization decomposes a code point the same alone or in a run.
-+///
-+/// The kept answers are let go only when the faces may answer otherwise
-+/// ([`FontSystem::db_mut`], [`FontSystem::set_face_ranks`],
-+/// [`FontSystem::read_faces_again`]): they grow with the distinct code
-+/// points, directions and weights a process asks about, one small entry
-+/// each.
-+fn drawn_by_no_face(
-+    font_system: &mut FontSystem,
-+    ch: char,
-+    rtl: bool,
-+    weight: fontdb::Weight,
-+    work: &mut ShapeWork,
-+) -> bool {
-+    let key = (ch, rtl, weight.0);
-+    if let Some(&undrawn) = font_system.shape_buffer.undrawn.get(&key) {
-+        return undrawn;
-+    }
-+    let mut text = [0u8; 4];
-+    let text: &str = ch.encode_utf8(&mut text);
-+    let attrs_list = AttrsList::new(&Attrs::new().weight(weight));
-+    let ids: Vec<fontdb::ID> = font_system.db().faces().map(|face| face.id).collect();
-+    let mut undrawn = true;
-+    for id in ids {
-+        let Some(font) = font_system.get_font(id, weight) else {
-+            continue;
-+        };
-+        let mut glyphs = Vec::new();
-+        let missing = shape_fallback(
-+            &mut font_system.shape_buffer,
-+            &mut glyphs,
-+            &font,
-+            text,
-+            &attrs_list,
-+            0,
-+            text.len(),
-+            rtl,
-+        );
-+        work.coverage_probes += 1;
-+        if missing.is_empty() && !glyphs.is_empty() {
-+            undrawn = false;
-+            break;
-+        }
-+    }
-+    font_system.shape_buffer.undrawn.insert(key, undrawn);
-+    undrawn
-+}
-+
  fn shape_run(
      glyphs: &mut Vec<ShapeGlyph>,
      font_system: &mut FontSystem,
-@@ -304,6 +1008,7 @@
+@@ -304,6 +919,7 @@
      let fonts = font_system.get_font_matches(&attrs);
  
      let default_families = [&attrs.family];
@@ -1209,7 +1814,7 @@
      let mut font_iter = FontFallbackIter::new(
          font_system,
          &fonts,
-@@ -323,8 +1028,31 @@
+@@ -323,11 +939,52 @@
          )
      };
  
@@ -1224,6 +1829,10 @@
 +        .then(|| FallbackMerge::new(start_run, end_run, &missing));
 +    // MANDALA PATCH: whether glyphs are left that no face draws.
 +    let mut given_up = true;
++    // MANDALA PATCH: what a face must have to draw something still
++    // missing, and how many glyphs were missing when that was told.
++    let mut needs = Vec::new();
++    let mut told = usize::MAX;
 +    loop {
 +        let left = match &merge {
 +            Some(merge) => merge.count > 0,
@@ -1233,17 +1842,34 @@
 +            given_up = false;
 +            break;
 +        }
-+        // MANDALA PATCH: no face after this one can draw what is left.
-+        if let Some(merge) = &merge {
-+            let glyphs = &glyphs[glyph_start..];
-+            if only_undrawn(&mut font_iter, merge, glyphs, line, span_rtl, weight, &mut work) {
++        if let Some(merge) = merge.as_ref().filter(|merge| merge.count != told) {
++            told = merge.count;
++            let coverage = &font_iter.shape_caches().coverage;
++            needs = coverage::needs(coverage, line, start_run..end_run, &merge.list(), span_rtl);
++            // MANDALA PATCH: no face can draw what is left.
++            if needs.is_empty() {
 +                break;
 +            }
 +        }
          let Some(font) = font_iter.next() else {
++            for need in &needs {
++                need.settle(font_iter.font_system(), weight, &mut work.coverage_probes);
++            }
              break;
          };
-@@ -345,61 +1073,20 @@
++        work.fallback_faces += 1;
++        // MANDALA PATCH: a face that can draw none of it is not asked to.
++        if merge.is_some() {
++            let coverage = &mut font_iter.shape_caches().coverage;
++            let probes = &mut work.coverage_probes;
++            if !needs.iter().any(|need| need.may_be_met(coverage, &font, probes)) {
++                continue;
++            }
++        }
+ 
+         log::trace!(
+             "Evaluating fallback with font '{}'",
+@@ -345,61 +1002,20 @@
              end_run,
              span_rtl,
          );
@@ -1315,7 +1941,33 @@
      // Debug missing font fallbacks
      font_iter.check_missing(&line[start_run..end_run]);
  
-@@ -823,11 +1510,9 @@
+@@ -409,6 +1025,15 @@
+     }
+     */
+ 
++    // MANDALA PATCH (V1-B76.6, #456): a letter no face has is seen.
++    crate::notdef::box_unseen(
++        &mut glyphs[glyph_start..],
++        font_system,
++        line,
++        attrs_list,
++        start_run..end_run,
++    );
++
+     // Restore the scripts buffer.
+     font_system.shape_buffer.scripts = scripts;
+ }
+@@ -613,7 +1238,8 @@
+     );
+ }
+ 
+-fn override_fake_italic(
++// MANDALA PATCH (V1-B76.6, #456): published private; `notdef` asks it.
++pub(crate) fn override_fake_italic(
+     cache_key_flags: CacheKeyFlags,
+     font: &Font,
+     attrs: &Attrs,
+@@ -823,11 +1449,9 @@
  
          if is_simple_ascii && !word.is_empty() && {
              let attrs_start = attrs_list.get_span(word_range.start);
@@ -1330,7 +1982,7 @@
          } {
              shaping.run(
                  &mut glyphs,
-@@ -1103,11 +1788,9 @@
+@@ -1103,11 +1727,9 @@
          // Early-out: skip font lookup and span iteration when no decorations exist.
          // For plain text (the common case) this is a single bool check.
          let any_decoration = attrs_list.defaults().text_decoration.has_decoration()
@@ -1345,7 +1997,7 @@
  
          if any_decoration {
              // Get font metrics once from the primary glyph of this shape span
-@@ -1126,7 +1809,8 @@
+@@ -1126,7 +1748,8 @@
                  // Track which sub-ranges of span_range are covered by explicit spans
                  let mut covered_end = span_range.start;
  
@@ -1355,7 +2007,7 @@
                      // Compute intersection with our shape span's byte range
                      let start = range.start.max(span_range.start);
                      let end = range.end.min(span_range.end);
-@@ -1288,6 +1972,44 @@
+@@ -1288,6 +1911,44 @@
  }
  
  impl ShapeLine {

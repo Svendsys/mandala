@@ -300,7 +300,8 @@ How it holds:
   built-in styles and the shipped maps draw is held by a face its span
   names or a listed face, and tests hold all three to that, so none of
   them reaches this pass. One no face holds
-  is drawn as the span face's `.notdef` box. Every path asks for one of
+  is drawn as a `.notdef` box ([What no compiled face
+  draws](#what-no-compiled-face-draws)). Every path asks for one of
   the generic families the default face is named for, never
   `Family::Monospace`, on which cosmic-text tries every monospaced face
   before the list.
@@ -368,6 +369,14 @@ Asia but Devanagari and Tibetan, Chinese, Japanese and Korean) and every
 emoji but `🌸` — and as a `.notdef` box where none does, and in the
 browser, which has no host faces. A script or symbol is drawn the same
 everywhere by compiling a face for it in.
+
+The box is the span face's own. Some faces draw nothing for a letter
+they lack (Galatia SIL, Mandala Ornaments, Skullphabet, Faster One and
+African do), and there it is the default face's box, at that face's
+width, one for each letter: a letter no face has is seen in every face.
+What is meant not to be seen stays unseen: a space, a control character,
+a joiner, a variation selector, and the other characters Unicode says to
+ignore where they are not supported.
 
 ## Console
 

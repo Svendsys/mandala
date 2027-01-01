@@ -49,9 +49,9 @@ fn at_three_lengths(n: usize, font: Option<&str>) -> [ShapeWork; 3] {
     // The counters are this thread's, so another test's shaping is not
     // counted between two readings, though each projection takes the font
     // lock afresh.
-    // Once first: the font system answers once whether some face draws a
-    // letter (`cosmic_text::ShapeWork::coverage_probes`), and that answer
-    // is no part of what one more letter costs.
+    // Once first: the faces are asked about each letter once
+    // (`cosmic_text::ShapeWork::coverage_probes`), and that is no part of
+    // what one more of the same letter costs.
     projected(&one_span(n, font));
     [n, 2 * n, 4 * n].map(|n| projected(&one_span(n, font)))
 }

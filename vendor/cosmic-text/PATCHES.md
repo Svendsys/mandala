@@ -20,7 +20,10 @@ project (#243). The cost was cosmic-text's font fallback, and 0.19.0 is
 its latest release. And because of V1-B54 (#402): which of two installed
 faces that match alike draws a character was decided by the order they
 were loaded in. And because of V1-B62 (#424): a line of many short spans
-was read whole for each of its words.
+was read whole for each of its words. And because of V1-B76 (#456):
+text in letters no loaded font has was shaped in every font, so a map of
+it could hold the app up for seconds, and it was not seen at all in a font
+whose `.notdef` draws nothing (V1-B76.6).
 
 **Provenance.** The published crate is `cosmic-text-0.19.0.crate`, with
 sha256 `be17b688510d934ce13f48a2beba700e11583e281e0fda99c22bb256a14eda73`:
@@ -55,17 +58,21 @@ docs list the changes too.
 |---|---|---|
 | `Cargo.toml` | The test and bench targets, their dev-dependencies and `[profile.test]` are removed, and this header is added. | Their files are not vendored. A profile in a non-root package is ignored with a warning. |
 | `src/shape.rs` | **Linear fallback merge** (`FallbackMerge`, chosen per round by `merge_round`). It makes the published merge's choices in one walk of the fallback's glyphs and one of the run's. A round whose fallback glyphs are not monotone, or whose run glyphs are not monotone and forward (`well_formed`), is merged by the published algorithm (`reference_round`). | The published merge scans the missing list for each fallback glyph and calls `Vec::remove`/`insert` for each cluster. That is O(run × missing) per fallback face, quadratic in a word the first face lacks. |
-| `src/shape.rs` | **A code point no face draws is found once** (`only_undrawn`, `drawn_by_no_face`, the shape buffer's `undrawn`). The loop stops when every missing glyph is a one-code-point cluster that no face draws, asked once per code point, direction and weight. | The published loop shapes the whole run in every face of the font system at every shaping of a run holding such a code point (the 35 ms per `.notdef` of #304). |
+| `src/shape.rs` | **A face that cannot add to a run does not shape it** (the loop of `shape_run`, V1-B76, #456). Before a fallback face shapes the run, it is passed over where its character map rules out every cluster still missing, and the loop stops once it is known that no face draws any of them. | The published loop shapes the whole run in every face of the font system, at every shaping of a run that holds a letter no face has (the 35 ms per `.notdef` of #304). `ShapeWork::coverage_probes` counts the questions and `ShapeWork::fallback_faces` the faces taken, passed over or not. |
+| `src/coverage.rs` (new), `mod coverage` in `src/lib.rs` | **Which face has which letter** (V1-B76, #456): each face is asked about each letter once, and the answers kept, for at most `MOST_LETTERS` letters, with the font system's shape buffer (`Coverage`); and what a face must have to draw a cluster (`Need`), which allows for what harfrust composes, decomposes, mirrors and replaces. | It rules a face out only where the face's map shows that it draws none of the missing clusters. Where only a shaping can say (a cluster of more than 16 characters, one begun by a character drawn as nothing, a character newer than `swash`'s tables that may be a mark), the face is shaped in as published. So the faces shaped in, their order and the glyphs are the published loop's. That rests on two things: `letters` names what harfrust composes, decomposes, mirrors and replaces, which `baumhard::font::tests::face_coverage_tests` holds case by case, and no font turns the missing glyph into one that draws. |
+| `src/notdef.rs` (new), `mod notdef` in `src/lib.rs`, the last line of `shape_run` in `src/shape.rs` | **A letter no face has is seen** (`box_unseen`, V1-B76.6, #456). Where a cluster is still missing after the last face, and the glyph 0 of the face it is left in draws nothing, the glyph 0 of the face the generic families name is laid, at that face's advance: one for each character that is to be seen. A space, a control character, a joiner, a variation selector, another default ignorable and a filler stay as they were shaped. | The published shaper leaves the letter to its first face, and some faces draw nothing there, so the text seems to be gone. The only change of this patch to what is drawn. A box stays glyph 0, so whoever counts the missing letters still finds it. |
+| `src/shape.rs` | `override_fake_italic` is `pub(crate)`. | `notdef` lays a glyph of another face, which may have to be slanted. |
+| `src/font/mod.rs` | `Font::maps` and `Font::font_ref` (V1-B76, #456): whether a face's character map may have a letter, and the face's tables. | What `coverage` asks a face, and where `notdef` reads the box. |
 | `src/shape.rs` | **`ShapeLine::with_sizes_of`**: a shaping with each glyph's metrics read from other attributes. | So that a rescale lays out without shaping (`BufferLine::adopt_shape`). |
 | `src/shape.rs` | **Work counters, per thread** (`ShapeWork`, `shape_work`), and **`set_reference_merge`**, which selects the published merge on a thread. | Tests show cost by counting, never by timing, and hold the patch to the published merge glyph for glyph. |
-| `src/shape.rs` | **`mandala_test_hooks`** (`#[doc(hidden)]`): one merge round, and the early stop's question, on glyphs a test builds. | Some guards decide cases no shaping makes, so only a built fixture can show a test needs them. |
+| `src/shape.rs` | **`mandala_test_hooks`** (`#[doc(hidden)]`): one merge round on glyphs a test builds, whether a face is passed over, and how many letters answers are kept for. | Some guards decide cases no shaping makes, so only a built fixture can show a test needs them; and a test that no face is passed over for what it draws has to ask of each face. |
 | `src/shape.rs` | **`ShapeWork::last_pass`** (V1-B54, #402): the runs that looked for a glyph past the span's own face and the fallback lists. | A rescan that changes the installed faces can change those runs' glyphs and no others', so the projection lays only the text that made one again. |
 | `src/shape.rs` | **A word and a bidi run read the attribute spans they cover** (`covering`, V1-B62, #424), looked up in the line's range map, and **`ShapeWork::attr_spans`** counts them. | The published `ShapeWord::build` reads every span of the line to tell whether an ASCII word is of one style, and `ShapeSpan::build` every span of the line for its decorations, so a line of many short spans cost work in the square of their number. The spans passed over are the ones that do not overlap, so the answers are the published ones. |
 | `src/shape.rs` | `ShapeBuffer::forget_faces`. | `set_face_ranks` lets go of the shape plans kept for a face that is gone. |
 | `src/buffer_line.rs` | **`BufferLine::adopt_shape`**: take another line's shaping, sizes rewritten, when the text and shaping strategy match. | `Fit` and R27 rescale whole runs at each probe size. Shaping is in units of the em, so only layout needs to run again. |
-| `src/font/fallback/mod.rs` | `FontFallbackIter::font_system`. | `drawn_by_no_face` asks the font system between two steps of the iterator. |
+| `src/font/fallback/mod.rs` | `FontFallbackIter::font_system`. | `coverage` asks the font system's faces between two steps of the iterator. |
 | `src/font/fallback/mod.rs` | `FontFallbackIter::past_the_lists`. | What `ShapeWork::last_pass` counts. |
-| `src/font/system.rs` | `db_mut` also clears the shape buffer's `undrawn`. | Which faces draw a code point can change with the database. |
+| `src/font/system.rs` | `db_mut`, like `set_face_ranks` and `read_faces_again` below, also clears the shape buffer's `coverage`. | Which faces have a letter can change with the database. |
 | `src/font/system.rs` | **Face ranks** (`FontSystem::set_face_ranks`, V1-B54, #402): a rank per face, compared in `FontMatchKey` just before the id, and between the faces fontdb's query cannot tell apart (`query_ranked`). A face with no rank has 0, so with none given faces match as published. It also lets go of what is kept for a face the database no longer holds. | The id is the order faces were loaded in, which is the order the host's font directories list their files in: two launches, or a launch and a rescan, broke the same tie otherwise. The id cannot carry another order: it is what laid-out glyphs and every glyph cache name a face by. |
 | `src/font/system.rs` | **Faces whose file could not be read** (V1-B54, #402): `get_font` and `FontMatchKey` note them, as does a caller through `note_unread`; `has_unread_faces` says whether there is one, and `read_faces_again` answers those that can be read now and lets go of the failed load and the matches made without the file. | The published font system keeps a failed load, so a font whose directory was moved away and back, or whose volume was not mounted, was not drawn again before a restart, though a launch would draw it. |
 | `src/font/system.rs` | `FontSystem::kept_for` (`#[doc(hidden)]`), with `ShapeBuffer::plans_of` in `src/shape.rs`. | A test counts what is kept for a face that is gone. |
@@ -98,9 +105,10 @@ only deleting this directory:
   face leaves nothing behind (`baumhard/tests/installed_fonts.rs`).
 - **`ShapeWork::last_pass`**: which laid text a changed set of installed
   faces can redraw (`flow::ShapedRun`, `projection::ProjectionInput::LastPass`).
-- **`mandala_test_hooks::{fallback_round, stops_early}`**
-  (`#[doc(hidden)]`), and `ShapeGlyph`'s public fields that build their
-  fixtures: the tests of the merge's and the early stop's guards.
+- **`mandala_test_hooks::{fallback_round, passes_over, letters_kept}`**
+  (`#[doc(hidden)]`), and `ShapeGlyph`'s public fields that build the
+  first's fixtures: the tests of the merge's guards, and of the faces
+  passed over (`baumhard::font::tests::face_coverage_tests`).
 
 ## Upgrading cosmic-text
 
@@ -118,5 +126,7 @@ Otherwise:
    `scripts/check_vendored_cosmic_text.sh` and above, and run it: it
    checks the new directory against the new release plus the patch, and
    runs upstream's own tests against the patched sources.
-5. Run `./test.sh`. The oracle holds the patched merge to
-   `set_reference_merge`'s published one.
+5. Run `./test.sh`. The oracle holds the patched merge, and the faces
+   passed over, to `set_reference_merge`'s published loop. If harfrust's
+   version changes too, read what `src/coverage.rs`'s `letters` says
+   harfrust composes, decomposes and replaces against the new one.

@@ -98,7 +98,7 @@ pub(crate) fn on_compiled_faces(test: &str, mode: &str) -> Option<Vec<String>> {
 
 /// In a child: report how many host faces its font system holds, the
 /// first report every child makes. Whether a face is the host's is read
-/// from its source, as `test_flow_shape_a_glyph_no_face_draws_has_no_ink`
+/// from its source, as `test_flow_shape_a_glyph_that_draws_nothing_has_no_ink`
 /// reads it. The child holds what is returned while it shapes: its faces
 /// are the compiled ones on every host, and a `.notdef` is its subject.
 pub(crate) fn report_hosts() -> AnyFace {

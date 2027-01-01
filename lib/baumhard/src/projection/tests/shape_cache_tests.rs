@@ -41,9 +41,7 @@ fn sections(texts: &[&str]) -> Document {
 }
 
 /// `doc` projected in full: its projector, and the shapings of its text
-/// it made — not counting the font system's one-time questions of whether
-/// some face draws a letter (`ShapeWork::coverage_probes`), which the
-/// first map to hold the letter pays.
+/// it made.
 fn projected(doc: &Document) -> (Projector, u64) {
     let mut fonts = fonts();
     let mut layers = GlyphLayers::new();
@@ -51,7 +49,7 @@ fn projected(doc: &Document) -> (Projector, u64) {
     let projector = Projector::project_full(doc, &mut layers, &mut fonts);
     drop(fonts);
     let work = shape_work().since(before);
-    (projector, work.shapes - work.coverage_probes)
+    (projector, work.shapes)
 }
 
 #[test]

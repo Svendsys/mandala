@@ -49,6 +49,7 @@ use baumhard::flow::tests::readable_tests::*;
 use baumhard::flow::tests::shape_tests::*;
 use baumhard::font::tests::attrs_tests::*;
 use baumhard::font::tests::color_tests::*;
+use baumhard::font::tests::face_coverage_tests::*;
 use baumhard::font::tests::fonts_tests::*;
 use baumhard::font::tests::hex_tests::*;
 use baumhard::font::tests::host_faces_tests::*;
@@ -1284,8 +1285,7 @@ fn criterion_benchmark(c: &mut Criterion) {
     c.bench_function("two_font_systems_never_answer_each_others_draws", |b| {
         b.iter(do_two_font_systems_never_answer_each_others_draws)
     });
-    // The patched merge's and early stop's guards, on fixtures built of
-    // shaped glyphs (and a font system with no faces).
+    // The patched merge's guards, on fixtures built of shaped glyphs.
     c.bench_function(
         "a_run_the_merge_cannot_reason_about_is_merged_as_published",
         |b| b.iter(do_a_run_the_merge_cannot_reason_about_is_merged_as_published),
@@ -1294,13 +1294,23 @@ fn criterion_benchmark(c: &mut Criterion) {
         "a_fallback_the_merge_cannot_reason_about_is_merged_as_published",
         |b| b.iter(do_a_fallback_the_merge_cannot_reason_about_is_merged_as_published),
     );
-    c.bench_function("the_early_stop_needs_every_missing_entry_matched", |b| {
-        b.iter(do_the_early_stop_needs_every_missing_entry_matched)
-    });
+    // Which faces shape a run (V1-B76, #456): seven words no compiled face
+    // draws whole, a word of four scripts, more letters than answers are
+    // kept for, and places shaping gives no cluster, each in font systems
+    // of its own.
     c.bench_function(
-        "the_early_stop_leaves_a_cluster_of_several_code_points_to_the_faces",
-        |b| b.iter(do_the_early_stop_leaves_a_cluster_of_several_code_points_to_the_faces),
+        "text_no_face_draws_is_shaped_as_often_with_few_faces_as_with_many",
+        |b| b.iter(do_text_no_face_draws_is_shaped_as_often_with_few_faces_as_with_many),
     );
+    c.bench_function("a_word_is_shaped_once_for_each_script_a_face_draws_of_it", |b| {
+        b.iter(do_a_word_is_shaped_once_for_each_script_a_face_draws_of_it)
+    });
+    c.bench_function("the_answers_kept_are_bounded_and_go_with_the_faces", |b| {
+        b.iter(do_the_answers_kept_are_bounded_and_go_with_the_faces)
+    });
+    c.bench_function("a_place_that_is_no_cluster_passes_over_no_face", |b| {
+        b.iter(do_a_place_that_is_no_cluster_passes_over_no_face)
+    });
     c.bench_function("a_hundred_contiguous_undrawn_code_points_cost_one_shaping", |b| {
         b.iter(do_a_hundred_contiguous_undrawn_code_points_cost_one_shaping)
     });

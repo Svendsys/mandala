@@ -59,6 +59,11 @@ const EXEMPT: &[(&str, &str, &str)] = &[
         "shapes in a private font system, in the faces its test plants there",
     ),
     (
+        "lib/baumhard/src/font/tests/unseen_letter_tests.rs",
+        "laid",
+        "shapes letters no face has, in a private font system, and asserts which face's box is laid",
+    ),
+    (
         "lib/baumhard/src/util/tests/test_faces_tests.rs",
         "shaped_as",
         "shapes what the guard itself is asked about",
