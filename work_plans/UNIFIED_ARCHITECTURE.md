@@ -858,9 +858,9 @@ line (cosmic-text gives each glyph's advance), then placed:
      (ruling R46.1): its tracking and side lays, its shaping and inking,
      its touch checks and R27's walks, each counted as it runs (#304): a
      reshape at a size shapes nothing, each distinct one-code-point
-     `.notdef` is a pass of the shaper through every face, a `.notdef`
-     cluster of several code points a pass a glyph of its line (a pass
-     shapes its whole run in each face), and an inking reads each
+     `.notdef` is counted a pass of the shaper through every face, a
+     `.notdef` cluster of several code points a pass a glyph of its line
+     (a pass shapes its whole run in each face), and an inking reads each
      distinct glyph once. A side ornament's lays count their path's
      reads too, `SIDE_READS_A_STEP` (4) to a step past the step a cluster
      (#313): far from the origin a copy's cluster reads its path fifteen

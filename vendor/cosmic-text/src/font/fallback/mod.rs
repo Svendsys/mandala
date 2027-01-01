@@ -269,8 +269,8 @@ impl<'a> FontFallbackIter<'a> {
         &mut self.font_system.shape_buffer
     }
 
-    /// MANDALA PATCH: the font system the iterator walks, for a question
-    /// of every face (`shape::drawn_by_no_face`) asked between two steps.
+    /// MANDALA PATCH: the font system the iterator walks, for the
+    /// questions asked of its faces (`coverage`) between two steps.
     pub(crate) fn font_system(&mut self) -> &mut FontSystem {
         self.font_system
     }

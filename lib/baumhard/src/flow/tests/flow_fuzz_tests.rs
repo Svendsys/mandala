@@ -3685,11 +3685,11 @@ fn test_a_long_fuzzed_ornament_fits_the_per_input_bound() {
 }
 
 /// The text heaviest to shape that no face draws on any host: the 32 code
-/// points no font maps (`drawn_by_no_face`), each a pass of the shaper
-/// through every face, its first time (`halves::SHAPE_NOTDEF_STEPS`,
-/// #304), where one code point repeated is one pass however often; then
-/// one of them again under a combining acute, a `.notdef` of several code
-/// points, a pass for every glyph of its line.
+/// points no font maps (`drawn_by_no_face`), each counted a pass of the
+/// shaper through every face (`halves::SHAPE_NOTDEF_STEPS`, #304), where
+/// one code point repeated is one pass however often; then one of them
+/// again under a combining acute, a `.notdef` of several code points,
+/// counted a pass for every glyph of its line.
 fn undrawn_text() -> String {
     let mut text: String = (0..=0x10_FFFF_u32)
         .filter_map(char::from_u32)

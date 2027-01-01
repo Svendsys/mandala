@@ -2,6 +2,7 @@
 
 use harfrust::Shaper;
 use linebender_resource_handle::{Blob, FontData};
+use skrifa::raw::tables::cmap::{CmapSubtable, MapVariant, PlatformId};
 use skrifa::raw::{ReadError, TableProvider as _};
 use skrifa::{metrics::Metrics, prelude::*};
 // re-export skrifa
@@ -88,6 +89,49 @@ impl Font {
 
     pub fn data(&self) -> &[u8] {
         self.data.data.data()
+    }
+
+    /// MANDALA PATCH (V1-B76, #456): whether the face's character map may
+    /// give `letter` a glyph when harfrust reads it, and `false` only when
+    /// it surely gives none (`coverage`): harfrust reads one subtable, and
+    /// this answers for any of them.
+    ///
+    /// A few searches in a sorted table, and no shaping.
+    pub(crate) fn maps(&self, (c, selector): (char, Option<char>)) -> bool {
+        const MISSING: GlyphId = GlyphId::new(0);
+        let c = u32::from(c);
+        let Ok(cmap) = FontRef::from_index(self.data(), self.data.index).and_then(|font| font.cmap()) else {
+            return false;
+        };
+        // Whether a subtable keyed by Unicode was read. harfrust reads a
+        // Mac Roman one only where there is none, through a table of its
+        // own, so then nothing is known past ASCII.
+        let mut unicode = false;
+        for record in cmap.encoding_records() {
+            let Ok(subtable) = record.subtable(cmap.offset_data()) else {
+                continue;
+            };
+            if let CmapSubtable::Format14(variants) = &subtable {
+                let variant = selector.and_then(|selector| variants.map_variant(c, selector));
+                if matches!(variant, Some(MapVariant::Variant(glyph)) if glyph != MISSING) {
+                    return true;
+                }
+                continue;
+            }
+            let maps = |c: u32| subtable.map_codepoint(c).is_some_and(|glyph| glyph != MISSING);
+            let kind = (record.platform_id(), record.encoding_id());
+            // A symbol font holds its characters at U+F000 and up.
+            if maps(c) || (kind == (PlatformId::Windows, 0) && c <= 0xFF && maps(0xF000 + c)) {
+                return true;
+            }
+            let read = !matches!(subtable, CmapSubtable::Format2(_) | CmapSubtable::Format8(_));
+            unicode |= read
+                && matches!(
+                    kind,
+                    (PlatformId::Windows, 0 | 1 | 10) | (PlatformId::Unicode, 0..=4 | 6)
+                );
+        }
+        !unicode && c > 0x7F
     }
 
     pub fn shaper(&self) -> &harfrust::Shaper<'_> {

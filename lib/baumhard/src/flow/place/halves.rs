@@ -434,23 +434,24 @@ pub(crate) const SHAPE_FACE_STEPS: usize = 330;
 /// of a run of one glyph, which costs no more than the pass of any run
 /// the measurement saw.
 ///
-/// Counted, since #304, for the passes the shaper still makes
-/// ([`notdef_steps`]):
-/// - it asks every face about a code point no face draws, that code point
-///   shaped alone in each, once a font system for each direction and
-///   weight; every later shaping reads the answer kept
-///   (`font::tests::shape_work_tests`: a hundred contiguous such code
-///   points cost the shapings two cost, and ask nothing). That pass is
-///   the same whatever run holds the code point: one weight a distinct
-///   code point, direction and weight, since a frame cannot know which
-///   its font system has met, and what it counts must not depend on it
+/// Counted, since #304, for what the shaper may do for a `.notdef`
+/// ([`notdef_steps`]). Since #456 that is less than is counted, for it
+/// shapes a run only in a face whose character map does not rule the face
+/// out (`vendor/cosmic-text/src/coverage.rs`), so these are upper bounds:
+/// - of a code point no face draws it asks every face's character map,
+///   once a font system, and shapes it in none; every later shaping reads
+///   the answers kept (`font::tests::face_coverage_tests`). That is the
+///   same whatever run holds the code point: one weight a distinct code
+///   point, direction and weight, since a frame cannot know which its
+///   font system has met, and what it counts must not depend on it
 ///   (#323);
-/// - it tries every face for a shaped run whose missing glyphs it cannot
-///   give up early, a `.notdef` cluster of several code points among
-///   them, shaping the whole run in each. That pass grows with the run,
-///   one shaping of its glyphs a face, so it is counted as shaping is, a
-///   glyph at a time: a run of `n` glyphs costs no more than `n` passes
-///   of a run of one, one weight a glyph of its line.
+/// - a `.notdef` cluster of several code points is mostly told the same
+///   way, but one the maps tell nothing of (too long, or begun by a
+///   character drawn as nothing) sends its run through every face, shaped
+///   whole in each. That pass grows with the run, one shaping of its
+///   glyphs a face, so it is counted as shaping is, a glyph at a time: a
+///   run of `n` glyphs costs no more than `n` passes of a run of one, one
+///   weight a glyph of its line.
 ///
 /// A single-code-point `.notdef` past those is a glyph shaped
 /// ([`SHAPE_GLYPH_STEPS`]), as any other.
@@ -999,12 +1000,12 @@ fn faces(run: &ShapedRun) -> usize {
 }
 
 /// The glyph steps the shaper's passes through every face for `run`'s
-/// `.notdef`s may cost a shaping ([`SHAPE_NOTDEF_STEPS`], #304): a pass
-/// for each distinct one-code-point `.notdef`, by the key the shaper keeps
-/// its answer under (its code point, the run's direction, its weight),
-/// and for each line holding a `.notdef` cluster of
-/// several code points a pass a glyph of the line, whose shaped runs, its
-/// words, the shaper passes through every face whole.
+/// `.notdef`s may cost a shaping at the most ([`SHAPE_NOTDEF_STEPS`],
+/// #304): a pass for each distinct one-code-point `.notdef` (its code
+/// point, the run's direction, its weight), and for each line holding a
+/// `.notdef` cluster of several code points a pass a glyph of the line,
+/// whose shaped runs, its words, the shaper may pass through every face
+/// whole.
 ///
 /// Cost: one pass over the glyphs, and a sort of the one-code-point
 /// `.notdef`s' keys.

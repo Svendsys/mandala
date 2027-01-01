@@ -4,9 +4,10 @@
 //! `vendor/cosmic-text/src/shape.rs`): its merge of a fallback face's
 //! glyphs makes the glyphs the published merge made, and costs work
 //! linear in the run where the published one's was quadratic; and a code
-//! point no face draws is asked of the faces once per font system, after
-//! which a run holding it tries no fallback face for it. And a line's words
-//! and bidi runs read the attribute spans they cover, not the line's
+//! point no face draws is asked of the faces' character maps once per font
+//! system, and shaped in no fallback face (V1-B76, #456;
+//! `font::tests::face_coverage_tests` has the rest of that). And a line's
+//! words and bidi runs read the attribute spans they cover, not the line's
 //! (V1-B62, #424).
 //!
 //! Work is read off the shaper's own counters
@@ -112,7 +113,7 @@ fn layout_of(buffer: &Buffer) -> Vec<String> {
 
 /// `f` with this thread merging by the published algorithm when
 /// `reference` is set; the previous setting restored after.
-fn merging<R>(reference: bool, f: impl FnOnce() -> R) -> R {
+pub(super) fn merging<R>(reference: bool, f: impl FnOnce() -> R) -> R {
     let was = set_reference_merge(reference);
     let out = f();
     set_reference_merge(was);
@@ -126,10 +127,10 @@ fn test_the_fallback_merge_lays_out_what_the_published_merge_did() {
 
 /// The oracle: every text of [`TEXTS`] in every face of [`FACES`], and a
 /// long word of each, is laid out glyph for glyph as the published merge
-/// and loop lay it out, though the patched loop stops early at code
-/// points no face draws. The corpus is held to have made the merge
-/// choose and the loop stop: some shapings fell back, the linear merge
-/// counted less work than the published one did over them, and the
+/// and loop lay it out, though the patched loop passes over the faces that
+/// can draw nothing of it. The corpus is held to have made the merge
+/// choose and the loop pass over faces: some shapings fell back, the
+/// linear merge counted less work than the published one did over them, and the
 /// patched loop shaped in fewer fallback faces.
 pub fn do_the_fallback_merge_lays_out_what_the_published_merge_did() {
     // Any text: the two merges are held to each other, whatever faces they
@@ -166,7 +167,7 @@ pub fn do_the_fallback_merge_lays_out_what_the_published_merge_did() {
     );
     assert!(
         rounds < reference_rounds,
-        "precondition: the loop stopped early on some text ({rounds} rounds against {reference_rounds})"
+        "precondition: the loop passed over faces for some text ({rounds} rounds against {reference_rounds})"
     );
     assert!(
         linear_steps < reference_steps,
@@ -386,7 +387,7 @@ pub const UNDRAWN: char = '\u{10fffe}';
 /// point, among the rest — starts empty, so a body that builds one repeats
 /// however often it runs in a process (a bench repeats it), and nothing it
 /// does moves another test's kept answers.
-fn private_font_system(fonts: &[AppFont]) -> FontSystem {
+pub(super) fn private_font_system(fonts: &[AppFont]) -> FontSystem {
     crate::font::fonts::init();
     let mut db = cosmic_text::fontdb::Database::new();
     for font in fonts {
@@ -400,7 +401,7 @@ fn private_font_system(fonts: &[AppFont]) -> FontSystem {
 
 /// The family name `font`'s compiled face stores, in `fs` (any font
 /// system holding that face).
-fn family_in(fs: &FontSystem, font: AppFont) -> String {
+pub(super) fn family_in(fs: &FontSystem, font: AppFont) -> String {
     let probe = private_font_system(&[font]);
     let name = probe
         .db()
@@ -420,7 +421,7 @@ fn family_in(fs: &FontSystem, font: AppFont) -> String {
 
 /// `text` in the family `family`, shaped in the private font system `fs`;
 /// and the shaper's work for it.
-fn shaped_in_family(fs: &mut FontSystem, family: &str, text: &str) -> (Buffer, ShapeWork) {
+pub(super) fn shaped_in_family(fs: &mut FontSystem, family: &str, text: &str) -> (Buffer, ShapeWork) {
     let attrs = Attrs::new()
         .metrics(Metrics::new(20.0, 24.0))
         .family(Family::Name(family));
@@ -434,7 +435,7 @@ fn shaped_in_family(fs: &mut FontSystem, family: &str, text: &str) -> (Buffer, S
 }
 
 /// The glyph ids `buffer` lays out, in order.
-fn glyph_ids(buffer: &Buffer) -> Vec<u16> {
+pub(super) fn glyph_ids(buffer: &Buffer) -> Vec<u16> {
     buffer
         .layout_runs()
         .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.glyph_id))
@@ -449,10 +450,10 @@ fn test_a_code_point_no_face_draws_is_asked_of_the_faces_once() {
 /// Text in a face that draws its letters, with one code point no face
 /// draws ([`UNDRAWN`]), in a font system of its own
 /// (`private_font_system`, so it repeats): the first shaping asks the
-/// font system's faces about it, once each at most, and tries no fallback
-/// face; every later shaping, of that text or of any other holding the
-/// code point, asks nothing and tries no fallback face either, and costs
-/// what the same text without it costs. The published loop, the
+/// font system's faces' character maps about it, once each at most, and
+/// tries no fallback face; every later shaping, of that text or of any
+/// other holding the code point, asks nothing and tries no fallback face
+/// either, and costs what the same text without it costs. The published loop, the
 /// precondition, tried the run in fallback faces every time.
 pub fn do_a_code_point_no_face_draws_is_asked_of_the_faces_once() {
     let mut fs = private_font_system(&[AppFont::GalatiaSIL, AppFont::MandalaOrnaments]);
@@ -564,7 +565,7 @@ pub fn do_a_hundred_contiguous_undrawn_code_points_cost_one_shaping() {
 }
 
 /// A shaped glyph of bytes `start..end` with glyph id `id`, for the
-/// merge's and the early stop's fixtures: every other field a plain value
+/// merge's fixtures: every other field a plain value
 /// the decisions under test do not read.
 fn glyph(start: usize, end: usize, id: u16) -> cosmic_text::ShapeGlyph {
     cosmic_text::ShapeGlyph {
@@ -676,77 +677,6 @@ pub fn do_a_fallback_the_merge_cannot_reason_about_is_merged_as_published() {
     assert_eq!(
         patched, published,
         "a fallback out of order: the patched merge differs from the published one"
-    );
-}
-
-/// A font system with no faces at all: every code point is one no face
-/// draws, so the early stop's question turns on its guards alone.
-fn faceless_font_system() -> FontSystem {
-    FontSystem::new_with_locale_and_db_and_fallback(
-        "en-US".to_string(),
-        cosmic_text::fontdb::Database::new(),
-        cosmic_text::PlatformFallback,
-    )
-}
-
-#[test]
-fn test_the_early_stop_needs_every_missing_entry_matched() {
-    do_the_early_stop_needs_every_missing_entry_matched();
-}
-
-/// The early stop (#304 review, shape.rs:757) stops only when the missing
-/// list and the run's missing glyphs match one to one. A missing entry
-/// with no missing glyph at its byte, a case shaping does not make, is left
-/// to the published loop, which keeps trying faces for it: no stop, though
-/// the one missing glyph is a code point no face draws. The precondition:
-/// with the entries matched, it stops.
-pub fn do_the_early_stop_needs_every_missing_entry_matched() {
-    use cosmic_text::mandala_test_hooks::stops_early;
-    let mut fs = faceless_font_system();
-    let weight = cosmic_text::fontdb::Weight::NORMAL;
-    let glyphs = [glyph(0, 1, 0), glyph(1, 2, 3)];
-    assert!(
-        stops_early(&mut fs, &glyphs, &[0], "xy", 0, 2, false, weight),
-        "precondition: one missing glyph, no face to draw it, its entry matched: the loop stops"
-    );
-    assert!(
-        !stops_early(&mut fs, &glyphs, &[0, 1], "xy", 0, 2, false, weight),
-        "an entry at byte 1, where no glyph is missing, must keep the loop going"
-    );
-}
-
-#[test]
-fn test_the_early_stop_leaves_a_cluster_of_several_code_points_to_the_faces() {
-    do_the_early_stop_leaves_a_cluster_of_several_code_points_to_the_faces();
-}
-
-/// The early stop judges only clusters of one code point (#304 review,
-/// shape.rs:757): a face may draw the composition of several (`e` and a
-/// combining acute as `é`) though it draws none of them alone, so a
-/// missing cluster of several is left to the faces, however undrawn its
-/// first code point is. The precondition: the same code point alone stops
-/// the loop.
-pub fn do_the_early_stop_leaves_a_cluster_of_several_code_points_to_the_faces() {
-    use cosmic_text::mandala_test_hooks::stops_early;
-    let mut fs = faceless_font_system();
-    let weight = cosmic_text::fontdb::Weight::NORMAL;
-    assert!(
-        stops_early(&mut fs, &[glyph(0, 1, 0)], &[0], "e", 0, 1, false, weight),
-        "precondition: `e` alone, which no face here draws, stops the loop"
-    );
-    let composed = "e\u{0301}";
-    assert!(
-        !stops_early(
-            &mut fs,
-            &[glyph(0, composed.len(), 0)],
-            &[0],
-            composed,
-            0,
-            composed.len(),
-            false,
-            weight
-        ),
-        "a missing cluster of `e` and a combining acute must be left to the faces"
     );
 }
 
@@ -984,11 +914,13 @@ pub fn do_two_font_systems_never_answer_each_others_draws() {
 
 /// The random differential's fragments, by kind: Latin and its
 /// ligatures, combining marks, Hebrew and Arabic with their marks,
-/// Devanagari, Tamil, Malayalam, Khmer, Myanmar, Tibetan, Thai, Hangul
-/// jamo and syllables, emoji sequences (ZWJ, VS16, a skin tone, a flag, a
-/// tag sequence), private-use code points and noncharacters, a tab, bidi
-/// controls, box drawing and ornaments.
-pub const FRAGMENTS: [&str; 24] = [
+/// Devanagari, Bengali, Tamil, Malayalam, Khmer, Myanmar, Tibetan, Thai
+/// and Lao, Hangul jamo and syllables, ideographs, one with a variation
+/// selector, emoji sequences (ZWJ, VS16, a keycap, a skin tone, a flag, a
+/// tag sequence), private-use code points and noncharacters, one with a
+/// mark, a mark with no base, a tab, bidi controls, a mirrored bracket,
+/// box drawing and ornaments.
+pub const FRAGMENTS: [&str; 34] = [
     "Sand",
     "office ffl fi",
     "e\u{0301}x\u{0308}\u{0323}",
@@ -1013,6 +945,16 @@ pub const FRAGMENTS: [&str; 24] = [
     "\u{2500}\u{2550}\u{2501}\u{253c}",
     "\u{2726} \u{00b7} \u{2766}",
     " ",
+    "\u{09ac}\u{09be}\u{0982}\u{09b2}\u{09cb}\u{09df}",
+    "\u{0e81}\u{0eb3}\u{0e01}\u{0e33}\u{0e1b}\u{0e48}",
+    "\u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}\u{11af}\u{0301}",
+    "\u{4e00}\u{4e8c}\u{4e09}",
+    "\u{845b}\u{e0100}\u{9038}\u{fe00}",
+    "1\u{fe0f}\u{20e3}#\u{20e3}",
+    "\u{fffe}\u{0301}e\u{20dd}",
+    "\u{0301}\u{0e31}a",
+    "\u{202e}\u{2e55}(\u{ab}\u{0301}\u{05d0}\u{202c}",
+    "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
 ];
 
 #[test]
@@ -1025,9 +967,9 @@ fn test_a_seeded_random_differential_finds_no_merge_divergence() {
 /// sometimes repeated up to 30 times, each shaped in a face drawn from
 /// every compiled face and the default family, at a weight from 100 to
 /// 900, sometimes italic, are laid out glyph for glyph alike by the linear
-/// merge with the early stop and by the published merge
+/// merge with faces passed over and by the published merge and loop
 /// (`set_reference_merge`). The corpus is held to have fallen back and to
-/// have stopped early. The seed is fixed, so a red run replays.
+/// have passed faces over. The seed is fixed, so a red run replays.
 pub fn do_a_seeded_random_differential_finds_no_merge_divergence() {
     const CASES: usize = 300;
     // Any text: the two merges are held to each other, whatever faces they
@@ -1037,7 +979,7 @@ pub fn do_a_seeded_random_differential_finds_no_merge_divergence() {
     let mut faces = crate::flow::tests::flow_fuzz::every_face();
     faces.push(AppFont::Any);
     let mut choices = crate::util::tests::choices::Choices::seeded(304);
-    let (mut fell_back, mut stopped) = (0, 0);
+    let (mut fell_back, mut passed) = (0, 0);
     for case in 0..CASES {
         let mut text = String::new();
         for _ in 0..=choices.below(4) {
@@ -1086,11 +1028,11 @@ pub fn do_a_seeded_random_differential_finds_no_merge_divergence() {
             if italic { " italic" } else { "" }
         );
         fell_back += usize::from(published_work.fallback_rounds > 0);
-        stopped += usize::from(work.fallback_rounds < published_work.fallback_rounds);
+        passed += usize::from(work.fallback_rounds < published_work.fallback_rounds);
     }
     assert!(
-        fell_back > CASES / 2 && stopped > 0,
-        "precondition: the corpus falls back ({fell_back} of {CASES}) and stops early ({stopped})"
+        fell_back > CASES / 2 && passed > 0,
+        "precondition: the corpus falls back ({fell_back} of {CASES}) and passes faces over ({passed})"
     );
 }
 
@@ -1127,8 +1069,6 @@ fn test_the_shape_work_bodies_repeat() {
         do_two_font_systems_never_answer_each_others_outlines();
         do_a_run_the_merge_cannot_reason_about_is_merged_as_published();
         do_a_fallback_the_merge_cannot_reason_about_is_merged_as_published();
-        do_the_early_stop_needs_every_missing_entry_matched();
-        do_the_early_stop_leaves_a_cluster_of_several_code_points_to_the_faces();
     }
 }
 

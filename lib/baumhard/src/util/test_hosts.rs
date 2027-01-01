@@ -166,6 +166,84 @@ pub fn mapping_unassigned(data: &[u8]) -> Vec<u8> {
     out
 }
 
+/// `data`, a copy of the compiled Noto Sans Hebrew, whose character map
+/// holds `letters` and nothing else, each drawn as the same glyph, and
+/// whose layout tables (`GDEF`, `GPOS`, `GSUB`) bear tags nothing looks
+/// for: so what the shaper draws a text with is told by the map alone.
+/// A letter is a character, or one with the variation selector it is
+/// mapped together with, and not alone.
+pub fn mapping_only(data: &[u8], letters: &[&str]) -> Vec<u8> {
+    const GLYPH: u16 = 20;
+    let u32_at =
+        |at: usize| u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]) as usize;
+    let mut letters = letters.to_vec();
+    letters.sort_unstable();
+    // A group of a format 12 subtable a character, a selector record of a
+    // format 14 one a variation, with the list of its one character.
+    let (mut groups, mut selectors, mut lists) = (Vec::new(), Vec::new(), Vec::new());
+    let varied = letters.iter().filter(|letter| letter.chars().count() > 1).count();
+    for letter in &letters {
+        let code = |at| letter.chars().nth(at).map(|c: char| u32::from(c).to_be_bytes());
+        let character = code(0).expect("a letter");
+        match code(1) {
+            None => groups.extend([character, character, u32::from(GLYPH).to_be_bytes()].concat()),
+            Some(selector) => {
+                let list = u32::try_from(10 + 11 * varied + lists.len()).expect("a few letters");
+                selectors.extend(&selector[1..]);
+                selectors.extend([0, list].map(u32::to_be_bytes).concat());
+                lists.extend(1u32.to_be_bytes());
+                lists.extend(&character[1..]);
+                lists.extend(GLYPH.to_be_bytes());
+            }
+        }
+    }
+    let count = |n: usize| u32::try_from(n).expect("a few letters").to_be_bytes();
+    let plain = [
+        &[0, 12, 0, 0][..],
+        &count(16 + groups.len()),
+        &[0; 4],
+        &count(groups.len() / 12),
+        &groups,
+    ]
+    .concat();
+    let variations = [
+        &[0, 14][..],
+        &count(10 + selectors.len() + lists.len()),
+        &count(varied),
+        &selectors,
+        &lists,
+    ]
+    .concat();
+    // The two tables' platforms, encodings and places.
+    let map = [
+        &[0, 0, 0, 2, 0, 0, 0, 5][..],
+        &count(20 + plain.len()),
+        &[0, 3, 0, 10],
+        &count(20),
+        &plain,
+        &variations,
+    ]
+    .concat();
+
+    let mut out = data.to_vec();
+    for record in (0..usize::from(u16::from_be_bytes([data[4], data[5]]))).map(|i| 12 + 16 * i) {
+        match &data[record..record + 4] {
+            b"cmap" => {
+                let (at, length) = (u32_at(record + 8), u32_at(record + 12));
+                assert!(
+                    map.len() <= length,
+                    "precondition: the map fits where the old one was"
+                );
+                out[at..at + map.len()].copy_from_slice(&map);
+            }
+            // Still in the order of their tags.
+            b"GDEF" | b"GPOS" | b"GSUB" => out[record + 3] = b'A',
+            _ => {}
+        }
+    }
+    out
+}
+
 /// A code point Unicode leaves unassigned, inside the Hebrew block: no
 /// compiled face maps it, and the planted face does
 /// ([`mapping_unassigned`]).

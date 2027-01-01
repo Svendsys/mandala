@@ -109,6 +109,9 @@ mod cached;
 pub use self::glyph_cache::*;
 mod glyph_cache;
 
+// MANDALA PATCH (V1-B76, #456).
+mod coverage;
+
 pub use self::cursor::*;
 mod cursor;
 
