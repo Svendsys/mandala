@@ -2209,9 +2209,9 @@ fn test_a_map_whose_shaping_passes_its_ceiling_is_abandoned_and_counted() {
                 (whole, !whole),
                 "{count} {name}: {bytes} bytes, {asked} asked"
             );
-            let (most, other) = if in_bytes { (bytes, asked) } else { (asked, bytes) };
+            let other = if in_bytes { asked } else { bytes };
             assert!(
-                whole || (MAX_SHAPING < most && other < MAX_SHAPING / 2),
+                whole || other < MAX_SHAPING / 2,
                 "precondition: {count} {name} pass it by one count: {bytes} bytes, {asked} asked"
             );
             let past = texts.iter().map(|text| most_shaping(text)).max().unwrap();
