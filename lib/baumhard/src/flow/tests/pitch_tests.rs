@@ -56,7 +56,7 @@ fn apart(a: &Rect, b: &Rect) -> f32 {
 
 const NO_END: PathEnd<'static> = PathEnd {
     inks: &[],
-    back: 0.0,
+    stop: None,
     hold: 0.0,
 };
 
@@ -260,31 +260,31 @@ fn test_flow_pitched_measures_each_end_to_the_boxes_beside_it() {
 
 /// The boxes at each end lie off the path's ends: at the start 10 before
 /// it, at the end 5 past it. The end glyphs follow them, their inks back
-/// past the start and on past the end as far as `back` allows, so each
-/// end's gap to its box is the gap between the inks. Held to `back: 0`,
-/// the start glyph's ink comes back to the path's start and no further:
+/// past the start and on past the end as far as `stop` allows, so each
+/// end's gap to its box is the gap between the inks. With no `stop`, the
+/// start glyph's ink comes back to the path's start and no further:
 /// 10 from its box, more than the gap it would keep.
 pub fn do_flow_pitched_measures_each_end_to_the_boxes_beside_it() {
     let run = dot();
     let path = Curve::Line(Vec2::ZERO, Vec2::new(103.0, 0.0));
     let start = [Rect::new(Vec2::new(-30.0, -10.0), Vec2::new(20.0, 20.0))];
     let end = [Rect::new(Vec2::new(108.0, -10.0), Vec2::new(20.0, 20.0))];
-    let laid = |back: f32| {
+    let laid = |stop: Option<f32>| {
         let ends = [
             PathEnd {
                 inks: &start,
-                back,
+                stop,
                 hold: 0.0,
             },
             PathEnd {
                 inks: &end,
-                back: 5.0,
+                stop: Some(0.5 * INK - 5.0),
                 hold: 0.0,
             },
         ];
         inks(&run, &place_pitched(&run, &path, 0.0, ends))
     };
-    let boxes = laid(10.0);
+    let boxes = laid(Some(0.5 * INK - 10.0));
     let inner: Vec<f32> = boxes.windows(2).map(|p| apart(&p[0], &p[1])).collect();
     let mean = inner.iter().sum::<f32>() / inner.len() as f32;
     for g in &inner {
@@ -302,7 +302,7 @@ pub fn do_flow_pitched_measures_each_end_to_the_boxes_beside_it() {
         0.02 * mean,
         "the end's gap, to the box past the path's end",
     );
-    let held = laid(0.0);
+    let held = laid(None);
     assert!(
         mean < 9.0,
         "precondition: the gap {mean} is less than the 10 the box lies back, so holding shows"
@@ -336,7 +336,7 @@ pub fn do_flow_pitched_measures_the_far_end_of_a_long_path() {
             NO_END,
             PathEnd {
                 inks: &end,
-                back: 5.0,
+                stop: Some(0.5 * INK - 5.0),
                 hold: 0.0,
             },
         ];
@@ -641,7 +641,7 @@ fn test_flow_pitched_solves_round_a_turn_as_tight_as_its_inks() {
                 if boxed {
                     PathEnd {
                         inks: &boxes[end],
-                        back: 6.0,
+                        stop: Some(0.5 * INK - 6.0),
                         hold: 0.0,
                     }
                 } else {
@@ -718,7 +718,7 @@ pub fn do_flow_pitched_says_where_an_end_gap_is_not_kept() {
         let boxes: [&[Rect]; 2] = if at_start { [&two, &one] } else { [&one, &two] };
         let ends = boxes.map(|inks| PathEnd {
             inks,
-            back: 0.0,
+            stop: None,
             hold: 0.0,
         });
         let mut trace = Trace::default();
@@ -989,7 +989,7 @@ pub fn do_flow_pitched_calls_no_long_line_uneven_for_its_rounding() {
                 let beyond = [Rect::new(end + Vec2::splat(box_at), Vec2::splat(4.0))];
                 let held = PathEnd {
                     inks: &beyond,
-                    back: 8.0,
+                    stop: Some(0.5 * INK - 8.0),
                     hold: 6.0 + 0.0137 * (k % 100.0),
                 };
                 let mut trace = Trace::default();
@@ -1230,7 +1230,7 @@ fn far_gap(a: &Rect, b: &Rect) -> f64 {
 const END_BOX: f32 = 20.0;
 
 /// A pattern laid between two boxes far off its path's ends, each end's
-/// ink free to reach `back` off the path to keep its gap: the gap of
+/// ink free to be centered `back` off the path to keep its gap: the gap of
 /// every two neighbors from the first box to the last, in `f64`, and the
 /// inks' boxes. The path itself is no longer than placement lays
 /// ([`MAX_PATH_LENGTH`](crate::flow::MAX_PATH_LENGTH)) — past that
@@ -1267,12 +1267,12 @@ fn laid_between(
     let ends = [
         PathEnd {
             inks: &first,
-            back,
+            stop: Some(-back),
             hold: 0.0,
         },
         PathEnd {
             inks: &last,
-            back,
+            stop: Some(-back),
             hold: 0.0,
         },
     ];
@@ -1657,7 +1657,7 @@ pub fn do_flow_pitched_leaves_no_end_gap_below_none() {
     );
     let back = PathEnd {
         inks: &[],
-        back: f32::INFINITY,
+        stop: Some(f32::NEG_INFINITY),
         hold: 0.0,
     };
     let placed = place_pitched(

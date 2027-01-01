@@ -746,6 +746,7 @@ impl Projector {
                 glyphs: shown,
                 truncated: placed.truncated,
                 pushed: 0.0,
+                beads: Vec2::ZERO,
             };
             let placed = match before(k).map(|r| r.shaped()) {
                 Some(RunShape::Path { placed: was, .. }) if *was.as_ref() == placed => was.clone(),

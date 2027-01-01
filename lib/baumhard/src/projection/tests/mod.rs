@@ -62,6 +62,9 @@ pub mod projection_tests;
 /// Text rings kept clear of the node they frame (#400).
 #[cfg(test)]
 mod ring_clear_tests;
+/// A line over a gap in a ring ends on the ring's own line (#386).
+#[cfg(test)]
+mod ring_gap_tests;
 /// Rows of children, entered alike (#453).
 #[cfg(test)]
 mod rows_tests;

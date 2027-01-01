@@ -3181,9 +3181,6 @@ pub(crate) struct Stand {
     pub(crate) point: Vec2,
     /// The way out of the node there.
     pub(crate) normal: Vec2,
-    /// How far back toward the node its first mark may stand, to keep its
-    /// line's gap from the rings and no more.
-    pub(crate) back: f32,
 }
 
 /// A node's outline, once round it, and how far its rings stand out past
@@ -3244,7 +3241,6 @@ impl<'a> Rim<'a> {
         Stand {
             point: at.point + at.normal * back,
             normal: at.normal,
-            back,
         }
     }
 }

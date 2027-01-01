@@ -69,7 +69,7 @@ pub const MAX_TABLE_SAMPLES: usize = 1 << 20;
 ///
 /// What it does not bound keeps its own care. A `spacing` is not a path's
 /// length, and a pitched pattern lies back off its path's ends as far as
-/// its ends' boxes do ([`PathEnd::back`](crate::flow::PathEnd::back)):
+/// its ends' boxes do ([`PathEnd::stop`](crate::flow::PathEnd::stop)):
 /// the gaps of either can pass that root on a path within the limit, and
 /// are measured so that they may (`place::corner_distance`, and in
 /// `place::pitch` the mean of a pattern's gaps and the step between two

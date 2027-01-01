@@ -979,6 +979,7 @@ impl Projector {
         let prev = state.flow.placed.clone();
         let mut was_inked = state.inked.clone();
         self.deps.record(Dependent::new(id, Stage::Place), &reads);
+        let mut line = None;
         let placed = match (frame.visible, input, text) {
             (true, Some(input), Some(text)) => {
                 let layout = RingLayout::of(&ring);
@@ -1023,6 +1024,7 @@ impl Projector {
                     self.deps
                         .add(Dependent::new(id, Stage::Place), &[ProjectionInput::LastPass]);
                 }
+                line = Some(offset_outline(&path, placed.pushed).grown(placed.beads));
                 Some(settle(prev.as_ref(), &input, replaced, placed))
             }
             _ => None,
@@ -1051,11 +1053,13 @@ impl Projector {
         let changed = state.extent != Some(extent);
         // Every ink, not only their box: a connector's end gap is measured
         // to the nearest one, and a respaced ring moves its inks along a
-        // straight side and keeps its box.
-        let reach_changed = state.inks != inks;
+        // straight side and keeps its box. And the line through its beads,
+        // which one that arrives over a hole in it stops on (#386).
+        let reach_changed = state.inks != inks || state.line != line;
         state.extent = Some(extent);
         state.ink = ink;
         state.inks = inks;
+        state.line = line;
         state.inked = placed
             .as_ref()
             .zip(inked)
@@ -1608,6 +1612,12 @@ impl Projector {
             RingInks {
                 reach: rings().filter_map(|r| r.ink).reduce(|a, b| a.union(&b)),
                 inks: rings().flat_map(|r| r.inks.iter().copied()).collect(),
+                // The units stand in the order they were added, which is
+                // not the rings' own once one is put inside another.
+                line: rings()
+                    .filter(|r| !r.inks.is_empty())
+                    .max_by_key(|r| r.extent.map(|(_, place)| place))
+                    .and_then(|r| r.line),
             }
         })
     }
@@ -1633,7 +1643,6 @@ impl Projector {
             return geometry::Stand {
                 point: at.point,
                 normal: at.normal,
-                back: self.back(&at),
             };
         }
         // A line from a node to itself leaves from the side it would.
@@ -1657,16 +1666,21 @@ impl Projector {
         }
     }
 
-    /// How far a path's end glyph at `attach` may move back past the
-    /// side's midpoint to keep its gap: as far as the reach box lies past
-    /// the node's drawn rectangle on that side — through its frame, never
-    /// into the node. O(1).
-    fn back(&self, attach: &Attach) -> f32 {
-        let Some(rect) = self.nodes.get(&attach.node).map(|n| n.rect) else {
-            return 0.0;
-        };
-        let inner = geometry::side_point(rect, attach.side).0;
-        (attach.point - inner).dot(attach.normal).max(0.0)
+    /// Where a path's end glyph at `node` stops that finds no ring's ink to
+    /// keep its gap from ([`PathEnd::stop`]): where the way the path leaves
+    /// by, from where its curve `way` starts, or ends where it is its `last`,
+    /// crosses the line through the middles of the largest beads of the
+    /// node's outermost drawn ring ([`line`](crate::projection::state::RingState::line)) — on the
+    /// side of the node whose outward normal is `normal`, where it leaves,
+    /// whichever way it does (#386). `None` for a node that draws no ring.
+    /// O(1), but for [`Self::rings_of`]' first look.
+    fn stop(&self, node: NodeId, normal: Vec2, way: Option<&Curve>, last: bool) -> Option<f32> {
+        let line = self.rings_of(self.nodes.get(&node)?).line?;
+        let (way, t) = (way?, f32::from(u8::from(last)));
+        // As the lay reads it ([`Track::ends`](crate::flow)).
+        let along = way.derivative(t).try_normalize().unwrap_or(Vec2::X);
+        let (from, out) = (way.point(t), if last { -along } else { along });
+        Some(line.crossing(from, out, out.dot(normal) < 0.0))
     }
 
     /// Phase C, between the ends and the lays: fan the side `key` once
@@ -2182,19 +2196,22 @@ impl Projector {
             let pitched = laid_pitched(&input, &resolved);
             let (replaced, p, last_pass, long, seat) = if pitched {
                 let inks = [self.reach_inks(from), self.reach_inks(to)];
-                let backs = [self.back(&start), self.back(&end)];
-                let params = (&curves, &openings, resolved.spacing, &inks, backs, fans);
+                let stops = [
+                    self.stop(from, start.normal, curves.first(), false),
+                    self.stop(to, end.normal, curves.last(), true),
+                ];
+                let params = (&curves, &openings, resolved.spacing, &inks, stops, fans);
                 memo::laid(&input, &params, || {
                     let ends = [0, 1].map(|k| PathEnd {
                         inks: &inks[k],
-                        back: backs[k],
+                        stop: stops[k],
                         hold: fans[k].hold,
                     });
                     // Where it opens for a line that crosses it, its parts
                     // are laid each for itself.
                     let bare = PathEnd {
                         inks: &[],
-                        back: 0.0,
+                        stop: None,
                         hold: 0.0,
                     };
                     let mut placed = PlacedRun::default();
@@ -2850,14 +2867,17 @@ impl Projector {
         // from the rings' inks; one of letters keeps clear of where its
         // path starts.
         let kept = letters.filter(|_| *fit == FitMode::Repeat);
-        let (inks, back, first) = match (kept, path.first()) {
-            (Some(air), Some(way)) => (&[][..], 0.0, air.at(way.derivative(0.0))),
-            _ => (inks, lean.stand.back, gap),
+        let (inks, stop, first) = match (kept, path.first()) {
+            (Some(air), Some(way)) => (&[][..], None, air.at(way.derivative(0.0))),
+            (_, way) => {
+                let (node, normal) = (line.attach[k]?.node, lean.stand.normal);
+                (inks, self.stop(node, normal, way, false), gap)
+            }
         };
         let lay = crate::flow::TrailLay {
             start: PathEnd {
                 inks,
-                back,
+                stop,
                 hold: 0.0,
             },
             first,

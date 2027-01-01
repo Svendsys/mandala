@@ -86,7 +86,7 @@ use glam::Vec2;
 
 use super::halves::{inked, inking_steps, resizing_steps, resolved};
 use super::pitch::{
-    glyphs_at, mean_gap, natural_marks, pitch, Mark, PathEnd, Track, BRACKET_ROUNDS, BRACKET_STRIDES,
+    glyphs_at, largest, mean_gap, natural_marks, pitch, Mark, PathEnd, Track, BRACKET_ROUNDS, BRACKET_STRIDES,
 };
 use super::ring::{ring_glyphs, steps_of, RingLoss, RingWork, GLYPHS_A_STEP};
 use super::{
@@ -855,7 +855,7 @@ pub(super) fn place_directional(
         // path than half its extent.
         let ends = [&start_inks[..], &end_inks[..]].map(|inks| PathEnd {
             inks,
-            back: f32::INFINITY,
+            stop: Some(f32::NEG_INFINITY),
             hold: 0.0,
         });
         // The lays held back for, and the glyphs of the inks the run would
@@ -979,6 +979,11 @@ pub(super) fn place_directional(
             glyphs: placed,
             truncated: truncated || capped,
             pushed: 0.0,
+            beads: if outward {
+                0.5 * Vec2::new(largest(&steep).x, largest(&level).y)
+            } else {
+                Vec2::ZERO
+            },
         },
     ))
 }

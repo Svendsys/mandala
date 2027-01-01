@@ -39,6 +39,7 @@ use baumhard::projection::{GlyphLayers, Layer, Projector};
 use baumhard::util::test_faces::hold_layers;
 use glam::Vec2;
 use glyphon::{CacheKey, SwashCache};
+use serde_json::json;
 
 use super::tests_gpu_demo_maps::{camera_on, demo_maps, project, with_fonts};
 
@@ -474,6 +475,76 @@ fn connector_maps() -> Vec<(String, std::path::PathBuf)> {
     maps
 }
 
+/// The text of each of [`connector_maps`], by name.
+fn connector_texts() -> Vec<(String, String)> {
+    connector_maps()
+        .into_iter()
+        .map(|(name, path)| {
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+            (name, text)
+        })
+        .collect()
+}
+
+/// Lines that arrive over the gaps in sparse rings (#386), which no
+/// shipped map draws: one outside its node's drawn rectangle, one whose
+/// beads stand on the node's own outline, and two of which the outer one
+/// is the sparse one.
+fn gap_fixture() -> String {
+    let sparse = |more: serde_json::Value| {
+        let mut ring = json!({"fit": "repeat", "size": 0.25, "spacing": 26.0, "spans": [{"text": "◆"}]});
+        for (key, value) in more.as_object().into_iter().flatten() {
+            ring[key] = value.clone();
+        }
+        ring
+    };
+    let dots = json!({"fit": "repeat", "size": 0.2, "spans": [{"text": "·"}]});
+    let corners = json!({"vertical": "◆", "corners": ["◇", "◇", "◇", "◇"]});
+    let frames = [
+        json!({"inset": 6.0, "rings": [sparse(json!({}))]}),
+        json!({"inset": 0.0, "rings": [sparse(corners)]}),
+        json!({"inset": 4.0, "gap": 4.0, "rings": [dots, sparse(json!({}))]}),
+    ];
+    // Each line from a hub of its own, so that no two share a side or cross.
+    let mut nodes = Vec::new();
+    for (at, frame) in frames.iter().enumerate() {
+        for (column, width) in [180.0, 190.0, 200.0, 210.0].into_iter().enumerate() {
+            let hub = 1 + 2 * (4 * at + column);
+            let (x, y) = (300.0 * column as f64, 600.0 * at as f64);
+            nodes.push(
+                json!({"id": hub, "position": [x - 80.0, y], "min_size": [160.0, 60.0],
+                "sections": [{"spans": [{"text": "hub"}]}]}),
+            );
+            nodes.push(
+                json!({"id": hub + 1, "parent": hub, "position": [x - 0.5 * width, y + 320.0],
+                "min_size": [width, 80.0], "sections": [{"spans": []}], "frame": frame,
+                "connector": {"content": "·"}}),
+            );
+        }
+    }
+    json!({"format": 1, "name": "gaps", "nodes": nodes}).to_string()
+}
+
+/// Whether `ink` stands on the line of the ring whose inks `frame` holds,
+/// over a hole in it on the side `normal` points out of: its middle level,
+/// within `slack`, with those of the ring's largest beads there, and one of
+/// those on either side of it. Of several rings that is the outermost one.
+/// Read on a straight side: on a curved one the beads beside a hole stand
+/// further in than the line between them.
+fn on_ring_line(ink: &Ink, frame: &[Ink], normal: Vec2, slack: f32) -> bool {
+    let across = Vec2::new(-normal.y, normal.x);
+    let out = |i: &Ink| i.center().dot(normal);
+    let deep = |i: &Ink| (i.max - i.min).dot(normal.abs());
+    // The beads that stand outermost, by their outer edges.
+    let edge = |i: &Ink| out(i) + 0.5 * deep(i);
+    let outermost = frame.iter().map(edge).fold(f32::NEG_INFINITY, f32::max);
+    let beads: Vec<&Ink> = frame.iter().filter(|i| outermost - edge(i) <= slack).collect();
+    let asides = || beads.iter().map(|i| (i.center() - ink.center()).dot(across));
+    asides().any(|a| a < 0.0)
+        && asides().any(|a| a > 0.0)
+        && beads.iter().all(|i| (out(i) - out(ink)).abs() <= slack)
+}
+
 /// A drawn connector or link as the real projector drew it (#296):
 /// its body's inks in order as laid, its curves, its body's first glyph's
 /// face and size, and at each end the node it attaches to; and the inks
@@ -823,7 +894,10 @@ struct End {
 ///
 /// - **(a)** both end gaps, from the end glyph's ink to the nearest ink of
 ///   its node's frame (or its drawn rectangle, for a node with none), are
-///   0.8–1.2× the path's own median gap between inks — but where paths
+///   0.8–1.2× the path's own median gap between inks — or, over a hole in
+///   a ring, further from every bead and the glyph's middle on the ring's own
+///   line, level with the middles of its largest beads (ruling V1-B49.2) —
+///   but where paths
 ///   share the side, whose first glyphs are held out until they clear each
 ///   other (rule 4: "no glyph overlaps"). One held out further than that is
 ///   held to what holds it: as far out as its end glyph, the nearest
@@ -870,6 +944,9 @@ struct End {
 /// a path's lean (`lean`) let to 75° and to 2° short of its way, red on (g);
 /// with a path carried on past its end level instead of straight (`Open::at`),
 /// red on (a) and (g) at testament's rings of diamonds;
+/// with a line let past a ring's own line as far as its node's drawn
+/// rectangle (`Projector::stop` with no line), red on (a) at the gaps in
+/// rings;
 /// with a text ring's inks read as its glyphs' boxes, red on (a) and (g) at
 /// ecclesiastes' text frame; with no fan, red on the precondition that some
 /// end is fanned. On genesis' lines of words:
@@ -886,11 +963,16 @@ fn test_maps_hold_the_connector_rules() {
     /// its nearest neighbor as far out, as a share of the gap they need.
     const HELD_BESIDE: f32 = 1.35;
     let mut faults: Vec<String> = Vec::new();
+    /// How far from the ring's line a glyph stands on it, canvas units: what
+    /// the raster resolves.
+    const ON_LINE: f32 = 0.25;
     let (mut measured, mut fanned, mut held, mut held_words, mut worded, mut crossed) = (0, 0, 0, 0, 0, 0);
+    let mut over_holes = 0;
     // Which `UNROUTED` entries a pair of paths that share a side met.
     let mut visited = vec![false; UNROUTED.len()];
-    for (name, path) in connector_maps() {
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let mut maps = connector_texts();
+    maps.push(("gaps in rings".to_string(), gap_fixture()));
+    for (name, text) in maps {
         let doc = load(&text).unwrap_or_else(|e| panic!("{name} must load: {e}"));
         let (paths, frames, zoom) = drawn_paths(&doc);
         let own: Vec<f32> = paths
@@ -1018,6 +1100,8 @@ fn test_maps_hold_the_connector_rules() {
                         "(a) {tag}: {air:.2} from its frame's side, a line of words that owes it {least:.2} to {most:.2} (canvas units)"
                     ));
                 }
+            } else if ratio > 1.2 && on_ring_line(&ink, &frames[&p.ends[end.k]], end.normal, ON_LINE) {
+                over_holes += 1;
             } else if ratio > 1.2 && beside[e].is_finite() {
                 held += 1;
                 if beside[e] > HELD_BESIDE {
@@ -1173,8 +1257,8 @@ fn test_maps_hold_the_connector_rules() {
         ));
     }
     assert!(
-        measured > 0 && fanned > 0 && held > 0 && held_words > 0 && worded > 0 && crossed > 0,
-        "precondition: ends are measured ({measured}), some fanned ({fanned}), some held out ({held}), some beside a line of words ({held_words}), some a line of words' ({worded}) and some lines cross ({crossed})"
+        measured > 0 && fanned > 0 && held > 0 && held_words > 0 && worded > 0 && crossed > 0 && over_holes > 2,
+        "precondition: ends are measured ({measured}), some over a hole in a ring ({over_holes}), some fanned ({fanned}), some held out ({held}), some beside a line of words ({held_words}), some a line of words' ({worded}) and some lines cross ({crossed})"
     );
     faults.sort();
     assert!(
@@ -1419,13 +1503,7 @@ const LABEL_FIXTURE: &str = r#"{"format": 1, "name": "a label under a node", "no
 fn test_maps_hide_only_the_glyphs_behind_other_nodes() {
     let mut faults: Vec<String> = Vec::new();
     let (mut hidden, mut labels, mut labels_behind, mut on_path) = (0, 0, 0, 0);
-    let mut maps: Vec<(String, String)> = connector_maps()
-        .into_iter()
-        .map(|(name, path)| {
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
-            (name, text)
-        })
-        .collect();
+    let mut maps = connector_texts();
     maps.push(("a label under a node".to_string(), LABEL_FIXTURE.to_string()));
     for (name, text) in maps {
         let doc = load(&text).unwrap_or_else(|e| panic!("{name} must load: {e}"));

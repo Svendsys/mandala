@@ -346,6 +346,36 @@ fn structure(op: StructOp<DocElement>, kind: DocKind, target: NodeId, name: &'st
     )
 }
 
+/// A ring of `text` inserted just inside the ring `outer` of its frame,
+/// on that ring's channel, named `name`. `None` where `outer` is no ring.
+pub fn insert_ring_inside(
+    doc: &Document,
+    outer: NodeId,
+    text: String,
+    name: &'static str,
+) -> Option<EditRequest> {
+    let frame = doc.parent(outer)?;
+    let Some(DocElement::Ring(r)) = doc.get(outer) else {
+        return None;
+    };
+    let ring = Subtree {
+        root: DocElement::Ring(RingData {
+            channel: r.channel,
+            ..RingData::default()
+        }),
+        children: vec![Subtree::leaf(DocElement::Span(SpanData {
+            text,
+            style: Default::default(),
+            link: None,
+        }))],
+    };
+    let op = StructOp::Insert {
+        subtree: ring,
+        at: Placement::Before(outer),
+    };
+    Some(structure(op, DocKind::Frame, frame, name))
+}
+
 /// One request of `mutations` in turn, each a step of its own at
 /// `target`, a mutator of `kind`, named `name`.
 fn many(kind: DocKind, mutations: Vec<DocMutation>, target: NodeId, name: &'static str) -> EditRequest {
@@ -706,30 +736,7 @@ pub fn edit_named(
         // every ring outside moves out.
         "structure::insert a ring" => {
             let outer = pick(c, doc, K::Ring)?;
-            let frame = doc.parent(outer)?;
-            let Some(DocElement::Ring(r)) = doc.get(outer) else {
-                return None;
-            };
-            let ring = Subtree {
-                root: DocElement::Ring(RingData {
-                    channel: r.channel,
-                    ..RingData::default()
-                }),
-                children: vec![Subtree::leaf(DocElement::Span(SpanData {
-                    text: words(c, 2),
-                    style: Default::default(),
-                    link: None,
-                }))],
-            };
-            structure(
-                StructOp::Insert {
-                    subtree: ring,
-                    at: Placement::Before(outer),
-                },
-                K::Frame,
-                frame,
-                name,
-            )
+            insert_ring_inside(doc, outer, words(c, 2), name)?
         }
         // A ring removed from its frame: the rings outside it move in.
         "structure::remove a ring" => structure(StructOp::Remove, K::Ring, pick(c, doc, K::Ring)?, name),

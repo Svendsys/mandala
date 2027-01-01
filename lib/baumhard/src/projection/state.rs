@@ -26,6 +26,9 @@ pub(crate) struct RingInks {
     pub(crate) reach: Option<Rect>,
     /// Every one.
     pub(crate) inks: Arc<[Rect]>,
+    /// The line of the outermost that draws any ([`RingState::line`]): what
+    /// a path that ends over a hole in it stops on (#386).
+    pub(crate) line: Option<Outline>,
 }
 
 /// What the projector keeps for a visible node: the facts it carries
@@ -264,6 +267,11 @@ pub(crate) struct RingState {
     /// once placed, and none for a glyph that draws nothing (#333): what
     /// its node's paths stop at (#296).
     pub(crate) inks: Vec<Rect>,
+    /// The closed line through the middles of its largest beads: the curve
+    /// its glyphs are laid along, as far out as it was pushed to clear its
+    /// outline, and [`PlacedRun::beads`](crate::flow::PlacedRun::beads)
+    /// further. `None` for a ring that is not drawn.
+    pub(crate) line: Option<Outline>,
     /// The box round [`Self::inks`], kept beside them so a node's reach
     /// reads one box a ring.
     pub(crate) ink: Option<Rect>,

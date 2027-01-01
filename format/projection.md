@@ -245,9 +245,18 @@ node to the node it leads to.
   line, a steep one a ladder. The gaps at its two ends are among them,
   each measured from its end glyph's ink to the nearest ink of the
   node's rings, or to its rectangle: the end glyph moves back past the
-  side's midpoint, through the rings and never into the rectangle, or
-  on, to keep it. Round a tight bend, at a sharp corner or where a path
-  folds back on itself, a gap between two inks may differ from the rest;
+  side's midpoint, or on, to keep it. Over a wide hole in a ring it goes
+  in no further than to stand centered on the line through the middles of
+  the largest beads of the outermost drawn ring — the tallest's along its
+  top and bottom, the widest's along its sides — and so sits in the ring
+  as one more of its beads. The ring does not yield: its beats stay where
+  they are. Of a ring of letters that line is the one its letters' middles
+  run on. Into the rectangle of a node that draws no ring it never goes.
+  As a node is dragged, the end of a path moves with the drag; only the
+  trail of a far one, which slides along the ring, may
+  step once from a bead to the ring's line, and back (#386, ruling
+  V1-B49.4). Round a tight bend, at a sharp corner or where a path folds
+  back on itself, a gap between two inks may differ from the rest;
   the glyphs then lie as evenly as was found. A `repeat` path whose text
   holds a letter holds [whole words](./schema.md#rings-of-letters),
   their letters evenly apart, a space's air left at either end; at an

@@ -246,6 +246,7 @@ fn path_run(glyphs: usize, choices: &mut Choices<'_>) -> GlyphRunData {
             glyphs: placed,
             truncated: false,
             pushed: 0.0,
+            beads: Vec2::ZERO,
         }),
     };
     let overrides = if choices.one_in(2) {
