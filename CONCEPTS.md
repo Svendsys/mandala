@@ -1945,7 +1945,11 @@ the layers to learn what the document is, and nothing flows back.
   inks, or its drawn rectangle — at the midpoint of the side its
   `anchors` name or that the ray toward the other node leaves through,
   leaves and arrives square to that side, and passes through its control
-  points, one cubic between each two. The paths that leave one side of
+  points, one cubic between each two. Where neither end names a side, a
+  child whose lines from the sides the ray picks run through its siblings
+  turns to the facing pair of its row, with the siblings beside it and
+  only where the turned lines run clear (`rows::hidden_sides`, #453). The
+  paths that leave one side of
   a node share its midpoint, fanned by the turn that clears their first
   glyphs, at most 40°, and held out past the point where the cap leaves
   them too close (`Projector::junctions`, keyed by node and side). None

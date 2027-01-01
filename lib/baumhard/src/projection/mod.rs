@@ -180,6 +180,10 @@ pub struct Projector {
     /// place, of a node or of a line drawn whole has them give way anew
     /// (#453).
     pub(crate) gives: hit::BodyIndex,
+    /// By each node a child of which a sibling hides (#453), the box round
+    /// the lines that were tried to it: where a node that comes, goes or
+    /// moves has [`rows::hidden_sides`] asked again.
+    pub(crate) tried: hit::BodyIndex,
     /// Where each line drawn whole is: what a voice's texts are not laid
     /// over while there is room elsewhere (#427).
     pub(crate) whole: whole::WholeLines,

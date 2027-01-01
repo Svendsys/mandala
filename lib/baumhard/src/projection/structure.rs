@@ -365,7 +365,10 @@ impl Projector {
             }
             self.deps.clear(Dependent::new(node, Stage::Carry));
             self.deps.clear(Dependent::new(node, Stage::Geometry));
+            work.bodies_moved
+                .extend(self.bodies.get(node).map(|(rect, _)| rect));
             self.bodies.remove(node);
+            self.tried.remove(node);
             self.mark(work, ProjectionInput::Visibility(node));
             self.mark(work, ProjectionInput::Geometry(node));
         }

@@ -177,6 +177,10 @@ impl Projected {
                 .same_as(&full.gives)
                 .map_err(|d| format!("gives: {d}"))?;
             self.projector
+                .tried
+                .same_as(&full.tried)
+                .map_err(|d| format!("tried: {d}"))?;
+            self.projector
                 .whole
                 .same_as(&full.whole)
                 .map_err(|d| format!("whole lines: {d}"))?;

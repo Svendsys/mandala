@@ -35,7 +35,7 @@ use crate::gfx_structs::shape::NodeShape;
 use crate::projection::behind::drawn_wherever;
 use crate::projection::geometry::{self, drawn_rect, label_center, points, Sides};
 use crate::projection::input::{Dependent, ProjectionInput, Reads, Stage};
-use crate::projection::rows::hidden_sides;
+use crate::projection::rows::{hidden_sides, try_turn, Beside};
 use crate::projection::shapes::ShapeCache;
 use crate::projection::state::{
     Attach, BandLabel, Banded, BoxFlow, BoxKey, EndState, Fanned, FarState, JunctionKey, LabelState, Lean,
@@ -84,6 +84,10 @@ pub(crate) struct PhaseWork {
     /// elsewhere. One whose own box or a child's moved is found from
     /// `regions_moved`.
     pub(crate) families: FxHashSet<NodeId>,
+    /// Before phase C: where the body of a node came or went, which the
+    /// lines to hidden children may run through
+    /// ([`Projector::tried`]).
+    pub(crate) bodies_moved: Vec<Rect>,
     /// Phase C, once every line's ends are found: the junctions whose
     /// members came, went or moved, each fanned once.
     fans: FxHashSet<JunctionKey>,
@@ -736,6 +740,9 @@ impl Projector {
         state.rect = rect;
         state.shape = shape;
         state.outline = outline(rect, shape);
+        work.bodies_moved
+            .extend(self.bodies.get(id).map(|(rect, _)| rect));
+        work.bodies_moved.push(rect);
         self.bodies.set(id, rect, geometry::node_shape(shape));
         self.mark(work, ProjectionInput::Geometry(id));
         if resized {
@@ -1272,8 +1279,10 @@ impl Projector {
 
     /// Before phase C: find again how the children of a node stand (#453),
     /// where the box of the node or of a child may have moved, or a child
-    /// came or went, and mark each child whose side changed. Each such
-    /// node's children once: O(n log n) in them.
+    /// came or went, or a node moved where the lines to hidden children were
+    /// tried ([`Self::tried`]), and mark each child whose side changed. Each
+    /// such node's children once: O(n log n) in them, and the nodes along
+    /// the lines tried.
     fn line_up(&mut self, tree: &Tree<DocElement>, work: &mut PhaseWork) {
         let mut families = std::mem::take(&mut work.families);
         for id in &work.regions_moved {
@@ -1281,6 +1290,9 @@ impl Projector {
                 families.insert(*id);
                 families.extend(state.parent);
             }
+        }
+        for rect in std::mem::take(&mut work.bodies_moved) {
+            families.extend(self.tried.within(rect));
         }
         for parent in families {
             let Some(own) = self.reach(parent) else {
@@ -1290,7 +1302,24 @@ impl Projector {
                 .children(tree.arena())
                 .filter_map(|child| Some((child, self.reach(child)?)))
                 .unzip();
-            for (child, hidden) in children.into_iter().zip(hidden_sides(own, &boxes)) {
+            let place: FxHashMap<NodeId, usize> = children.iter().copied().zip(0..).collect();
+            let mut seen: Option<Rect> = None;
+            let sides = hidden_sides(own, &boxes, |k, turn, along| {
+                let beside = |node| match place.get(&node) {
+                    Some(&i) if along[i] => Beside::Turning,
+                    Some(_) => Beside::Sibling,
+                    None => Beside::Other,
+                };
+                let (ids, rects) = ([parent, children[k]], [own, boxes[k]]);
+                let (tried, round) = try_turn(&self.bodies, ids, rects, turn, beside);
+                seen = Some(seen.map_or(round, |seen| seen.union(&round)));
+                tried
+            });
+            match seen {
+                Some(seen) => self.tried.set(parent, seen, NodeShape::Rectangle),
+                None => self.tried.remove(parent),
+            }
+            for (child, hidden) in children.into_iter().zip(sides) {
                 if let Some(state) = self.nodes.get_mut(&child).filter(|s| s.hidden != hidden) {
                     state.hidden = hidden;
                     self.mark(work, ProjectionInput::HiddenSide(child));
@@ -2580,10 +2609,14 @@ impl Projector {
     /// [`Self::lean`]'s.
     fn give_way(&mut self, node: NodeId, work: &mut PhaseWork) {
         let ends = || self.far_ends(node).filter(|(.., far)| !far.shared);
-        let looked = ends().filter_map(|(_, k, line, far)| {
-            voice::around(&far.places[k]).map(|around| self.looked_round(node, line, around))
-        });
-        let looked = looked.reduce(|a, b| a.union(&b));
+        // In a fixed order: a box round several hangs on it in its last bits.
+        let looked: BTreeMap<(NodeId, usize), Rect> = ends()
+            .filter_map(|(id, k, line, far)| {
+                let around = voice::around(&far.places[k])?;
+                Some(((id, k), self.looked_round(node, line, around)))
+            })
+            .collect();
+        let looked = looked.into_values().reduce(|a, b| a.union(&b));
         let giving: BTreeSet<(NodeId, usize)> = (ends().filter(|(_, k, _, far)| far.gives[*k]))
             .map(|(id, k, ..)| (id, k))
             .collect();

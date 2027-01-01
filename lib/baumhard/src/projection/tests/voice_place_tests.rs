@@ -510,6 +510,44 @@ fn test_voice_follows_what_changes_elsewhere() {
     }
 }
 
+/// **Where a node's voices looked hangs on no order** (#453): one node with
+/// thirty voices, deleted one by one, and the box round what the others
+/// looked at is the one a full projection finds, to the last bit.
+///
+/// Control, seen red by the oracle: the boxes joined in the order that the
+/// node's lines are held in, which hangs on the edits.
+#[test]
+fn test_voices_of_a_node_look_at_the_same_places_after_any_edits() {
+    let (ids, glyphs) = (10..40u32, "\u{2726} \u{b7} ");
+    let link = |to: u32| json!({"content": glyphs, "size": 13.7, "to": to, "far": true});
+    let said = |at: Vec2, id: u32| {
+        let text = text_section(&format!("node {id}"));
+        json!({"position": [at.x, at.y], "sections": [text]})
+    };
+    let links: Vec<Value> = ids.clone().map(link).collect();
+    let mut nodes = vec![node(
+        1,
+        None,
+        merged(said(Vec2::ZERO, 1), json!({"links": links})),
+    )];
+    for id in ids {
+        let at = Vec2::from_angle(id as f32 * 0.83) * (2_000.0 + 317.3 * id as f32);
+        nodes.push(node(id, None, said(at, id)));
+    }
+    let mut p = Projected::new(load_map(json!({ "nodes": nodes })));
+    let paths = kids(&p.doc, ident(&p.doc, 1), DocKind::Link);
+    assert_eq!(paths.len(), 30);
+    for path in paths {
+        p.apply(EditRequest::new(
+            vec![compose::remove_links(vec![path])],
+            "delete",
+        ))
+        .unwrap();
+        let left = kids(&p.doc, ident(&p.doc, 1), DocKind::Link).len();
+        p.check().unwrap_or_else(|e| panic!("{left} left: {e}"));
+    }
+}
+
 /// **A voice moved aside moves none past its neighbors** (B64.5): of three
 /// nodes over each other, each with a voice whose words are in the way of
 /// the next one's, the voices of the first two are written again when the

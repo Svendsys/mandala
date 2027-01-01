@@ -803,7 +803,7 @@ fn test_projection_lines_that_choose_their_sides_cross_in_few_rows() {
         (0.0, words, 150, 5, [0, 0]),
         (40.0, marks, 300, 7, [1, 1]),
         (40.0, words, 150, 5, [0, 0]),
-        (120.0, marks, 300, 7, [26, 23]),
+        (120.0, marks, 300, 7, [26, 22]),
         (120.0, words, 300, 5, [4, 4]),
     ];
     let mut over = Vec::new();

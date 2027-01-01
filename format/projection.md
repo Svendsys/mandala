@@ -90,6 +90,17 @@ node to the node it leads to.
   child or straight before the parent. So with a connector, and with a
   link between a child and its parent; the end at the parent keeps the
   side the ray says.
+  The children beyond one side of the parent turn together or not at all,
+  and together with those beyond the side across from it where a line to
+  the ones mirrors a line to the others. They keep the ray's sides where
+  the line to one of them, drawn alone to its new side, would run through
+  a node that the line to the ray's side keeps clear of: through a
+  sibling that does not turn, or within 12 of any other node. And while
+  every line to the ray's sides runs clear, they keep them where one
+  belongs to a flower: where it leaves a side of the parent that sends
+  lines to facing sides of children on both its hands. So a ring of
+  children keeps the side that each turns to the parent, and its petals
+  bend alike.
 - **How it runs.** It leaves its start and arrives at its end square to
   their sides, and passes through its [control
   points](./schema.md#control-points): one cubic between each two points,
