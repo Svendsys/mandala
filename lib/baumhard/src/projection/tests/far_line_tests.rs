@@ -365,7 +365,7 @@ fn test_far_line_takes_no_part_in_untangling_along_its_length() {
 /// most half as many samples again 9·10⁸ out, one way or both, as at the
 /// origin. The failing input, run and seen red, is a stretch of samples kept
 /// in every part its points' rounding may reach and not read, the rounding
-/// taken as 10⁻⁵ of where they lie: ten times as many at the first.
+/// taken as 10⁻⁵ of where they lie: more than twice as many at the first.
 #[test]
 fn test_untangling_takes_no_more_samples_a_round_far_from_the_origin() {
     let a_round = |x: f32, y: f32| {

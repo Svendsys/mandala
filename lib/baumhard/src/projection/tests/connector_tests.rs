@@ -1288,10 +1288,14 @@ fn test_projection_untangle_takes_no_more_however_far_out_its_lanes_lie() {
     // which part it lies in, six times at most, as the parts are halved a few
     // times and each reads a sample once. The failing input, run and seen
     // red, is a stretch of samples kept in every part its rounding may reach
-    // and not read, 21 times at the farthest; with the rounding taken as
-    // 10⁻⁵ of where it lies as well, 11 times at a tenth of it.
+    // and not read: 143 times at the second of these.
     let far = crate::document::bounds::MAX_CANVAS_COORD;
-    for out in [Vec2::X * 3e7, Vec2::X * 0.1 * far, Vec2::X * far, Vec2::Y * -far] {
+    for out in [
+        Vec2::X * 3e7,
+        Vec2::splat(0.2 * far),
+        Vec2::X * far,
+        Vec2::splat(-far),
+    ] {
         let mut lanes = fanned_lanes(100, 5_000.0, 40.0);
         for lane in &mut lanes {
             lane.start.0 += out;
