@@ -97,7 +97,7 @@ fn passed(boxes: &[[f32; 3]], by: &[[f32; 3]]) -> Vec<bool> {
             let mut k = depths.partition_point(|&d| d < by[j][1]) + 1;
             while k < least.len() {
                 least[k] = least[k].min(by[j][2]);
-                k += k & k.wrapping_neg();
+                k += k.isolate_lowest_one();
             }
         }
         let mut k = depths.partition_point(|&d| d < depth);

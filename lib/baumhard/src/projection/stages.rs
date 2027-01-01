@@ -1661,303 +1661,298 @@ impl Projector {
     ///
     /// [`UNTANGLE_ROUNDS`]: geometry::UNTANGLE_ROUNDS
     fn refan(&mut self, key: JunctionKey, work: &mut PhaseWork) -> Vec<NodeId> {
-        let Some(members) = self.junctions.get(&key) else {
+        // The voices at a node, a junction of no side: [`Self::take_places`].
+        let (Some(side), Some(members)) = (key.1, self.junctions.get(&key)) else {
             return Vec::new();
         };
         let at = |p: &NodeId| self.units.get(p).map(|u| &u.body);
         let (mut changed, mut far): (Vec<NodeId>, Vec<NodeId>) = (Vec::new(), Vec::new());
-        match key.1 {
-            Some(side) => {
-                // Each path's end here and its other end.
-                let mut fan: Vec<FanEnd> = members
-                    .iter()
-                    .filter_map(|p| match at(p) {
-                        Some(UnitBody::Line(line)) => line.attach.iter().enumerate().find_map(|(k, a)| {
-                            let (here, there) = (a.as_ref()?, line.attach[1 - k].as_ref()?);
-                            let own = || (line.via.clone(), line.straight, line.crossings);
-                            (here.node == key.0 && here.side == side).then(|| {
-                                let (via, straight, crossings) = own();
-                                (*p, k, *here, *there, via, straight, crossings)
-                            })
-                        }),
-                        _ => None,
+        // Each path's end here and its other end.
+        let mut fan: Vec<FanEnd> = members
+            .iter()
+            .filter_map(|p| match at(p) {
+                Some(UnitBody::Line(line)) => line.attach.iter().enumerate().find_map(|(k, a)| {
+                    let (here, there) = (a.as_ref()?, line.attach[1 - k].as_ref()?);
+                    let own = || (line.via.clone(), line.straight, line.crossings);
+                    (here.node == key.0 && here.side == side).then(|| {
+                        let (via, straight, crossings) = own();
+                        (*p, k, *here, *there, via, straight, crossings)
                     })
-                    .collect();
-                // Its control points, from here on.
-                let onward = |m: &FanEnd| -> Vec<Vec2> {
-                    let mut via = m.4.clone();
-                    if m.1 == 1 {
-                        via.reverse();
-                    }
-                    via
+                }),
+                _ => None,
+            })
+            .collect();
+        // Its control points, from here on.
+        let onward = |m: &FanEnd| -> Vec<Vec2> {
+            let mut via = m.4.clone();
+            if m.1 == 1 {
+                via.reverse();
+            }
+            via
+        };
+        // A straight path leaves in its one segment's direction,
+        // which no fan turns: the others fan round it.
+        let bands = bands_of(key.0, &fan);
+        let band_of = |m: &FanEnd| bands.binary_search_by_key(&far_side(&m.3), |b| b.far).ok();
+        // Where a path goes from here: its other end, or the first of its
+        // own control points; and the turn it runs in there.
+        let next = |m: &FanEnd| -> [Vec2; 2] {
+            let mut knots = geometry::knots(m.2.point, m.3.point, &onward(m));
+            knots.push(m.3.point - m.3.normal);
+            [knots[1], knots[2]]
+        };
+        let ranged = |m: &FanEnd| {
+            let ([first, then], from) = (next(m), m.2.point);
+            let to = |v: Vec2| geometry::turn_to(m.2.normal, v);
+            geometry::range(
+                to(first - from),
+                to(then - if m.4.is_empty() { first } else { from }),
+            )
+        };
+        // Whether a path is a line of words, and one of them is (#431).
+        let words = |p: &NodeId| match at(p) {
+            Some(UnitBody::Line(line)) => line.end_air().is_some(),
+            _ => false,
+        };
+        let worded = fan.iter().any(|m| words(&m.0));
+        let alone = fan.len() == 1;
+        // How the side at a path's other end stands to this one, where
+        // no control point bends the path between them.
+        let sides = |m: &FanEnd| m.4.is_empty().then(|| Sides::of(m.2.normal, m.3.normal));
+        // How far ahead of its side a fan may hold a path out that goes
+        // on to a side facing it.
+        let room = |m: &FanEnd, short: f32| {
+            let Some(Sides::Facing(across, _)) = sides(m) else {
+                return None;
+            };
+            let way = m.3.point - m.2.point;
+            Some(geometry::hold_room(
+                way.length(),
+                way.dot(across) - m.2.lead - m.3.lead - short,
+                worded,
+            ))
+        };
+        // How far a path leans toward its other end.
+        let lean = |m: &FanEnd| {
+            let to = m.3.point + m.3.normal * m.3.lead - m.2.point - m.2.normal * m.2.lead;
+            let (ahead, aside) = (to.dot(m.2.normal), m.2.normal.perp_dot(to));
+            match sides(m) {
+                Some(Sides::Facing(..)) => geometry::lean(ahead, aside, alone && worded),
+                Some(Sides::Round(..)) => geometry::lean_round(ahead, aside),
+                Some(Sides::Alike) | None => 0.0,
+            }
+        };
+        let member = |(m, &short): (&FanEnd, &f32)| geometry::FanMember {
+            spread: m.2.spread,
+            clear: m.2.clear,
+            mark: m.2.mark,
+            fixed: m.5.then(|| geometry::turn_to(m.2.normal, m.3.point - m.2.point)),
+            chord: m.2.point.distance(m.3.point),
+            range: ranged(m),
+            lean: lean(m),
+            room: room(m, short),
+            band: band_of(m),
+        };
+        let hold = geometry::fan_hold(&fan.iter().map(|m| member((m, &0.0))).collect::<Vec<_>>());
+        // In the order each turns toward its other end's lead, seen
+        // from where the fan's leads end: the way their curves run;
+        // a straight path by the turn it leaves in.
+        let lead = fan.iter().map(|m| m.2.lead).fold(0.0_f32, f32::max);
+        // Words hold a fan out much farther than marks do, and no path
+        // is held past a quarter of its chord: beside words, the turns
+        // are seen from no farther out than the shortest path goes.
+        let quarter = 0.25
+            * fan
+                .iter()
+                .map(|m| m.2.point.distance(m.3.point))
+                .fold(f32::INFINITY, f32::min);
+        let reach = if worded {
+            (lead + hold).min(quarter)
+        } else {
+            lead + hold
+        };
+        // Nor from past where a path between facing sides is held to.
+        let reach = fan
+            .iter()
+            .filter_map(|m| room(m, 0.0))
+            .fold(reach, |r, room| r.min(lead + room));
+        // The lines between the same two sides, in the band or not, turn
+        // toward the other by one lead, the longest of theirs; which
+        // of them comes first their ids say, the other way round at
+        // the other end, so none crosses another.
+        let mut mates: BTreeMap<(NodeId, u8), (NodeId, f32)> = BTreeMap::new();
+        for m in &fan {
+            let (first, lead) = mates.entry(far_side(&m.3)).or_insert((m.0, m.3.lead));
+            (*first, *lead) = (m.0.min(*first), m.3.lead.max(*lead));
+        }
+        let reached = |m: &FanEnd| {
+            let (_, ends) = mates[&far_side(&m.3)];
+            let to = m.3.point + m.3.normal * ends - m.2.point;
+            geometry::turn_to(m.2.normal, to - m.2.normal * reach)
+        };
+        // That view tells a line that comes round into a side from the
+        // others, but not two to facing sides at different depths:
+        // from there these tell as they start, from far behind as they
+        // end, and neither alone keeps them apart. Among themselves
+        // they stand as seen from as far behind the fan as the nearest
+        // of them lies ahead of it, in the places that the common view
+        // gives them all together: turns seen from two points are
+        // never compared. Where a node is dragged until its line comes
+        // round into a side, that line takes a new place, and the
+        // others keep their order unless it was the nearest. A
+        // straight one runs as it is seen from the fan itself, and so
+        // are those beside it.
+        let faces = |m: &FanEnd| {
+            let (_, ends) = mates[&far_side(&m.3)];
+            let to = m.3.point - m.2.point + m.3.normal * ends;
+            let facing = matches!(Sides::of(m.2.normal, m.3.normal), Sides::Facing(..));
+            m.5 || facing && to.dot(m.2.normal) > lead
+        };
+        let mut facing: Vec<&FanEnd> = fan.iter().filter(|m| faces(m)).collect();
+        let back = match fan.iter().any(|m| m.5) {
+            true => 0.0,
+            false => facing
+                .iter()
+                .map(|m| (m.3.point - m.2.point).dot(m.2.normal))
+                .fold(f32::INFINITY, f32::min),
+        };
+        let seen = |m: &FanEnd| {
+            let to = m.3.point - m.2.point;
+            geometry::turn_to(m.2.normal, to + m.2.normal * back)
+        };
+        let mut places: Vec<f32> = facing.iter().map(|m| reached(m)).collect();
+        places.sort_by(f32::total_cmp);
+        let group = |m: &FanEnd| mates[&far_side(&m.3)].0;
+        facing.sort_by(|a, b| {
+            let between = || group(a).cmp(&group(b));
+            seen(a).total_cmp(&seen(b)).then_with(between)
+        });
+        // The lines between the same two sides share the first's place.
+        let mut placed: BTreeMap<(NodeId, usize), f32> = BTreeMap::new();
+        for alike in facing.chunk_by(|a, b| group(a) == group(b) && seen(a) == seen(b)) {
+            let place = places[placed.len()];
+            placed.extend(alike.iter().map(|m| ((m.0, m.1), place)));
+        }
+        let order = |m: &FanEnd| placed.get(&(m.0, m.1)).copied().unwrap_or_else(|| reached(m));
+        // One with control points of its own goes to the side of them
+        // that it bends to. Which of two such sets of lines comes
+        // first where they tie, the first line of each says.
+        let lean = |m: &FanEnd| {
+            let from = m.2.point + m.2.normal * reach;
+            (!m.4.is_empty()).then(|| geometry::turn_to(m.2.normal, next(m)[0] - from))
+        };
+        fan.sort_by(|a, b| {
+            let (x, y) = (order(a), order(b));
+            let bent = || {
+                let lean = |m| lean(m).unwrap_or_else(|| reached(m));
+                lean(a).total_cmp(&lean(b))
+            };
+            // Lines that cross an odd number of times end in the
+            // other order than they begin (#443).
+            let turns = band_of(a).is_some_and(|b| bands[b].turns());
+            let ids = || match key.0 > a.3.node && !turns {
+                true => b.0.cmp(&a.0),
+                false => a.0.cmp(&b.0),
+            };
+            let between = || group(a).cmp(&group(b)).then_with(bent).then_with(ids);
+            x.total_cmp(&y).then_with(between)
+        });
+        let ways: Vec<Option<[f32; 2]>> = fan
+            .iter()
+            .map(|m| {
+                let Some(Sides::Facing(across, _)) = sides(m).filter(|_| !m.5) else {
+                    return None;
                 };
-                // A straight path leaves in its one segment's direction,
-                // which no fan turns: the others fan round it.
-                let bands = bands_of(key.0, &fan);
-                let band_of = |m: &FanEnd| bands.binary_search_by_key(&far_side(&m.3), |b| b.far).ok();
-                // Where a path goes from here: its other end, or the first of its
-                // own control points; and the turn it runs in there.
-                let next = |m: &FanEnd| -> [Vec2; 2] {
-                    let mut knots = geometry::knots(m.2.point, m.3.point, &onward(m));
-                    knots.push(m.3.point - m.3.normal);
-                    [knots[1], knots[2]]
-                };
-                let ranged = |m: &FanEnd| {
-                    let ([first, then], from) = (next(m), m.2.point);
-                    let to = |v: Vec2| geometry::turn_to(m.2.normal, v);
-                    geometry::range(
-                        to(first - from),
-                        to(then - if m.4.is_empty() { first } else { from }),
-                    )
-                };
-                // Whether a path is a line of words, and one of them is (#431).
-                let words = |p: &NodeId| match at(p) {
-                    Some(UnitBody::Line(line)) => line.end_air().is_some(),
-                    _ => false,
-                };
-                let worded = fan.iter().any(|m| words(&m.0));
-                let alone = fan.len() == 1;
-                // How the side at a path's other end stands to this one, where
-                // no control point bends the path between them.
-                let sides = |m: &FanEnd| m.4.is_empty().then(|| Sides::of(m.2.normal, m.3.normal));
-                // How far ahead of its side a fan may hold a path out that goes
-                // on to a side facing it.
-                let room = |m: &FanEnd, short: f32| {
-                    let Some(Sides::Facing(across, _)) = sides(m) else {
-                        return None;
-                    };
-                    let way = m.3.point - m.2.point;
-                    Some(geometry::hold_room(
-                        way.length(),
-                        way.dot(across) - m.2.lead - m.3.lead - short,
-                        worded,
-                    ))
-                };
-                // How far a path leans toward its other end.
-                let lean = |m: &FanEnd| {
-                    let to = m.3.point + m.3.normal * m.3.lead - m.2.point - m.2.normal * m.2.lead;
-                    let (ahead, aside) = (to.dot(m.2.normal), m.2.normal.perp_dot(to));
-                    match sides(m) {
-                        Some(Sides::Facing(..)) => geometry::lean(ahead, aside, alone && worded),
-                        Some(Sides::Round(..)) => geometry::lean_round(ahead, aside),
-                        Some(Sides::Alike) | None => 0.0,
-                    }
-                };
-                let member = |(m, &short): (&FanEnd, &f32)| geometry::FanMember {
-                    spread: m.2.spread,
-                    clear: m.2.clear,
-                    mark: m.2.mark,
-                    fixed: m.5.then(|| geometry::turn_to(m.2.normal, m.3.point - m.2.point)),
-                    chord: m.2.point.distance(m.3.point),
-                    range: ranged(m),
-                    lean: lean(m),
-                    room: room(m, short),
-                    band: band_of(m),
-                };
-                let hold = geometry::fan_hold(&fan.iter().map(|m| member((m, &0.0))).collect::<Vec<_>>());
-                // In the order each turns toward its other end's lead, seen
-                // from where the fan's leads end: the way their curves run;
-                // a straight path by the turn it leaves in.
-                let lead = fan.iter().map(|m| m.2.lead).fold(0.0_f32, f32::max);
-                // Words hold a fan out much farther than marks do, and no path
-                // is held past a quarter of its chord: beside words, the turns
-                // are seen from no farther out than the shortest path goes.
-                let quarter = 0.25
-                    * fan
-                        .iter()
-                        .map(|m| m.2.point.distance(m.3.point))
-                        .fold(f32::INFINITY, f32::min);
-                let reach = if worded {
-                    (lead + hold).min(quarter)
-                } else {
-                    lead + hold
-                };
-                // Nor from past where a path between facing sides is held to.
-                let reach = fan
-                    .iter()
-                    .filter_map(|m| room(m, 0.0))
-                    .fold(reach, |r, room| r.min(lead + room));
-                // The lines between the same two sides, in the band or not, turn
-                // toward the other by one lead, the longest of theirs; which
-                // of them comes first their ids say, the other way round at
-                // the other end, so none crosses another.
-                let mut mates: BTreeMap<(NodeId, u8), (NodeId, f32)> = BTreeMap::new();
-                for m in &fan {
-                    let (first, lead) = mates.entry(far_side(&m.3)).or_insert((m.0, m.3.lead));
-                    (*first, *lead) = (m.0.min(*first), m.3.lead.max(*lead));
-                }
-                let reached = |m: &FanEnd| {
-                    let (_, ends) = mates[&far_side(&m.3)];
-                    let to = m.3.point + m.3.normal * ends - m.2.point;
-                    geometry::turn_to(m.2.normal, to - m.2.normal * reach)
-                };
-                // That view tells a line that comes round into a side from the
-                // others, but not two to facing sides at different depths:
-                // from there these tell as they start, from far behind as they
-                // end, and neither alone keeps them apart. Among themselves
-                // they stand as seen from as far behind the fan as the nearest
-                // of them lies ahead of it, in the places that the common view
-                // gives them all together: turns seen from two points are
-                // never compared. Where a node is dragged until its line comes
-                // round into a side, that line takes a new place, and the
-                // others keep their order unless it was the nearest. A
-                // straight one runs as it is seen from the fan itself, and so
-                // are those beside it.
-                let faces = |m: &FanEnd| {
-                    let (_, ends) = mates[&far_side(&m.3)];
-                    let to = m.3.point - m.2.point + m.3.normal * ends;
-                    let facing = matches!(Sides::of(m.2.normal, m.3.normal), Sides::Facing(..));
-                    m.5 || facing && to.dot(m.2.normal) > lead
-                };
-                let mut facing: Vec<&FanEnd> = fan.iter().filter(|m| faces(m)).collect();
-                let back = match fan.iter().any(|m| m.5) {
-                    true => 0.0,
-                    false => facing
-                        .iter()
-                        .map(|m| (m.3.point - m.2.point).dot(m.2.normal))
-                        .fold(f32::INFINITY, f32::min),
-                };
-                let seen = |m: &FanEnd| {
-                    let to = m.3.point - m.2.point;
-                    geometry::turn_to(m.2.normal, to + m.2.normal * back)
-                };
-                let mut places: Vec<f32> = facing.iter().map(|m| reached(m)).collect();
-                places.sort_by(f32::total_cmp);
-                let group = |m: &FanEnd| mates[&far_side(&m.3)].0;
-                facing.sort_by(|a, b| {
-                    let between = || group(a).cmp(&group(b));
-                    seen(a).total_cmp(&seen(b)).then_with(between)
-                });
-                // The lines between the same two sides share the first's place.
-                let mut placed: BTreeMap<(NodeId, usize), f32> = BTreeMap::new();
-                for alike in facing.chunk_by(|a, b| group(a) == group(b) && seen(a) == seen(b)) {
-                    let place = places[placed.len()];
-                    placed.extend(alike.iter().map(|m| ((m.0, m.1), place)));
-                }
-                let order = |m: &FanEnd| placed.get(&(m.0, m.1)).copied().unwrap_or_else(|| reached(m));
-                // One with control points of its own goes to the side of them
-                // that it bends to. Which of two such sets of lines comes
-                // first where they tie, the first line of each says.
-                let lean = |m: &FanEnd| {
-                    let from = m.2.point + m.2.normal * reach;
-                    (!m.4.is_empty()).then(|| geometry::turn_to(m.2.normal, next(m)[0] - from))
-                };
-                fan.sort_by(|a, b| {
-                    let (x, y) = (order(a), order(b));
-                    let bent = || {
-                        let lean = |m| lean(m).unwrap_or_else(|| reached(m));
-                        lean(a).total_cmp(&lean(b))
-                    };
-                    // Lines that cross an odd number of times end in the
-                    // other order than they begin (#443).
-                    let turns = band_of(a).is_some_and(|b| bands[b].turns());
-                    let ids = || match key.0 > a.3.node && !turns {
-                        true => b.0.cmp(&a.0),
-                        false => a.0.cmp(&b.0),
-                    };
-                    let between = || group(a).cmp(&group(b)).then_with(bent).then_with(ids);
-                    x.total_cmp(&y).then_with(between)
-                });
-                let ways: Vec<Option<[f32; 2]>> = fan
-                    .iter()
-                    .map(|m| {
-                        let Some(Sides::Facing(across, _)) = sides(m).filter(|_| !m.5) else {
-                            return None;
-                        };
-                        let way = m.3.point - m.2.point;
-                        Some([way.dot(across) - m.2.lead - m.3.lead, across.perp_dot(way)])
+                let way = m.3.point - m.2.point;
+                Some([way.dot(across) - m.2.lead - m.3.lead, across.perp_dot(way)])
+            })
+            .collect();
+        let shorts = geometry::shorts(&ways, worded);
+        let turns = geometry::fan(&fan.iter().zip(&shorts).map(member).collect::<Vec<_>>(), worded);
+        // Each band leaves midway between its first and its last.
+        let places: Vec<Option<(usize, [f32; 2])>> = fan
+            .iter()
+            .map(|m| band_of(m).and_then(|b| Some((b, bands[b].aside(m.0)?))))
+            .collect();
+        let mut outer: Vec<Option<[f32; 2]>> = vec![None; bands.len()];
+        for (place, &(turn, _)) in places.iter().zip(&turns) {
+            if let Some((b, _)) = *place {
+                outer[b].get_or_insert([turn; 2])[1] = turn;
+            }
+        }
+        let middle = |b: usize| outer[b].map_or(0.0, |[first, last]| 0.5 * (first + last));
+        let lanes: Vec<geometry::Lane> = fan
+            .iter()
+            .zip(&turns)
+            .zip(&places)
+            .zip(&shorts)
+            .map(|(((m, &(turn, hold)), place), &short)| geometry::Lane {
+                start: (
+                    m.2.point,
+                    Vec2::from_angle(turn).rotate(m.2.normal),
+                    m.2.lead + hold,
+                ),
+                hold,
+                end: (m.3.point, m.3.normal, m.3.lead),
+                via: onward(m),
+                sides: Sides::of(m.2.normal, m.3.normal).short([short, 0.0]),
+                width: match words(&m.0) {
+                    true => m.2.clear / geometry::CLEARANCE,
+                    false => 0.5 * m.2.lead,
+                },
+                straight: m.5,
+                band: place.map(|(b, aside)| geometry::Beside {
+                    id: b,
+                    aside: match key.0 > m.3.node && !bands[b].turns() {
+                        true => -aside[0],
+                        false => aside[0],
+                    },
+                    way: Vec2::from_angle(middle(b)).rotate(m.2.normal),
+                    lead: bands[b].lead,
+                }),
+            })
+            .collect();
+        let untangled = geometry::untangle(&lanes, worded);
+        let tags: Vec<Arc<[Tag]>> = bands
+            .iter()
+            .map(|band| {
+                let of = |(at, &(id, aside)): (usize, &(NodeId, [f32; 2]))| {
+                    Some(Tag {
+                        at,
+                        aside,
+                        ..self.line(id)?.tag?
                     })
-                    .collect();
-                let shorts = geometry::shorts(&ways, worded);
-                let turns = geometry::fan(&fan.iter().zip(&shorts).map(member).collect::<Vec<_>>(), worded);
-                // Each band leaves midway between its first and its last.
-                let places: Vec<Option<(usize, [f32; 2])>> = fan
-                    .iter()
-                    .map(|m| band_of(m).and_then(|b| Some((b, bands[b].aside(m.0)?))))
-                    .collect();
-                let mut outer: Vec<Option<[f32; 2]>> = vec![None; bands.len()];
-                for (place, &(turn, _)) in places.iter().zip(&turns) {
-                    if let Some((b, _)) = *place {
-                        outer[b].get_or_insert([turn; 2])[1] = turn;
-                    }
-                }
-                let middle = |b: usize| outer[b].map_or(0.0, |[first, last]| 0.5 * (first + last));
-                let lanes: Vec<geometry::Lane> = fan
-                    .iter()
-                    .zip(&turns)
-                    .zip(&places)
-                    .zip(&shorts)
-                    .map(|(((m, &(turn, hold)), place), &short)| geometry::Lane {
-                        start: (
-                            m.2.point,
-                            Vec2::from_angle(turn).rotate(m.2.normal),
-                            m.2.lead + hold,
-                        ),
-                        hold,
-                        end: (m.3.point, m.3.normal, m.3.lead),
-                        via: onward(m),
-                        sides: Sides::of(m.2.normal, m.3.normal).short([short, 0.0]),
-                        width: match words(&m.0) {
-                            true => m.2.clear / geometry::CLEARANCE,
-                            false => 0.5 * m.2.lead,
-                        },
-                        straight: m.5,
-                        band: place.map(|(b, aside)| geometry::Beside {
-                            id: b,
-                            aside: match key.0 > m.3.node && !bands[b].turns() {
-                                true => -aside[0],
-                                false => aside[0],
-                            },
-                            way: Vec2::from_angle(middle(b)).rotate(m.2.normal),
-                            lead: bands[b].lead,
-                        }),
-                    })
-                    .collect();
-                let untangled = geometry::untangle(&lanes, worded);
-                let tags: Vec<Arc<[Tag]>> = bands
-                    .iter()
-                    .map(|band| {
-                        let of = |(at, &(id, aside)): (usize, &(NodeId, [f32; 2]))| {
-                            Some(Tag {
-                                at,
-                                aside,
-                                ..self.line(id)?.tag?
-                            })
-                        };
-                        band.lines.iter().enumerate().filter_map(of).collect()
-                    })
-                    .collect();
-                for ((((m, &(turn, hold)), &handles), place), &short) in
-                    fan.iter().zip(&turns).zip(&untangled).zip(&places).zip(&shorts)
-                {
-                    if let Some(UnitBody::Line(line)) = self.units.get_mut(&m.0).map(|u| &mut u.body) {
-                        // Its room is settled once all sides are fanned.
-                        let room = line.fans[m.1].band.map_or(geometry::Room::ALL, |b| b.room);
-                        let value = Fanned {
-                            turn,
-                            hold,
-                            handles,
-                            short,
-                            worded,
-                            band: place.map(|(b, aside)| Banded {
-                                aside,
-                                room,
-                                turn: middle(b),
-                                lead: bands[b].lead,
-                                weave: bands[b].weave(m),
-                            }),
-                        };
-                        let tags = place.map(|(b, _)| tags[b].clone()).unwrap_or_default();
-                        if line.fans[m.1] != value || line.tags != tags {
-                            (line.fans[m.1], line.tags) = (value, tags);
-                            changed.push(m.0);
-                            far.push(m.3.node);
-                        }
-                    }
+                };
+                band.lines.iter().enumerate().filter_map(of).collect()
+            })
+            .collect();
+        for ((((m, &(turn, hold)), &handles), place), &short) in
+            fan.iter().zip(&turns).zip(&untangled).zip(&places).zip(&shorts)
+        {
+            if let Some(UnitBody::Line(line)) = self.units.get_mut(&m.0).map(|u| &mut u.body) {
+                // Its room is settled once all sides are fanned.
+                let room = line.fans[m.1].band.map_or(geometry::Room::ALL, |b| b.room);
+                let value = Fanned {
+                    turn,
+                    hold,
+                    handles,
+                    short,
+                    worded,
+                    band: place.map(|(b, aside)| Banded {
+                        aside,
+                        room,
+                        turn: middle(b),
+                        lead: bands[b].lead,
+                        weave: bands[b].weave(m),
+                    }),
+                };
+                let tags = place.map(|(b, _)| tags[b].clone()).unwrap_or_default();
+                if line.fans[m.1] != value || line.tags != tags {
+                    (line.fans[m.1], line.tags) = (value, tags);
+                    changed.push(m.0);
+                    far.push(m.3.node);
                 }
             }
-            // The voices there: [`Self::take_places`].
-            None => {}
         }
         for id in changed {
             self.queue(work, Dependent::new(id, Stage::Place));

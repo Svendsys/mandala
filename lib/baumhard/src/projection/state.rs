@@ -446,7 +446,7 @@ pub(crate) type JunctionKey = (NodeId, Option<crate::document::values::Anchor>);
 pub(crate) struct Attach {
     /// The node.
     pub(crate) node: NodeId,
-    /// The side, never [`Anchor::Auto`](crate::document::values::Anchor::Auto).
+    /// The side, never [`Anchor::Auto`].
     pub(crate) side: crate::document::values::Anchor,
     /// Whether the side was found, not set: a far line's voice is bound to
     /// none (#427).

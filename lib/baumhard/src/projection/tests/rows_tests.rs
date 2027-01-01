@@ -191,7 +191,8 @@ fn test_projection_a_row_is_looked_at_again_when_a_child_comes_or_goes() {
         let line = state(p, kid(&p.doc, ident(&p.doc, 15), DocKind::Connector));
         line.attach[1].expect("an end").side
     };
-    let steps: [(&str, fn(&Projected) -> EditRequest); 4] = [
+    type Step = fn(&Projected) -> EditRequest;
+    let steps: [(&str, Step); 4] = [
         ("deleted", |p| {
             EditRequest::new(compose::delete(&p.doc, &[ident(&p.doc, 14)]).unwrap(), "delete")
         }),
