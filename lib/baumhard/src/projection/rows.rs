@@ -29,7 +29,7 @@ use crate::arena::NodeId;
 use crate::document::values::Anchor;
 use crate::flow::Rect;
 use crate::projection::behind::crosses;
-use crate::projection::geometry::{opposite, path_through, sample, side_point, side_toward, Sides};
+use crate::projection::geometry::{opposite, path_through, side_point, side_toward, Samples, Sides};
 use crate::projection::hit::BodyIndex;
 
 /// Where a box stands seen from one side of the parent: how far out its
@@ -228,7 +228,8 @@ fn alone(parent: Rect, child: Rect, ends: [Anchor; 2]) -> Vec<Vec2> {
         1.0,
         Sides::of(out, into),
     );
-    let mut way = sample(&curves, (from.distance(to) / 48.0).max(8.0), 0.0);
+    let along = Samples::along(&curves, (from.distance(to) / 48.0).max(8.0), 0.0);
+    let mut way: Vec<Vec2> = along.points(0..along.len()).collect();
     way.push(to);
     way
 }
