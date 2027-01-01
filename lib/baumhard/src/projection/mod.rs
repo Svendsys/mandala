@@ -85,6 +85,8 @@ mod input;
 mod layers;
 /// A glyph-layer presentation's body as run mutations (#251).
 mod presentation;
+/// Which sides of a row of children a sibling hides from the parent (#453).
+mod rows;
 /// The projector's shaping cache: one shaping per key (#304, ruling B7.4).
 mod shapes;
 /// The stages of a node's and a unit's projection.
@@ -165,14 +167,23 @@ pub struct Projector {
     /// Where each drawn connector's and link's glyphs and label are:
     /// what a node's region finds the paths it hides by (#332).
     pub(crate) path_cells: behind::PathCells,
-    /// Where each far line's four texts would be with nothing in their way
-    /// ([`state::FarState::still`]), by the line, an index a text: what the
-    /// voices at other nodes keep theirs clear of (#427).
-    pub(crate) stills: [hit::BodyIndex; 4],
-    /// By each node with voices, the box round every place they last
-    /// looked for other nodes, other voices' texts and lines drawn whole
-    /// in: where a change of any leans them again (#427).
+    /// The box round the place each far line's voice took as if no voice were
+    /// elsewhere ([`state::FarState::places`]), by the line, an index an end:
+    /// what the voices at other nodes give way to (#453).
+    pub(crate) places: [hit::BodyIndex; 2],
+    /// By each node with voices, the box round every place they looked for
+    /// other nodes and lines drawn whole in before they took their places:
+    /// where a change of any has them take them again (#427).
     pub(crate) looks: hit::BodyIndex,
+    /// By each node with voices, the box round their places and every place
+    /// they looked in to give way to voices elsewhere: where a change of a
+    /// place, of a node or of a line drawn whole has them give way anew
+    /// (#453).
+    pub(crate) gives: hit::BodyIndex,
+    /// By each node a child of which a sibling hides (#453), the box round
+    /// the lines that were tried to it: where a node that comes, goes or
+    /// moves has [`rows::hidden_sides`] asked again.
+    pub(crate) tried: hit::BodyIndex,
     /// Where each line drawn whole is: what a voice's texts are not laid
     /// over while there is room elsewhere (#427).
     pub(crate) whole: whole::WholeLines,

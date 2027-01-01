@@ -9,15 +9,16 @@
 //! outline faces the other node, and moves along it, and turns, where it
 //! would meet what `Taken` holds of what is round the node — the
 //! lines there, the voices placed before it — or its texts would meet
-//! another node, the place of a text of a voice elsewhere with nothing
-//! in its way or, wherever that leaves it room, a line drawn whole
-//! (`Projector::lean`). The two of one line, which face each other, draw
-//! no more than fits between them as they lie, and neither goes where it
-//! would reach past its share of the air between them (`Projector::face`,
-//! `furthest`).
+//! another node or, wherever that leaves it room, a line drawn whole
+//! (`Projector::lean`). Of two at different nodes that come too near each
+//! other in those places, one stays (`stays`) and the other is leaned
+//! again, clear of it (`Projector::give_way`). The two of one line, which
+//! face each other, draw no more than fits between them as they lie, and
+//! neither goes where it would reach past its share of the air between
+//! them (`Projector::face`, `furthest`).
 
 use glam::Vec2;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -494,8 +495,8 @@ const SHIFTS: i32 = 8;
 /// The most ways a voice may take.
 const WAYS: usize = (2 * SHIFTS as usize + 1) * (2 * TURNS as usize + 1);
 
-/// How many beats over something else a text over another node, or where a
-/// voice elsewhere has one, counts as: hidden, or unread.
+/// How many beats over something else a text over another node, or over a
+/// text of a voice elsewhere, counts as: hidden, or unread.
 pub(crate) const TEXT_MET: usize = 4;
 
 /// The air two facing voices leave between them, in their sizes.
@@ -508,9 +509,12 @@ pub(crate) fn furthest(boxes: impl Iterator<Item = Rect>, from: Vec2, axis: Vec2
     boxes.map(to).fold(0.0, f32::max)
 }
 
+/// The air a beat leaves to a beat of another voice, in its size.
+pub(crate) const BEAT_AIR: f32 = 0.3;
+
 /// A part of what a voice covers: the ink of a beat of its trail, or a
 /// text — its words' box, or its label's.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Cover {
     pub(crate) rect: Rect,
     pub(crate) text: bool,
@@ -556,6 +560,14 @@ impl Looks {
     #[cfg(test)]
     pub(crate) fn all(self) -> usize {
         self.voices + self.others
+    }
+
+    /// These and `more`. O(1).
+    pub(crate) fn and(self, more: Self) -> Self {
+        Self {
+            voices: self.voices + more.voices,
+            others: self.others + more.others,
+        }
     }
 
     /// Count `held` among them. O(those).
@@ -641,9 +653,7 @@ impl Taken {
                 } else {
                     o.air
                 };
-                let (low, high) = (cover.rect.origin - air, cover.rect.max() + air);
-                let end = o.rect.max();
-                low.x < end.x && o.rect.origin.x < high.x && low.y < end.y && o.rect.origin.y < high.y
+                closer(&cover.rect, &o.rect, air)
             };
             looks.add(&self.large);
             hits += self.large.iter().filter(|o| near(o)).count();
@@ -673,6 +683,89 @@ impl Taken {
             }
         }
         (hits.min(stop), looks)
+    }
+}
+
+/// Whether less than `air` is between `a` and `b`. O(1).
+fn closer(a: &Rect, b: &Rect, air: f32) -> bool {
+    let (low, high, end) = (a.origin - air, a.max() + air, b.max());
+    low.x < end.x && b.origin.x < high.x && low.y < end.y && b.origin.y < high.y
+}
+
+/// Whether `a`, what one voice covers, comes nearer than it may to `b`, what
+/// another does: a text and anything nearer than `air`, two beats nearer
+/// than `beat_air`. O(`a` by `b`).
+pub(crate) fn meet(a: &[Cover], b: &[Cover], air: f32, beat_air: f32) -> bool {
+    a.iter().any(|a| {
+        let air = |b: &Cover| if a.text || b.text { air } else { beat_air };
+        b.iter().any(|b| closer(&a.rect, &b.rect, air(b)))
+    })
+}
+
+/// The box round `covers`, or `None` for none. O(those).
+pub(crate) fn around(covers: &[Cover]) -> Option<Rect> {
+    covers.iter().map(|c| c.rect).reduce(|a, b| a.union(&b))
+}
+
+/// Whether, of two voices at different nodes that come too near each other,
+/// `a` stays and `b` gives way (#453); each is where it starts, the box
+/// round its place ([`around`]), and which end of which line it is. The one
+/// that starts nearer the other's place stays: the other runs over where it
+/// starts, further from its own node, and has room aside there. Of two as
+/// near, the one further left stays, then the one higher. Each is decided
+/// between the two alone, so nothing further off changes it. O(1).
+pub(crate) fn stays(a: (Vec2, Rect, (NodeId, usize)), b: (Vec2, Rect, (NodeId, usize))) -> bool {
+    let (at, other) = (a.1.center(), b.1.center());
+    let order = a.0.distance(other).total_cmp(&b.0.distance(at));
+    let left = at.x.total_cmp(&other.x).then(at.y.total_cmp(&other.y));
+    order.then(left).then(a.2.cmp(&b.2)).is_lt()
+}
+
+/// The places of voices at other nodes one node's voices have come by.
+#[derive(Clone, Debug)]
+pub(crate) struct Elsewhere {
+    ends: FxHashSet<(NodeId, usize)>,
+    /// All they cover, and their texts alone.
+    all: Taken,
+    texts: Taken,
+    air: f32,
+}
+
+/// The most places of voices at other nodes one node's voices keep clear
+/// of: past it there is no room to go to, and they stay where they are.
+pub(crate) const MOST_ELSEWHERE: usize = 256;
+
+impl Elsewhere {
+    /// Of none, for voices of `points` at most.
+    pub(crate) fn new(points: f32) -> Self {
+        Self {
+            ends: FxHashSet::default(),
+            all: Taken::new(points),
+            texts: Taken::new(points),
+            air: BEAT_AIR * points,
+        }
+    }
+
+    /// Hold `place`, what the voice at the end `end` covers, if it is not
+    /// held yet: whether there are no more than [`MOST_ELSEWHERE`].
+    /// O(`place`).
+    pub(crate) fn hold(&mut self, end: (NodeId, usize), place: &[Cover]) -> bool {
+        if self.ends.insert(end) {
+            self.all.add_voice(place, self.air);
+            let texts: Vec<Cover> = place.iter().filter(|c| c.text).copied().collect();
+            self.texts.add_voice(&texts, self.air);
+        }
+        self.ends.len() <= MOST_ELSEWHERE
+    }
+
+    /// How often `covers` comes nearer than it may to what is held, as
+    /// [`Taken::hits`] counts it, a text beside a text [`TEXT_MET`] times;
+    /// and the boxes looked at. O(as `hits`).
+    pub(crate) fn hits(&self, covers: &[Cover], air: f32) -> (usize, Looks) {
+        let (hits, looks) = self.all.hits(covers, air, usize::MAX);
+        let texts: Vec<Cover> = covers.iter().filter(|c| c.text).copied().collect();
+        let (read, more) = self.texts.hits(&texts, air, usize::MAX);
+        (hits + (TEXT_MET - 1) * read, looks.and(more))
     }
 }
 

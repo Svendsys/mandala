@@ -26,10 +26,9 @@
 //! what the document is. A node the projection does not draw (hidden,
 //! under a fold) has no rectangle, and a layout leaves it where it is.
 //!
-//! `flower` and `cascade` start from `main`'s
-//! `document/mutations/flower_layout.rs` and `tree_cascade.rs` —
-//! angles, radius, rows and gaps, breadth-first order — and place
-//! differently in two ways:
+//! `flower` lays children on a circle round their parent and `cascade`
+//! lays a tree in rows below its anchor, breadth-first, and both hold to
+//! two rules:
 //!
 //! - **A placed node never overlaps another drawn node** (owner, on
 //!   #250): not a sibling, not the parent, not anything else on the map.
@@ -60,7 +59,7 @@
 //!   where it is put.
 //! - A child with no rectangle has no size to lay out by (D5), so it
 //!   takes no slot: one hidden child of twelve makes an eleven-petal
-//!   flower, and a cascade without it. `main` gave it one.
+//!   flower, and a cascade without it.
 //!
 //! Each placement is emitted as one `NodeOp::SetPosition` per node, each
 //! its own walk: a walk applies one mutator per sibling key, and sibling

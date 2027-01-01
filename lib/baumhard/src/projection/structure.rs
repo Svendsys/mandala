@@ -333,6 +333,8 @@ impl Projector {
             return;
         };
         let groups = state.groups;
+        // Its siblings stand otherwise without it (#453).
+        work.families.extend(state.parent);
         let mut gone = vec![top];
         if let Some(group) = groups[Layer::Sections.index()] {
             let arena = layers.sections.arena();
@@ -363,7 +365,10 @@ impl Projector {
             }
             self.deps.clear(Dependent::new(node, Stage::Carry));
             self.deps.clear(Dependent::new(node, Stage::Geometry));
+            work.bodies_moved
+                .extend(self.bodies.get(node).map(|(rect, _)| rect));
             self.bodies.remove(node);
+            self.tried.remove(node);
             self.mark(work, ProjectionInput::Visibility(node));
             self.mark(work, ProjectionInput::Geometry(node));
         }
@@ -469,6 +474,7 @@ impl Projector {
     ) {
         let depth = parent.and_then(|p| self.nodes.get(&p)).map_or(0, |p| p.depth + 1);
         if let Some(state) = self.nodes.get_mut(&id) {
+            work.families.extend([state.parent, parent].into_iter().flatten());
             state.parent = parent;
         }
         // Its connector, drawn from where it hangs.
