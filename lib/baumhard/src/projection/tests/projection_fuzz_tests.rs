@@ -1796,6 +1796,7 @@ fn test_the_untangle_ceiling_is_not_overshot() {
             width: 0.01,
             straight: true,
             band: None,
+            keeps: 0.0,
         })
         .collect();
     UNTANGLE_SAMPLED.with(|c| c.set(0));

@@ -205,21 +205,29 @@ node to the node it leads to.
 - **Past a node in the way.** A path between two facing sides, neither
   straight nor with control points, that leaves a side beside a path to
   a nearer node does not run through that node where its own straight
-  way would: it arches past it, as a link from the first step of a row to
-  the third does, and the path to the step between stays level. It
+  way would: it arches past it, as a link from the first step of a row
+  to the third does, and the path to the step between stays level. It
   leaves and arrives on one half, the one where its way lies nearer the
   node's edge, or where there is little between them, as in an aligned
   row, over the row and to the right of a column, up to 55° from the
-  side's normal. The arch opens by degrees as the node comes into the
-  way and closes as it leaves it, and is as open as the nearer node's path
-  is opaque. It goes over to the other half at once, where its way passes
-  the node's middle. Of two that arch on one half the longer
-  turns out 10° further, so that they nest; in a row whose steps stand
-  far off a line they may still cross. A way more than 20° from the
-  normal asks for less of it, and one of 35° for none, as its bends carry
-  it past by themselves. Only the nodes that the paths of its own two
-  sides go to count: a path alone on both goes straight on, behind what
-  stands there.
+  side's normal. Between boxes that stand close, where the top of the
+  arch would not clear the node from there, it leaves as steep as it
+  takes, up to 75°, and may pass behind a corner of the node. The arch
+  opens by degrees as the node comes into the way and closes as it
+  leaves it, and is as open as the nearer node's path is opaque. It goes
+  over to the other half at once, and only where the half with less to
+  go round changes: for one node where the way passes its middle, and
+  for more of them together where neither half asks for more than the
+  other. A path that goes on past the end of a shorter one that arches
+  leaves 10° further out than that, also where its own way is free or
+  nearly so, and on the half where it passes that end, so that the two
+  nest. They may still cross where they leave the node by different
+  sides, and where three or more skip ahead at once in a row whose steps
+  stand on both hands of it. A way more than 20° from the normal asks
+  for less of it, and one of 35° for none, as its bends carry it past by
+  themselves. Only the nodes that the paths of its own two sides go to
+  count: a path alone on both goes straight on, behind what stands
+  there.
 - **Coming round.** A path between a side and one turned a quarter from
   it arrives square to it where it lies ahead, in one arch. However
   crowded its side is, its handles keep three quarters of their reach while

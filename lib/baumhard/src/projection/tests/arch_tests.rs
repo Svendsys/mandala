@@ -24,6 +24,9 @@ const LINE: f32 = 16.0;
 /// How large each step is.
 const STEP: Vec2 = Vec2::new(130.0, 46.0);
 
+/// How far the frame of a framed step stands out from it.
+const FRAME: f32 = 8.0;
+
 /// Six steps, nodes 1 to 6, each the child of the one before and `apart` from
 /// it, and a link from the first to each of `to`.
 fn steps(apart: Vec2, to: &[u32]) -> Projected {
@@ -32,8 +35,13 @@ fn steps(apart: Vec2, to: &[u32]) -> Projected {
 
 /// The same with each step where `places` has it.
 fn row(places: [Vec2; 6], to: &[u32]) -> Projected {
-    let steps = (0..6).map(|k| {
-        let at = places[k as usize];
+    boxes(&places, &[STEP; 6], false, to)
+}
+
+/// Steps where `places` has them, each as large as `sizes` says and `framed`
+/// or not, with the links of [`steps`].
+fn boxes(places: &[Vec2], sizes: &[Vec2], framed: bool, to: &[u32]) -> Projected {
+    let steps = places.iter().zip(sizes).zip(0..).map(|((at, size), k)| {
         let links = match k {
             0 => to
                 .iter()
@@ -41,9 +49,15 @@ fn row(places: [Vec2; 6], to: &[u32]) -> Projected {
                 .collect(),
             _ => Vec::new(),
         };
-        let own = json!({
-            "sections": [], "position": [at.x, at.y], "min_size": [STEP.x, STEP.y], "links": links,
+        let mut own = json!({
+            "sections": [], "position": [at.x, at.y], "min_size": [size.x, size.y], "links": links,
         });
+        if framed {
+            own["frame"] = json!({"inset": FRAME, "rings": [{
+                "fit": "repeat", "size": 0.25, "color": "#30b082", "spans": [{"text": "\u{2500}"}],
+                "vertical": "\u{2502}", "corners": ["\u{256d}", "\u{256e}", "\u{256f}", "\u{2570}"],
+            }]});
+        }
         node(k + 1, (k > 0).then_some(k), own)
     });
     Projected::new(load_map(json!({ "nodes": steps.collect::<Vec<_>>() })))
@@ -157,7 +171,7 @@ fn test_projection_links_past_steps_of_a_row_nest() {
 /// row and 210 to 300 from the one before.
 ///
 /// Control: a further link that arches no further than a nearer one
-/// ([`nested`](crate::projection::geometry::nested)).
+/// ([`Arch::over`](crate::projection::geometry::Arch::over)).
 #[test]
 fn test_projection_links_past_steps_of_an_uneven_row_nest() {
     for uneven in 0..40 {
@@ -259,4 +273,197 @@ fn test_projection_a_link_closes_its_arch_as_what_it_passes_fades() {
         was = now;
     }
     assert!(was.iter().all(|at| (at.y - was[0].y).abs() < 0.01), "{was:?}");
+}
+
+/// Hold the links of `p`, whose boxes are `sizes` large and stand where
+/// `places` has them, each with a frame `pad` around it, to arches that are
+/// seen: each in one gesture on one half, with its top clear of a box that
+/// reaches `past` from the way; each end in view for more than its glyphs are
+/// high, and no more than two fifths of it behind a box in all; and none across
+/// another.
+fn arched(case: &str, p: &Projected, (places, sizes): (&[Vec2], &[Vec2]), pad: f32, past: f32) {
+    let behind = |leg: &[Vec2]| {
+        let at = 0.5 * (leg[0] + leg[1]);
+        places.iter().zip(sizes).any(|(place, size)| {
+            (at - *place + pad).cmpgt(Vec2::ZERO).all() && (at - *place).cmplt(*size + pad).all()
+        })
+    };
+    let ways: Vec<_> = links(p).iter().map(|line| way(&line.path)).collect();
+    for (k, way) in ways.iter().enumerate() {
+        let (off, _) = seen(way, Vec2::ZERO);
+        let [low, high] = [f32::min, f32::max].map(|of| off.iter().copied().fold(0.0, of));
+        assert!(
+            high > past + 1.0,
+            "{case}, {k}: {high} over a box that reaches {past}"
+        );
+        assert!(
+            low > -0.01 && changes(way) == 0,
+            "{case}, {k}: bends on both hands"
+        );
+        let even = evenly(way);
+        let leg = even[0].distance(even[1]);
+        let hidden: Vec<bool> = even.windows(2).map(behind).collect();
+        let share = hidden.iter().filter(|hidden| **hidden).count() as f32 / hidden.len() as f32;
+        assert!(share < 0.4, "{case}, {k}: {share} of it is behind a box");
+        let first = hidden.iter().position(|hidden| *hidden);
+        let last = hidden.iter().rev().position(|hidden| *hidden);
+        for end in [first, last].into_iter().flatten() {
+            let long = end as f32 * leg;
+            assert!(long > 1.5 * LINE, "{case}, {k}: an end is seen for {long}");
+        }
+        for (other, nearer) in ways[..k].iter().enumerate() {
+            let meet = crosses(&nearer[4..], &way[4..]);
+            assert!(meet.is_empty(), "{case}, {other} and {k}: {meet:?}");
+        }
+    }
+}
+
+/// An arch holds however close the boxes of a row or of a column stand, framed
+/// or not, down to 20 units apart: it leaves steeper, and its top and both its
+/// ends are seen.
+///
+/// Controls: a turn of `geometry::ARCH_CAP` at most;
+/// handles no longer than another path's
+/// ([`path_through`](crate::projection::geometry::path_through)); handles
+/// shortened as any other's
+/// ([`Lane::keeps`](crate::projection::geometry::Lane::keeps)); and a path
+/// ranked as one that does not face its end, where that lies nearer than the
+/// two leads.
+#[test]
+fn test_projection_an_arch_holds_where_boxes_stand_close() {
+    for column in [false, true] {
+        for pad in [0.0, FRAME] {
+            for gap in [20.0, 30.0, 40.0, 50.0, 60.0] {
+                for to in [&[3][..], &[3, 4]] {
+                    let apart = match column {
+                        false => Vec2::X * (STEP.x + 2.0 * pad + gap),
+                        true => Vec2::Y * (STEP.y + 2.0 * pad + gap),
+                    };
+                    let places = [0, 1, 2, 3].map(|k| apart * k as f32);
+                    let p = boxes(&places, &[STEP; 4], pad > 0.0, to);
+                    let past = pad + 0.5 * if column { STEP.x } else { STEP.y };
+                    let case = format!("column {column}, {pad} framed, {gap} apart, to {to:?}");
+                    arched(&case, &p, (&places, &[STEP; 4]), pad, past);
+                }
+            }
+        }
+    }
+}
+
+/// So it does past boxes of unlike sizes: a tall one between low ones, a wide
+/// one between narrow ones, and the other way round.
+///
+/// Controls: a path that turns as far as it takes for the box's corners alone,
+/// however low the top of its arch then is
+/// ([`Past::risen`](crate::projection::geometry::Past::risen)).
+#[test]
+fn test_projection_an_arch_passes_boxes_of_any_size() {
+    let of = |sizes: [(f32, f32); 5]| sizes.map(Vec2::from);
+    let low = (130.0, 46.0);
+    for (name, sizes) in [
+        ("a tall one between", of([low, (130.0, 140.0), low, low, low])),
+        ("a wide one between", of([low, (320.0, 46.0), low, low, low])),
+        (
+            "tall ends",
+            of([(130.0, 160.0), low, (130.0, 160.0), low, (130.0, 160.0)]),
+        ),
+        (
+            "all unlike",
+            of([(90.0, 46.0), (200.0, 90.0), (60.0, 30.0), (260.0, 120.0), low]),
+        ),
+        ("tiny", of([(40.0, 30.0); 5])),
+    ] {
+        for column in [false, true] {
+            for gap in [40.0, 80.0] {
+                let mut at = 0.0;
+                let places = sizes.map(|size| {
+                    let here = at;
+                    at += gap + if column { size.y } else { size.x };
+                    match column {
+                        false => Vec2::new(here, -0.5 * size.y),
+                        true => Vec2::new(-0.5 * size.x, here),
+                    }
+                });
+                let p = boxes(&places, &sizes, false, &[3, 4, 5]);
+                let past = 0.5 * if column { sizes[1].x } else { sizes[1].y };
+                let case = format!("{name}, column {column}, {gap} apart");
+                arched(&case, &p, (&places, &sizes), 0.0, past);
+            }
+        }
+    }
+}
+
+/// Two links that skip steps do not cross, however unevenly the steps stand:
+/// each of the later five a good half of a box above the first, level with it,
+/// or as far below it, of which every fifth of all the cases is held, and a few
+/// rows that stand further apart.
+///
+/// Controls: each on the half where it has less to go round, whatever the
+/// shorter one does ([`Past::held`](crate::projection::geometry::Past)); a
+/// further link whose own way is free left as it is
+/// ([`Arch::over`](crate::projection::geometry::Arch::over)); and, in the rows
+/// that stand further apart, a shorter link that holds a longer one alike
+/// whether it arches or not, or not at all where it does not.
+#[test]
+fn test_projection_links_past_steps_far_off_a_row_do_not_cross() {
+    let pairs = [[3, 4], [3, 5], [3, 6], [4, 5], [4, 6], [5, 6]];
+    let even = (0..3 * 3 * 3 * 3 * 3 * pairs.len()).step_by(5).map(|case| {
+        let mut code = case / pairs.len();
+        let offs = [(); 5].map(|()| {
+            let off = 30.0 * ((code % 3) as f32 - 1.0);
+            code /= 3;
+            off
+        });
+        (offs, pairs[case % pairs.len()])
+    });
+    let apart = [
+        ([-80.0, 80.0, 80.0, -80.0, -80.0], [4, 6]),
+        ([0.0, 0.0, 120.0, 120.0, 0.0], [3, 5]),
+        ([-120.0, -120.0, 0.0, 0.0, 0.0], [3, 5]),
+        ([120.0, -120.0, 0.0, 0.0, 0.0], [3, 6]),
+    ];
+    for (offs, to) in even.chain(apart) {
+        let places = [0, 1, 2, 3, 4, 5].map(|k| {
+            let off = if k == 0 { 0.0 } else { offs[k - 1] };
+            Vec2::new(250.0 * k as f32, off)
+        });
+        let p = row(places, &to);
+        let ways: Vec<_> = links(&p).iter().map(|line| way(&line.path)).collect();
+        let meet = crosses(&ways[0][4..], &ways[1][4..]);
+        assert!(meet.is_empty(), "{places:?}, {to:?}: {meet:?}");
+    }
+}
+
+/// As the step that a link passes is carried along the row from near the first
+/// to near the third, the link moves by little at a time.
+///
+/// Controls: a path ranked as one that does not face its end, where that lies
+/// nearer than the two leads; and handles shortened as any other's
+/// ([`Lane::keeps`](crate::projection::geometry::Lane::keeps)).
+#[test]
+fn test_projection_an_arch_moves_by_little_as_a_step_comes_near() {
+    for column in [false, true] {
+        for pad in [0.0, FRAME] {
+            for to in [&[3][..], &[3, 4]] {
+                let (along, size) = if column {
+                    (Vec2::Y, STEP.y)
+                } else {
+                    (Vec2::X, STEP.x)
+                };
+                let apart = along * (size + 2.0 * pad + 50.0);
+                let places = [0, 1, 2, 3].map(|k| apart * k as f32);
+                let mut p = boxes(&places, &[STEP; 4], pad > 0.0, to);
+                let mut was: Option<Vec<Vec<Vec2>>> = None;
+                for half in -60_i32..=60 {
+                    edit(&mut p, 2, NodeOp::SetPosition(apart + along * 0.5 * half as f32));
+                    let now: Vec<_> = links(&p).iter().map(|line| evenly(&way(&line.path))).collect();
+                    for (was, now) in was.iter().flatten().zip(&now) {
+                        let by = moved(was, now);
+                        assert!(by < 4.0, "column {column}, {pad} framed, {to:?}, {half}: {by}");
+                    }
+                    was = Some(now);
+                }
+            }
+        }
+    }
 }
