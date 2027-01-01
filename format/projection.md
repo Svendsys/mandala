@@ -385,7 +385,8 @@ of 6 degrees either way. Clear is:
   drawn along their paths that leave it, and of the voices placed before
   it round the node, a text by at least the air between the line's own
   glyphs;
-- its words and its label, of every other node, rings included;
+- its words and its label, of every other node, rings included, and its
+  trail, for the name past it would stand alone;
 - its trail, its words and its label, of those of the voices at other
   nodes that stay where they are, by the same air, as "Two voices at
   different nodes" below says;
@@ -394,13 +395,18 @@ of 6 degrees either way. Clear is:
   glyphs up to eight of the line's sizes apart, for words with a line
   through them read as struck out. A place that keeps half the size of
   its letters of air from every line comes before one a line runs close
-  by. No line bends for a voice.
+  by. No line bends for a voice;
+- its trail, of every line of a fan, one that leaves a side of a node
+  together with others. A line on its own it may cross between two of
+  its glyphs.
 
+Crossing a line of a fan counts for more than any shift or turn: a voice
+goes further round, or off at a steeper angle, before it goes through.
 Where no place is clear, it takes the one that meets the least of the
 first three, and of those the one with the fewest texts a line runs
-through: words cross a line before they touch a node or another voice's
-words, and are not left out for either. A trail may pass behind another
-node, and may cross a line that belongs elsewhere.
+through and the fewest beats on a fan's line: words cross a line before
+they touch a node or another voice's words, and are not left out for
+either.
 
 *Two voices at different nodes.* Every voice first takes its place as if
 there were none at any other node. Where two at different nodes then come
@@ -408,13 +414,17 @@ too near each other, trail, words and label alike, one stays and the
 other looks again. The one that starts nearer the middle of the other's
 place stays, for the other runs over where it starts; of two as near, the
 one further left, then the one higher. The one that looks again keeps
-clear of every voice at another node that stays. It goes behind no other
-node for that, and where it has the choice its trail crosses no line
-drawn along its path and takes no place that another voice has given up.
-So which one moves does not hang on the order of the nodes in the file,
-and a voice that moves makes none elsewhere move in turn. Two that both
-gave way may still meet where they went. A voice with more than 256
-others near it stays.
+clear of every voice at another node that stays, and its trail then
+crosses no line drawn along its path, not even between two glyphs, where
+it has the choice; nor does it take a place that another voice has given
+up. A voice that stands next to one that gives way may so keep its own:
+in a row of voices each over the next, every other one stays. Two that
+both gave way may meet where they went, and of those one gives way once
+more. So which one moves does not hang on the order of the nodes in the
+file, and a voice that moves may make some near it move in turn, and
+none far along: both steps are taken a fixed number of times. Where no
+place is left, trails may cross between their beats. A voice with more
+than 256 others near it stays.
 
 The voices round one node try 4,096 places between them at most, past
 the first of each (one less for every 128 boxes a place is held

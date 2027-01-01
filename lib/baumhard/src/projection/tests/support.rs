@@ -165,17 +165,19 @@ impl Projected {
             // What the voices give way to elsewhere, and where each node's
             // looked (#427, #453): the first is what leans the others, and
             // one place too few of the others would leave a voice as it was.
-            for (i, (kept, whole)) in self.projector.places.iter().zip(&full.places).enumerate() {
+            for (i, (kept, whole)) in (self.projector.places.iter().flatten())
+                .zip(full.places.iter().flatten())
+                .enumerate()
+            {
                 kept.same_as(whole).map_err(|d| format!("places {i}: {d}"))?;
             }
             self.projector
                 .looks
                 .same_as(&full.looks)
                 .map_err(|d| format!("looks: {d}"))?;
-            self.projector
-                .gives
-                .same_as(&full.gives)
-                .map_err(|d| format!("gives: {d}"))?;
+            for (i, (kept, whole)) in self.projector.gives.iter().zip(&full.gives).enumerate() {
+                kept.same_as(whole).map_err(|d| format!("gives {i}: {d}"))?;
+            }
             self.projector
                 .tried
                 .same_as(&full.tried)

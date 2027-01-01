@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 use crate::arena::NodeId;
 use crate::document::element::DocKind;
+use crate::document::format::load;
 use crate::document::mutation::compose;
 use crate::document::mutation::ops::{DocMutation, NodeOp, PathOp};
 use crate::document::tests::writer_support::{request, single};
@@ -19,11 +20,14 @@ use crate::flow::Rect;
 use crate::gfx_structs::run::RunShape;
 use crate::projection::behind::meet;
 use crate::projection::stages::glyph_ink;
+use crate::projection::state::UnitBody;
+use crate::projection::tests::layout_tests::lay;
 use crate::projection::tests::maps::{ident, kid, kids, load_map, merged, node, text_section};
 use crate::projection::tests::support::Projected;
 use crate::projection::tests::voice_tests::{aside, edit, line, link, nearest, pair, voices, Voice};
 use crate::projection::voice::{LINE_AIR, LOOKED, MOST_ELSEWHERE};
 use crate::projection::Layer;
+use crate::util::test_faces::any_face;
 
 /// The link of the node numbered `id`.
 fn link_of(p: &Projected, id: u32) -> NodeId {
@@ -403,7 +407,7 @@ fn test_voices_that_meet_more_than_they_keep_clear_of_stay() {
             nodes.push(node(1_000 + i, None, at(first.y + 3_000.0 * out)));
         }
         let p = Projected::new(load_map(map));
-        let gives = |path| line(&p, path).far.as_ref().expect("far").gives[0];
+        let gives = |path| line(&p, path).far.as_ref().expect("far").rounds[0].gives(0);
         let some = (0..count).any(|i| gives(link_of(&p, 100 + i)));
         assert_eq!(some, room, "{count}: as many as there are near");
         let path = link(&p);
@@ -548,18 +552,17 @@ fn test_voices_of_a_node_look_at_the_same_places_after_any_edits() {
     }
 }
 
-/// **A voice moved aside moves none past its neighbors** (B64.5): of three
+/// **A voice moved aside moves none far along** (B64.5, B74.7): of twenty
 /// nodes over each other, each with a voice whose words are in the way of
-/// the next one's, the voices of the first two are written again when the
-/// first is moved, and the third's is not: a voice gives way to the place
-/// another took at first, not to the one it ends up in.
+/// the next ones', the voice of the first is written again when it is
+/// moved, and none of the last third: in each round it is settled but
+/// [`SETTLED`](crate::projection::voice::SETTLED) times which give way.
 ///
-/// Control, seen red: the place each was leaned to kept in place of the
-/// one it would take.
+/// Control, seen red: that settled nine times.
 #[test]
-fn test_voice_moved_aside_moves_none_past_its_neighbors() {
-    let mut p = Projected::new(load_map(stacked(3, 20.0)));
-    let paths: Vec<NodeId> = (1..4).map(|i| link_of(&p, i)).collect();
+fn test_voice_moved_aside_moves_none_far_along() {
+    let mut p = Projected::new(load_map(stacked(20, 20.0)));
+    let paths: Vec<NodeId> = (1..21).map(|i| link_of(&p, i)).collect();
     let stood = paths.iter().filter(|&&path| aside(&p, path, 0)).count();
     assert!(stood >= 2, "precondition: they are in each other's way: {stood}");
     let mut written = std::collections::BTreeSet::new();
@@ -581,7 +584,11 @@ fn test_voice_moved_aside_moves_none_past_its_neighbors() {
         }
         p.check().unwrap();
     }
-    assert_eq!(Vec::from_iter(written), [0, 1], "itself and its neighbor");
+    let (first, last) = (written.first(), written.last());
+    assert!(
+        first == Some(&0) && last.is_some_and(|&last| last < 14),
+        "{written:?}"
+    );
 }
 
 /// **Two nodes that nearly touch share one mark** (B64.6), in the middle
@@ -677,7 +684,7 @@ fn test_voices_of_a_hub_look_round_only_for_what_comes_near() {
     let mut looked = |at: Vec2| {
         let op = single(DocKind::Node, DocMutation::Node(NodeOp::SetPosition(at)));
         let looks = |p: &Projected| {
-            let places = p.projector.places.iter().map(|held| held.within_tried.take());
+            let places = (p.projector.places.iter().flatten()).map(|held| held.within_tried.take());
             LOOKED.take() + places.sum::<usize>()
         };
         looks(&p);
@@ -993,4 +1000,125 @@ fn test_whole_lines_are_found_from_the_glyphs_kept() {
         }
     }
     assert!(met.iter().all(|&n| n > 1_000), "{met:?}");
+}
+
+/// One trail across another, between the beats of both.
+const ACROSS: &str = "its trail across another";
+
+/// What of the voices of `p`'s far lines stands badly: for each, what is
+/// wrong, and which line's it is.
+fn badly(p: &Projected) -> Vec<(&'static str, NodeId, usize)> {
+    let lines = |far: bool| {
+        (p.projector.units.iter()).filter_map(move |(&id, unit)| match &unit.body {
+            UnitBody::Line(line) => (line.drawn && line.far.is_some() == far).then_some(id),
+            _ => None,
+        })
+    };
+    let whole: Vec<Vec<Rect>> = lines(false).map(|id| drawn(p, id)).collect();
+    let all: Vec<(NodeId, usize, Voice)> = lines(true)
+        .flat_map(|id| {
+            voices(p, id)
+                .into_iter()
+                .enumerate()
+                .map(move |(k, v)| (id, k, v))
+        })
+        .collect();
+    let ways = |beats: &[Rect]| -> Vec<[Vec2; 2]> {
+        beats.windows(2).map(|w| [w[0].center(), w[1].center()]).collect()
+    };
+    let cross = |a: &[Rect], b: &[Rect]| {
+        let over = |[p, q]: [Vec2; 2], [r, s]: [Vec2; 2]| {
+            let side = |x: Vec2| (q - p).perp_dot(x - p);
+            side(r) * side(s) < 0.0
+        };
+        let (a, b) = (ways(a), ways(b));
+        a.iter().any(|a| b.iter().any(|b| over(*a, *b) && over(*b, *a)))
+    };
+    let beats = |v: &Voice| v.beats.iter().map(|b| b.0).collect::<Vec<Rect>>();
+    let mut bad = Vec::new();
+    for (i, (id, k, voice)) in all.iter().enumerate() {
+        let (trail, texts) = (beats(voice), texts(voice));
+        let own = line(p, *id).attach[*k].unwrap().node;
+        let mut note = |what, is: bool| bad.extend(is.then_some((what, *id, *k)));
+        note("no words", texts.is_empty());
+        note(
+            "a line across its trail",
+            whole.iter().any(|line| cross(line, &trail)),
+        );
+        note(
+            "a line through its words",
+            struck(p, &lines(false).collect::<Vec<_>>(), &texts),
+        );
+        let hidden = |b: &Rect| p.projector.regions.any_within(*b, |n| n != own);
+        note("its trail behind a node", trail.iter().any(hidden));
+        note("its words over a node", texts.iter().any(hidden));
+        for (_, _, other) in &all[i + 1..] {
+            let boxes = other.boxes();
+            note(
+                "its words over a voice",
+                texts.iter().any(|t| boxes.iter().any(|b| meet(t, b))),
+            );
+            note(
+                "its trail over a voice's words",
+                self::texts(other)
+                    .iter()
+                    .any(|t| trail.iter().any(|b| meet(t, b))),
+            );
+            note(ACROSS, cross(&trail, &beats(other)));
+        }
+    }
+    bad
+}
+
+/// **A voice goes round the lines of a fan** (B74.7, #453), however far or
+/// steep its trail then is: on the shipped maps with far lines, as loaded
+/// and after a layout that stands their nodes close together, no voice runs
+/// across a line drawn whole, through or behind a node, or into another's
+/// words, and no line runs through its words. As loaded no trail runs
+/// across another either; in the cascade two do, between each other's
+/// beats, where no free place is left.
+///
+/// Controls, each seen red: a line of a fan passed between its glyphs, as
+/// one on its own may be; a voice that gives way free to cross a line; one
+/// that gives way but once.
+#[test]
+fn test_voice_goes_round_a_fan() {
+    let _faces = any_face();
+    for (name, map, left) in [
+        (
+            "orchard",
+            include_str!("../../../../../maps/demos/orchard.mandala.json"),
+            2,
+        ),
+        (
+            "family",
+            include_str!("../../../../../maps/demos/family.mandala.json"),
+            0,
+        ),
+    ] {
+        let mut p = Projected::new(load(map).expect("it loads"));
+        assert_eq!(badly(&p), [], "{name} as loaded");
+        lay(&mut p, "cascade", 1, false);
+        let (across, bad): (Vec<_>, Vec<_>) = badly(&p).into_iter().partition(|(what, ..)| *what == ACROSS);
+        assert_eq!(bad, [], "{name} cascaded");
+        assert!(across.len() <= left, "{name} cascaded: {across:?}");
+    }
+}
+
+/// **No trail goes behind a node** (B74.7) where there is a way round it: a
+/// small one lies in a voice's way, as near as its first beats and as far as
+/// its last, and its words would stand past it on their own.
+///
+/// Control, seen red: a beat behind a node passed over.
+#[test]
+fn test_voice_trail_goes_behind_no_node() {
+    let far = json!({"size": 20.0, "far": true});
+    for (x, clear) in [(90.0, true), (130.0, true), (900.0, false)] {
+        let mut map = pair(Vec2::new(3_000.0, 0.0), 9_000.0, ["one", "two"], far.clone());
+        let small = json!({"position": [x, 0.0], "sections": [text_section("x")]});
+        map["nodes"].as_array_mut().unwrap().push(node(3, None, small));
+        let p = Projected::new(load_map(map));
+        assert_eq!(badly(&p), [], "a node at {x}");
+        assert_eq!(aside(&p, link(&p), 0), clear, "a node at {x}: it goes round it");
+    }
 }

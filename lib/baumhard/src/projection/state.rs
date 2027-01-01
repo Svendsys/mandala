@@ -551,17 +551,9 @@ pub(crate) struct FarState {
     /// alone of a line whose ends share one.
     /// `None` for one that draws nothing.
     pub(crate) voices: [Option<Voice>; 2],
-    /// How each end's trail leaves its node in the place it took as if no
-    /// voice were elsewhere (#453): where it goes but for those it gives way
-    /// to.
-    pub(crate) first: [Lean; 2],
-    /// What each end covers in that place, which the voices at other nodes
-    /// give way to, as [`Projector::places`](super::Projector) holds it.
-    /// That of the one mark of a line whose ends share one at its start.
-    pub(crate) places: [Vec<Cover>; 2],
-    /// Whether each end gives that place up to a voice at another node that
-    /// stays (#453).
-    pub(crate) gives: [bool; 2],
+    /// Where its voices stand in each round of giving way (#453), before
+    /// any gives way in it.
+    pub(crate) rounds: [Round; super::voice::ROUNDS],
     /// Whether its nodes nearly touch, so its ends share one mark in the
     /// middle between them, its start's (#427).
     pub(crate) shared: bool,
@@ -572,6 +564,30 @@ pub(crate) struct FarState {
     /// leaves its glyphs behind other nodes out of, as it does of
     /// [`LineState::laid`].
     pub(crate) laid: [Option<GlyphRunData>; 6],
+}
+
+/// Where the two voices of a far line stand in one round of giving way
+/// (#453), and whether they stay there.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Round {
+    /// How each end's trail leaves its node there.
+    pub(crate) lean: [Lean; 2],
+    /// What each end covers there, which the voices at other nodes give way
+    /// to, as [`Projector::places`](super::Projector) holds it. That of the
+    /// one mark of a line whose ends share one is at its start.
+    pub(crate) places: [Vec<Cover>; 2],
+    /// Whether each end gives that place up to a voice at another node that
+    /// stays, as each pass of settling it found
+    /// ([`SETTLED`](super::voice::SETTLED)).
+    pub(crate) settled: [[bool; super::voice::SETTLED]; 2],
+}
+
+impl Round {
+    /// Whether its end `k` gives its place up to a voice at another node.
+    /// O(1).
+    pub(crate) fn gives(&self, k: usize) -> bool {
+        self.settled[k][super::voice::SETTLED - 1]
+    }
 }
 
 impl FarState {

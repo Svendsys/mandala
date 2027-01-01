@@ -537,8 +537,10 @@ impl Projector {
         // (#427). Then it is settled which of them give way to one elsewhere
         // (#453), at the nodes that looked where a place changed, and those
         // find another place, at the nodes that looked where a voice came to
-        // give way or to stay. They look at places of the first round alone,
-        // which nothing after it changes, so a change goes no further.
+        // give way or to stay; and so once more out of the places they then
+        // stand in, where two went to the same. Each round looks at the
+        // places of its own alone, which nothing after it changes, and the
+        // rounds are counted, so a change goes only so far.
         work.phase = HELD;
         held.extend(std::mem::take(&mut work.fans));
         rects.append(&mut work.unsettled);
@@ -554,15 +556,19 @@ impl Projector {
             self.take_places(tree, node, work);
         }
         rects.append(&mut work.replaced);
-        let mut second = first;
-        self.giving_near(&rects, &mut second);
-        for &node in &second {
-            self.settle_ways(node, work);
-        }
-        let mut third = second;
-        self.giving_near(&std::mem::take(&mut work.replaced), &mut third);
-        for node in third {
-            self.give_way(tree, node, work);
+        let mut giving = first;
+        for round in 0..voice::ROUNDS {
+            self.giving_near(round, &rects, &mut giving);
+            for pass in 0..voice::SETTLED {
+                for &node in &giving {
+                    self.settle_ways(node, round, pass, work);
+                }
+                self.giving_near(round, &std::mem::take(&mut work.replaced), &mut giving);
+            }
+            for &node in &giving {
+                self.give_way(tree, node, round, work);
+            }
+            rects.append(&mut work.replaced);
         }
         work.phase = ENDS;
         while let Some(id) = work.ends.pop() {
@@ -1541,7 +1547,7 @@ impl Projector {
     /// O(the paths there).
     pub(crate) fn leave_junctions(&mut self, id: NodeId, work: &mut PhaseWork) {
         self.come_near(id, work);
-        self.whole.set(id, Vec::new(), 0.0, &mut work.unsettled);
+        self.whole.set(id, Vec::new(), 0.0, false, &mut work.unsettled);
         let keys: Vec<JunctionKey> = match self.units.get_mut(&id).map(|u| &mut u.body) {
             Some(UnitBody::Line(line)) => std::mem::take(&mut line.attach)
                 .iter()
@@ -2358,7 +2364,8 @@ impl Projector {
         // For the voices (#427): at an opacity of 0 it draws nothing.
         let shown = line.laid.iter().flatten().filter(|_| opacity > 0.0);
         let (shown, points) = (shown.cloned().collect(), line_points(line));
-        self.whole.set(id, shown, points, &mut work.unsettled);
+        let fanned = !line.fans.iter().all(|fan| fan.alone);
+        self.whole.set(id, shown, points, fanned, &mut work.unsettled);
     }
 
     /// Draw the line `id` as a far line (#316): at each end a voice
@@ -2407,7 +2414,7 @@ impl Projector {
         }
         line.label.center = None;
         line.laid = Default::default();
-        self.whole.set(id, Vec::new(), 0.0, &mut work.unsettled);
+        self.whole.set(id, Vec::new(), 0.0, false, &mut work.unsettled);
         let body = line.flows[0].flow.as_ref().map(|f| f.key.clone());
         let spans = body.as_ref().map_or(&[][..], |key| &key.spans);
         let styles = [spans.first(), spans.last()].map(|span| span.map_or(text, |(_, style)| style));
@@ -2451,7 +2458,6 @@ impl Projector {
             }
             let stand = far.own[k];
             far.lean[k] = Lean { stand, turn: 0.0 };
-            far.first[k] = far.lean[k];
         }
         self.face(id, &mut far, body.as_ref(), count, fonts);
         let Some(unit) = self.units.get_mut(&id) else {
@@ -2504,7 +2510,7 @@ impl Projector {
             return;
         };
         unit.drop_far_slots();
-        for held in &mut self.places {
+        for held in self.places.iter_mut().flatten() {
             work.replaced.extend(held.get(id).map(|(rect, _)| rect));
             held.remove(id);
         }
@@ -2521,7 +2527,7 @@ impl Projector {
         }
     }
 
-    /// The first round of the voices at `node` (#453): each takes its place
+    /// The voices at `node` before any gives way (#453): each takes its place
     /// there, clear of what is at its node, of other nodes and of lines
     /// drawn whole, as if no voice were elsewhere ([`Self::lean`]), and is
     /// held there for those at other nodes to give way to, one drawn at an
@@ -2535,13 +2541,20 @@ impl Projector {
         // The one mark of a line whose nodes nearly touch is at its start.
         let mark =
             |far: &FarState, k: usize| far.voices[k].as_ref().filter(|_| far.shared).map(Voice::covers);
-        let mut places: BTreeMap<(NodeId, usize), (Lean, Vec<voice::Cover>)> = self
+        let mut places: Places = self
             .far_ends(node)
             .map(|(id, k, _, far)| ((id, k), (far.own_lean(k), mark(far, k).unwrap_or_default())))
             .collect();
         for leant in leans {
             places.insert((leant.id, leant.k), (leant.lean, leant.covers));
         }
+        self.stand_in(0, places, work);
+    }
+
+    /// Have each of `places` be where that end's voice stands in `round`,
+    /// and hold those shown for the voices at other nodes to give way to.
+    /// O(what they cover).
+    fn stand_in(&mut self, round: usize, places: Places, work: &mut PhaseWork) {
         let shown = |u: &ProjectedUnit| self.nodes.get(&u.node).is_some_and(|n| n.opacity > 0.0);
         for ((id, k), (lean, covers)) in places {
             let Some(unit) = self.units.get_mut(&id) else {
@@ -2551,57 +2564,60 @@ impl Projector {
             let Some(far) = unit.body.far_mut() else {
                 continue;
             };
-            far.first[k] = lean;
-            let was = self.places[k].get(id).map(|(rect, _)| rect);
-            if was == now && far.places[k] == covers {
+            let (stands, held) = (&mut far.rounds[round], &mut self.places[round][k]);
+            stands.lean[k] = lean;
+            let was = held.get(id).map(|(rect, _)| rect);
+            if was == now && stands.places[k] == covers {
                 continue;
             }
-            far.places[k] = covers;
+            stands.places[k] = covers;
             work.replaced.extend(was.into_iter().chain(now));
             match now {
-                Some(rect) => self.places[k].set(id, rect, NodeShape::Rectangle),
-                None => self.places[k].remove(id),
+                Some(rect) => held.set(id, rect, NodeShape::Rectangle),
+                None => held.remove(id),
             }
         }
     }
 
     /// Add to `nodes` those whose voices looked at any of `rects` to see
-    /// whether they give way, and where to ([`Self::gives`]). O(those, and
-    /// the cells of `rects`).
-    fn giving_near(&self, rects: &[Rect], nodes: &mut BTreeSet<NodeId>) {
+    /// whether they give way in `round`, and where to ([`Self::gives`]).
+    /// O(those, and the cells of `rects`).
+    fn giving_near(&self, round: usize, rects: &[Rect], nodes: &mut BTreeSet<NodeId>) {
         for &rect in rects {
-            self.gives.any_within(rect, |node| {
+            self.gives[round].any_within(rect, |node| {
                 nodes.insert(node);
                 false
             });
         }
     }
 
-    /// Which of the voices at `node` give way (#453): those whose place
-    /// comes nearer than it may to that of one at another node that stays
+    /// Which of the voices at `node` give way in `round` (#453): those whose
+    /// place comes nearer than it may to that of one at another node that stays
     /// ([`voice::stays`]). One with more than [`voice::MOST_ELSEWHERE`] near
     /// it has no room to go to, and stays. A change is looked at again by
     /// the nodes near it. Cost: O(the places near each, up to that many).
-    fn settle_ways(&mut self, node: NodeId, work: &mut PhaseWork) {
+    fn settle_ways(&mut self, node: NodeId, round: usize, pass: usize, work: &mut PhaseWork) {
         let largest = self.largest(node);
         let settled: Vec<(NodeId, usize, bool)> = (self.far_ends(node))
             .map(|(id, k, line, far)| {
-                let covers = &far.places[k];
+                let covers = &far.rounds[round].places[k];
                 let Some(around) = voice::around(covers).filter(|_| !far.shared) else {
                     return (id, k, false);
                 };
                 let air = voice_air(line);
-                let own = (far.first[k].stand.point, around, (id, k));
+                let own = (far.rounds[round].lean[k].stand.point, around, (id, k));
                 let mut near = BTreeMap::new();
                 let looked = self.looked_round(node, line, around);
-                let full = self.any_elsewhere(node, looked, |end, place, other| {
-                    near.insert(end, (place, other));
+                let full = self.any_elsewhere(node, round, looked, |end, place, other| {
+                    near.insert(end, (place, &other.rounds[round]));
                     near.len() > voice::MOST_ELSEWHERE
                 });
                 let gives = !full
                     && near.into_iter().any(|(end, (place, other))| {
-                        let stays = voice::stays(own, (other.first[end.1].stand.point, place, end));
-                        !stays && voice::meet(covers, &other.places[end.1], air, voice::BEAT_AIR * largest)
+                        let stays = voice::stays(own, (other.lean[end.1].stand.point, place, end));
+                        let gives = pass > 0 && other.settled[end.1][pass - 1];
+                        !(stays || gives)
+                            && voice::meet(covers, &other.places[end.1], air, voice::BEAT_AIR * largest)
                     });
                 (id, k, gives)
             })
@@ -2610,9 +2626,11 @@ impl Projector {
             let Some(far) = self.units.get_mut(&id).and_then(|u| u.body.far_mut()) else {
                 continue;
             };
-            if far.gives[k] != gives {
-                far.gives[k] = gives;
-                work.replaced.extend(self.places[k].get(id).map(|(rect, _)| rect));
+            let settled = &mut far.rounds[round].settled[k][pass];
+            if *settled != gives {
+                *settled = gives;
+                work.replaced
+                    .extend(self.places[round][k].get(id).map(|(rect, _)| rect));
             }
         }
     }
@@ -2623,37 +2641,45 @@ impl Projector {
         around.grown(voice_air(line).max(voice::BEAT_AIR * self.largest(node)))
     }
 
-    /// The second round of the voices at `node` (#453): those that give way
+    /// The voices at `node` give way in `round` (#453): those that do
     /// ([`Self::settle_ways`]) go to another place ([`Self::lean`]), and the
-    /// rest stay. Where more are near the places they try than
+    /// rest stay; so they stand in the next round, and after the last they
+    /// are drawn so. Where more are near the places they try than
     /// [`voice::MOST_ELSEWHERE`], all stay. Cost: where one gives way,
     /// [`Self::lean`]'s.
-    fn give_way(&mut self, tree: &Tree<DocElement>, node: NodeId, work: &mut PhaseWork) {
+    fn give_way(&mut self, tree: &Tree<DocElement>, node: NodeId, round: usize, work: &mut PhaseWork) {
         let ends = || self.far_ends(node).filter(|(.., far)| !far.shared);
         // In a fixed order: a box round several hangs on it in its last bits.
         let looked: BTreeMap<(NodeId, usize), Rect> = ends()
             .filter_map(|(id, k, line, far)| {
-                let around = voice::around(&far.places[k])?;
+                let around = voice::around(&far.rounds[round].places[k])?;
                 Some(((id, k), self.looked_round(node, line, around)))
             })
             .collect();
         let looked = looked.into_values().reduce(|a, b| a.union(&b));
-        let giving: BTreeSet<(NodeId, usize)> = (ends().filter(|(_, k, _, far)| far.gives[*k]))
+        let giving: BTreeSet<(NodeId, usize)> = (ends().filter(|(_, k, _, far)| far.rounds[round].gives(*k)))
             .map(|(id, k, ..)| (id, k))
             .collect();
-        let mut ways: BTreeMap<(NodeId, usize), Lean> =
-            ends().map(|(id, k, _, far)| ((id, k), far.first[k])).collect();
         let (leans, more) = if giving.is_empty() {
             Default::default()
         } else {
-            self.lean(tree, node, Some(&giving))
+            self.lean(tree, node, Some((round, &giving)))
         };
+        let mut places: Places = (self.far_ends(node))
+            .map(|(id, k, _, far)| {
+                let stands = &far.rounds[round];
+                ((id, k), (stands.lean[k], stands.places[k].clone()))
+            })
+            .collect();
+        places.extend((leans.into_iter()).map(|leant| ((leant.id, leant.k), (leant.lean, leant.covers))));
         match looked.into_iter().chain(more).reduce(|a, b| a.union(&b)) {
-            Some(rect) => self.gives.set(node, rect, NodeShape::Rectangle),
-            None => self.gives.remove(node),
+            Some(rect) => self.gives[round].set(node, rect, NodeShape::Rectangle),
+            None => self.gives[round].remove(node),
         }
-        ways.extend(leans.into_iter().map(|leant| ((leant.id, leant.k), leant.lean)));
-        for ((id, k), lean) in ways {
+        if round + 1 < voice::ROUNDS {
+            return self.stand_in(round + 1, places, work);
+        }
+        for ((id, k), (lean, _)) in places {
             if let Some(far) = self.units.get_mut(&id).and_then(|u| u.body.far_mut()) {
                 if far.lean[k] != lean {
                     far.lean[k] = lean;
@@ -2663,19 +2689,20 @@ impl Projector {
         }
     }
 
-    /// Whether `f` takes any place a voice at another node than `node` has
-    /// ([`FarState::places`]) whose box meets `rect`: each with which end of
-    /// which line it is, its box and what it covers, in no set order, and
-    /// some more than once. The one mark of a line that nearly touches
-    /// `node` is at `node` too, and is passed over. O(the cells of `rect`,
-    /// and those places).
+    /// Whether `f` takes any place a voice at another node than `node` has in
+    /// `round` ([`Round::places`](super::state::Round)) whose box meets
+    /// `rect`: each with which end of which line it is, its box and what it
+    /// covers, in no set order, and some more than once. The one mark of a
+    /// line that nearly touches `node` is at `node` too, and is passed over.
+    /// O(the cells of `rect`, and those places).
     fn any_elsewhere<'a>(
         &'a self,
         node: NodeId,
+        round: usize,
         rect: Rect,
         mut f: impl FnMut((NodeId, usize), Rect, &'a FarState) -> bool,
     ) -> bool {
-        self.places.iter().enumerate().any(|(k, held)| {
+        self.places[round].iter().enumerate().any(|(k, held)| {
             held.any_within(rect, |id| {
                 let Some(line) = self.line(id) else {
                     return false;
@@ -3076,19 +3103,22 @@ impl Projector {
     /// are ([`Projector::whole`]): of the ways that meet the least of all
     /// else, the first with the fewest texts a line runs through or, less
     /// of a flaw, runs close by ([`voice::LINE_AIR`], #450), or a beat
-    /// of its trail lies on a glyph of, for a trail crosses a line between
-    /// its glyphs. Those lines are laid by nothing leaned here.
+    /// of its trail lies on a glyph of or, for a line of a fan, anywhere on
+    /// (B74.7): a trail crosses a line on its own between its glyphs. Those
+    /// lines are laid by nothing leaned here. A beat behind another node
+    /// counts like one on another voice: the name would stand without its
+    /// trail.
     ///
-    /// In the first round, `giving` is `None`, and every voice at the node
-    /// looks, for none elsewhere. In the second it is those that give way to
-    /// one elsewhere (#453): the others keep the places they took
-    /// ([`FarState::places`]), and each of these looks again, for what lies
-    /// as said above and for the places of the voices at other nodes that
-    /// stay, its beats and its texts alike. None is sent behind another
-    /// node, where its name would stand without its trail. As the weakest
-    /// wish, its trail crosses no line drawn whole, and it keeps clear of
-    /// the places given up too, which those that gave them up may come back
-    /// by. Where there are too many of those near
+    /// Where `giving` is `None`, every voice at the node looks, for none
+    /// elsewhere. Else it holds a round and those that give way in it to one
+    /// elsewhere (#453): the others keep the places they stand in
+    /// ([`Round::places`](super::state::Round)), and each of these looks
+    /// again, for what lies as said above and for the places of the voices
+    /// at other nodes that stay, its beats and its texts alike. A line its
+    /// trail crosses anywhere then counts as much as those do, so it goes
+    /// further rather than through a fan. As the weakest wish, it keeps
+    /// clear of the places given up too, which those that gave them up may
+    /// come back by. Where there are too many of those near
     /// ([`voice::MOST_ELSEWHERE`]), none is leaned.
     ///
     /// The ways past the first the node's voices try are bounded together
@@ -3108,7 +3138,7 @@ impl Projector {
         &self,
         tree: &Tree<DocElement>,
         node: NodeId,
-        giving: Option<&BTreeSet<(NodeId, usize)>>,
+        giving: Option<(usize, &BTreeSet<(NodeId, usize)>)>,
     ) -> (Vec<Leant>, Option<Rect>) {
         let (Some(own), Some(rim)) = (self.reach(node), self.rim(node)) else {
             return (Vec::new(), None);
@@ -3172,17 +3202,18 @@ impl Projector {
                 taken.add_voice(&voice.covers(), voice::BEAT_AIR * line_points(line));
             }
         }
-        if let Some(giving) = giving {
+        if let Some((round, giving)) = giving {
             let gives =
                 |(_, id, k, ..): &(f32, NodeId, usize, &LineState, &FarState)| giving.contains(&(*id, *k));
             for (_, _, k, line, far) in ends.iter().filter(|end| !gives(end)) {
-                taken.add_voice(&far.places[*k], voice::BEAT_AIR * line_points(line));
+                taken.add_voice(&far.rounds[round].places[*k], voice::BEAT_AIR * line_points(line));
             }
             ends.retain(gives);
         }
         // The places of the voices elsewhere that stay, and of those that
         // give way themselves.
-        let mut elsewhere = giving.map(|_| [false, true].map(|_| voice::Elsewhere::new(largest)));
+        let mut elsewhere =
+            giving.map(|(round, _)| (round, [false, true].map(|_| voice::Elsewhere::new(largest))));
         let looked: std::cell::Cell<Option<Rect>> = std::cell::Cell::new(None);
         let look = |at: &Rect| looked.set(Some(looked.get().map_or(*at, |l| l.union(at))));
         let mut leans = Vec::new();
@@ -3204,24 +3235,32 @@ impl Projector {
                 });
                 voice::TEXT_MET * met.count()
             };
+            // A beat behind another node: its name would stand alone.
+            let hidden = |c: &&voice::Cover| {
+                let near = c.rect.grown(gap);
+                !c.text && {
+                    look(&near);
+                    self.regions.any_within(near, |n| n != node)
+                }
+            };
             // How it stands to the lines drawn whole, and what asking
             // costs: for each text, two [`voice::TEXT_MET`] where a line
             // runs through it, one where one only comes nearer than
             // [`voice::LINE_AIR`]; and one for each beat over a glyph of a
-            // line, where others pass between them (#450). A text lies in
-            // what was looked at above.
+            // line on its own, where others pass between them (#450), or on
+            // a line of a fan (B74.7), or, where it gives way, on any. A
+            // text lies in what was looked at above.
             let struck = |covers: &[voice::Cover]| {
                 covers.iter().fold((0, 0), |(struck, held), text| {
                     if !text.text {
-                        if giving.is_some() {
-                            let near = text.rect.grown(0.5 * gap);
-                            look(&near);
-                            let (crossed, more) = self.whole.through(near);
-                            return (struck + usize::from(crossed), held + more);
-                        }
-                        look(&text.rect);
-                        let (over, more) = self.whole.over(text.rect);
-                        return (struck + usize::from(over), held + more);
+                        let near = text.rect.grown(0.5 * gap);
+                        look(&near);
+                        let (crossed, more) = if giving.is_some() {
+                            self.whole.through(near)
+                        } else {
+                            self.whole.over(text.rect, 0.5 * gap)
+                        };
+                        return (struck + usize::from(crossed), held + more);
                     }
                     let (near, looked) = self.whole.through(text.rect.grown(voice::LINE_AIR * points));
                     if !near {
@@ -3284,25 +3323,22 @@ impl Projector {
                     let (near, mut looks) = taken.hits(&covers, air, stop);
                     hits = over + near;
                     if hits < stop {
-                        hits += against(&covers);
+                        hits += against(&covers) + covers.iter().filter(hidden).count();
                     }
                     let near = voice::around(&covers).map(|r| r.grown(air.max(voice::BEAT_AIR * largest)));
-                    if let (Some(elsewhere), Some(near), true) = (&mut elsewhere, near, hits < stop) {
+                    if let (Some((round, elsewhere)), Some(near), true) = (&mut elsewhere, near, hits < stop)
+                    {
                         look(&near);
-                        let full = self.any_elsewhere(node, near, |end, _, far| {
-                            !elsewhere[usize::from(far.gives[end.1])].hold(end, &far.places[end.1])
+                        let full = self.any_elsewhere(node, *round, near, |end, _, far| {
+                            let stands = &far.rounds[*round];
+                            !elsewhere[usize::from(stands.gives(end.1))].hold(end, &stands.places[end.1])
                         });
                         if full {
                             return (Vec::new(), looked.get());
                         }
                         let [(met, more), (gone, other)] = [0, 1].map(|i| elsewhere[i].hits(&covers, air));
                         vacated = gone;
-                        // Its own way may pass behind a node, but none is
-                        // sent there: its name would stand alone.
-                        let hidden = |c: &&voice::Cover| {
-                            !c.text && self.regions.any_within(c.rect.grown(gap), |n| n != node)
-                        };
-                        hits += met + covers.iter().filter(hidden).count();
+                        hits += met;
                         looks = looks.and(more).and(other);
                     }
                     // One that looks at much is paid for as several.
@@ -3316,9 +3352,12 @@ impl Projector {
                     (tries, asks) = (tries.saturating_sub(dear), asks.saturating_sub(dear));
                     lines = usize::MAX;
                     if hits < stop && asks > 0 {
-                        let held;
-                        (lines, held) = struck(&covers);
-                        lines += vacated;
+                        let (crossed, held) = struck(&covers);
+                        if giving.is_some() {
+                            (hits, lines) = (hits + crossed, vacated);
+                        } else {
+                            lines = crossed;
+                        }
                         asks = asks.saturating_sub(held / voice::BOXES_AN_ASK);
                     }
                 }
@@ -3343,6 +3382,10 @@ impl Projector {
         (leans, looked.get())
     }
 }
+
+/// How the voices at some ends of far lines leave their nodes, and what they
+/// cover so.
+type Places = BTreeMap<(NodeId, usize), (Lean, Vec<voice::Cover>)>;
 
 /// Where the voice at the end `k` of the far line `id` goes, and what it
 /// covers there.

@@ -2020,26 +2020,31 @@ the layers to learn what the document is, and nothing flows back.
     nothing.
   - *What it keeps clear of elsewhere.* Its texts, of the regions of
     other nodes, rings included; the whole of it, of the voices at other
-    nodes (#453), in three steps so that nothing cascades. Each voice
-    takes its place as if there were none elsewhere
-    (`Projector::take_places`; `FarState::first`, on the hit grid as
-    `Projector::places`); of two at different nodes that come too near,
-    `voice::stays` says from those two places alone which one gives way
-    (`settle_ways`, `FarState::gives`); and those that do are leaned again
-    clear of the ones that stay (`give_way`). And, as the weakest wish of
-    its texts, every line drawn whole
+    nodes (#453), in steps of a fixed number so that no change runs
+    through the map. Each voice takes its place as if there were none
+    elsewhere (`Projector::take_places`; `FarState::rounds`, on the hit
+    grid as `Projector::places`); of two at different nodes that come too
+    near, `voice::stays` says from those two places which one gives way,
+    less those that give way themselves (`settle_ways`,
+    `voice::SETTLED` times; `Round::gives`); those that do are leaned
+    again clear of the ones that stay (`give_way`); and the last two once
+    more, for two may have gone to one place (`voice::ROUNDS`). And, as
+    the weakest wish of its texts, every line drawn whole
     (`Projector::whole`, `projection/whole.rs`: the ink of its glyphs,
     its label, and the way between glyphs, on the same grid), for words
     with a line through them read as struck out: of the ways that meet
     the least of all else, the one with the fewest texts struck and, less
-    of a flaw, with the fewest of its beats on a glyph of a line, looked
-    for within a budget of its own (`MOST_ASKS`). No line is laid by
+    of a flaw, with the fewest of its beats on a glyph of a line, or
+    anywhere on a line of a fan (`WholeLines::over`, B74.7), looked
+    for within a budget of its own (`MOST_ASKS`). One that gives way
+    counts a line it crosses, between glyphs or not, like a voice in its
+    way, and so goes further rather than through. No line is laid by
     where a voice is, so this starts no cascade either. The box round
     every place a node's voices looked at is kept (`Projector::looks`),
     and a region, a voice that comes to stay or to give way, or a line that
-    comes or goes there leans that node's voices again, and no other's. A trail may pass behind a
-    node, and may cross a line elsewhere, its beats between the line's
-    glyphs.
+    comes or goes there leans that node's voices again, and no other's. A
+    trail goes behind a node only where no place is clear, and may cross
+    a line on its own, its beats between the line's glyphs.
 
   The words read the other node's text (`Text` of its section), so an
   edit there re-shapes them and nothing else of the map. A far voice

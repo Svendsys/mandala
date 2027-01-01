@@ -12,7 +12,8 @@
 //! another node or, wherever that leaves it room, a line drawn whole
 //! (`Projector::lean`). Of two at different nodes that come too near each
 //! other in those places, one stays (`stays`) and the other is leaned
-//! again, clear of it (`Projector::give_way`). The two of one line, which
+//! again, clear of it (`Projector::give_way`), twice over (`ROUNDS`),
+//! for two that did may meet where they went. The two of one line, which
 //! face each other, draw no more than fits between them as they lie, and
 //! neither goes where it would reach past its share of the air between
 //! them (`Projector::face`, `furthest`).
@@ -720,6 +721,19 @@ pub(crate) fn stays(a: (Vec2, Rect, (NodeId, usize)), b: (Vec2, Rect, (NodeId, u
     let left = at.x.total_cmp(&other.x).then(at.y.total_cmp(&other.y));
     order.then(left).then(a.2.cmp(&b.2)).is_lt()
 }
+
+/// How often it is settled which voices give way: the first time to all that
+/// stay by [`stays`], and then to those of them alone that did not give way
+/// the time before, for one that leaves its place is in nobody's way. In a
+/// row of voices each over the next, every other one so keeps its place,
+/// and those between have its room to go aside in. An odd number: after an
+/// even one, of a longer row, both of two that meet could stay.
+pub(crate) const SETTLED: usize = 3;
+
+/// How often the voices give way: the first time out of the places they take
+/// as if none were elsewhere, and once more out of those they then stand in,
+/// where two that gave way went to the same.
+pub(crate) const ROUNDS: usize = 2;
 
 /// The places of voices at other nodes one node's voices have come by.
 #[derive(Clone, Debug)]
