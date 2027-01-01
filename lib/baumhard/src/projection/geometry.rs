@@ -312,7 +312,7 @@ impl Past {
         let open = smoothstep((0.0, INSIDE), deep)
             * smoothstep((0.0, 1.0), between)
             * (1.0 - smoothstep(STEEP, steep.abs()));
-        if !(open > 0.0) {
+        if open.is_nan() || open <= 0.0 {
             return Past::default();
         }
         // An arch is, `at` of its way, about as far from it as a parabola that
@@ -710,7 +710,8 @@ pub(crate) fn nested(out: f32, open: f32, aside: f32) -> f32 {
 pub(crate) fn turns_to(from: Vec2, normal: Vec2, node: Rect, air: f32) -> (f32, f32) {
     let (low, high) = (node.origin - air, node.max() + air);
     let corners = [low, Vec2::new(high.x, low.y), high, Vec2::new(low.x, high.y)];
-    if corners.iter().any(|corner| !((*corner - from).dot(normal) > 0.0)) {
+    let ahead = (corners.iter()).all(|corner| (*corner - from).dot(normal) > 0.0);
+    if !ahead {
         return (f32::NEG_INFINITY, f32::INFINITY);
     }
     corners

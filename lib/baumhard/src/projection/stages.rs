@@ -2155,40 +2155,39 @@ impl Projector {
     /// way of a shorter one that arches there too, further out than that, so
     /// that the two nest. O(the ends, and the pairs of those that arch).
     fn arches(&self, fan: &[FanEnd]) -> BTreeMap<(NodeId, usize), geometry::Arch> {
-        // How long each one's straight way is, the turn of it, and the turn
-        // it takes off it.
-        let mut arches: Vec<((NodeId, usize), f32, f32, f32, f32)> = (fan.iter())
+        // How long each one's straight way is, and its arch: until the last
+        // step its `turn` is the way's alone.
+        let mut arches: Vec<((NodeId, usize), f32, geometry::Arch)> = (fan.iter())
             .filter_map(|m| {
                 let past = self.line(m.0).map(|line| line.past[0].and(line.past[1]))?;
                 let way = m.3.point - m.2.point;
-                let out = match m.1 {
-                    0 => past.out(way),
-                    _ => -past.out(-way),
+                let arch = geometry::Arch {
+                    turn: geometry::turn_to(m.2.normal, way),
+                    out: match m.1 {
+                        0 => past.out(way),
+                        _ => -past.out(-way),
+                    },
+                    open: past.open,
                 };
-                let to = geometry::turn_to(m.2.normal, way);
-                (past.open > 0.0).then_some(((m.0, m.1), way.length(), to, out, past.open))
+                (past.open > 0.0).then_some(((m.0, m.1), way.length(), arch))
             })
             .collect();
         arches.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
         for at in 1..arches.len() {
             let (shorter, rest) = arches.split_at_mut(at);
-            let (_, long, to, out, open) = &mut rest[0];
-            let within = (shorter.iter()).filter(|other| other.1 < *long && other.3 * *out > 0.0);
-            *out = within
-                .map(|other| geometry::nested(other.3.abs(), *open * other.4, *to - other.2))
-                .fold(out.abs(), f32::max)
-                .copysign(*out);
+            let (_, long, arch) = &mut rest[0];
+            let within = (shorter.iter()).filter(|other| other.1 < *long && other.2.out * arch.out > 0.0);
+            let out = within
+                .map(|(_, _, other)| {
+                    geometry::nested(other.out.abs(), arch.open * other.open, arch.turn - other.turn)
+                })
+                .fold(arch.out.abs(), f32::max);
+            arch.out = out.copysign(arch.out);
         }
         (arches.into_iter())
-            .map(|(end, _, to, out, open)| {
-                (
-                    end,
-                    geometry::Arch {
-                        turn: to + out,
-                        out,
-                        open,
-                    },
-                )
+            .map(|(end, _, mut arch)| {
+                arch.turn += arch.out;
+                (end, arch)
             })
             .collect()
     }
