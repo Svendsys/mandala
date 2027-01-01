@@ -364,7 +364,7 @@ impl FontSystem {
     pub fn db_mut(&mut self) -> &mut fontdb::Database {
         self.font_matches_cache.clear();
         // MANDALA PATCH: which faces draw a code point may change with it.
-        self.shape_buffer.undrawn.clear();
+        self.shape_buffer.coverage.clear();
         &mut self.db
     }
 
@@ -384,7 +384,7 @@ impl FontSystem {
     /// kept match list is dropped.
     pub fn set_face_ranks(&mut self, ranks: impl IntoIterator<Item = (fontdb::ID, u32)>) {
         self.font_matches_cache.clear();
-        self.shape_buffer.undrawn.clear();
+        self.shape_buffer.coverage.clear();
         self.face_ranks = ranks.into_iter().collect();
         let held = |id: &fontdb::ID| self.db.face(*id).is_some();
         self.font_cache.retain(|(id, _), _| held(id));
@@ -451,7 +451,7 @@ impl FontSystem {
             self.font_cache
                 .retain(|(id, _), font| font.is_some() || !read.contains(id));
             self.font_matches_cache.clear();
-            self.shape_buffer.undrawn.clear();
+            self.shape_buffer.coverage.clear();
         }
         read
     }

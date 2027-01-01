@@ -171,7 +171,7 @@ pub struct GlyphMetrics {
     /// `None` means one of two things, which the run tells apart, not
     /// the glyph: in a run that is measured — an ornament as shaped, or
     /// any run `flow::inked` returns — the glyph draws nothing (a space,
-    /// a `.notdef` whose outline is empty) and takes up its advance and
+    /// a glyph whose outline is empty) and takes up its advance and
     /// nothing else; in a text run as shaped, or a run placement returns
     /// (a run's ink being an ornament's own), it was not measured.
     pub ink: Option<Ink>,
@@ -1015,7 +1015,7 @@ pub fn laid_ink(
 /// outline; where it has none but is drawn all the same (`draws`, asked
 /// only then) — a bitmap emoji — its box, its `advance` by the line's
 /// height, `baseline` below the line's top; and where nothing is drawn — a
-/// `.notdef` whose outline is empty, a face that is not loaded — none, as
+/// glyph whose outline is empty, a face that is not loaded — none, as
 /// a space has none: it takes up its advance and nothing else.
 ///
 /// Cost: O(1), and `draws` where there is no outline.

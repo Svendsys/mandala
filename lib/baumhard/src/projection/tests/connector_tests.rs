@@ -287,18 +287,18 @@ fn test_projection_a_connector_stops_at_its_frames_outermost_ink() {
     p.check().unwrap();
 }
 
-/// Two nodes framed by a ring of `·` and U+10FFFE in Galatia SIL (#333):
-/// U+10FFFE, a noncharacter, which no face maps on any host, falls to
-/// Galatia SIL's `.notdef`, whose outline is empty, which the test's
+/// Two nodes framed by a ring of `+` and `#` in African (#333), whose
+/// outline of `#` is empty
+/// ([`UNDRAWN`](crate::flow::tests::support::UNDRAWN)), which the test's
 /// precondition reads from the rasterizer. Node 2 is node 1's child, below
 /// it, joined by a connector from node 1's bottom side to node 2's top:
-/// the sides a line-high box reaches furthest past a dot.
+/// the sides a line-high box reaches furthest past a plus.
 fn undrawn_frames() -> Projected {
     let ring = |w: f32, h: f32| {
         json!({
             "min_size": [w, h],
             "frame": {"inset": 4.0, "rings": [
-                {"fit": "repeat", "size": 0.25, "font": "Galatia SIL", "spans": [{"text": "·\u{10FFFE}"}]}
+                {"fit": "repeat", "size": 0.25, "font": "African", "spans": [{"text": "+#"}]}
             ]}
         })
     };
@@ -371,9 +371,9 @@ fn ring_reach(projector: &Projector, node: NodeId) -> Option<Rect> {
 /// reach past the drawn ones by more than a pixel, so the reach they
 /// would make is not the drawn inks'. Control: a glyph with no outline
 /// inked as its box whatever it draws, the rule before #333, red: each
-/// node's reach 14.4 past its drawn inks ("node 1's reach Rect { .. } is
-/// its drawn inks' Rect { .. }, within a pixel: 14.375 off"); with that
-/// assertion stepped past, the connector's start 14.2 below its drawn
+/// node's reach 6.6 past its drawn inks ("node 1's reach Rect { .. } is
+/// its drawn inks' Rect { .. }, within a pixel: 6.625 off"); with that
+/// assertion stepped past, the connector's start 6.6 below its drawn
 /// inks' bottom midpoint.
 #[test]
 fn test_projection_a_ring_reaches_as_far_as_its_drawn_inks() {

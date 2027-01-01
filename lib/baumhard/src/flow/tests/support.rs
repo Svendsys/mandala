@@ -39,8 +39,22 @@ pub(crate) const MARKS: &str = "\u{300}\u{301}\u{302}\u{303}\u{304}\u{306}\u{307
 
 /// A plain resolved style at `points`, in [`FACE`].
 pub(crate) fn style(points: f32) -> ResolvedText {
+    style_in(FACE, points)
+}
+
+/// A character that [`UNDRAWN_FACE`] maps to a glyph with an advance and
+/// an empty outline: a glyph that draws nothing and is no space (#333).
+/// A letter no face has is no such glyph, for a box is laid for it
+/// (V1-B76.6).
+pub(crate) const UNDRAWN: char = '#';
+
+/// The compiled face that draws nothing for [`UNDRAWN`].
+pub(crate) const UNDRAWN_FACE: AppFont = AppFont::African;
+
+/// [`style`], in `font`.
+pub(crate) fn style_in(font: AppFont, points: f32) -> ResolvedText {
     ResolvedText {
-        font: FACE.into(),
+        font: font.into(),
         size: FontSize::Pt(points),
         color: Rgba::opaque(255, 255, 255),
         weight: Weight::NORMAL,

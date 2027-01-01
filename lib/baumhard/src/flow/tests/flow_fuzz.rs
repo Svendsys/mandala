@@ -293,10 +293,10 @@ pub const FUZZ_TIMEOUT_SECONDS: u64 = 20;
 /// cluster of several code points (#304), by which a 4,096-byte raw input
 /// of some 1,365 distinct private-use characters would shape for some
 /// 48 s.
-/// The weight bounds a pass; a pass for one code point shapes it alone in
-/// each face, once a font system, and the published shaper's fallback,
-/// which shaped the whole segment in each face, was measured at some
-/// 6 ms a segment, and 0.15 to 0.3 ms a `.notdef` past the first, in a
+/// The weight bounds a pass; for one code point the shaper asks each
+/// face's character map, once a font system (#456), and the published
+/// shaper's fallback, which shaped the whole segment in each face, was
+/// measured at some 6 ms a segment, and 0.15 to 0.3 ms a `.notdef` past the first, in a
 /// debug build (review 5739829769). Until #304 a frame counted the pass
 /// for every `.notdef`, a run of them some 30× over.
 pub const INPUT_WORK_MICROS: u64 = FUZZ_TIMEOUT_SECONDS * 1_000_000 / 4 * 3;
@@ -2707,8 +2707,8 @@ fn style(choices: &mut Choices<'_>, faces: &[AppFont]) -> ResolvedText {
 fn text(choices: &mut Choices<'_>) -> String {
     (0..choices.below(MAX_SPAN_CHARS))
         .map(|_| {
-            // Any code point, rarely: one no face holds sends shaping
-            // through every face in search of a fallback, which is slow.
+            // Any code point, rarely: every face is asked about one no
+            // face holds.
             if choices.one_in(8) {
                 char::from_u32(choices.below(0x11_0000)).unwrap_or('\u{FFFD}')
             } else {

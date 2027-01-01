@@ -339,39 +339,30 @@ pub fn do_flow_shape_run_measures_an_ornaments_ink() {
     });
 }
 
-/// A code point no face draws (#333): U+10FFFE, a noncharacter,
-/// which no face maps on any host.
-#[cfg(test)]
-const UNDRAWN: char = '\u{10FFFE}';
-
-/// A glyph no face draws has no ink (#333), as the rasterizer draws
-/// nothing for it, and its advance is kept: shaped in a font system of
-/// the compiled faces alone, as a host with no fonts has it, U+10FFFE falls
-/// to Galatia SIL's `.notdef`, whose outline is empty. In an ornament
-/// (`·`, U+10FFFE, `🌸`) it has no ink when shaped, nor once the run is
-/// inked as a frame's text is (`flow::inked`); the dot keeps its outline's
-/// ink, and the emoji, drawn from a bitmap with no outline, its box: its
-/// advance by the line height. In text (`a`, U+10FFFE, `b`), inked, it has
+/// A glyph that draws nothing has no ink (#333), and its advance is
+/// kept: shaped in a font system of the compiled faces alone, as a host
+/// with no fonts has it, African maps `#` to a glyph whose outline is
+/// empty ([`UNDRAWN`](crate::flow::tests::support::UNDRAWN)). In an
+/// ornament (`+`, `#`, `🌸`) it has no ink when shaped, nor once the run is
+/// inked as a frame's text is (`flow::inked`); the plus keeps its
+/// outline's ink, and the emoji, drawn from a bitmap with no outline, its
+/// box: its advance by the line height. In text (`a`, `#`, `b`), inked, it has
 /// none either, and the letters theirs.
 ///
 /// Preconditions: the font system holds no host face — every face is a
-/// compiled one, loaded from the binary — and no face of it maps U+10FFFE;
-/// the rasterizer draws nothing for the glyph it shapes to, and draws the
+/// compiled one, loaded from the binary — and African maps `#`; the
+/// rasterizer draws nothing for the glyph it shapes to, and draws the
 /// emoji. Controls: a glyph with no outline inked as its box whatever it
-/// draws, the rule before #333, red on U+10FFFE in both runs, shaped and
-/// inked ("U+10FFFE draws nothing: Some(Ink { .. })"); every glyph with no
+/// draws, the rule before #333, red on `#` in both runs, shaped and
+/// inked ("`#` draws nothing: Some(Ink { .. })"); every glyph with no
 /// outline taken to draw nothing, red on the emoji ("the emoji, drawn
 /// from a bitmap, has its box: None"). (No `do_*` twin: it builds a font
 /// system of its own.)
 #[test]
-fn test_flow_shape_a_glyph_no_face_draws_has_no_ink() {
+fn test_flow_shape_a_glyph_that_draws_nothing_has_no_ink() {
+    use crate::flow::tests::support::{style_in, UNDRAWN_FACE};
     crate::font::fonts::init();
     let mut fs = crate::font::fonts::compiled_font_system();
-    let faces: Vec<_> = fs
-        .db()
-        .faces()
-        .map(|face| (face.id, face.post_script_name.clone()))
-        .collect();
     let hosts: Vec<&String> = fs
         .db()
         .faces()
@@ -379,22 +370,10 @@ fn test_flow_shape_a_glyph_no_face_draws_has_no_ink() {
         .map(|face| &face.post_script_name)
         .collect();
     assert!(
-        !faces.is_empty() && hosts.is_empty(),
+        !fs.db().is_empty() && hosts.is_empty(),
         "precondition: the font system holds compiled faces alone, not {hosts:?}"
     );
-    let mapping: Vec<&String> = faces
-        .iter()
-        .filter(|(id, _)| {
-            fs.get_font(*id, crate::font::FontWeight::NORMAL)
-                .is_some_and(|font| font.as_swash().charmap().map(UNDRAWN) != 0)
-        })
-        .map(|(_, name)| name)
-        .collect();
-    assert!(
-        mapping.is_empty(),
-        "precondition: no face maps U+10FFFE: {mapping:?}"
-    );
-    let flow = style(30.0);
+    let flow = style_in(UNDRAWN_FACE, 30.0);
     let shaped = |text: &str, fs: &mut crate::font::FontSystem| {
         crate::flow::shape::shape_run_in(
             &[FlowSpan {
@@ -406,8 +385,8 @@ fn test_flow_shape_a_glyph_no_face_draws_has_no_ink() {
             fs,
         )
     };
-    let ornament = shaped("·\u{10FFFE}🌸", &mut fs);
-    let text = shaped("a\u{10FFFE}b", &mut fs);
+    let ornament = shaped("+#🌸", &mut fs);
+    let text = shaped("a#b", &mut fs);
     let ornament_inked = crate::flow::inked(&ornament, &mut fs);
     let text_inked = crate::flow::inked(&text, &mut fs);
     let laid: Vec<_> = ornament.layout_glyphs().cloned().collect();
@@ -420,8 +399,12 @@ fn test_flow_shape_a_glyph_no_face_draws_has_no_ink() {
     assert_eq!(
         drawn,
         [true, false, true],
-        "precondition: the rasterizer draws the dot and the emoji, and nothing for U+10FFFE ({:?})",
+        "precondition: the rasterizer draws the plus and the emoji, and nothing for `#` ({:?})",
         laid.iter().map(|g| (g.font_id, g.glyph_id)).collect::<Vec<_>>()
+    );
+    assert!(
+        laid[1].glyph_id != 0,
+        "precondition: African maps `#` to a glyph of its own"
     );
     assert!(
         ornament.glyphs.iter().all(|g| !g.letter) && text.glyphs.iter().any(|g| g.letter),
@@ -435,12 +418,12 @@ fn test_flow_shape_a_glyph_no_face_draws_has_no_ink() {
         let glyph = &run.glyphs[k];
         assert!(
             !glyph.blank && glyph.advance > 0.0,
-            "{what}: U+10FFFE is no space, and has an advance: {glyph:?}"
+            "{what}: `#` is no space, and has an advance: {glyph:?}"
         );
-        assert_eq!(glyph.ink, None, "{what}: U+10FFFE draws nothing");
+        assert_eq!(glyph.ink, None, "{what}: `#` draws nothing");
     }
     for (what, run) in [("shaped", &ornament), ("inked", &ornament_inked)] {
-        assert!(run.glyphs[0].ink.is_some(), "{what}: the dot has its ink");
+        assert!(run.glyphs[0].ink.is_some(), "{what}: the plus has its ink");
         let emoji = &run.glyphs[2];
         let ink = emoji.ink;
         assert_eq!(

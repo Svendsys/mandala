@@ -1264,12 +1264,14 @@ wasm32 probe's), so the app, glyphon and baumhard share one copy. The
 patch, marked `MANDALA PATCH` in its `src/shape.rs`: the font
 fallback's merge of a fallback face's glyphs is linear in the run (the
 published one was quadratic in a run the first face lacks: one 262 KB
-span took 596 s to project, #243); a code point no face draws is asked
-of the faces once per font system, and a run holding it then tries no
-fallback face for it; a line can take another's shaping at other sizes
-(`BufferLine::adopt_shape`), so a rescale lays out without shaping; and
-the shaper counts its work per thread (`cosmic_text::shape_work`:
-shapings, bytes shaped, fallback rounds, merge steps, coverage probes),
+span took 596 s to project, #243); each face's character map is asked
+about each letter once (`src/coverage.rs`, #456), and a fallback face
+that has nothing a run still lacks does not shape it, so letters no
+loaded font has cost no shaping per face; a line can take another's
+shaping at other sizes (`BufferLine::adopt_shape`), so a rescale lays
+out without shaping; and the shaper counts its work per thread
+(`cosmic_text::shape_work`: shapings, bytes shaped, fallback faces and
+rounds, merge steps, coverage probes),
 which is how tests show cost without a clock. `set_reference_merge`
 selects the published merge on a thread, for the tests that hold the
 patch to it glyph for glyph. `util::manifests` holds the patch table to
