@@ -1839,7 +1839,7 @@ fn test_flow_what_is_left_of_a_path_is_the_same_path() {
     do_flow_what_is_left_of_a_path_is_the_same_path();
 }
 
-/// Benchmarkable body of [`test_flow_what_is_left_of_a_path_is_the_same_path`].
+/// Benchmarkable body of `test_flow_what_is_left_of_a_path_is_the_same_path`.
 pub fn do_flow_what_is_left_of_a_path_is_the_same_path() {
     let at = |x, y| Vec2::new(x, y);
     let curves = [
@@ -1890,7 +1890,7 @@ fn test_flow_caps_share_a_line_too_short_for_both() {
     do_flow_caps_share_a_line_too_short_for_both();
 }
 
-/// Benchmarkable body of [`test_flow_caps_share_a_line_too_short_for_both`].
+/// Benchmarkable body of `test_flow_caps_share_a_line_too_short_for_both`.
 pub fn do_flow_caps_share_a_line_too_short_for_both() {
     let boxes = |long: f32| {
         [

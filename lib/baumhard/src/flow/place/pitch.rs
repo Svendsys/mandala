@@ -399,7 +399,7 @@ pub struct PathEnd<'a> {
     pub hold: f32,
     /// Whether what it keeps clear of is its own line's cap, which the line
     /// runs up to as to one glyph more of itself (ruling V1-B49.5): marks
-    /// that show no gap along a row ([`unbroken`]) then stand off it by what
+    /// that show no gap along a row (`unbroken`) then stand off it by what
     /// shows between two of them on the way the path runs, not by the half
     /// of a step they stand off a border.
     pub joined: bool,

@@ -96,8 +96,8 @@ fn ends_at_its_caps(line: &LineState, what: &str) {
 /// level with the ring's largest beads over a hole between them; and the body
 /// ends at it.
 ///
-/// Controls: a cap centered on the path's end, and a body laid as if it had
-/// no cap (`line_place`).
+/// Controls: a cap centered on the path's end, a body laid as if it had no
+/// cap (`line_place`), and the ring's line read four units coarse (`stop`).
 #[test]
 fn test_projection_a_cap_stands_where_its_line_ends() {
     let corners = json!({"vertical": "◆", "corners": ["◇", "◇", "◇", "◇"]});
@@ -234,7 +234,8 @@ fn test_projection_a_line_too_short_for_a_body_keeps_its_caps() {
 /// cap there moves less than the drag, at a bead and over a hole alike, and
 /// stands at each step where a reload puts it.
 ///
-/// Control: the place a cap may go in to rounded to four units (`stop`).
+/// Controls: the place a cap may go in to rounded to four units (`stop`),
+/// and a cap centered on the path's end.
 #[test]
 fn test_projection_a_drag_moves_a_cap_evenly() {
     let frame = json!({"inset": 6.0, "rings": [ring("◆", 24.0, json!({}))]});
