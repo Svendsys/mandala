@@ -382,16 +382,35 @@ fn test_a_box_in_changing_colors_is_still_that_box() {
     });
 }
 
+/// **A ring is dealt as many spans as one path places glyphs** (#424):
+/// 257 letters in 255 colors come out even after 65,535 glyphs, each a
+/// span of its own, and are written out.
+///
+/// Control, seen red, then reverted: the spans held to 4,096.
+#[test]
+fn test_a_ring_is_dealt_a_span_for_every_glyph_it_may_hold() {
+    let long: String = (0..257u32).filter_map(|i| char::from_u32(0x4e00 + i)).collect();
+    let many: Vec<String> = (0..255).map(|i| format!("#0000{i:02x}")).collect();
+    let ring = format!(r#"{{"spans": [{{"text": "{long}"}}]}}"#);
+    let mut doc = doc(&map("repeat", &ring), &[1]);
+    run_line(&mut doc, &format!("frame ring 0 colors={}", many.join(","))).expect("the colors are dealt");
+    let saved: serde_json::Value = serde_json::from_str(&bytes(&doc)).expect("the map is JSON");
+    let spans = saved["nodes"][0]["frame"]["rings"][0]["spans"]
+        .as_array()
+        .expect("its spans");
+    assert_eq!(spans.len(), 257 * 255);
+}
+
 /// What `frame ring` refuses, it refuses by name, and the map is as it
-/// was: a list that would write the ring out past what one path draws,
-/// past the spans or past the bytes a ring may be given, a text with
-/// nothing to color, an item that is no color, `color=` beside
-/// `colors=`, a font no map can name.
+/// was: a list that would write the ring out past what one path draws or
+/// past the bytes a ring may be given, a text with nothing to color, an
+/// item that is no color, `color=` beside `colors=`, a font no map can
+/// name.
 ///
 /// Controls (each seen red, then reverted, at the line named): no limit on
-/// what is written — none on the glyphs, the spans or the bytes, one at a
-/// time; a link's address not counted; no check for a glyph to color;
-/// `reset` read as no item of the list; both keys taken.
+/// what is written — none on the glyphs or the bytes, one at a time; a
+/// link's address not counted; no check for a glyph to color; `reset` read
+/// as no item of the list; both keys taken.
 #[test]
 fn test_frame_ring_refuses_by_name() {
     // 257 letters, no shorter text repeated in them: with 256 colors that
@@ -406,16 +425,11 @@ fn test_frame_ring_refuses_by_name() {
         "a".repeat(2000)
     );
     let star = r#"{"spans": [{"text": "✦"}]}"#;
-    let cases: [(&str, String, &str); 10] = [
+    let cases: [(&str, String, &str); 9] = [
         (
             &letters,
             format!("colors={}", many.join(",")),
             "frame ring 0: its text would take 65792 glyphs (257 to color, 256 in the list), and colors= writes at most 65536",
-        ),
-        (
-            &letters,
-            format!("colors={}", many[..16].join(",")),
-            "its text would take 4112 spans (257 to color, 16 in the list), and colors= writes at most 4096",
         ),
         (
             star,

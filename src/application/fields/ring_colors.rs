@@ -39,11 +39,6 @@ use baumhard::document::values::{ColorRef, LinkTarget};
 use baumhard::flow::MAX_PLACED_GLYPHS;
 use baumhard::util::grapheme_chad::take_graphemes;
 
-/// The most spans [`deal`] writes. A path places far more glyphs, but
-/// each span is shaped as a run of its own: rings of tens of thousands
-/// hold the app up for seconds.
-const MAX_DEALT_SPANS: usize = 1 << 12;
-
 /// The most bytes [`deal`] writes, each span's link and font included:
 /// four for each glyph one path places. One cluster may hold any number
 /// of combining marks, so the glyphs alone bound no memory.
@@ -179,9 +174,9 @@ fn gcd(a: usize, b: usize) -> usize {
 ///
 /// Refused: no colors, a text with nothing to color, and one that would
 /// be written out to more glyphs than one path places
-/// ([`MAX_PLACED_GLYPHS`]), to more than [`MAX_DEALT_SPANS`] spans or to
-/// more than [`MAX_DEALT_BYTES`] bytes: all three are reckoned before any
-/// of it is written.
+/// ([`MAX_PLACED_GLYPHS`], and so to more spans than that, each being of a
+/// glyph or more) or to more than [`MAX_DEALT_BYTES`] bytes: both are
+/// reckoned before any of it is written.
 ///
 /// Cost: O(the text and what is written).
 pub(crate) fn deal(text: &[SpanData], colors: &[ColorRef], repeats: bool) -> Result<Vec<SpanData>, String> {
@@ -201,14 +196,13 @@ pub(crate) fn deal(text: &[SpanData], colors: &[ColorRef], repeats: bool) -> Res
         true => colors.len() / gcd(visible, colors.len()),
         false => 1,
     };
-    // What one copy takes at most: a span starts at each glyph with a
-    // color of its own, and where the text's own spans part.
-    let (mut starts, mut bytes) = (0usize, 0usize);
+    // The bytes one copy takes at most: a span starts at each glyph with
+    // a color of its own, and where the text's own spans part.
+    let mut bytes = 0usize;
     let mut before: Option<&SpanData> = None;
     for glyph in &unit {
         let same = before.is_some_and(|span| std::ptr::eq(span, glyph.span));
         if !same || (colors.len() > 1 && glyph.visible()) {
-            starts += 1;
             bytes = bytes.saturating_add(copied(glyph.span));
         }
         bytes = bytes.saturating_add(glyph.text.len());
@@ -216,7 +210,6 @@ pub(crate) fn deal(text: &[SpanData], colors: &[ColorRef], repeats: bool) -> Res
     }
     for (one, of, most) in [
         (unit.len(), "glyphs", MAX_PLACED_GLYPHS),
-        (starts, "spans", MAX_DEALT_SPANS),
         (bytes, "bytes", MAX_DEALT_BYTES),
     ] {
         let written = one.saturating_mul(copies);

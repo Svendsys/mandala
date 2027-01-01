@@ -1519,25 +1519,32 @@ fn ink_key(glyph: &crate::font::LayoutGlyph) -> InkKey {
 /// box instead, from its face's ascent to its descent; one the run holds
 /// no glyph of takes not a number.
 ///
-/// Cost: [`inked`]'s, and per span one character-map lookup and one
-/// outline scale, in a face the run is already inked in: an
-/// [`INK_GLYPH_STEPS`] a span ([`band_steps`]).
+/// Cost: [`inked`]'s, one pass over the run's glyphs, which sorts them
+/// by span (#424), and per span one character-map lookup and one outline
+/// scale, in a face the run is already inked in: an [`INK_GLYPH_STEPS`]
+/// a span ([`band_steps`]).
 fn inked_with_bands(run: &ShapedRun, fs: &mut FontSystem) -> (ShapedRun, Vec<f32>) {
     let out = inked(run, fs);
     let mut cache = SwashCache::new();
     let laid: Vec<_> = run.layout_glyphs().cloned().collect();
-    let spans = text_spans(run);
-    let centers = (0..spans)
-        .map(|span| {
-            let of_span = || run.glyphs.iter().zip(&laid).filter(move |(g, _)| g.span == span);
+    let mut spans: Vec<SpanGlyphs<'_>> = vec![SpanGlyphs::default(); text_spans(run)];
+    for (glyph, laid) in run.glyphs.iter().zip(&laid) {
+        #[cfg(test)]
+        BAND_GLYPHS.with(|count| count.set(count.get() + 1));
+        // A filler's glyphs are of no span.
+        let Some(span) = spans.get_mut(glyph.span) else {
+            continue;
+        };
+        span.first.get_or_insert(glyph);
+        match span.faces.iter_mut().find(|(id, _, _)| *id == laid.font_id) {
+            Some(face) => face.1 += 1,
+            None => span.faces.push((laid.font_id, 1, laid)),
+        }
+    }
+    let centers = spans
+        .iter()
+        .map(|SpanGlyphs { first, faces }| {
             // The face most of the span's glyphs are drawn in.
-            let mut faces: Vec<(_, usize, &crate::font::LayoutGlyph)> = Vec::new();
-            for (_, glyph) in of_span() {
-                match faces.iter_mut().find(|(id, _, _)| *id == glyph.font_id) {
-                    Some(face) => face.1 += 1,
-                    None => faces.push((glyph.font_id, 1, glyph)),
-                }
-            }
             let most = faces.iter().map(|f| f.1).max().unwrap_or(0);
             let measured = faces.iter().find(|f| f.1 == most).and_then(|&(_, _, glyph)| {
                 let (min, _) = face_char_ink(fs, &mut cache, glyph, 'x')?;
@@ -1545,7 +1552,7 @@ fn inked_with_bands(run: &ShapedRun, fs: &mut FontSystem) -> (ShapedRun, Vec<f32
                 (per.is_finite() && per > 0.0).then_some(-0.5 * per)
             });
             let em = || {
-                let (glyph, _) = of_span().next()?;
+                let glyph = (*first)?;
                 let per = 0.5 * (glyph.descent - glyph.ascent) / glyph.size;
                 per.is_finite().then_some(per)
             };
@@ -1553,6 +1560,15 @@ fn inked_with_bands(run: &ShapedRun, fs: &mut FontSystem) -> (ShapedRun, Vec<f32
         })
         .collect();
     (out, centers)
+}
+
+/// What [`inked_with_bands`] reads of one span's glyphs: its first in the
+/// run's order, and each face they are drawn in, in the order met, with
+/// how many of them and the first of those.
+#[derive(Clone, Default)]
+struct SpanGlyphs<'r> {
+    first: Option<&'r GlyphMetrics>,
+    faces: Vec<(crate::font::FontId, usize, &'r crate::font::LayoutGlyph)>,
 }
 
 /// How many spans of text `run` holds: one past the greatest span index
@@ -1588,6 +1604,10 @@ thread_local! {
     /// letters that repeats, whose work is its ring's or line's.
     #[cfg(test)]
     pub(crate) static TRACKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test counter (#424): the glyphs read on this thread to find the
+    /// faces of runs' spans ([`inked_with_bands`]).
+    #[cfg(test)]
+    pub(crate) static BAND_GLYPHS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Test counter (#308, ruling B15.3): the lines a slide has tracked
     /// on this thread ([`Layout::slid`]).
     #[cfg(test)]

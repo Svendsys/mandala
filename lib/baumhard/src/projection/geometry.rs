@@ -1701,15 +1701,24 @@ impl Lane {
 /// air between them, and keep their handles: a band gives way after this,
 /// as one and by small steps ([`band_room`]).
 ///
-/// Cost: at most [`UNTANGLE_ROUNDS`] rounds. The first samples every
-/// lane's curves, each to at most the sampling's cap (`sample`), and each
-/// after it those of the lanes it halved alone; each round grids them and
-/// measures each only until one lane too near it is found, as whether any
-/// is is all a round asks ([`NearGrid::near_lanes`]); and once, the
-/// samples that no halving moves (`always_near`). So a junction whose
-/// paths all run over one another costs what its paths' samples do, not
-/// its pairs of paths (#420).
+/// Cost: at most [`UNTANGLE_ROUNDS`] rounds, each measuring a lane only
+/// until one too near it is found, as whether any is is all a round asks
+/// ([`NearGrid::near_lanes`]); and once, the samples that no halving moves
+/// (`always_near`). The first round samples every lane's curves, each to at
+/// most the sampling's cap ([`Samples::along`]), and each after it those of
+/// the lanes it halved alone; but where a junction's samples are more than
+/// [`HELD_SAMPLES`], none is kept, and each round takes those it reads again
+/// ([`Nearby`]). So a junction whose paths all run over one another costs
+/// what its paths' samples do, not its pairs of paths (#420), and holds
+/// those of one part of the plane at a time, two at most, however long its
+/// paths are (#424).
 pub(crate) fn untangle(lanes: &[Lane], words: bool) -> Vec<f32> {
+    untangle_holding(lanes, words, HELD_SAMPLES)
+}
+
+/// [`untangle`], holding the samples of its lanes all at once only where
+/// they are at most `held` ([`Nearby`]).
+pub(crate) fn untangle_holding(lanes: &[Lane], words: bool, held: usize) -> Vec<f32> {
     let mut handles = vec![1.0_f32; lanes.len()];
     if lanes.len() < 2 {
         return handles;
@@ -1722,72 +1731,36 @@ pub(crate) fn untangle(lanes: &[Lane], words: bool) -> Vec<f32> {
     }
     let widths: Vec<f32> = lanes.iter().map(|lane| lane.width).collect();
     let lay = |lane: &Lane, h: f32| {
-        let taken = sample(
-            &lane.curves(h),
-            0.25 * lane.width,
-            CLEARANCE * lane.hold.max(lane.width),
-        );
-        #[cfg(test)]
-        UNTANGLE_SAMPLED.with(|count| count.set(count.get() + taken.len()));
-        taken
+        let skip = CLEARANCE * lane.hold.max(lane.width);
+        Samples::along(&lane.curves(h), 0.25 * lane.width, skip)
     };
-    // Whether the fuzz harness's ceiling leaves room for a lane's samples,
-    // taken from it lane by lane, before they are gridded: past it, no
-    // further lane is gridded and no further round taken. Always, in a
-    // shipped build, which has no ceiling.
-    #[cfg(any(test, fuzzing))]
-    let within = |taken: &Vec<Vec2>| within_ceiling(taken.len());
-    #[cfg(not(any(test, fuzzing)))]
-    let within = |_: &Vec<Vec2>| true;
-    let mut samples: Vec<Vec<Vec2>> = Vec::with_capacity(lanes.len());
-    for (lane, &h) in lanes.iter().zip(&handles) {
-        let taken = lay(lane, h);
-        if !within(&taken) {
-            return handles;
-        }
-        samples.push(taken);
-    }
     // A round measures again only the lanes whose curves the last one
-    // changed, against every lane's points, which stay in one grid from
-    // round to round: two lanes neither of which changed are as near, or
-    // as clear, as they were ([`NearGrid`]).
-    let mut grid = NearGrid::new(&widths);
-    grid.bands = lanes.iter().map(|lane| lane.band.map(|b| b.id)).collect();
-    for (k, points) in samples.iter().enumerate() {
-        #[cfg(test)]
-        UNTANGLE_GRIDDED.with(|count| count.set(count.get() + points.len()));
-        grid.insert(k, points);
-    }
+    // changed, against every lane's points: two lanes neither of which
+    // changed are as near, or as clear, as they were.
+    let mut nearby = Nearby::new(
+        &widths,
+        lanes.iter().map(|lane| lane.band.map(|b| b.id)).collect(),
+        lanes.iter().map(|lane| lay(lane, 1.0)).collect(),
+        held,
+    );
     let mut fresh = vec![true; lanes.len()];
     let mut near = vec![None; lanes.len()];
     let mut best = (usize::MAX, handles.clone());
     let mut always: Option<usize> = None;
     for round in 0..UNTANGLE_ROUNDS {
         if round > 0 {
-            let mut cut = false;
             for (k, lane) in lanes.iter().enumerate().filter(|&(k, _)| fresh[k]) {
-                grid.remove(k, &samples[k]);
-                samples[k] = lay(lane, handles[k]);
-                if !within(&samples[k]) {
-                    cut = true;
-                    break;
-                }
-                #[cfg(test)]
-                UNTANGLE_GRIDDED.with(|count| count.set(count.get() + samples[k].len()));
-                grid.insert(k, &samples[k]);
-            }
-            if cut {
-                break;
+                nearby.put(k, lay(lane, handles[k]));
             }
         }
         #[cfg(test)]
         UNTANGLE_GRIDS.with(|count| count.set(count.get() + 1));
-        near = grid.near_lanes(&samples, &fresh, &near);
+        near = nearby.lanes(&fresh, &near);
         let count = near.iter().flatten().count();
         if count < best.0 {
             best = (count, handles.clone());
         }
-        if count == 0 || *always.get_or_insert_with(|| always_near(lanes, &widths, &samples)) >= best.0 {
+        if count == 0 || *always.get_or_insert_with(|| always_near(lanes, &nearby)) >= best.0 {
             break;
         }
         for (k, h) in handles.iter_mut().enumerate() {
@@ -1885,53 +1858,45 @@ impl Room {
 /// Cost: nothing where one band is all there is; else every path sampled
 /// once, and gridded, and the lines of a band that gives way once more
 /// for each step it gives, at most ten, and the one it does not take,
-/// against what lies round them ([`NearGrid::near_lanes`]).
+/// against what lies round them ([`Nearby`]).
 pub(crate) fn band_room(
     paths: &[Passing],
     bands: usize,
     curves: impl Fn(usize, Room) -> Vec<Curve>,
 ) -> Vec<Room> {
     let mut room = vec![Room::ALL; bands];
+    // Once the fuzz harness's ceiling has cut a check short, what is laid
+    // out is discarded: no samples are taken for it.
+    #[cfg(any(test, fuzzing))]
+    if UNTANGLE_CUT.with(std::cell::Cell::get) {
+        return room;
+    }
     // One band alone has no path beside it.
     if bands == 1 && paths.iter().all(|path| path.band.is_some()) {
         return room;
     }
     let lay = |k: usize, room: Room| {
-        // Once the fuzz harness's ceiling has cut a check short, what is
-        // laid out is discarded: no samples are taken for it.
-        #[cfg(any(test, fuzzing))]
-        if UNTANGLE_CUT.with(std::cell::Cell::get) {
-            return Vec::new();
-        }
         let path = &paths[k];
         let (curves, skip) = (curves(k, room), CLEARANCE * path.hold.max(path.width));
-        let mut taken = sample(&curves, 0.25 * path.width, skip);
-        #[cfg(test)]
-        UNTANGLE_SAMPLED.with(|count| count.set(count.get() + taken.len()));
-        #[cfg(any(test, fuzzing))]
-        if !within_ceiling(taken.len()) {
-            return Vec::new();
-        }
+        let mut taken = Samples::along(&curves, 0.25 * path.width, skip);
         let end = curves.last().map_or(Vec2::ZERO, |c| c.point(1.0));
-        while taken.last().is_some_and(|p| p.distance(end) < skip) {
-            taken.pop();
+        while taken.len() > 0 && taken.at(taken.len() - 1).distance(end) < skip {
+            taken.to -= 1;
         }
-        if path.arrives {
-            taken.reverse();
-        }
+        taken.back = path.arrives;
         taken
     };
     let widths: Vec<f32> = paths.iter().map(|path| path.width).collect();
-    let mut samples: Vec<Vec<Vec2>> = (0..paths.len()).map(|k| lay(k, Room::ALL)).collect();
-    let mut grid = NearGrid::new(&widths);
-    grid.bands = paths.iter().map(|path| path.band).collect();
-    for (k, points) in samples.iter().enumerate() {
-        grid.insert(k, points);
-    }
+    let mut nearby = Nearby::new(
+        &widths,
+        paths.iter().map(|path| path.band).collect(),
+        (0..paths.len()).map(|k| lay(k, Room::ALL)).collect(),
+        HELD_SAMPLES,
+    );
     let mut fresh: Vec<bool> = paths.iter().map(|path| path.band.is_some()).collect();
     let mut near = vec![None; paths.len()];
     loop {
-        near = grid.near_lanes(&samples, &fresh, &near);
+        near = nearby.lanes(&fresh, &near);
         let mut pairs = Vec::new();
         for (k, j) in near.iter().enumerate().filter_map(|(k, j)| Some((k, (*j)?))) {
             for (k, j) in [(k, j), (j, k)] {
@@ -1942,7 +1907,7 @@ pub(crate) fn band_room(
         for &(b, ..) in &pairs {
             next[b] = room[b].less();
         }
-        let mut laid: Vec<Option<Vec<Vec2>>> = (paths.iter().enumerate())
+        let mut laid: Vec<Option<Samples>> = (paths.iter().enumerate())
             .map(|(k, path)| Some(lay(k, next[path.band?]?)))
             .collect();
         // Straighter only where that takes it farther off what it is near.
@@ -1950,8 +1915,8 @@ pub(crate) fn band_room(
         for &(b, k, j) in &pairs {
             if let Some(laid) = &laid[k] {
                 let [now, then] = &mut gaps[b];
-                *now = now.min(gap(&samples[k], &samples[j]));
-                *then = then.min(gap(laid, &samples[j]));
+                *now = now.min(gap(&nearby.samples[k], &nearby.samples[j]));
+                *then = then.min(gap(laid, &nearby.samples[j]));
             }
         }
         for ((next, room), [now, then]) in next.iter_mut().zip(&room).zip(gaps) {
@@ -1963,9 +1928,7 @@ pub(crate) fn band_room(
         for (k, path) in paths.iter().enumerate() {
             fresh[k] = path.band.is_some_and(|b| next[b].is_some());
             if let (true, Some(laid)) = (fresh[k], laid[k].take()) {
-                grid.remove(k, &samples[k]);
-                samples[k] = laid;
-                grid.insert(k, &samples[k]);
+                nearby.put(k, laid);
             }
         }
         for (room, next) in room.iter_mut().zip(next) {
@@ -1980,29 +1943,32 @@ pub(crate) fn band_room(
 /// run out from one node, and are read abreast along the way from `path`'s
 /// first point to its last, but where they turn back on it; infinite where
 /// they are never abreast. O(their points).
-fn gap(path: &[Vec2], other: &[Vec2]) -> f32 {
-    let ([first, .., last], [.., far]) = (path, other) else {
+fn gap(path: &Samples, other: &Samples) -> f32 {
+    if path.len() < 2 || other.len() < 2 {
+        return f32::INFINITY;
+    }
+    let (first, last, far) = (path.at(0), path.at(path.len() - 1), other.at(other.len() - 1));
+    let Some(way) = (last - first).try_normalize() else {
         return f32::INFINITY;
     };
-    let Some(way) = (*last - *first).try_normalize() else {
-        return f32::INFINITY;
-    };
-    let side = way.perp_dot(*far - *first).signum();
+    let side = way.perp_dot(far - first).signum();
     let (mut at, mut gone, mut least) = (0, f32::NEG_INFINITY, f32::INFINITY);
-    for point in path {
-        let along = way.dot(*point);
+    let mut abreast = other.at(0);
+    for point in path.points(0..path.len()) {
+        let along = way.dot(point);
         if along <= gone {
             continue;
         }
         gone = along;
-        while at < other.len() && way.dot(other[at]) < along {
+        while way.dot(abreast) < along {
             at += 1;
-        }
-        if at == other.len() {
-            break;
+            if at == other.len() {
+                return least;
+            }
+            abreast = other.at(at);
         }
         if at > 0 {
-            least = least.min(side * way.perp_dot(other[at] - *point));
+            least = least.min(side * way.perp_dot(abreast - point));
         }
     }
     least
@@ -2011,23 +1977,23 @@ fn gap(path: &[Vec2], other: &[Vec2]) -> f32 {
 /// How many of `lanes` come too near another in every round of
 /// [`untangle`], whatever their handles: those with samples that no
 /// halving moves nearer another's such samples than [`CLEARANCE`] times
-/// the wider of their `widths` — every one of a lane no halving moves, as it
-/// was `taken` in the first round, and a curved lane's `fixed_samples`. A round can keep fewer paths
-/// too near than this no more than any other. O(the curved lanes' leads'
-/// samples, and the samples measured as a round measures them).
-fn always_near(lanes: &[Lane], widths: &[f32], taken: &[Vec<Vec2>]) -> usize {
-    let fixed: Vec<std::borrow::Cow<'_, [Vec2]>> = lanes
-        .iter()
-        .zip(taken)
+/// the wider of their widths — every one of a lane no halving moves, as
+/// the `first` round has it, and a curved lane's `fixed_samples`. A round
+/// can keep fewer paths too near than this no more than any other. O(the
+/// curved lanes' leads' samples, and the samples measured as a round
+/// measures them).
+fn always_near(lanes: &[Lane], first: &Nearby) -> usize {
+    let fixed = (lanes.iter().zip(&first.samples))
         .map(|(lane, taken)| {
             if lane.fixed() {
-                std::borrow::Cow::Borrowed(&taken[..])
+                taken.clone()
             } else {
-                std::borrow::Cow::Owned(fixed_samples(lane))
+                fixed_samples(lane)
             }
         })
         .collect();
-    let near = near_lanes(&fixed, widths, &vec![true; lanes.len()], &vec![None; lanes.len()]);
+    let mut nearby = Nearby::new(first.grid.widths, Vec::new(), fixed, first.held);
+    let near = nearby.lanes(&vec![true; lanes.len()], &vec![None; lanes.len()]);
     near.iter().flatten().count()
 }
 
@@ -2048,7 +2014,7 @@ fn always_near(lanes: &[Lane], widths: &[f32], taken: &[Vec<Vec2>]) -> usize {
 /// its full share, so the polygon at full handles, twice over and the
 /// chord, bounds it at any share.
 ///
-/// A round walks a curve only where its reach is finite ([`sample`]): of
+/// A round walks a curve only where its reach is finite ([`Samples::along`]): of
 /// one with a leg whose distance is not, it takes no sample and adds no
 /// distance, and the chord says nothing of it. So the last lead is read
 /// only of a lane no curve of which a round can pass over, at any share:
@@ -2078,7 +2044,7 @@ fn always_near(lanes: &[Lane], widths: &[f32], taken: &[Vec<Vec2>]) -> usize {
 ///   three steps nearer the end — from three samples on, below which the
 ///   parameter is exact: fifty times this at the cap's count, and more
 ///   below it.
-/// - **A round's own sums**, in `f64` ([`sample`]): its offsets and
+/// - **A round's own sums**, in `f64` ([`Samples::along`]): its offsets and
 ///   chords, under `2⁻⁵` where the chord is half the reach or more and
 ///   far within what the three steps leave over where it is less; and
 ///   their running sum, over at most the cap's samples a curve, `k·2⁻¹⁴`.
@@ -2131,13 +2097,13 @@ fn always_near(lanes: &[Lane], widths: &[f32], taken: &[Vec<Vec2>]) -> usize {
 /// last lead's samples so is only measured for more rounds, while one that
 /// keeps a sample some round does not take would change what is drawn.
 /// O(the leads' samples, and the curves).
-pub(crate) fn fixed_samples(lane: &Lane) -> Vec<Vec2> {
+pub(crate) fn fixed_samples(lane: &Lane) -> Samples {
     let (step, skip) = (0.25 * lane.width, CLEARANCE * lane.hold.max(lane.width));
     let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.sides);
-    let mut fixed = Vec::new();
-    if let Some(first @ Curve::Line(..)) = curves.first() {
-        fixed.extend(sample(&[*first], step, skip));
-    }
+    let mut fixed = match curves.first() {
+        Some(first @ Curve::Line(..)) => Samples::along(&[*first], step, skip),
+        _ => Samples::default(),
+    };
     let Some((last @ Curve::Line(..), before)) = curves.split_last() else {
         return fixed;
     };
@@ -2164,70 +2130,551 @@ pub(crate) fn fixed_samples(lane: &Lane) -> Vec<Vec2> {
     }
     let rounding = (2.0 * before.len() as f32 + 7.0) * f32::EPSILON;
     if !before.is_empty() && (1.0 - rounding) * chord - short >= skip {
-        fixed.extend(sample(&[*last], step, 0.0));
+        fixed.join(Samples::along(&[*last], step, 0.0));
     }
     fixed
 }
 
-/// The most points [`sample`] takes along one curve.
+/// The most points [`Samples::along`] takes along one curve.
 const SAMPLE_CAP: usize = 1 << 16;
 
-/// Points along `curves` at most `step` apart, from `skip` along on. A
-/// curve whose reach is not finite — a leg of its control polygon past
-/// the square root of the largest `f32`, or a control point that is not
-/// finite — gives no points and adds no distance.
-///
-/// How far along a point lies is measured in its curve's own frame
-/// ([`Local`]): the chords between its samples' offsets from the curve's
-/// start, in `f64`, summed in `f64` (#356). Summed between the points
-/// themselves, in coordinates as large as where the curve is, it counted
-/// their rounding as distance: far from the origin `skip` was reached
-/// early, and the samples kept moved with where the junction lies, not
-/// with its shape. The points are each curve's own, as before, so a
-/// sample is the same point, to the bit, in every call that takes it
-/// ([`fixed_samples`]).
-///
-/// The bound: a curve's `n` samples are its points at `t = i / n` (each an
-/// `f32`), `i` from 0 below `n`, and the distance it adds is the polyline
-/// through them, from its start to its last sample — the chord on to its
-/// end is not walked, as it was not before. Against `L`, that polyline's
-/// length in exact arithmetic, it is within `(n + 1)·2⁻⁴⁷·(R + L)`, `R`
-/// its control points' reach from its start — each offset a few `f64`
-/// roundings of `R`, each chord and partial sum one of their own — at
-/// most [`SAMPLE_CAP`] samples, so just over `2⁻³¹·(R + L)`; and `along`
-/// is never rounded to `f32`. `connector_tests`' agreement test holds it,
-/// wherever the curve lies. That is a curve sampled alone, or the first of
-/// `curves`: a later one's partial sums are of the path so far, and round
-/// at its size — `2⁻⁵³` of the distance along, a sample.
-pub(crate) fn sample(curves: &[Curve], step: f32, skip: f32) -> Vec<Vec2> {
-    let step = step.max(1e-2);
-    let mut out = Vec::new();
-    let skip = f64::from(skip);
-    let mut along = 0.0_f64;
-    for curve in curves {
-        let (a, d) = (curve.point(0.0), curve.point(1.0));
-        let reach = match *curve {
-            Curve::Cubic(_, b, c, _) => a.distance(b) + b.distance(c) + c.distance(d),
-            Curve::Quadratic(_, b, _) => a.distance(b) + b.distance(d),
-            Curve::Line(..) => a.distance(d),
-        };
-        if !reach.is_finite() {
-            continue;
-        }
-        let n = ((reach / step).ceil() as usize).clamp(1, SAMPLE_CAP);
-        let (_, local) = Local::of(*curve);
-        let mut last = DVec2::ZERO;
-        for i in 0..n {
-            let t = i as f32 / n as f32;
-            let here = local.at(t);
-            along += (here - last).length();
-            last = here;
-            if along >= skip {
-                out.push(curve.point(t));
+/// The points a lane is measured by, told and not held: the curves they lie
+/// on, how many lie on each, and which of them are read. A point is reckoned
+/// where it is read, to the bit the same each time, so that a lane costs its
+/// curves to keep however long it is (#424).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Samples {
+    /// Each curve, how many samples come before it and how many it has.
+    curves: Vec<(Curve, usize, usize)>,
+    /// The samples read, of all along the curves: from this one on, and
+    /// before that one.
+    from: usize,
+    to: usize,
+    /// Whether they are read from the last to the first.
+    back: bool,
+}
+
+impl Samples {
+    /// The points along `curves` at most `step` apart, from `skip` along on. A
+    /// curve whose reach is not finite — a leg of its control polygon past
+    /// the square root of the largest `f32`, or a control point that is not
+    /// finite — gives no points and adds no distance.
+    ///
+    /// How far along a point lies is measured in its curve's own frame
+    /// ([`Local`]): the chords between its samples' offsets from the curve's
+    /// start, in `f64`, summed in `f64` (#356). Summed between the points
+    /// themselves, in coordinates as large as where the curve is, it counted
+    /// their rounding as distance: far from the origin `skip` was reached
+    /// early, and the samples kept moved with where the junction lies, not
+    /// with its shape. The points are each curve's own, as before, so a
+    /// sample is the same point, to the bit, in every call that takes it
+    /// ([`fixed_samples`]).
+    ///
+    /// The bound: a curve's `n` samples are its points at `t = i / n` (each an
+    /// `f32`), `i` from 0 below `n`, and the distance it adds is the polyline
+    /// through them, from its start to its last sample — the chord on to its
+    /// end is not walked, as it was not before. Against `L`, that polyline's
+    /// length in exact arithmetic, it is within `(n + 1)·2⁻⁴⁷·(R + L)`, `R`
+    /// its control points' reach from its start — each offset a few `f64`
+    /// roundings of `R`, each chord and partial sum one of their own — at
+    /// most [`SAMPLE_CAP`] samples, so just over `2⁻³¹·(R + L)`; and `along`
+    /// is never rounded to `f32`. `connector_tests`' agreement test holds it,
+    /// wherever the curve lies. That is a curve sampled alone, or the first of
+    /// `curves`: a later one's partial sums are of the path so far, and round
+    /// at its size — `2⁻⁵³` of the distance along, a sample.
+    ///
+    /// O(the samples up to the first kept, and the curves).
+    pub(crate) fn along(curves: &[Curve], step: f32, skip: f32) -> Self {
+        let step = step.max(1e-2);
+        let mut taken = Samples::default();
+        let skip = f64::from(skip);
+        let (mut along, mut kept) = (0.0_f64, false);
+        for curve in curves {
+            let (a, d) = (curve.point(0.0), curve.point(1.0));
+            let reach = match *curve {
+                Curve::Cubic(_, b, c, _) => a.distance(b) + b.distance(c) + c.distance(d),
+                Curve::Quadratic(_, b, _) => a.distance(b) + b.distance(d),
+                Curve::Line(..) => a.distance(d),
+            };
+            if !reach.is_finite() {
+                continue;
+            }
+            let n = ((reach / step).ceil() as usize).clamp(1, SAMPLE_CAP);
+            taken.curves.push((*curve, taken.to, n));
+            taken.to += n;
+            if kept {
+                continue;
+            }
+            let (_, local) = Local::of(*curve);
+            let mut last = DVec2::ZERO;
+            for i in 0..n {
+                let here = local.at(i as f32 / n as f32);
+                along += (here - last).length();
+                last = here;
+                // The distance only grows: every sample from here on is kept.
+                if along >= skip {
+                    kept = true;
+                    break;
+                }
+                taken.from += 1;
             }
         }
+        taken
     }
-    out
+
+    /// These, and then `after`, all of whose samples are read. O(its curves).
+    fn join(&mut self, after: Samples) {
+        for (curve, _, n) in after.curves {
+            self.curves.push((curve, self.to, n));
+            self.to += n;
+        }
+    }
+
+    /// How many are read. O(1).
+    pub(crate) fn len(&self) -> usize {
+        self.to - self.from
+    }
+
+    /// The curve that sample `k` of those read lies on, and which of the
+    /// curve's own it is. O(log of the curves).
+    fn on(&self, k: usize) -> (&(Curve, usize, usize), usize) {
+        let k = if self.back { self.to - 1 - k } else { self.from + k };
+        let on = &self.curves[self.curves.partition_point(|&(_, before, _)| before <= k) - 1];
+        (on, k - on.1)
+    }
+
+    /// Sample `k` of those read. O(log of the curves).
+    pub(crate) fn at(&self, k: usize) -> Vec2 {
+        let (&(curve, _, n), i) = self.on(k);
+        curve.point(i as f32 / n as f32)
+    }
+
+    /// Those of `which`, in the order they are read. O(1) each, and the log
+    /// of the curves.
+    pub(crate) fn points(&self, which: std::ops::Range<usize>) -> impl Iterator<Item = Vec2> + '_ {
+        which.map(|k| self.at(k))
+    }
+
+    /// Those read, as one stretch of `lane` for each curve. O(the curves).
+    fn stretches(&self, lane: usize) -> impl Iterator<Item = Stretch> + '_ {
+        let mut from = 0;
+        std::iter::from_fn(move || {
+            if from == self.len() {
+                return None;
+            }
+            let (&(_, _, n), i) = self.on(from);
+            let left = if self.back { i + 1 } else { n - i };
+            let to = (from + left).min(self.len());
+            let stretch = Stretch { lane, from, to };
+            from = to;
+            Some(stretch)
+        })
+    }
+
+    /// The cells of `side` that a stretch of these, on one curve, keeps
+    /// within: those between its two ends, and as far beyond as a curve
+    /// bends off its chord, an eighth of its greatest second derivative
+    /// times the square of what its parameter runs. Sixteen units in the
+    /// last place of how far out its control points lie cover the points'
+    /// rounding: a point is off by at most four and a half, its weights'
+    /// roundings, its products' and its sums', an end as far the other way,
+    /// and the bend by under three. O(log of the curves).
+    fn area(&self, stretch: Stretch, side: f32) -> Area {
+        let (&(curve, _, n), i) = self.on(stretch.from);
+        let (p, q) = (self.at(stretch.from), self.at(stretch.to - 1));
+        let ran = (stretch.to - 1 - stretch.from) as f32 / n as f32;
+        // Leg by leg, each finite where the curve has samples.
+        let (bend, out) = match curve {
+            Curve::Cubic(a, b, c, d) => (
+                6.0 * ((b - a) - (c - b)).abs().max(((c - b) - (d - c)).abs()),
+                a.abs().max(b.abs()).max(c.abs()).max(d.abs()),
+            ),
+            Curve::Quadratic(a, b, c) => (2.0 * ((b - a) - (c - b)).abs(), a.abs().max(b.abs()).max(c.abs())),
+            Curve::Line(a, b) => (Vec2::ZERO, a.abs().max(b.abs())),
+        };
+        debug_assert!(i < n);
+        let beyond = bend * (0.125 * ran * ran) + out * (16.0 * f32::EPSILON);
+        Area {
+            least: cell_of(p.min(q) - beyond, side),
+            most: cell_of(p.max(q) + beyond, side),
+        }
+    }
+}
+
+/// Samples of lane `lane`, all on one of its curves: those from `from` on
+/// and before `to`, of the ones read.
+#[derive(Clone, Copy, Debug)]
+struct Stretch {
+    lane: usize,
+    from: usize,
+    to: usize,
+}
+
+/// The coarse cells from `least` to `most`, both among them.
+#[derive(Clone, Copy, Debug)]
+struct Area {
+    least: CellKey,
+    most: CellKey,
+}
+
+impl Area {
+    /// Whether `cell` is one of them. O(1).
+    fn holds(&self, (x, y): CellKey) -> bool {
+        (self.least.0..=self.most.0).contains(&x) && (self.least.1..=self.most.1).contains(&y)
+    }
+
+    /// Whether any is one of `other`'s. O(1).
+    fn meets(&self, other: &Area) -> bool {
+        let apart = |least: i64, most: i64, l: i64, m: i64| most < l || m < least;
+        !apart(self.least.0, self.most.0, other.least.0, other.most.0)
+            && !apart(self.least.1, self.most.1, other.least.1, other.most.1)
+    }
+
+    /// Whether all of `other`'s are. O(1).
+    fn covers(&self, other: &Area) -> bool {
+        self.holds(other.least) && self.holds(other.most)
+    }
+
+    /// Both areas' cells, and those between them. O(1).
+    fn with(self, other: Area) -> Area {
+        let ((a, b), (c, d)) = (self.least, other.least);
+        let ((e, f), (g, h)) = (self.most, other.most);
+        Area {
+            least: (a.min(c), b.min(d)),
+            most: (e.max(g), f.max(h)),
+        }
+    }
+
+    /// Those, and `by` more on every side. O(1).
+    fn grown(self, by: i64) -> Area {
+        let ((a, b), (c, d)) = (self.least, self.most);
+        Area {
+            least: (a.saturating_sub(by), b.saturating_sub(by)),
+            most: (c.saturating_add(by), d.saturating_add(by)),
+        }
+    }
+
+    /// Its two halves across its longer way, `None` where that is under
+    /// [`LEAST_AREA`] cells. O(1).
+    fn halves(self) -> Option<[Area; 2]> {
+        let (wide, high) = (
+            self.most.0.abs_diff(self.least.0),
+            self.most.1.abs_diff(self.least.1),
+        );
+        if wide.max(high) < LEAST_AREA {
+            return None;
+        }
+        let [mut one, mut two] = [self; 2];
+        if wide >= high {
+            one.most.0 = self.least.0.midpoint(self.most.0);
+            two.least.0 = one.most.0 + 1;
+        } else {
+            one.most.1 = self.least.1.midpoint(self.most.1);
+            two.least.1 = one.most.1 + 1;
+        }
+        Some([one, two])
+    }
+}
+
+/// How many samples of a junction's lanes one grid holds: where they have
+/// more, they are measured a part of the plane at a time ([`Nearby`]).
+///
+/// It is not the most that is ever held. A round's grid is kept while
+/// `always_near` fills one of its own, so two may be full at once. And a part
+/// [`LEAST_AREA`] cells across is taken whatever lies in it: its cells go by
+/// the junction's widest lane, so one line of words 100 wide among hundreds of
+/// thin ones makes that part over 1,000 units across, and it may hold more.
+/// So it may where points round together, far from the origin.
+pub(crate) const HELD_SAMPLES: usize = 1 << 16;
+
+/// An area no more than this many coarse cells across is not cut in two:
+/// each half would hold most of it again, for the cells round it.
+const LEAST_AREA: u64 = 8;
+
+/// A stretch of no more than this many samples is not cut in two.
+const LEAST_STRETCH: usize = 32;
+
+/// The lanes of a junction, and which of them come near each other.
+///
+/// Where their samples are at most `held`, all of them are, in one
+/// [`NearGrid`] that is kept from round to round. Where they are more, none
+/// is kept: a round halves the plane until what lies in a part is few
+/// enough, takes the samples there and no others, and lets them go before it
+/// takes the next part's ([`Self::by_parts`]). So what a junction holds goes
+/// by how many of its samples lie in one part, and not by how long its lanes
+/// are (#424); [`HELD_SAMPLES`] says where that is more than it names.
+pub(crate) struct Nearby<'a> {
+    /// The samples of each lane.
+    samples: Vec<Samples>,
+    /// How many samples those are.
+    taken: usize,
+    /// How many may be held at once.
+    held: usize,
+    grid: NearGrid<'a>,
+    /// Each lane's points, as `grid` holds them; `None` where they are too
+    /// many to be held.
+    points: Option<Vec<Vec<Vec2>>>,
+}
+
+impl<'a> Nearby<'a> {
+    /// Lanes of `widths` and of `bands` (none where that is empty), with
+    /// their `samples`. O(the lanes, and the samples where they are held).
+    pub(crate) fn new(
+        widths: &'a [f32],
+        bands: Vec<Option<usize>>,
+        samples: Vec<Samples>,
+        held: usize,
+    ) -> Self {
+        let mut grid = NearGrid::new(widths);
+        grid.bands = bands;
+        let taken = samples.iter().map(Samples::len).sum();
+        let mut nearby = Nearby {
+            points: (taken <= held).then(|| vec![Vec::new(); samples.len()]),
+            samples,
+            taken,
+            held,
+            grid,
+        };
+        for k in 0..nearby.samples.len() {
+            nearby.fill(k);
+        }
+        nearby
+    }
+
+    /// Take lane `k`'s points and put them in the grid, where they are held.
+    /// O(its samples).
+    fn fill(&mut self, k: usize) {
+        if let (Some(points), true) = (&mut self.points, take(self.samples[k].len())) {
+            points[k] = self.samples[k].points(0..self.samples[k].len()).collect();
+            self.grid.insert(k, &points[k]);
+        }
+    }
+
+    /// Lane `k` has moved, and has `samples` now: none is held any longer
+    /// where that makes them too many. O(them, and those it had, where they
+    /// are held).
+    fn put(&mut self, k: usize, samples: Samples) {
+        self.taken = self.taken - self.samples[k].len() + samples.len();
+        self.samples[k] = samples;
+        if let Some(points) = &mut self.points {
+            self.grid.remove(k, &points[k]);
+            points[k] = Vec::new();
+        }
+        if self.points.is_some() && self.taken > self.held {
+            self.points = None;
+            self.grid.cells = Default::default();
+            self.grid.fine.fill(Default::default());
+        }
+        self.fill(k);
+    }
+
+    /// Of each lane one too near it, as [`NearGrid::near_lanes`] gives them.
+    /// Nothing is near where the fuzz harness's ceiling has cut a check
+    /// short. O(as that says, or as [`Self::by_parts`] does).
+    pub(crate) fn lanes(&mut self, fresh: &[bool], before: &[Option<usize>]) -> Vec<Option<usize>> {
+        let near = match &self.points {
+            Some(points) => {
+                #[cfg(test)]
+                UNTANGLE_HELD.with(|most| most.set(most.get().max(points.iter().map(Vec::len).sum())));
+                self.grid.near_lanes(points, fresh, before)
+            }
+            None => self.by_parts(fresh, before),
+        };
+        #[cfg(any(test, fuzzing))]
+        if UNTANGLE_CUT.with(std::cell::Cell::get) {
+            return vec![None; fresh.len()];
+        }
+        near
+    }
+
+    /// [`NearGrid::near_lanes`] of lanes whose samples are not held, the
+    /// plane halved until a part has at most `held` of them in it, or is
+    /// [`LEAST_AREA`] cells across.
+    ///
+    /// Each part is gridded with the two cells round it, which hold every
+    /// point near one in it, and tells of each lane in it the first cell
+    /// along the lane where another is near, and that one. The first of all
+    /// parts' is the one the whole grid would find, as each cell a part asks
+    /// of holds all it holds there; a part that lanes reach only past the
+    /// first found is passed over. The lanes are then gone through in order
+    /// as the whole grid's are, each found also giving itself to the one it
+    /// was found near, if that has none. So the answer is that of a grid
+    /// filled afresh with every lane; where lanes were moved in and out of
+    /// one, a cell may list them in another order, and a lane near several
+    /// be given another of them.
+    ///
+    /// Cost: the parts that hold a lane still to be told, their samples and
+    /// those in two cells round them, each in four parts at most, and the
+    /// rest of a stretch of [`LEAST_STRETCH`] that one of them is of; and at
+    /// each halving, a few steps for each stretch a half cuts through,
+    /// or where the points' rounding is wider than that, each sample of the
+    /// part read once ([`Self::halved`]). Halvings are as deep as the plane's
+    /// cells across can be halved, whatever the coordinates. Two lanes are
+    /// measured from either, as each may be the first near the other in
+    /// another part. Holds the samples of one part, and at each halving the
+    /// stretches of the lanes in the other half.
+    fn by_parts(&mut self, fresh: &[bool], before: &[Option<usize>]) -> Vec<Option<usize>> {
+        let count = self.samples.len();
+        let mut search = NearSearch::new(fresh, before);
+        // Per lane, how far along it the first near it was found, and which.
+        let mut first: Vec<Option<(usize, usize)>> = vec![None; count];
+        let all: Vec<Stretch> = (self.samples.iter().enumerate())
+            .flat_map(|(k, samples)| samples.stretches(k))
+            .collect();
+        let areas = all.iter().map(|&s| self.samples[s.lane].area(s, self.grid.cell));
+        let mut parts: Vec<(Area, Vec<Stretch>)> = areas
+            .reduce(Area::with)
+            .map(|area| (area, all))
+            .into_iter()
+            .collect();
+        let mut points: Vec<Vec<Vec2>> = vec![Vec::new(); count];
+        while let Some((area, stretches)) = parts.pop() {
+            // A settled lane asks only of fresh ones.
+            let asks = |s: &Stretch| {
+                search.near[s.lane].is_none() && first[s.lane].is_none_or(|(at, _)| s.from < at)
+            };
+            let fresh_here = stretches.iter().any(|s| fresh[s.lane]);
+            if !(stretches.iter()).any(|s| asks(s) && (fresh_here || !search.settled(s.lane))) {
+                continue;
+            }
+            let taken: usize = stretches.iter().map(|s| s.to - s.from).sum();
+            let halves = area.halves().filter(|_| taken > self.held);
+            #[cfg(test)]
+            UNTANGLE_HELD.with(|most| {
+                let told: usize = parts.iter().map(|(_, stretches)| stretches.len()).sum();
+                let taken = if halves.is_some() { 0 } else { taken };
+                most.set(most.get().max(taken + told + stretches.len()));
+            });
+            if let Some(halves) = halves {
+                let (within, read) = self.halved(&stretches, halves);
+                if !take(read) {
+                    return search.near;
+                }
+                parts.extend(halves.into_iter().zip(within));
+                // Next the one nearer the lanes' first samples: what is found
+                // there spares the parts farther along.
+                let last = parts.len() - 2;
+                let from = |(_, within): &(Area, Vec<Stretch>)| within.iter().map(|s| s.from).min();
+                if from(&parts[last]).is_some_and(|one| from(&parts[last + 1]).is_none_or(|two| one < two)) {
+                    parts.swap(last, last + 1);
+                }
+                continue;
+            }
+            if !take(taken) {
+                return search.near;
+            }
+            for s in &stretches {
+                points[s.lane].extend(self.samples[s.lane].points(s.from..s.to));
+            }
+            for of in stretches.chunk_by(|a, b| a.lane == b.lane) {
+                self.grid.insert(of[0].lane, &points[of[0].lane]);
+            }
+            for of in stretches.chunk_by(|a, b| a.lane == b.lane) {
+                let k = of[0].lane;
+                if search.near[k].is_some() {
+                    continue;
+                }
+                let (mut visited, mut before) = (FxHashSet::default(), 0);
+                let (points, side) = (&points, self.grid.cell);
+                let entered = std::cell::Cell::new(0);
+                let cells = of
+                    .iter()
+                    .flat_map(|s| {
+                        let own = &points[k][before..before + (s.to - s.from)];
+                        before += own.len();
+                        runs(own, side).scan(s.from, |at, (cell, run)| {
+                            let from = *at;
+                            *at += run.len();
+                            Some((cell, from))
+                        })
+                    })
+                    .take_while(|&(_, from)| first[k].is_none_or(|(at, _)| from < at))
+                    .filter(|&(cell, _)| area.holds(cell) && visited.insert(cell))
+                    .map(|(cell, from)| {
+                        entered.set(from);
+                        cell
+                    });
+                if let Some(j) = search.first_near(&self.grid, points, k, cells) {
+                    first[k] = Some((entered.get(), j));
+                }
+            }
+            self.grid.cells.clear();
+            for s in &stretches {
+                self.grid.fine[s.lane] = Default::default();
+                points[s.lane] = Vec::new();
+            }
+        }
+        // As the whole grid is gone through: the settled lanes last.
+        for last in [false, true] {
+            for (k, first) in first.iter().enumerate() {
+                if let (None, Some((_, j)), true) = (search.near[k], *first, search.settled(k) == last) {
+                    search.near[k] = Some(j);
+                    search.near[j].get_or_insert(k);
+                }
+            }
+        }
+        search.near
+    }
+
+    /// Of each of `halves`, the samples of `stretches` that lie in it and two
+    /// cells round it, and how many samples were read to tell. A stretch is
+    /// cut where only a part of it may lie there, down to [`LEAST_STRETCH`]
+    /// samples, whose own cells then say. So where the points' rounding is
+    /// wide beside a part, far from the origin, samples are read to halve it,
+    /// each once, and none is taken for lying near. O(the stretches, for
+    /// each that is cut the log of its samples a cut, and the samples read).
+    fn halved(&self, stretches: &[Stretch], halves: [Area; 2]) -> ([Vec<Stretch>; 2], usize) {
+        let side = self.grid.cell;
+        let round = halves.map(|half| half.grown(2));
+        let (mut parts, mut read): ([Vec<Stretch>; 2], usize) = Default::default();
+        let mut left: Vec<Stretch> = Vec::new();
+        for &stretch in stretches {
+            left.push(stretch);
+            while let Some(s) = left.pop() {
+                let samples = &self.samples[s.lane];
+                let own = samples.area(s, side);
+                let mut lies = round.map(|round| round.meets(&own));
+                if (round.iter().zip(lies)).any(|(round, lies)| lies && !round.covers(&own)) {
+                    if s.to - s.from > LEAST_STRETCH {
+                        let mid = s.from.midpoint(s.to);
+                        left.push(Stretch { from: mid, ..s });
+                        left.push(Stretch { to: mid, ..s });
+                        continue;
+                    }
+                    read += s.to - s.from;
+                    lies = [false; 2];
+                    for cell in samples.points(s.from..s.to).map(|p| cell_of(p, side)) {
+                        lies = [lies[0] || round[0].holds(cell), lies[1] || round[1].holds(cell)];
+                    }
+                }
+                for (part, _) in parts.iter_mut().zip(lies).filter(|&(_, lies)| lies) {
+                    match part.last_mut() {
+                        // Joined again, but never across two of the
+                        // stretches, which may lie on two curves.
+                        Some(last) if last.lane == s.lane && last.to == s.from && s.from > stretch.from => {
+                            last.to = s.to;
+                        }
+                        _ => part.push(s),
+                    }
+                }
+            }
+        }
+        (parts, read)
+    }
+}
+
+/// Count `points` samples as taken, to grid them or to tell which part they
+/// lie in: whether the fuzz harness's ceiling leaves
+/// room for them. Always, in a shipped build, which has no ceiling. O(1).
+fn take(points: usize) -> bool {
+    #[cfg(any(test, fuzzing))]
+    if !within_ceiling(points) {
+        return false;
+    }
+    #[cfg(test)]
+    UNTANGLE_SAMPLED.with(|count| count.set(count.get() + points));
+    let _ = points;
+    true
 }
 
 /// A cell of a [`NearGrid`], by its column and row.
@@ -2275,7 +2722,7 @@ fn runs(points: &[Vec2], side: f32) -> impl Iterator<Item = (CellKey, &[Vec2])> 
 /// in the coarse cells alone, a lane a twenty-fourth as wide as another
 /// measured each of its points against hundreds of its own, and of every
 /// lane beside it (#346).
-struct NearGrid<'a> {
+pub(crate) struct NearGrid<'a> {
     widths: &'a [f32],
     /// Which band each lane is of, if any: none is too near another of its
     /// own. Empty where there are none.
@@ -2291,7 +2738,7 @@ struct NearGrid<'a> {
 
 impl<'a> NearGrid<'a> {
     /// An empty grid for lanes of `widths`. O(the lanes).
-    fn new(widths: &'a [f32]) -> Self {
+    pub(crate) fn new(widths: &'a [f32]) -> Self {
         let widest = widths.iter().copied().fold(0.0_f32, f32::max);
         NearGrid {
             widths,
@@ -2309,7 +2756,9 @@ impl<'a> NearGrid<'a> {
     }
 
     /// Put lane `lane`'s `points` in. O(points).
-    fn insert(&mut self, lane: usize, points: &[Vec2]) {
+    pub(crate) fn insert(&mut self, lane: usize, points: &[Vec2]) {
+        #[cfg(test)]
+        UNTANGLE_GRIDDED.with(|count| count.set(count.get() + points.len()));
         for (at, run) in runs(points, self.cell) {
             let held = self.cells.entry(at).or_default();
             held.entry(lane).or_default().extend_from_slice(run);
@@ -2350,32 +2799,20 @@ impl<'a> NearGrid<'a> {
     /// only so many fit: a cell costs a few times the lanes in it, not
     /// their pairs, however many lie on one another (#420). One stamp a
     /// lane.
-    fn near_lanes(
+    pub(crate) fn near_lanes(
         &self,
         samples: &[impl AsRef<[Vec2]>],
         fresh: &[bool],
         before: &[Option<usize>],
     ) -> Vec<Option<usize>> {
-        let mut search = NearSearch {
-            grid: self,
-            fresh,
-            before,
-            near: (0..samples.len())
-                .map(|k| before[k].filter(|&j| !fresh[k] && !fresh[j]))
-                .collect(),
-            clear: vec![false; samples.len()],
-            listed: vec![0; samples.len()],
-            stamp: 0,
-        };
-        #[cfg(test)]
-        UNTANGLE_SCRATCH.with(|count| count.set(count.get() + search.listed.len()));
+        let mut search = NearSearch::new(fresh, before);
         for (k, points) in samples.iter().map(AsRef::as_ref).enumerate() {
             if search.near[k].is_none() && !search.settled(k) {
                 let mut visited: FxHashSet<CellKey> = FxHashSet::default();
                 let cells = runs(points, self.cell)
                     .map(|(at, _)| at)
                     .filter(|&at| visited.insert(at));
-                search.walk(samples, k, cells);
+                search.walk(self, samples, k, cells);
                 search.clear[k] = search.near[k].is_none();
             }
         }
@@ -2406,7 +2843,7 @@ impl<'a> NearGrid<'a> {
         }
         for (k, cells) in beside {
             if search.near[k].is_none() {
-                search.walk(samples, k, cells.into_iter());
+                search.walk(self, samples, k, cells.into_iter());
             }
         }
         search.near
@@ -2475,7 +2912,6 @@ impl<'a> NearGrid<'a> {
 
 /// What [`NearGrid::near_lanes`] knows so far.
 struct NearSearch<'a> {
-    grid: &'a NearGrid<'a>,
     fresh: &'a [bool],
     before: &'a [Option<usize>],
     /// Of each lane, the one it was found near.
@@ -2489,21 +2925,59 @@ struct NearSearch<'a> {
     stamp: usize,
 }
 
-impl NearSearch<'_> {
+impl<'a> NearSearch<'a> {
+    /// Nothing known but what `before` says of two lanes neither of which is
+    /// `fresh`. O(the lanes).
+    fn new(fresh: &'a [bool], before: &'a [Option<usize>]) -> Self {
+        let near = (before.iter().zip(fresh))
+            .map(|(&near, &moved)| near.filter(|&j| !moved && !fresh[j]))
+            .collect();
+        #[cfg(test)]
+        UNTANGLE_SCRATCH.with(|count| count.set(count.get() + fresh.len()));
+        NearSearch {
+            fresh,
+            before,
+            near,
+            clear: vec![false; fresh.len()],
+            listed: vec![0; fresh.len()],
+            stamp: 0,
+        }
+    }
+
     /// Whether lane `k` was found clear before, and has not changed since:
     /// only a fresh lane can be near it. O(1).
     fn settled(&self, k: usize) -> bool {
         !self.fresh[k] && self.before[k].is_none()
     }
 
+    /// Tell lane `k` the first lane near it along its `cells`, and that one
+    /// lane `k`, if it has none. O(as [`Self::first_near`]).
+    fn walk(
+        &mut self,
+        grid: &NearGrid,
+        samples: &[impl AsRef<[Vec2]>],
+        k: usize,
+        cells: impl Iterator<Item = CellKey>,
+    ) {
+        if let Some(j) = self.first_near(grid, samples, k, cells) {
+            self.near[k] = Some(j);
+            self.near[j].get_or_insert(k);
+        }
+    }
+
     /// Measure lane `k`'s points in each of its `cells` against the lanes
     /// in the nine round it, but those known to be clear of it, up to the
-    /// first near it. O(as [`NearGrid::near_lanes`] says).
-    fn walk(&mut self, samples: &[impl AsRef<[Vec2]>], k: usize, cells: impl Iterator<Item = CellKey>) {
+    /// first near it, which it gives. O(as [`NearGrid::near_lanes`] says).
+    fn first_near(
+        &mut self,
+        grid: &NearGrid,
+        samples: &[impl AsRef<[Vec2]>],
+        k: usize,
+        cells: impl Iterator<Item = CellKey>,
+    ) -> Option<usize> {
         // The cells of a thinner lane's points measured against `k`'s
         // already, each once.
         let mut measured: FxHashSet<(usize, CellKey)> = FxHashSet::default();
-        let grid = self.grid;
         for at in cells {
             self.stamp += 1;
             for &j in around(at)
@@ -2521,12 +2995,11 @@ impl NearSearch<'_> {
                     continue;
                 }
                 if grid.near_at(samples, at, k, j, &mut measured) {
-                    self.near[k] = Some(j);
-                    self.near[j].get_or_insert(k);
-                    return;
+                    return Some(j);
                 }
             }
         }
+        None
     }
 }
 
@@ -2537,30 +3010,14 @@ fn around((x, y): CellKey) -> impl Iterator<Item = CellKey> {
     (-1..=1).flat_map(move |dx| (-1..=1).map(move |dy| (x.saturating_add(dx), y.saturating_add(dy))))
 }
 
-/// Of each lane, one lane too near it, or `None`, its points `samples`
-/// and its width `widths`: [`NearGrid::near_lanes`] of a grid built for
-/// the one question. O(the points) to grid them, and what that costs.
-pub(crate) fn near_lanes(
-    samples: &[impl AsRef<[Vec2]>],
-    widths: &[f32],
-    fresh: &[bool],
-    before: &[Option<usize>],
-) -> Vec<Option<usize>> {
-    let mut grid = NearGrid::new(widths);
-    for (k, points) in samples.iter().enumerate() {
-        grid.insert(k, points.as_ref());
-    }
-    grid.near_lanes(samples, fresh, before)
-}
-
 #[cfg(any(test, fuzzing))]
 thread_local! {
     /// The fuzz harness's ceiling on the samples [`untangle`] and
     /// [`band_room`] take on this thread, and how many are left of it:
-    /// `None`, as it is unless a harness sets it, for no ceiling. A lane
-    /// whose samples would take more than is left is not gridded,
-    /// [`UNTANGLE_CUT`] is set, and neither takes a further sample: so
-    /// they sample at most the ceiling and one lane. Test and fuzz
+    /// `None`, as it is unless a harness sets it, for no ceiling. Samples
+    /// that would take more than is left, a lane's or a part of the plane's
+    /// ([`Nearby`]), are not taken, [`UNTANGLE_CUT`] is set, and neither
+    /// takes a further one: so they take at most the ceiling. Test and fuzz
     /// builds only (`cfg(test)`, and the `cfg(fuzzing)` `cargo fuzz`
     /// builds with): a shipped build has no ceiling and reads none.
     pub(crate) static UNTANGLE_CEILING: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
@@ -2571,7 +3028,7 @@ thread_local! {
     pub(crate) static UNTANGLE_CUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Whether [`UNTANGLE_CEILING`] leaves room for a lane's `points`
+/// Whether [`UNTANGLE_CEILING`] leaves room for `points` more
 /// samples, taking them from it; when it does not, it is spent and
 /// [`UNTANGLE_CUT`] set. Test and fuzz builds only. O(1).
 #[cfg(any(test, fuzzing))]
@@ -2595,15 +3052,19 @@ thread_local! {
     /// Test counter: the rounds of [`untangle`] on this thread, each
     /// measuring a junction's lanes ([`NearGrid::near_lanes`]).
     pub(crate) static UNTANGLE_GRIDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Test counter: the samples [`untangle`]'s rounds have put in their
-    /// grid on this thread: every lane's once, and after that a lane's
-    /// again only when its curve changed.
+    /// Test counter: the samples [`untangle`] and [`band_room`] have put in
+    /// a grid on this thread ([`NearGrid::insert`]).
     pub(crate) static UNTANGLE_GRIDDED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Test counter: the samples [`untangle`] and [`band_room`] have
-    /// taken on this thread, gridded or not.
+    /// taken on this thread, gridded or read to halve the plane.
     pub(crate) static UNTANGLE_SAMPLED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Test counter: the entries of the tables [`NearGrid::near_lanes`]
-    /// has allocated on this thread to know which lanes it has met.
+    /// Test counter: the most samples, and stretches of lanes, that the
+    /// lanes of one junction have had held at once on this thread
+    /// ([`Nearby`]).
+    pub(crate) static UNTANGLE_HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test counter: the entries of the tables allocated on this thread to
+    /// know which lanes a search has met ([`NearSearch`]), one search a
+    /// round.
     pub(crate) static UNTANGLE_SCRATCH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Test counter: the points [`NearGrid::near_lanes`] has measured
     /// another point against on this thread.
