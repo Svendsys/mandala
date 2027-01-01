@@ -76,6 +76,20 @@ const NARROWED: f32 = 0.5;
 /// once, if that is less than [`NARROWED`] of the even fan's.
 const NARROW: f32 = 15.0 * std::f32::consts::PI / 180.0;
 
+/// How many paths to one half of a side make a fountain (B74.10 on #453):
+/// where that many cannot all set out toward where they go and still part,
+/// they take the width they need on both sides of the normal. One or two
+/// leave straight out.
+const FOUNTAIN: usize = 3;
+
+/// How far past the normal the outermost path of a fountain rises: about half
+/// as steep as the cap, and enough for its first glyphs to clear as near the
+/// node as in an even fan. A path rises no more than [`FOUNTAIN_SHARE`] times
+/// as far as its [`range`] reaches the way it goes, so that one that ends level
+/// with its start leaves level, and the fan never jumps as an end passes that.
+const FOUNTAIN_RISE: f32 = 23.0 * std::f32::consts::PI / 180.0;
+const FOUNTAIN_SHARE: f32 = 10.0;
+
 /// And the step it narrows to after that, before a path leaves away from the
 /// half where it goes: one at which two paths only just part. A fan that holds
 /// a line of words narrows to neither: its letters need [`NARROWED`].
@@ -219,11 +233,17 @@ impl Mark {
     /// be to clear each other by the wider gap, where the paths that carry
     /// them leave their side `turn` from its normal in the mean: they stand
     /// apart across that way, and the boxes round them reach toward each
-    /// other as far as they do that way. O(1).
-    fn clear(&self, other: &Mark, turn: f32) -> f32 {
+    /// other as far as they do that way. In a fan that gives `air`, 0 to 1,
+    /// marks wider than their gap come nearer by what they are wider, until
+    /// the boxes only touch: the corners of those are empty. Smaller ones,
+    /// dots, keep the gap, without which two lines are one. O(1).
+    fn clear(&self, other: &Mark, turn: f32, air: f32) -> f32 {
         let (ahead, across) = turn.sin_cos();
         let reach = across.abs() * (self.across + other.across) + ahead.abs() * (self.ahead + other.ahead);
-        self.gap.max(other.gap) + 0.5 * reach
+        let gap = self.gap.max(other.gap);
+        let wide = [self.across, self.ahead, other.across, other.ahead];
+        let wider = wide.into_iter().fold(0.0, f32::max) - gap;
+        (gap - air * wider.max(0.0)).max(0.0) + 0.5 * reach
     }
 }
 
@@ -265,21 +285,23 @@ fn held_out(step: f32, widest: f32, clear: f32) -> f32 {
     }
 }
 
-/// The turns and holds of the paths that leave one point of a side, in
-/// order (#296, rule 4; #450). The even fan stands them the widest spread
-/// among them apart, about the normal, and none more than [`SPLAY_CAP`]
-/// from it — the fan narrowed to hold it. No path leaves away from where it
-/// goes: each keeps within its `range`. Where the even fan leaves one of them
-/// no turn there, the fan gives way, one thing after the other and each as
-/// little as gives every path one (#453): its step, to [`NARROWED`] of it or
-/// [`NARROW`]; the ranges, which reach up to twice as far out toward where
-/// the paths go; its step again, to [`CLOSE`]; and only then the normal, which
-/// the paths step past alike. With a line of words in it, whose letters run
-/// into a path any nearer, its step stays at [`NARROWED`] of it. Within that,
-/// each stands as near its place in the even fan as it can, or its own
-/// `lean`, where that is further the way it goes; where one leans past the
-/// cap, the even fan opens on that side as far, and the paths between with
-/// it.
+/// The turns and holds of the paths that leave one point of a side, in order
+/// (#296, rule 4; #450). The even fan stands them the widest spread among them
+/// apart, about the normal, and none more than [`SPLAY_CAP`] from it — the fan
+/// narrowed to hold it. No path leaves away from where it goes: each keeps
+/// within its `range`. Where the even fan leaves one of them no turn there, the
+/// fan gives way, one thing after the other and each as little as gives every
+/// path one (#453): its step, to [`NARROWED`] of it or [`NARROW`]; the ranges,
+/// which reach up to twice as far out toward where the paths go; for
+/// [`FOUNTAIN`] paths or more to one half, the normal, which they rise past by
+/// up to [`FOUNTAIN_RISE`] as a fountain does, marks wider than their gap then
+/// coming nearer each other ([`Mark::clear`]); its step again, to [`CLOSE`];
+/// and only then the normal for all, which the paths step past alike. With a
+/// line of words in it, whose letters run into a path any nearer, its step
+/// stays at [`NARROWED`] of it. Within that, each stands as near its place in
+/// the even fan as it can, or its own `lean`, where that is further the way it
+/// goes; where one leans past the cap, the even fan opens on that side as far,
+/// and the paths between with it.
 ///
 /// Where neighbors stand nearer than the widest spread, their first glyphs
 /// are held out from the point to where they clear each other and no
@@ -384,12 +406,17 @@ pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, f32)> {
     };
     // The least and the most each path may turn: packed as far toward `low`
     // and toward `high` as the steps allow, with the range of each, wider by
-    // `slack` either way, each straight path at its own. Whether the paths
-    // that are not straight fit.
+    // `slack` either way and by `rise` of a fountain's past the normal, each
+    // straight path at its own. Whether the paths that are not straight fit.
+    let fountain = [
+        members.iter().filter(|m| m.range.0 < 0.0).count() >= FOUNTAIN,
+        members.iter().filter(|m| m.range.1 > 0.0).count() >= FOUNTAIN,
+    ];
     let mut turns = vec![(0.0_f32, 0.0_f32); members.len()];
-    let mut packed = |step: f32, inner: f32, give: f32, slack: f32| -> bool {
+    let mut packed = |step: f32, inner: f32, give: f32, rise: f32, slack: f32| -> bool {
         let reach = |rank: usize| {
-            let (least, most) = members[rank].turns(give, slack);
+            let (least, most) =
+                members[rank].turns(give, fountain.map(|f| if f { rise } else { 0.0 }), slack);
             let aside = own[rank] * inner;
             ((least + aside).max(low), (most + aside).min(high))
         };
@@ -429,25 +456,31 @@ pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, f32)> {
     let even = if pins.is_empty() {
         widest.min(2.0 * SPLAY_CAP / last)
     } else {
-        widest - least(&mut |by| packed(widest - by, widest - by, 1.0, anywhere), widest)
+        widest
+            - least(
+                &mut |by| packed(widest - by, widest - by, 1.0, 0.0, anywhere),
+                widest,
+            )
     };
     // What the fan gives so that each path has a turn in its range, one thing
     // after the other, each as little as it takes: a step of the even fan's
-    // share, how far a path turns out toward where it goes, a step so narrow
-    // that two lines only just part, and at last the half it goes to.
+    // share, how far a path turns out toward where it goes, how far a fountain
+    // rises, a step so narrow that two lines only just part, and at last the
+    // half each goes to.
     // Lines of words keep that share, at which their letters clear each other.
     let share = even * NARROWED;
     let [narrow, close] = [NARROW, CLOSE].map(|step| if words { share } else { share.min(step) });
     let given = |gives: f32| {
-        let [first, out, second, back] = [0.0, 1.0, 2.0, 3.0].map(|from| (gives - from).clamp(0.0, 1.0));
+        let [first, out, rise, second, back] =
+            [0.0, 1.0, 2.0, 3.0, 4.0].map(|from| (gives - from).clamp(0.0, 1.0));
         let step = even - (even - narrow) * first - (narrow - close) * second;
-        (step, 1.0 + out, back * anywhere)
+        (step, 1.0 + out, rise, back * anywhere)
     };
     let mut fits = |gives: f32| {
-        let (step, give, slack) = given(gives);
-        packed(step, even, give, slack)
+        let (step, give, rise, slack) = given(gives);
+        packed(step, even, give, rise, slack)
     };
-    let gives = least(&mut fits, 4.0);
+    let gives = least(&mut fits, 5.0);
     if !fits(gives) {
         return members.iter().map(|m| (m.fixed.unwrap_or(0.0), 0.0)).collect();
     }
@@ -469,12 +502,19 @@ pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, f32)> {
             fixed(rank).unwrap_or(place.clamp(least, most.max(least)))
         })
         .collect();
-    // Each held out as far as the neighbor needs that needs more.
+    // Each held out as far as the neighbor needs that needs more. A
+    // fountain gives of its marks' air by how far it rises.
+    let risen = members.iter().zip(&turns).map(|(m, turn)| {
+        let up = (fountain[1] && m.range.1 > 0.0).then_some(m.range.0 - turn);
+        let down = (fountain[0] && m.range.0 < 0.0).then_some(turn - m.range.1);
+        up.into_iter().chain(down).fold(0.0, f32::max)
+    });
+    let air = (risen.fold(0.0, f32::max) / FOUNTAIN_RISE).min(1.0);
     let need = |rank: usize, other: usize| {
         let gap = (turns[other] - turns[rank]).abs();
         let gap = if (gap - even).abs() < 1e-5 { even } else { gap };
         let clear = match (words, members[rank].mark, members[other].mark) {
-            (false, Some(own), Some(beside)) => own.clear(&beside, 0.5 * (turns[rank] + turns[other])),
+            (false, Some(own), Some(beside)) => own.clear(&beside, 0.5 * (turns[rank] + turns[other]), air),
             _ => clear,
         };
         held(gap, clear, turns[rank], &members[rank])
@@ -494,13 +534,21 @@ pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, f32)> {
 
 impl FanMember {
     /// The turns it may leave in, its lean among them, where the fan needs it
-    /// to turn out `give` times as far toward where it goes, and `slack` past
-    /// that and past the normal.
-    fn turns(&self, give: f32, slack: f32) -> (f32, f32) {
+    /// to turn out `give` times as far toward where it goes, to rise past the
+    /// normal by `rise` of [`FOUNTAIN_RISE`] where it goes to the near or the
+    /// far half, and `slack` past all that.
+    fn turns(&self, give: f32, rise: [f32; 2], slack: f32) -> (f32, f32) {
         let (least, most) = self.range;
+        let past = |out: f32, rise: f32| rise * (FOUNTAIN_SHARE * out).min(FOUNTAIN_RISE);
         (
-            (least * give).max(-SPLAY_CAP).min(self.lean) - slack,
-            (most * give).min(SPLAY_CAP).max(self.lean) + slack,
+            (least * give - past(most, rise[1]))
+                .max(-SPLAY_CAP)
+                .min(self.lean)
+                - slack,
+            (most * give + past(-least, rise[0]))
+                .min(SPLAY_CAP)
+                .max(self.lean)
+                + slack,
         )
     }
 }

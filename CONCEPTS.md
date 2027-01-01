@@ -1955,8 +1955,9 @@ the layers to learn what the document is, and nothing flows back.
   a node share its midpoint, fanned by the turn that clears their first
   glyphs, at most 40°, and held out past the point where the cap leaves
   them too close (`Projector::junctions`, keyed by node and side). None
-  leaves away from the half where it goes, and one that turns one corner
-  turns one way (`geometry::range`, #453); one whose way is
+  leaves away from the half where it goes, but that three or more to one
+  half rise a little past the normal, as a fountain (`FOUNTAIN`), and one
+  that turns one corner turns one way (`geometry::range`, #453); one whose way is
   much further aside than ahead leans toward it at both ends
   (`geometry::lean`), one that has to come round into a side a quarter
   turned leans there and reaches further (`geometry::lean_round`), one with

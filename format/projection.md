@@ -129,9 +129,9 @@ node to the node it leads to.
   end was the nearest. None leaves away from where it goes: it may turn
   from the side's normal toward the half where its other end lies, and no
   further out than the turn from which one arch would take it there. So of
-  paths that all go down the outermost leaves straight out and the others
-  lean from there, and a path whose two ends are level stays level. A path
-  that turns one corner, between two sides a quarter turned, turns out half
+  two paths that both go down the outer leaves straight out and the other
+  leans from there (three or more make a fountain, below), and a path whose
+  two ends are level stays level. A path that turns one corner, between two sides a quarter turned, turns out half
   the way to its other end at most, so that it is one arc and never
   flattens before its corner, except beside a path nearer the middle that
   goes over to a facing side. Each two neighbors are apart
@@ -139,8 +139,14 @@ node to the node it leads to.
   gap — the widest any of them needs — and none turns more than 40° from
   the side's normal: past that the fan is narrowed to hold it. It is
   narrowed as well as far as gives every path a turn it may leave in: to
-  half, or to 15° where that is less and the fan holds no line of words. Where even that finds none, the paths
-  turn out up to twice as far; then the fan is narrowed on, to 5°; and only
+  half, or to 15° where that is less and the fan holds no line of words.
+  Where even that finds none, the paths turn out up to twice as far. Three paths or more that go to one half then
+  rise as a fountain does: the outermost past the normal by up to 23°, the
+  others spaced evenly down from it, and marks wider than their gap come
+  nearer each other by what they are wider, until they only just clear. So
+  the first glyph of each stands about as near the node as in the even fan. A
+  path whose end is all but level rises less, and a level one not at all.
+  Then the fan is narrowed on, to 5°; and only
   where there is still no room does a path step past the normal, each alike
   and by as little as finds it. Every path stands as near its place in the
   even fan as this lets it. Their first glyphs are held out until they clear. A straight

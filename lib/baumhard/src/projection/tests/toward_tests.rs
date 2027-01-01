@@ -850,32 +850,99 @@ pub(crate) fn beside(content: &str, places: &[(f32, f32)], from: &str, to: &str)
     Projected::new(load_map(json!({ "nodes": nodes })))
 }
 
-/// Of lines that all go down from one side, the outermost leaves it straight
-/// out, and the others lean from there, in order and none less than five
-/// degrees from the next (#453).
-///
-/// Control: the fan that stands evenly about the normal, its ranges giving
-/// way before its step, red: the outermost climbs.
-#[test]
-fn test_projection_the_outermost_of_lines_that_go_down_leaves_straight_out() {
-    let p = beside(
-        "\u{b7}",
-        &[(210.0, 100.0), (380.0, 100.0), (550.0, 100.0), (720.0, 100.0)],
-        "right",
-        "top",
-    );
-    let turns: Vec<f32> = spray(&p, 4)
+/// The turns, in degrees, and the holds in which the lines of `beside` leave
+/// the parent, in the order of their children.
+fn leave(p: &Projected, count: usize) -> Vec<(f32, f32)> {
+    spray(p, count)
         .iter()
-        .map(|line| line.fans[0].turn.to_degrees())
-        .collect();
-    assert!(turns[3].abs() < 0.1, "{turns:?}");
-    assert!(turns.windows(2).all(|two| two[0] - two[1] > 4.9), "{turns:?}");
+        .map(|line| (line.fans[0].turn.to_degrees(), line.fans[0].hold))
+        .collect()
+}
+
+/// Of two lines that both go down from one side, the outer leaves it straight
+/// out, and the other leans from there, parted from it at once (B74.4 on
+/// #453).
+///
+/// Control: two lines that make a fountain, red: the outer climbs.
+#[test]
+fn test_projection_the_outer_of_two_lines_that_go_down_leaves_straight_out() {
+    for content in ["\u{b7}", "\u{2726} \u{b7} "] {
+        let p = beside(content, &[(470.0, 125.0), (640.0, 125.0)], "right", "top");
+        let fan = leave(&p, 2);
+        assert!(fan[1].0.abs() < 0.1 && fan[0].0 > 9.9, "{content}: {fan:?}");
+        // Far off and little lower, where the two part by less.
+        let p = beside(content, &[(1800.0, 50.0), (1800.0, 0.0)], "right", "left");
+        let fan = leave(&p, 2);
+        assert!(
+            fan[1].0.abs() < 0.1 && fan[0].0 > 4.9,
+            "{content}, far off: {fan:?}"
+        );
+    }
+}
+
+/// Three lines or more that all go down from one side leave as a fountain
+/// does (B74.10 on #453): the outermost rises, far from as steeply as an even
+/// fan would have it (40 degrees), the others stand evenly down from it, and
+/// the first glyph of each is as near the node as in that fan, whose holds
+/// stand here.
+///
+/// Controls, all red: no fountain, where the outermost leaves straight out and
+/// four lines are held out 198 units; one whose wide marks keep their gap; and
+/// one that rises as steeply as the cap.
+#[test]
+fn test_projection_three_lines_or_more_rise_as_a_fountain_at_their_node() {
+    for (count, even) in [(4, 63.0), (5, 84.0), (7, 127.0)] {
+        let places: Vec<_> = (0..count).map(|k| (470.0 + 170.0 * k as f32, 125.0)).collect();
+        let fan = leave(&beside("\u{2726} \u{b7} ", &places, "right", "top"), count);
+        let outermost = fan[count - 1].0;
+        assert!((-23.1..-15.0).contains(&outermost), "{fan:?}");
+        let step = (fan[0].0 - outermost) / (count - 1) as f32;
+        for two in fan.windows(2) {
+            assert!((two[0].0 - two[1].0 - step).abs() < 0.1, "{fan:?}");
+        }
+        assert!(
+            fan.iter().all(|(_, hold)| *hold <= 1.01 * even),
+            "{count}: {fan:?}"
+        );
+    }
+}
+
+/// The outermost line of a fountain whose end is level with its start leaves
+/// level, and as that end goes down past it, no line of the fan jumps, neither
+/// in its turn nor in how far it is held out, whether the others are a
+/// fountain without it or not (B74.10 on #453).
+///
+/// Controls, both red: a path that rises the whole way whatever its range; and
+/// marks that come nearer each other in any fan that narrows as far, risen or
+/// not.
+#[test]
+fn test_projection_a_fountain_rises_by_degrees_as_its_outermost_end_passes_level() {
+    for count in [3, 4] {
+        let mut before: Option<Vec<(f32, f32)>> = None;
+        for down in 0..=160 {
+            let y = -62.0 + 0.5 * down as f32;
+            let mut places = vec![(1800.0, 180.0), (1800.0, 120.0), (1800.0, 60.0)];
+            places.truncate(count - 1);
+            places.push((1800.0, y));
+            let fan = leave(&beside("\u{2726} \u{b7} ", &places, "right", "left"), count);
+            if (y + 22.0).abs() < 0.1 {
+                let level = fan[count - 1].0;
+                assert!(level.abs() < 0.1, "the level line leaves at {fan:?}");
+            }
+            for (was, is) in before.iter().flatten().zip(&fan) {
+                let jumps = (was.0 - is.0).abs() >= 1.5 || (was.1 - is.1).abs() >= 8.0;
+                assert!(!jumps, "{count} lines, {y}: {was:?} to {is:?}");
+            }
+            before = Some(fan);
+        }
+    }
 }
 
 /// A line whose two ends are level stays level beside one that climbs, which
 /// makes the room (#453).
 ///
-/// Control: as above, red: the level line sags.
+/// Control: the fan that stands evenly about the normal, its ranges giving
+/// way before its step, red: the level line sags.
 #[test]
 fn test_projection_a_level_line_stays_level_beside_one_that_climbs() {
     let p = beside("\u{b7}", &[(400.0, -22.0), (400.0, -222.0)], "right", "left");
