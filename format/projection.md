@@ -212,7 +212,9 @@ node to the node it leads to.
   row, over the row and to the right of a column, up to 55° from the
   side's normal. Between boxes that stand close, where the top of the
   arch would not clear the node from there, it leaves as steep as it
-  takes, up to 75°, and may pass behind a corner of the node. The arch
+  takes, up to 75°, and may pass behind a corner of the node. Between two
+  frames closer than a mark and its gap to either side, which hide it, it
+  shows beside the node alone. The arch
   opens by degrees as the node comes into the way and closes as it
   leaves it, and is as open as the nearer node's path is opaque. It goes
   over to the other half at once, and only where the half with less to

@@ -1731,6 +1731,7 @@ impl Projector {
             *most = most.max(*opacity);
         }
         let air = ways.iter().map(|way| way.3[0].tall).fold(0.0, f32::max);
+        let gap_of = |mark: Option<geometry::Mark>| mark.map_or(0.0, |mark| mark.gap);
         for (node, opacity) in ends {
             let (Some(rect), Some(way)) = (self.reach(node), ways.first()) else {
                 continue;
@@ -1746,7 +1747,8 @@ impl Projector {
                     // From its start to its end, so that both its ends say the
                     // same.
                     let (start, end) = if *k == 0 { (here, there) } else { (there, here) };
-                    let past = geometry::Past::of(start.point, end.point, *turn, rect, here.tall);
+                    let past =
+                        geometry::Past::of(start.point, end.point, *turn, rect, here.tall, gap_of(here.mark));
                     let past = past.faded(opacity);
                     asked[at] = (asked[at].0.and(past), asked[at].1 + past.open);
                 }
@@ -1755,7 +1757,7 @@ impl Projector {
         let mut changed = Vec::new();
         for ((_, id, k, [here, there], ..), (past, opens)) in ways.into_iter().zip(asked) {
             let (long, lead) = (here.point.distance(there.point), here.lead.min(there.lead));
-            let past = past.risen(long, lead, opens, here.tall);
+            let past = past.risen(long, lead, opens, here.tall, gap_of(here.mark));
             if let Some(UnitBody::Line(line)) = self.units.get_mut(&id).map(|u| &mut u.body) {
                 let held = line.past[k].held;
                 let past = geometry::Past { held, ..past };
@@ -1771,14 +1773,16 @@ impl Projector {
     /// Phase C, once every side has been asked ([`Self::pass`]): to which half
     /// the shorter paths that leave the side `key` hold the longer ones that
     /// arch ([`geometry::Past::held`]): the longest that holds one to any, as
-    /// far as it is opaque, and then the next. Returns the other ends of those
-    /// for which that changed. O(the members, and each pair of one that arches
-    /// and a shorter one): where all of a side stand in one line, its square.
+    /// far as it is opaque and in the reach of that one's arch
+    /// ([`geometry::Past::reaches`]), and then the next. Returns the other ends
+    /// of those for which that changed. O(the members, and each pair of one
+    /// that arches and a shorter one): where all of a side stand in one line,
+    /// its square.
     fn hold_aside(&mut self, key: JunctionKey) -> Vec<JunctionKey> {
         let members: Vec<NodeId> = self.junctions.get(&key).into_iter().flatten().copied().collect();
         // How long each path's way is, its end here, its ends, how far it
-        // arches, the node it goes to, and how far it holds one past that.
-        let mut ways: Vec<(f32, NodeId, usize, [Attach; 2], f32, Rect, f32)> = (members.iter())
+        // is to arch, the node it goes to, and how far it holds one past that.
+        let mut ways: Vec<(f32, NodeId, usize, [Attach; 2], geometry::Past, Rect, f32)> = (members.iter())
             .filter_map(|&id| {
                 let line = self.line(id)?;
                 let [start, end] = [line.attach[0]?, line.attach[1]?];
@@ -1787,23 +1791,31 @@ impl Projector {
                 if !facing || !line.via.is_empty() || line.straight {
                     return None;
                 }
-                let open = line.past[0].open.max(line.past[1].open);
+                let past = line.past[0].and(line.past[1]);
                 // All the way by the time a quarter of its arch is open.
-                let weight = 0.5 + 0.5 * (4.0 * open).min(1.0);
+                let weight = 0.5 + 0.5 * (4.0 * past.open).min(1.0);
                 let to = self.reach([end, start][k].node)?;
                 let long = start.point.distance(end.point);
-                Some((long, id, k, [start, end], open, to, weight))
+                Some((long, id, k, [start, end], past, to, weight))
             })
             .collect();
         ways.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let mut changed = Vec::new();
-        for (at, (long, id, k, [start, end], open, ..)) in ways.iter().enumerate() {
+        for (at, (long, id, k, [start, end], past, ..)) in ways.iter().enumerate() {
             let mut held = [0.0_f32; 2];
-            let shorter = ways[..at].iter().filter(|other| *open > 0.0 && other.0 < *long);
-            for (_, other, _, _, _, to, weight) in shorter {
-                let opacity = self.opacity(*other);
-                let by = geometry::Past::beside(start.point, end.point, *to, opacity * weight);
-                held = [0, 1].map(|half| (1.0 - opacity) * held[half] + by[half]);
+            let shorter = ways[..at]
+                .iter()
+                .filter(|other| past.open > 0.0 && other.0 < *long);
+            let way = |k: usize, [start, end]: [Attach; 2]| match k {
+                0 => end.point - start.point,
+                _ => start.point - end.point,
+            };
+            for (_, other, j, ends, _, to, weight) in shorter {
+                let by = geometry::Past::beside(start.point, end.point, *to);
+                let ways = [way(*k, [*start, *end]), way(*j, *ends)];
+                let near = geometry::Past::reaches(ways, past.widest(by));
+                let counts = self.opacity(*other) * near;
+                held = [0, 1].map(|half| (1.0 - counts) * held[half] + counts * weight * by[half]);
             }
             if let Some(UnitBody::Line(line)) = self.units.get_mut(id).map(|u| &mut u.body) {
                 if line.past[*k].held != held {

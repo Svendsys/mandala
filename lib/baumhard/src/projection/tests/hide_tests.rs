@@ -33,7 +33,7 @@ use crate::projection::{Layer, Projector, Stage};
 
 /// The canvas box of each inked glyph of a path run: its pen the run's
 /// baseline below its box's corner, its ink about the pen as shaped.
-fn inks(run: &GlyphRunData) -> Vec<Rect> {
+pub(super) fn inks(run: &GlyphRunData) -> Vec<Rect> {
     let RunShape::Path { run: shaped, placed } = run.shaped() else {
         panic!("a path run");
     };

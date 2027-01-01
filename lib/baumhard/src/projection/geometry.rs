@@ -384,19 +384,21 @@ pub(crate) struct Past {
     /// How far the shorter ones from the same places hold it to either half,
     /// so that it does not cross them: to the one on which its way passes
     /// their ends ([`Past::beside`]), fully where the longest of them arches,
-    /// and half as far where that one runs straight.
+    /// and half as far where that one runs straight. Those whose ends lie out
+    /// of its reach ([`Past::reaches`]) do not.
     pub(crate) held: [f32; 2],
 }
 
 impl Past {
     /// What `node` asks of a path that goes straight from `start` to `end`
-    /// and keeps `air` clear of it, and nothing of one that clears it. It
+    /// and keeps `air` clear of it, and nothing of one that clears it. The top
+    /// of its arch keeps `gap` more: a glyph any nearer is left out. It
     /// asks for more the further the way runs inside the node ([`INSIDE`]),
     /// and for less the more of the node stands past either end, down to
     /// nothing where its middle does: so the arch opens by degrees as a node
     /// comes into the way. So too from a level way to a steep one
     /// ([`STEEP`]), whose bends carry it past by themselves. O(1).
-    pub(crate) fn of(start: Vec2, end: Vec2, steep: f32, node: Rect, air: f32) -> Past {
+    pub(crate) fn of(start: Vec2, end: Vec2, steep: f32, node: Rect, air: f32, gap: f32) -> Past {
         let way = end - start;
         let long = way.length();
         let along = way / long;
@@ -418,8 +420,7 @@ impl Past {
         if open.is_nan() || open <= 0.0 {
             return Past::default();
         }
-        // The top of the arch clears the node by half the air.
-        let tops = [left, right].map(|edge| edge - 0.5 * air);
+        let tops = [left, right].map(|edge| edge + gap);
         // An arch is, `at` of its way, about as far from it as a parabola that
         // leaves it in the same turn, and [`ARCHED`] further.
         let turn = |side: f32| {
@@ -439,18 +440,33 @@ impl Past {
     }
 
     /// On which half the way from `start` to `end` passes `node`, the end of
-    /// a shorter path from the same place: `weight` for the half where it has
-    /// less to go round it, and nothing where the two are as good as even
+    /// a shorter path from the same place: `1` for the half where it has less
+    /// to go round it, and nothing where the two are as good as even
     /// ([`TIPS`]). O(1).
-    pub(crate) fn beside(start: Vec2, end: Vec2, node: Rect, weight: f32) -> [f32; 2] {
+    pub(crate) fn beside(start: Vec2, end: Vec2, node: Rect) -> [f32; 2] {
         let along = (end - start).normalize_or_zero();
         let aside = along.perp_dot(node.center() - start);
         let half = 0.5 * node.size.dot(along.perp().abs());
         let [left, right] = [half - aside, half + aside];
-        [(left, right), (right, left)].map(|(here, there)| match there > TIPS * here {
-            true => weight,
+        [(left, right), (right, left)].map(|(here, there)| f32::from(there > TIPS * here))
+    }
+
+    /// The widest turn off its way that the arch would leave in, once it is
+    /// fully open, on a half that it is not `held` to. O(1).
+    pub(crate) fn widest(&self, held: [f32; 2]) -> f32 {
+        let free = |half: usize| if held[half] > 0.0 { 0.0 } else { self.turns[half] };
+        match self.open > 0.0 {
+            true => free(0).max(free(1)) / self.open,
             false => 0.0,
-        })
+        }
+    }
+
+    /// Whether a path that goes the way `other` lies so near one of the way
+    /// `way` from the same place that an arch over that, which leaves it in
+    /// `turn`, comes near it: `1` where that is no narrower than the turn
+    /// between the two, and by degrees nothing at four fifths of it. O(1).
+    pub(crate) fn reaches([way, other]: [Vec2; 2], turn: f32) -> f32 {
+        1.0 - smoothstep((turn, 1.25 * turn), way.angle_to(other).abs())
     }
 
     /// What `self` and `other` ask for together. O(1).
@@ -468,13 +484,18 @@ impl Past {
     /// either end: a turn in which the top of the arch does clear them, and
     /// each that stands in the way past the first, `opens` being how far all of
     /// them together open it, takes it higher by `air`: so it clears the
-    /// shorter arch too that ends at the last of them. O(1).
-    pub(crate) fn risen(self, long: f32, lead: f32, opens: f32, air: f32) -> Past {
+    /// shorter arch too that ends at the last of them. One on a way too short
+    /// for it, whose top is sharp, rises by two `gap`s more ([`tall`]): so the
+    /// glyphs to either side of its topmost clear the node as well. O(1).
+    pub(crate) fn risen(self, long: f32, lead: f32, opens: f32, air: f32, gap: f32) -> Past {
         if self.open <= 0.0 {
             return self;
         }
         let tops = self.tops.map(|top| top + (opens - 1.0).max(0.0) * air);
-        let turns = [0, 1].map(|half| self.turns[half].max(steep_for(tops[half], long, lead)));
+        let clear = |half: usize, top: f32| self.turns[half].max(steep_for(top, long, lead));
+        let sharp = [0, 1].map(|half| tall(clear(half, tops[half])));
+        let tops = [0, 1].map(|half| tops[half] + 2.0 * gap * sharp[half]);
+        let turns = [0, 1].map(|half| clear(half, tops[half]));
         Past { turns, tops, ..self }
     }
 
@@ -1222,10 +1243,12 @@ pub(crate) fn path_through(
         _ => (None, [None; 2]),
     };
     // How far it stands out from a way that it leaves steeply at both ends, to
-    // the same half.
+    // the same half. Not where the other end lies behind: that is no arch.
     let off = [turn_to(p1 - p0, start.1), -turn_to(p0 - p1, end.1)];
     let out = match facing {
-        Some(_) if off[0] * off[1] > 0.0 => tall(off[0].abs().min(off[1].abs())),
+        Some((across, _)) if off[0] * off[1] > 0.0 && across.dot(p1 - p0) > 0.0 => {
+            tall(off[0].abs().min(off[1].abs()))
+        }
         _ => 0.0,
     };
     // A lead's handle: along `dir`, as far as the curve reaches that way.

@@ -10,8 +10,10 @@ use serde_json::json;
 use crate::document::element::DocKind;
 use crate::document::mutation::ops::{DocMutation, NodeOp};
 use crate::document::tests::writer_support::{request, single};
+use crate::flow::Rect;
 use crate::projection::state::LineState;
 use crate::projection::tests::fade_tests::evenly;
+use crate::projection::tests::hide_tests::{drawn, inks};
 use crate::projection::tests::maps::{ident, kid, kids, load_map, node};
 use crate::projection::tests::side_by_side_tests::state;
 use crate::projection::tests::support::Projected;
@@ -26,6 +28,9 @@ const STEP: Vec2 = Vec2::new(130.0, 46.0);
 
 /// How far the frame of a framed step stands out from it.
 const FRAME: f32 = 8.0;
+
+/// How far out of its box such a frame is drawn, its ring and all.
+const FRAMED: f32 = FRAME + 1.0;
 
 /// Six steps, nodes 1 to 6, each the child of the one before and `apart` from
 /// it, and a link from the first to each of `to`.
@@ -320,9 +325,14 @@ fn arched(case: &str, p: &Projected, (places, sizes): (&[Vec2], &[Vec2]), pad: f
 
 /// An arch holds however close the boxes of a row or of a column stand, framed
 /// or not, down to 20 units apart: it leaves steeper, and its top and both its
-/// ends are seen.
+/// ends are seen. So are the glyphs drawn there, three or more of them beside
+/// the box that it passes and one of the first three from either end: the
+/// latter from 30 units on between frames, as a star has no room between two
+/// that stand closer than it is wide and a gap to either side of it
+/// ([`behind`](crate::projection::behind)).
 ///
-/// Controls: a turn of `geometry::ARCH_CAP` at most;
+/// Controls: a top that clears the box by no more on a way too short for it
+/// ([`Past::risen`](crate::projection::geometry::Past::risen)); a turn of `geometry::ARCH_CAP` at most;
 /// handles no longer than another path's
 /// ([`path_through`](crate::projection::geometry::path_through)); handles
 /// shortened as any other's
@@ -332,7 +342,7 @@ fn arched(case: &str, p: &Projected, (places, sizes): (&[Vec2], &[Vec2]), pad: f
 #[test]
 fn test_projection_an_arch_holds_where_boxes_stand_close() {
     for column in [false, true] {
-        for pad in [0.0, FRAME] {
+        for pad in [0.0, FRAMED] {
             for gap in [20.0, 30.0, 40.0, 50.0, 60.0] {
                 for to in [&[3][..], &[3, 4]] {
                     let apart = match column {
@@ -344,6 +354,20 @@ fn test_projection_an_arch_holds_where_boxes_stand_close() {
                     let past = pad + 0.5 * if column { STEP.x } else { STEP.y };
                     let case = format!("column {column}, {pad} framed, {gap} apart, to {to:?}");
                     arched(&case, &p, (&places, &[STEP; 4]), pad, past);
+                    for line in kids(&p.doc, ident(&p.doc, 1), DocKind::Link) {
+                        let from = state(&p, line).attach[0].expect("it is tied").point;
+                        let shown = inks(&drawn(&p, line));
+                        let laid = inks(p.projector.laid(line).expect("it is laid"));
+                        let off = |ink: &Rect| apart.normalize().perp_dot(ink.center() - from).abs();
+                        let top = shown.iter().filter(|ink| off(ink) > past).count();
+                        assert!(top >= 3, "{case}: {top} glyphs beside the box");
+                        let ends = [&laid[..3], &laid[laid.len() - 3..]];
+                        let seen = ends.map(|end| end.iter().any(|ink| shown.contains(ink)));
+                        assert!(
+                            seen == [true; 2] || pad > 0.0 && gap < 30.0,
+                            "{case}: an end has no glyph near it, {seen:?}"
+                        );
+                    }
                 }
             }
         }
