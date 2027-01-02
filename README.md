@@ -175,3 +175,5 @@ turns the same loop into a short captioned GIF for a human to review;
 MPL-2.0 — see per-file SPDX identifiers. The bundled fonts under
 [`lib/baumhard/src/font/fonts/`](lib/baumhard/src/font/fonts/) keep
 their own licenses, recorded beside each face (`info.txt`, `misc/`).
+`./build.sh` copies those texts into `font-licenses/`, beside the native
+binary and in `dist/`; hand them on with the app.

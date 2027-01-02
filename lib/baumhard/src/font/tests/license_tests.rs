@@ -2,7 +2,7 @@
 
 //! Every bundled face's `info.txt` states a license with terms (#407):
 //! the face is compiled into the app, so what permits handing it on has
-//! to be written beside it.
+//! to be written beside it, and `build.sh` ships it with the built app.
 
 use std::path::{Path, PathBuf};
 
@@ -15,8 +15,8 @@ const NAMED_LICENSES: [&str; 3] = [
 ];
 
 /// The directories let through although their `info.txt` states no
-/// terms, each with why. Whether these two faces stay is the owner's to
-/// decide (#407); neither is to grow.
+/// terms, each with why. The owner has decided to keep both faces ("Keep
+/// both fonts", #377); the list is not to grow.
 const KNOWN_EXCEPTIONS: [(&str, &str); 2] = [
     (
         "dense-letters-font",
@@ -126,4 +126,90 @@ fn test_every_bundled_face_states_a_license_with_terms() {
         KNOWN_EXCEPTIONS.len(),
         "every exception names a bundled face"
     );
+}
+
+/// The formats a font comes in under `misc/`, which are not license texts.
+const FONT_FORMATS: [&str; 7] = ["ttf", "otf", "woff", "woff2", "pfb", "pfm", "afm"];
+
+/// The files under `dir`, at any depth.
+fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("a directory reads") {
+        let path = entry.expect("a directory entry").path();
+        if path.is_dir() {
+            files_under(&path, out);
+        } else {
+            out.push(path);
+        }
+    }
+}
+
+/// **Every bundled face's license texts ship with the built app** (#377):
+/// `build.sh`'s step for them, run as it is written there, puts each
+/// face's `info.txt` and every file of its `misc/` that is no font into
+/// `font-licenses/<face>/`, and nothing else; and `build.sh` runs it for
+/// the native output and for `dist`. Controls: the step's `misc/*.txt`
+/// narrowed to `misc/OFL.txt`, or its call for `dist` removed, turns it red.
+#[test]
+fn test_every_bundled_face_ships_its_license_texts() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let script = std::fs::read_to_string(root.join("build.sh")).expect("build.sh reads");
+    for call in [
+        "\ncopy_font_licenses \"$OUTPUT_DIR\"\n",
+        "\ncopy_font_licenses dist\n",
+    ] {
+        assert!(script.contains(call), "build.sh runs {call:?}");
+    }
+    let (_, body) = script
+        .split_once("\ncopy_font_licenses() {\n")
+        .expect("build.sh defines the step");
+    let (body, _) = body.split_once("\n}\n").expect("the step ends");
+
+    let out = std::env::temp_dir().join(format!("mandala-font-licenses-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out);
+    let status = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            "set -euo pipefail\ncopy_font_licenses() {{\n{body}\n}}\ncopy_font_licenses \"$1\""
+        ))
+        .arg("bash")
+        .arg(&out)
+        .current_dir(&root)
+        .status()
+        .expect("bash runs");
+    assert!(status.success(), "the step failed: {status}");
+
+    let mut directories = Vec::new();
+    face_directories(&root.join("lib/baumhard/src/font/fonts"), &mut directories);
+    assert!(!directories.is_empty(), "the walk found the faces");
+    let mut expected = Vec::new();
+    for directory in directories {
+        let shipped = out
+            .join("font-licenses")
+            .join(directory.file_name().expect("a name"));
+        let mut texts = vec![directory.join("info.txt")];
+        if directory.join("misc").is_dir() {
+            files_under(&directory.join("misc"), &mut texts);
+        }
+        for text in texts {
+            let format = text.extension().and_then(|e| e.to_str()).unwrap_or_default();
+            if FONT_FORMATS.iter().any(|f| format.eq_ignore_ascii_case(f)) {
+                continue;
+            }
+            let copy = shipped.join(text.file_name().expect("a name"));
+            let original = std::fs::read(&text).expect("the text reads");
+            assert!(
+                std::fs::read(&copy).is_ok_and(|bytes| bytes == original),
+                "{} does not ship as {}",
+                text.display(),
+                copy.display()
+            );
+            expected.push(copy);
+        }
+    }
+    let mut shipped = Vec::new();
+    files_under(&out.join("font-licenses"), &mut shipped);
+    expected.sort();
+    shipped.sort();
+    assert_eq!(shipped, expected, "the folder holds the texts and nothing else");
+    std::fs::remove_dir_all(&out).expect("the scratch folder is removed");
 }
