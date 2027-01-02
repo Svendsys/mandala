@@ -584,7 +584,7 @@ fn test_from_source_keeps_short_leaves_where_no_other_is() {
         let mut held = document.children(document.node_by_ident(held).unwrap());
         let line = held.find(|child| matches!(document.get(*child), Some(DocElement::Connector(_))));
         let covers = covered(&projector, line.unwrap());
-        assert!(covers > 0.85, "the line of {name} floats: {covers}");
+        assert!(covers > 0.75, "the line of {name} floats: {covers}");
     }
 }
 

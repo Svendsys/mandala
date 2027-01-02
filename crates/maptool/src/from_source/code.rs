@@ -42,10 +42,13 @@ pub const LEAST: f64 = 0.75;
 
 /// The steps that the letters of a line grow and shrink by where no end of
 /// its source fills its path, how far they may, and how near to each other
-/// a size too small and one too large are left.
-const STEP: f64 = 1.08;
-const SCALES: (f64, f64) = (0.78, 1.27);
+/// a size too small and one too large are left. Where they have grown by more
+/// than `GROWN`, the next longer text in letters a little smaller is tried as
+/// well, and the one whose letters are nearer to the size asked for is taken.
+const STEP: f64 = 1.04;
+const SCALES: (f64, f64) = (0.78, 1.25);
 const NEAR: f64 = 1.012;
+const GROWN: f64 = 1.08;
 
 /// How much further apart than in running text the letters of a full line
 /// stand at the most, in shares of their size. The engine opens a line for
@@ -144,11 +147,15 @@ struct Cut {
     air: usize,
     /// What came out once and whole and covered the most of its path: how
     /// much, in letters how many times as large, and the text.
-    best: Option<(f64, f64, String)>,
+    best: Option<([f64; 2], f64, String)>,
     /// How much of its path it covers, if it says once and whole what it
-    /// says.
-    covers: Option<f64>,
+    /// says: as it stands, and were it opened no further than [`OPENED`].
+    covers: Option<[f64; 2]>,
     done: bool,
+    /// Whether that is laid out as well, for the lines beside it to run as
+    /// they will, and whether it is cut a second time, as they run so.
+    laid: bool,
+    again: bool,
 }
 
 /// What is being tried for a line.
@@ -187,6 +194,8 @@ impl Cut {
             best: None,
             covers: None,
             done: false,
+            laid: false,
+            again: false,
         };
         cut.begin(room);
         cut
@@ -341,11 +350,9 @@ impl Cut {
     /// Take in how the line came out.
     fn learn(&mut self, laid: &Laid) {
         self.most = self.most.max(laid.covers);
-        let covers = (laid.covers - laid.loose) / self.most.max(1.0);
-        // What it says without the marks at its end that are not drawn.
-        let said = (laid.reach.saturating_sub(self.air)).min(self.says);
+        let covers = [0.0, laid.loose].map(|loose| (laid.covers - loose) / self.most.max(1.0));
         let short = match laid.came {
-            Came::Once if self.way == Way::Air && laid.loose == 0.0 => {
+            Came::Once if self.way == Way::Air => {
                 // Twice as much air where that too leaves every word its
                 // place, for a path a little longer to hold none twice.
                 self.done = self.covers.replace(covers).is_some();
@@ -354,13 +361,30 @@ impl Cut {
                 }
                 return;
             }
-            Came::Once if covers >= FULL && laid.loose == 0.0 => {
-                (self.says, self.covers, self.done) = (said, Some(covers), true);
+            Came::Once if covers[1] >= FULL && laid.loose == 0.0 => {
+                // Much larger letters, where a text too long may do with
+                // letters a little smaller: the nearer size is taken.
+                let larger = self.best.as_ref().filter(|(covers, ..)| covers[1] >= FULL);
+                let nearer = larger.is_some_and(|(_, scale, _)| scale * self.scale < 1.0);
+                if nearer {
+                    return self.turn(Way::Air);
+                }
+                if self.way == Way::Larger && self.scale > GROWN {
+                    self.best = Some((covers, self.scale, self.source[..self.says].to_string()));
+                    return self.turn(Way::Smaller);
+                }
+                (self.covers, self.done) = (Some(covers), true);
                 return;
             }
             Came::Once => {
-                if self.best.as_ref().is_none_or(|(most, ..)| covers > *most) {
-                    self.best = Some((covers, self.scale, self.source[..said].to_string()));
+                // Full as it stands before all, and then the least open.
+                let worth = |covers: &[f64; 2]| (covers[0] >= FULL, covers[1]);
+                if self
+                    .best
+                    .as_ref()
+                    .is_none_or(|(most, ..)| worth(&covers) > worth(most))
+                {
+                    self.best = Some((covers, self.scale, self.source[..self.says].to_string()));
                 }
                 true
             }
@@ -405,22 +429,26 @@ impl Cut {
         }
     }
 
-    /// What it says, with its air.
+    /// What it says, with its air. A mark that it ends with has a space after
+    /// it: without one the engine takes the mark for what parts two copies of
+    /// the text, and draws it in none that stands alone.
     fn text(&self) -> String {
-        let air = " ".repeat(self.air);
-        format!("{air}{}{air}", &self.source[..self.says])
+        let (air, says) = (" ".repeat(self.air), &self.source[..self.says]);
+        let mark = self.air == 0 && says.ends_with(|end: char| !end.is_alphanumeric());
+        format!("{air}{says}{}{air}", if mark { " " } else { "" })
     }
 }
 
 /// Write the texts of `lines` into `map`, a file's tree, and return the
-/// document of it and how much of its path each line covers, none where it
-/// did not come out whole.
+/// document of it and how much of its path each line covers, as it stands and
+/// were it opened no further than [`OPENED`]: none where it did not come out
+/// whole.
 ///
 /// Cost: the whole map is laid out once, for the course of each line, and
 /// after that each line alone, as often as its text has to be cut again:
 /// [`ROUNDS`] times at the most. So it grows with the map and with the
 /// letters on its lines, and not with the one times the other.
-pub fn write(map: &mut Value, lines: &[Line]) -> Result<(Document, Vec<f64>), String> {
+pub fn write(map: &mut Value, lines: &[Line]) -> Result<(Document, Vec<[f64; 2]>), String> {
     for line in lines {
         let source = line.source.first().map_or("", |piece| piece.as_str());
         set(map, line, &source[..token(source).unwrap_or(0)], 1.0);
@@ -436,26 +464,13 @@ pub fn write(map: &mut Value, lines: &[Line]) -> Result<(Document, Vec<f64>), St
     baumhard::util::test_faces::hold_layers(&layers, &mut fonts);
     drop(fonts);
     let paths: Vec<Option<NodeId>> = lines.iter().map(|line| path(&document, line)).collect();
-    let start = |(line, path): (&Line, &Option<NodeId>)| {
-        let course = path.and_then(|path| projector.curve(path)).map(course);
-        let held = |wide: f64| {
-            course
-                .as_ref()
-                .map_or(0.0, |course| held(course, wide, line.size))
-        };
-        let some: String = line.source.join(" ").chars().take(120).collect();
-        let long = some.chars().count().max(1) as f64;
-        let bytes = some.len() as f64 / long;
-        let room = held(advance(&some, line.size) / long) * bytes;
-        let most = path.and_then(|path| came(&projector, path, line.size));
-        let most = most.map_or(0.0, |laid| laid.covers);
-        Cut::new(line, room, held(advance(" ", line.size)), most)
-    };
-    let mut cuts: Vec<Cut> = lines.iter().zip(&paths).map(start).collect();
+    let started = lines.iter().zip(&paths);
+    let started = started.map(|(line, path)| begin(&projector, line, *path));
+    let mut cuts: Vec<Cut> = started.collect();
     for _ in 0..ROUNDS {
         let mut steps = Vec::new();
         for ((line, cut), path) in lines.iter().zip(&cuts).zip(&paths) {
-            if let (false, Some(path)) = (cut.done, path) {
+            if let (false, Some(path)) = (cut.laid, path) {
                 let mut spans = document.children(*path);
                 let span = spans.find_map(|child| match document.get(child) {
                     Some(DocElement::Span(span)) => Some(span.clone()),
@@ -472,7 +487,27 @@ pub fn write(map: &mut Value, lines: &[Line]) -> Result<(Document, Vec<f64>), St
             }
         }
         if steps.is_empty() {
-            break;
+            // As one line is cut, those that share a side with it may move,
+            // and hold less than they did.
+            let mut moved = false;
+            for ((line, cut), path) in lines.iter().zip(&mut cuts).zip(&paths) {
+                let laid = path.and_then(|path| came(&projector, path, line.sized(cut.scale)));
+                let holds = laid.is_some_and(|laid| laid.came == Came::Once);
+                if cut.covers.is_none() || holds {
+                    continue;
+                }
+                if cut.again {
+                    cut.covers = None;
+                } else {
+                    let most = cut.most;
+                    *cut = begin(&projector, line, *path);
+                    (cut.again, cut.most, moved) = (true, most, true);
+                }
+            }
+            if !moved {
+                break;
+            }
+            continue;
         }
         let request = EditRequest::new(steps, "cut the lines");
         document
@@ -486,6 +521,7 @@ pub fn write(map: &mut Value, lines: &[Line]) -> Result<(Document, Vec<f64>), St
         drop(fonts);
         for ((line, cut), path) in lines.iter().zip(&mut cuts).zip(&paths) {
             if cut.done {
+                cut.laid = true;
                 continue;
             }
             match path.and_then(|path| came(&projector, path, line.sized(cut.scale))) {
@@ -499,8 +535,26 @@ pub fn write(map: &mut Value, lines: &[Line]) -> Result<(Document, Vec<f64>), St
     }
     Ok((
         load(map)?,
-        cuts.iter().map(|cut| cut.covers.unwrap_or(0.0)).collect(),
+        cuts.iter().map(|cut| cut.covers.unwrap_or_default()).collect(),
     ))
+}
+
+/// The first cut of `line`, whose path is laid out as `path`: as much of its
+/// source as that path may have room for.
+fn begin(projector: &Projector, line: &Line, path: Option<NodeId>) -> Cut {
+    let course = path.and_then(|path| projector.curve(path)).map(course);
+    let held = |wide: f64| {
+        course
+            .as_ref()
+            .map_or(0.0, |course| held(course, wide, line.size))
+    };
+    let some: String = line.source.join(" ").chars().take(120).collect();
+    let long = some.chars().count().max(1) as f64;
+    let bytes = some.len() as f64 / long;
+    let room = held(advance(&some, line.size) / long) * bytes;
+    let most = path.and_then(|path| came(projector, path, line.size));
+    let most = most.map_or(0.0, |laid| laid.covers);
+    Cut::new(line, room, held(advance(" ", line.size)), most)
 }
 
 /// Give `line` its `text`, in letters `scale` times its size.
@@ -575,9 +629,7 @@ fn came(projector: &Projector, path: NodeId, size: f64) -> Option<Laid> {
             None => Came::Not,
             Some(_) if each < came.len() => Came::Again(came.len().div_ceil(each)),
             first if first != ends.iter().flatten().next() || !came.is_sorted() => Came::Turned,
-            // The engine keeps the marks a text ends with for what parts two
-            // copies of it, and draws none of them in one.
-            _ if each < all && text[reach..].contains(char::is_alphanumeric) => Came::Part,
+            _ if each < all => Came::Part,
             _ => Came::Once,
         },
     })

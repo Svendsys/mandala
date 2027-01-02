@@ -437,14 +437,32 @@ fn try_lay(root: Pair, petals: &[Petal], grown: f64) -> Option<Vec<LaidPetal>> {
             asides.sort_by(f64::total_cmp);
             let fans: Vec<Vec<(Side, Bow)>> = asides.into_iter().map(fan).collect();
             let fan = fans.iter().min_by_key(|fan| crossed(fan))?;
-            let mut leaves = Vec::new();
-            for ((point, leaf), (from, _)) in points.iter().zip(&arm.leaves).zip(fan) {
-                leaves.push(names.hang(*point, leaf.size, *from)?);
-            }
-            drawn.extend(leaves.iter().map(|leaf: &Hung| {
-                let (from, to) = (stem.at(leaf.from), leaf.place.at(leaf.to));
-                line((from, leaf.from.out()), (to, leaf.to.out()))
-            }));
+            // Of two neighbors the first hung is the nearer one: they are hung
+            // from the end by which fewer of their lines run along each other.
+            let hang = |back: bool| {
+                let (mut names, count) = (names.clone(), points.len());
+                let mut leaves = vec![None; count];
+                for at in (0..count).map(|at| if back { count - 1 - at } else { at }) {
+                    leaves[at] = Some(names.hang(points[at], arm.leaves[at].size, fan[at].0)?);
+                }
+                let leaves: Vec<Hung> = leaves.into_iter().flatten().collect();
+                let way = |leaf: &Hung| {
+                    let (from, to) = (stem.at(leaf.from), leaf.place.at(leaf.to));
+                    line((from, leaf.from.out()), (to, leaf.to.out()))
+                };
+                let ways: Vec<Bow> = leaves.iter().map(way).collect();
+                let beside = |at: usize| {
+                    ways[..at]
+                        .iter()
+                        .map(|other| along(&ways[at], other))
+                        .sum::<usize>()
+                };
+                Some(((0..count).map(beside).sum::<usize>(), names, leaves, ways))
+            };
+            let hung = [false, true].into_iter().filter_map(hang);
+            let (_, hung, leaves, ways) = hung.min_by_key(|(beside, ..)| *beside)?;
+            names = hung;
+            drawn.extend(ways);
             arms.push(LaidArm { node, leaves });
         }
         laid[*petal] = Some(LaidPetal { node, arms });
@@ -744,6 +762,20 @@ impl Lines<'_> {
 /// How near two lines are that run along each other.
 const CLOSE: f64 = 55.0;
 
+/// For how many of its points `one` runs along `other` once both have parted.
+fn along(one: &Bow, other: &Bow) -> usize {
+    let beside = |point: &&Pair| {
+        other.points[8..]
+            .windows(2)
+            .any(|step| off(**point, step) < CLOSE)
+    };
+    let near = one.near(other, CLOSE);
+    one.points[8..]
+        .iter()
+        .filter(|point| near && beside(point))
+        .count()
+}
+
 /// How far a point is from a step of a line.
 fn off(point: Pair, step: &[Pair]) -> f64 {
     let (a, b) = (step[0], step[1]);
@@ -860,7 +892,7 @@ pub fn line((a, out): (Pair, Pair), (b, back): (Pair, Pair)) -> Bow {
 }
 
 /// The names on the rim so far, and the last stretch of the line to each.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Names {
     boxes: Vec<Place>,
     stalks: Vec<Place>,

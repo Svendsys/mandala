@@ -78,14 +78,15 @@ struct Arc<'a> {
 }
 
 /// The map of `plan`, in the saver's spelling, and the leaves whose lines are
-/// not full, each with the part of its way that is covered. A leaf in `near`
+/// not full, each with the part of its way that is covered, as its line
+/// stands and were it opened no further than a full one. A leaf in `near`
 /// has its line that many times as long as its source would be, and is in no
 /// relation along the rim, which would hold it there.
 pub fn compose(
     model: &Model,
     plan: &Plan,
     near: &BTreeMap<usize, f64>,
-) -> Result<(String, Vec<(usize, f64)>), String> {
+) -> Result<(String, Vec<(usize, [f64; 2])>), String> {
     let arms = || plan.branches.iter().flat_map(|branch| &branch.arms);
     let leaves: Vec<usize> = arms().flat_map(|arm| arm.leaves.iter().copied()).collect();
     let mut map = Map {
@@ -392,7 +393,8 @@ impl<'a> Map<'a> {
 
     /// What the source says `item` is, after it the functions of `names`,
     /// then what else is said of `item` and all that stands in it, its types
-    /// first, each only where no line says it yet: more than a line has room for.
+    /// first, each only where no line says it yet, or what is said of it
+    /// again where all is: more than a line has room for.
     fn telling(&mut self, item: usize, names: &[usize]) -> Vec<String> {
         let model = self.model;
         let own = &model.items[item];
@@ -420,6 +422,11 @@ impl<'a> Map<'a> {
             }
         }
         pieces.retain(|piece| !piece.is_empty());
+        if pieces.is_empty() {
+            let signatures = held(model, item).map(|at| &model.items[at].signature);
+            let again = own.more.iter().chain(signatures);
+            pieces.extend(again.filter(|piece| !piece.is_empty()).take(SAYS).cloned());
+        }
         pieces
     }
 
@@ -448,26 +455,43 @@ impl<'a> Map<'a> {
 
     /// The map's file, each line cut to its length, and the nodes whose lines
     /// are not full, with what is covered. A relation its line has no room for
-    /// is not drawn.
-    fn finish(self, title: &str) -> Result<(String, BTreeMap<usize, f64>), String> {
+    /// is not drawn, and the lines at either end of it are cut again: where one
+    /// less shares their side, they run another way.
+    fn finish(self, title: &str) -> Result<(String, BTreeMap<usize, [f64; 2]>), String> {
         let mut map = json!({ "format": 1, "name": title, "background": NIGHT, "nodes": self.nodes });
-        let (mut document, covers) = code::write(&mut map, &self.lines)?;
-        let short = self.lines.iter().zip(covers);
-        let short = short.filter(|(_, covers)| *covers < code::FULL);
-        let (broken, short): (Vec<_>, Vec<_>) = short.partition(|(line, _)| line.link);
-        if !broken.is_empty() {
-            for (line, _) in broken {
-                if let Some(node) = map["nodes"][line.node as usize - 1].as_object_mut() {
-                    node.remove("links");
+        let (mut lines, mut short) = (self.lines, BTreeMap::new());
+        loop {
+            let (mut document, covers) = code::write(&mut map, &lines)?;
+            let mut freed = BTreeSet::new();
+            for (line, covers) in lines.iter().zip(covers) {
+                let node = line.node as usize;
+                if !line.link {
+                    short.insert(node, covers);
+                } else if covers[0] < code::FULL {
+                    freed.extend(ends(&map, line));
+                    map["nodes"][node - 1]["links"] = json!([]);
                 }
             }
-            document = baumhard::document::format::file::load("the map drawn", map.to_string().as_bytes())?;
+            if freed.is_empty() {
+                short.retain(|_, covers| covers[1] < code::FULL);
+                return Ok((document.save_json().map_err(|e| e.to_string())?, short));
+            }
+            lines.retain(|line| ends(&map, line).iter().any(|end| freed.contains(end)));
         }
-        let short = short
-            .into_iter()
-            .map(|(line, covers)| (line.node as usize, covers));
-        Ok((document.save_json().map_err(|e| e.to_string())?, short.collect()))
     }
+}
+
+/// The two nodes that `line` joins in `map`, a file's tree, or none where it
+/// was taken out.
+fn ends(map: &Value, line: &Line) -> Vec<u64> {
+    let node = &map["nodes"][line.node as usize - 1];
+    let other = if line.link {
+        &node["links"][0]["to"]
+    } else {
+        &node["parent"]
+    };
+    let other = other.as_u64();
+    other.map_or(Vec::new(), |other| vec![u64::from(line.node), other])
 }
 
 /// The strongest relations between leaves that stand near each
