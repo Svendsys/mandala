@@ -32,7 +32,7 @@ pub(super) struct Stand {
 
 /// Two nodes that face each other all round at four distances, and two whose
 /// lines turn a corner, hook over, and go round one side.
-fn stands() -> Vec<Stand> {
+pub(super) fn stands() -> Vec<Stand> {
     let round = |k: usize| {
         let far = [300.0, 420.0, 700.0, 1100.0][k % 4];
         let at = Vec2::from_angle(k as f32 * 0.6) * far;
@@ -116,7 +116,7 @@ pub(super) fn way(p: &Projected, (id, onward): (NodeId, bool)) -> Vec<Vec2> {
 }
 
 /// The point of a way nearest `from`.
-fn nearest(way: &[Vec2], from: Vec2) -> Vec2 {
+pub(super) fn nearest(way: &[Vec2], from: Vec2) -> Vec2 {
     let on = |leg: &[Vec2]| {
         let along = leg[1] - leg[0];
         let t = (from - leg[0]).dot(along) / along.length_squared().max(1e-9);
@@ -265,7 +265,7 @@ fn meet(p: &Projected, a: (NodeId, bool), b: (NodeId, bool)) -> Option<String> {
 /// from it, the middle one in the `turn`th sixteenth of a turn: each other
 /// one with its connector, and the middle one with `count` lines, started
 /// from either node by turns. All of words of one `size`.
-fn beside(turn: usize, away: f32, step: f32, count: usize, size: f32) -> Value {
+pub(super) fn beside(turn: usize, away: f32, step: f32, count: usize, size: f32) -> Value {
     let said = ["the first day ", "joy and gladness ", "light by day "];
     let line = |to: u32, k: usize| json!({"size": size, "to": to, "spans": [{"text": said[k]}]});
     let from = |odd: usize| (0..count).filter(move |k| k % 2 == odd);
@@ -287,7 +287,7 @@ fn beside(turn: usize, away: f32, step: f32, count: usize, size: f32) -> Value {
 }
 
 /// What room the band of nodes 1 and 2 has: the smaller of its two ends'.
-fn room(p: &Projected) -> Room {
+pub(super) fn room(p: &Projected) -> Room {
     let fans = state(p, joined(p)[0].0).fans;
     let [one, two] = fans.map(|f| f.band.expect("a line of a band").room);
     one.least(two)
@@ -533,7 +533,7 @@ fn test_projection_a_band_edited_in_place_equals_a_full_projection() {
 }
 
 /// How far each way moved, at the most, from one lay to the next.
-fn moved(before: &[Vec<Vec2>], after: &[Vec<Vec2>]) -> f32 {
+pub(super) fn moved(before: &[Vec<Vec2>], after: &[Vec<Vec2>]) -> f32 {
     let far = |a: &Vec<Vec2>, b: &Vec<Vec2>| a.iter().map(|&p| p.distance(nearest(b, p))).fold(0.0, f32::max);
     before
         .iter()

@@ -3,6 +3,12 @@
 //! The projection's tests: the oracle, the dependency kinds, reshaping
 //! against re-placing, hit testing, depth, and the bench bodies.
 
+/// A band opens for its caps (#386).
+#[cfg(test)]
+mod band_cap_tests;
+/// Caps stand where their line ends (#386).
+#[cfg(test)]
+mod cap_tests;
 /// `cascade` lays out family trees (#339).
 #[cfg(test)]
 mod cascade_tests;
@@ -62,6 +68,9 @@ pub mod projection_tests;
 /// Text rings kept clear of the node they frame (#400).
 #[cfg(test)]
 mod ring_clear_tests;
+/// A line over a gap in a ring ends on the ring's own line (#386).
+#[cfg(test)]
+mod ring_gap_tests;
 /// Rows of children, entered alike (#453).
 #[cfg(test)]
 mod rows_tests;

@@ -38,10 +38,11 @@ use crate::document::values::{Direction, FitMode, StartPoint};
 use crate::flow::outline::{offset, Outline, Rect};
 use crate::flow::path::direction_of;
 use crate::flow::place::halves::{clears_at, resolved};
+use crate::flow::place::pitch::{largest, natural_marks};
 use crate::flow::place::ring::{most_ring_steps, RingLoss};
 #[cfg(test)]
 use crate::flow::place::uneven_last_ring;
-use crate::flow::place::{place_on_closed_traced, PlacedRun, RingLayout, Trace};
+use crate::flow::place::{clusters_of, place_on_closed_traced, PlacedRun, RingLayout, Trace};
 #[cfg(any(test, fuzzing))]
 use crate::flow::place::{CLOSED_STEPS, MOST_RING_SEARCH};
 use crate::flow::shape::ShapedRun;
@@ -106,6 +107,12 @@ pub(crate) fn place_ring_clear(
     #[cfg(any(test, fuzzing))]
     let before = CLOSED_STEPS.with(std::cell::Cell::get);
     let sure = sure_push(inked, path);
+    let beads = if run.glyphs.iter().any(|glyph| glyph.letter) {
+        Vec2::ZERO
+    } else {
+        let clusters = clusters_of(&inked.glyphs, 0..inked.glyphs.len());
+        0.5 * largest(&natural_marks(inked, &clusters, 0.0))
+    };
     let mut spent = 0_usize;
     let lay = |pushed| {
         let mut trace = Trace::default();
@@ -122,6 +129,7 @@ pub(crate) fn place_ring_clear(
             Some(&mut trace),
         );
         placed.pushed = pushed;
+        placed.beads = beads;
         let short = placed_inks(inked, &placed)
             .map(|ink| short_of(path, &ink))
             .fold(f32::NEG_INFINITY, f32::max);

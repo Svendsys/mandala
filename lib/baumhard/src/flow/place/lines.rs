@@ -635,6 +635,7 @@ fn lay_lines(
         glyphs: out.glyphs,
         truncated,
         pushed: 0.0,
+        beads: Vec2::ZERO,
     };
     if used_filler || (placed_run.is_some() && filler.is_none()) {
         (placed_run, placed)

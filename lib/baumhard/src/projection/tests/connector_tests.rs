@@ -13,13 +13,13 @@ use serde_json::{json, Value};
 use crate::arena::NodeId;
 use crate::document::element::DocKind;
 use crate::document::values::Anchor;
-use crate::flow::{place_pitched, Curve, PathEnd, Rect, LAST_PITCHED};
+use crate::flow::{place_pitched, Curve, Outline, PathEnd, Rect, LAST_PITCHED};
 use crate::projection::geometry::{
     path_through, side_point, side_toward, untangle, untangle_holding, Lane, NearGrid, Nearby, Samples,
     Sides, CLEARANCE, HELD_SAMPLES, SPLAY_CAP, UNTANGLE_CLOSE, UNTANGLE_GRIDDED, UNTANGLE_GRIDS,
     UNTANGLE_HELD, UNTANGLE_LISTED, UNTANGLE_MEASURED, UNTANGLE_ROUNDS, UNTANGLE_SAMPLED, UNTANGLE_SCRATCH,
 };
-use crate::projection::state::{Attach, LineState, Placed, UnitBody};
+use crate::projection::state::{LineState, Placed, UnitBody};
 use crate::projection::tests::maps::{ident, kid, load_map, node, text_section};
 use crate::projection::tests::support::Projected;
 use crate::projection::Projector;
@@ -46,7 +46,7 @@ fn with(mut fields: Value, more: Value) -> Value {
 
 /// The canvas box of each inked glyph of `placed`: its pen the run's
 /// baseline below its box's corner, its ink about the pen as shaped.
-fn inks(placed: &Placed) -> Vec<Rect> {
+pub(super) fn inks(placed: &Placed) -> Vec<Rect> {
     let baseline = placed.run.baseline();
     placed
         .placed
@@ -61,7 +61,7 @@ fn inks(placed: &Placed) -> Vec<Rect> {
 }
 
 /// The gap between two boxes, 0 where they meet.
-fn gap(a: &Rect, b: &Rect) -> f32 {
+pub(super) fn gap(a: &Rect, b: &Rect) -> f32 {
     (b.origin - a.max())
         .max(a.origin - b.max())
         .max(Vec2::ZERO)
@@ -69,7 +69,7 @@ fn gap(a: &Rect, b: &Rect) -> f32 {
 }
 
 /// The median of `values`.
-fn median(mut values: Vec<f32>) -> f32 {
+pub(super) fn median(mut values: Vec<f32>) -> f32 {
     values.sort_by(f32::total_cmp);
     values[values.len() / 2]
 }
@@ -86,7 +86,7 @@ pub(super) fn line(projector: &Projector, id: NodeId) -> (&Placed, &[Curve]) {
 }
 
 /// Every ink of every ring `node` draws.
-fn ring_inks(projector: &Projector, node: NodeId) -> Vec<Rect> {
+pub(super) fn ring_inks(projector: &Projector, node: NodeId) -> Vec<Rect> {
     projector.nodes[&node]
         .units
         .iter()
@@ -96,6 +96,19 @@ fn ring_inks(projector: &Projector, node: NodeId) -> Vec<Rect> {
         })
         .flat_map(inks)
         .collect()
+}
+
+/// The line the outermost ring `node` draws runs on.
+fn ring_line(projector: &Projector, node: NodeId) -> Option<Outline> {
+    projector.nodes[&node]
+        .units
+        .iter()
+        .filter_map(|u| match &projector.units[u].body {
+            UnitBody::Ring(ring) if !ring.inks.is_empty() => Some(ring),
+            _ => None,
+        })
+        .max_by_key(|ring| ring.extent.map(|(_, place)| place))?
+        .line
 }
 
 /// The box round `boxes`.
@@ -2731,17 +2744,24 @@ fn ends_read(p: &Projected, state: &LineState, at_least: usize) -> Option<([EndR
             rings
         }
     });
-    // How far back the end glyph's ink may reach: through the frame, never
-    // into the node.
-    let back = |at: &Attach| {
-        let (inner, _) = side_point(p.projector.nodes[&at.node].rect, at.side);
-        (at.point - inner).dot(at.normal).max(0.0)
-    };
-    let backs = [back(&start), back(&end)];
+    // Where the end glyph's center stops over a hole in a ring: on the line
+    // the outermost one runs on.
+    let (first, last) = (&state.path[0], &state.path[state.path.len() - 1]);
+    let ways = [
+        (from, first.point(0.0), first.derivative(0.0)),
+        (to, last.point(1.0), -last.derivative(1.0)),
+    ];
+    let normals = [start.normal, end.normal];
+    let stops = [0, 1].map(|k| {
+        let (node, at, out) = (ways[k].0, ways[k].1, ways[k].2.normalize_or(Vec2::X));
+        let line = ring_line(&p.projector, node)?;
+        Some(line.crossing(at, out, out.dot(normals[k]) < 0.0))
+    });
     let ends = [0, 1].map(|k| PathEnd {
         inks: &boxes[k],
-        back: backs[k],
+        stop: stops[k],
         hold: state.fans[k].hold,
+        joined: false,
     });
     let spacing = state
         .resolved
@@ -2821,7 +2841,7 @@ fn ends_read(p: &Projected, state: &LineState, at_least: usize) -> Option<([EndR
         let edge = (half.x / towards.x.abs().max(1e-6))
             .min(half.y / towards.y.abs().max(1e-6))
             .min(half.max_element());
-        let limit = (edge - backs[k]).max(if state.fans[k].hold > 0.0 {
+        let limit = stops[k].unwrap_or(edge).max(if state.fans[k].hold > 0.0 {
             state.fans[k].hold
         } else {
             f32::NEG_INFINITY

@@ -444,46 +444,53 @@ fn test_projection_a_node_whose_text_is_deleted_shows_the_path() {
 }
 
 /// A path's own end nodes never hide it: with a ring round each, its end
-/// glyphs and its caps sit within its gap of the inks they stop at, and
-/// are drawn.
+/// glyphs, or its caps, which are then those, sit within its gap of the
+/// inks they stop at, and are drawn.
 ///
 /// Control: with `hide` not sparing the ends, red on the glyphs drawn.
 #[test]
 fn test_projection_a_paths_own_ends_never_hide_it() {
     let end = merged(json!({"min_size": [100.0, 40.0]}), json!({"frame": dotted(0.25)}));
-    let caps = json!({"straight": true, "cap_start": {"spans": [{"text": "◆"}]}, "cap_end": {"spans": [{"text": "◆"}]}});
-    let doc = load_map(json!({"nodes": [
-        node(1, None, end.clone()),
-        node(2, Some(1), merged(merged(end, json!({"position": [1000.0, 0.0]})), json!({"connector": caps}))),
-    ]}));
-    let mut p = Projected::new(doc);
-    let path = path_of(&p, 2);
-    let gap = own_gap(&p.projector, path);
-    let ends = [1, 2].map(|n| region_of(&p, n));
-    let laid = inks(p.projector.laid(path).unwrap());
-    for (k, end) in ends.iter().enumerate() {
-        assert!(
-            laid.iter().any(|i| meet(&i.grown(gap * 1.25), end)),
-            "precondition: its end glyph comes within its gap of end {k}'s ring, as rule 5 sets it (0.8 to 1.2 gaps)"
-        );
-    }
-    assert_eq!(left_out(&p, path), 0, "every glyph of the body is drawn");
-    let Some(UnitBody::Line(line)) = p.projector.units.get(&path).map(|u| &u.body) else {
-        panic!("a line");
-    };
-    for k in [1, 2] {
-        let cap = line.laid[k].as_ref().expect("a cap is laid");
-        assert!(
-            ends.iter().any(|end| inks(cap).iter().any(|i| meet(i, end))),
-            "precondition: cap {k} sits on its end's ring"
-        );
+    let cap = json!({"spans": [{"text": "◆"}]});
+    let bare = json!({"straight": true});
+    let capped = json!({"straight": true, "cap_start": cap, "cap_end": cap});
+    for line in [bare, capped] {
+        let doc = load_map(json!({"nodes": [
+            node(1, None, end.clone()),
+            node(2, Some(1), merged(
+                merged(end.clone(), json!({"position": [1000.0, 0.0]})),
+                json!({"connector": line}),
+            )),
+        ]}));
+        let mut p = Projected::new(doc);
+        let path = path_of(&p, 2);
+        let gap = own_gap(&p.projector, path);
+        let ends = [1, 2].map(|n| region_of(&p, n));
+        let Some(UnitBody::Line(state)) = p.projector.units.get(&path).map(|u| &u.body) else {
+            panic!("a line");
+        };
+        let laid = inks(p.projector.laid(path).unwrap());
+        let caps = [1, 2].map(|k| state.laid[k].as_ref());
+        for (k, end) in ends.iter().enumerate() {
+            let last = caps[k].map_or_else(|| laid.clone(), inks);
+            assert!(
+                last.iter().any(|i| meet(&i.grown(gap * 1.25), end)),
+                "precondition: {line}: its end glyph comes within its gap of end {k}'s ring, as rule 5 sets it (0.8 to 1.2 gaps)"
+            );
+            assert_eq!(
+                p.projector.units[&path].slots[k + 1].want.as_ref(),
+                caps[k],
+                "{line}: cap {k} is drawn whole"
+            );
+        }
         assert_eq!(
-            p.projector.units[&path].slots[k].want.as_ref(),
-            Some(cap),
-            "cap {k} is drawn whole"
+            caps.map(|c| c.is_some()),
+            [line.get("cap_end").is_some(); 2],
+            "{line}"
         );
+        assert_eq!(left_out(&p, path), 0, "{line}: every glyph of the body is drawn");
+        p.check().unwrap();
     }
-    p.check().unwrap();
 }
 
 /// A node's rings hide as its text does: a path clear of its text by more

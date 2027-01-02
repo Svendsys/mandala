@@ -2779,6 +2779,7 @@ fn laid_without_outlines(text: &str, shape: &Outline) {
             .collect(),
         truncated: false,
         pushed: 0.0,
+        beads: Vec2::ZERO,
     };
     let outline_less = inks(&run, &every)
         .iter()
@@ -3251,6 +3252,7 @@ pub fn do_flow_halves_a_copy_at_its_floor_clears_its_neighbors() {
             glyphs,
             truncated: false,
             pushed: 0.0,
+            beads: Vec2::ZERO,
         };
         let inks = inks(&run, &placed);
         let per_copy = ornament.chars().filter(|c| !c.is_whitespace()).count();

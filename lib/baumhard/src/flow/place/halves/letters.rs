@@ -753,6 +753,7 @@ pub(in crate::flow::place) fn place_letter_ring(
             glyphs,
             truncated,
             pushed: 0.0,
+            beads: Vec2::ZERO,
         };
         (placed, loss, capped)
     });
@@ -1125,6 +1126,7 @@ pub(in crate::flow::place) fn place_letter_line(
         truncated: glyphs.is_empty() || line.cut.get() || line.loss.get() == Some(RingLoss::Short),
         glyphs,
         pushed: 0.0,
+        beads: Vec2::ZERO,
     };
     let how = Told {
         #[cfg(any(test, fuzzing))]

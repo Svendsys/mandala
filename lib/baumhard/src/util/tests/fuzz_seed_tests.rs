@@ -295,6 +295,21 @@ fn test_the_structured_loader_seeds_hold_the_shapes_they_are_named_for() {
                     && nodes[0].links.len() >= 1000
                     && nodes[0].link_tails.iter().all(|tail| tail == r#", "far": true"#)
             }
+            // A connector with a cap and a link beside it, between two
+            // nodes at one place (#386): it opened along a way of no
+            // length, into curves that were not numbers.
+            "caps_on_touching_nodes" => {
+                got.outcome == "none: loaded"
+                    && nodes.iter().any(|node| {
+                        let holds = |name: &str, what: &str| {
+                            let named = node.content.iter().find(|(key, _)| key == name);
+                            named.is_some_and(|(_, value)| value.contains(what))
+                        };
+                        holds("connector", "cap_start")
+                            && !holds("position", "")
+                            && node.links.iter().any(|&to| node.parent == Some(to))
+                    })
+            }
             // A map with a background that loads (V1-B12): a literal,
             // and a theme variable. `check_generated` draws the
             // background, after its own steps, so it is read from there.
