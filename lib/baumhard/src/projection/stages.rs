@@ -24,10 +24,10 @@ use crate::document::values::{Align, Anchor, FitMode, FontSize};
 use crate::engine::tree::Tree;
 use crate::flow::inked as inked_run;
 use crate::flow::{
-    chain_point, offset as offset_outline, offset_keeping_corners, outline, pattern_gap, place_at_point,
-    place_on_closed, place_on_open_parted, place_pitched_capped, place_ring_clear, placed_inks, shape_box,
-    shape_run, Clearings, Curve, EndAir, FlowSpan, PathEnd, PlacedGlyph, PlacedRun, Rect, RingLayout,
-    ShapedRun, Trace, MAX_LINE_GLYPHS,
+    chain_point, offset as offset_outline, offset_keeping_corners, outline, pattern_beat, pattern_gap,
+    place_at_point, place_caps, place_on_closed, place_on_open_parted, place_pitched_capped,
+    place_ring_clear, placed_inks, shape_box, shape_run, CapAt, CapLay, Clearings, Curve, EndAir, FlowSpan,
+    PathEnd, PlacedGlyph, PlacedRun, Rect, RingLayout, ShapedRun, Trace, MAX_LINE_GLYPHS,
 };
 use crate::font::fonts::FontSystemLease;
 use crate::gfx_structs::run::{GlyphOverrides, GlyphRunData, RunShape};
@@ -39,8 +39,8 @@ use crate::projection::input::{Dependent, ProjectionInput, Reads, Stage};
 use crate::projection::rows::{hidden_sides, try_turn, Beside};
 use crate::projection::shapes::ShapeCache;
 use crate::projection::state::{
-    Attach, BandLabel, Banded, BoxFlow, BoxKey, EndState, Fanned, FarState, JunctionKey, LabelState, Lean,
-    LineState, NodeState, OwnFields, PathFlow, Placed, ProjectedUnit, RingInks, RingResolved, RunFlow,
+    Attach, BandLabel, Banded, BoxFlow, BoxKey, Capped, EndState, Fanned, FarState, JunctionKey, LabelState,
+    Lean, LineState, NodeState, OwnFields, PathFlow, Placed, ProjectedUnit, RingInks, RingResolved, RunFlow,
     RunKey, Tag, TrailFlow, UnitBody, Voice, LINE_SLOTS,
 };
 use crate::projection::structure::{element, units_in_order};
@@ -1011,6 +1011,7 @@ impl Projector {
         let prev = state.flow.placed.clone();
         let mut was_inked = state.inked.clone();
         self.deps.record(Dependent::new(id, Stage::Place), &reads);
+        let mut line = None;
         let placed = match (frame.visible, input, text) {
             (true, Some(input), Some(text)) => {
                 let layout = RingLayout::of(&ring);
@@ -1055,6 +1056,7 @@ impl Projector {
                     self.deps
                         .add(Dependent::new(id, Stage::Place), &[ProjectionInput::LastPass]);
                 }
+                line = Some(offset_outline(&path, placed.pushed).grown(placed.beads));
                 Some(settle(prev.as_ref(), &input, replaced, placed))
             }
             _ => None,
@@ -1083,11 +1085,13 @@ impl Projector {
         let changed = state.extent != Some(extent);
         // Every ink, not only their box: a connector's end gap is measured
         // to the nearest one, and a respaced ring moves its inks along a
-        // straight side and keeps its box.
-        let reach_changed = state.inks != inks;
+        // straight side and keeps its box. And the line through its beads,
+        // which one that arrives over a hole in it stops on (#386).
+        let reach_changed = state.inks != inks || state.line != line;
         state.extent = Some(extent);
         state.ink = ink;
         state.inks = inks;
+        state.line = line;
         state.inked = placed
             .as_ref()
             .zip(inked)
@@ -1270,9 +1274,11 @@ impl Projector {
                     shaped_run(&mut flow.flow, RunKey { spans }, &mut self.shapes, fonts);
                     unit.slots[k + 1].element = Some(cap);
                     unit.slots[k + 1].spans = ids;
+                    line.read_cap(k, fonts);
                 }
                 None => {
                     *flow = PathFlow::default();
+                    line.cap_inks[k] = None;
                     unit.slots[k + 1].element = None;
                     unit.slots[k + 1].spans.clear();
                 }
@@ -1431,21 +1437,26 @@ impl Projector {
         };
         // How far apart two paths' first glyphs must leave one point to
         // clear each other by this one's own gap, and how far its first two
-        // glyphs reach, which leave along its side before it bends.
+        // glyphs reach, which leave along its side before it bends: of its
+        // body, and with a cap the first of them (ruling V1-B49.5).
         let (gap, ink) = gap_and_ink(line);
+        let caps = [0, 1].map(|k| line.cap_ink(k).map(|cap| cap.size));
         let size = ink.max_element();
         // Two first glyphs leave the point side by side or across a slope,
         // where an upright box reaches as far as its diagonal. Words are
         // held out to where the whole line clears its neighbors (#431).
         let air = line.end_air();
-        let apart = |normal: Vec2| match air {
-            Some(air) => (std::f32::consts::PI, air.across(normal)),
+        let apart = |normal: Vec2, cap: Vec2| match air {
+            Some(air) if cap == Vec2::ZERO => (std::f32::consts::PI, air.across(normal)),
+            Some(air) => {
+                let diagonal = cap.max_element() * std::f32::consts::SQRT_2;
+                (std::f32::consts::PI, air.across(normal).max(gap + diagonal))
+            }
             None => {
-                let diagonal = size * std::f32::consts::SQRT_2;
+                let diagonal = size.max(cap.max_element()) * std::f32::consts::SQRT_2;
                 (geometry::spread(gap, diagonal), gap + diagonal)
             }
         };
-        let lead = 2.0 * (gap + size);
         let tall = air.map_or(size, |air| air.tall());
         // One whose text is not repeated has nothing to go on with after an
         // opening: it is crossed by none.
@@ -1467,16 +1478,24 @@ impl Projector {
             },
         };
         let ends = [
-            (from, a, anchors.0, b, hidden[0]),
-            (to, b, anchors.1, a, hidden[1]),
+            (from, a, anchors.0, b, hidden[0], caps[0]),
+            (to, b, anchors.1, a, hidden[1], caps[1]),
         ];
-        let attach = ends.map(|(node, own, anchor, other, free)| {
+        let attach = ends.map(|(node, own, anchor, other, free, cap)| {
             let side = match (anchor, free) {
                 (Anchor::Auto, Some(side)) => side,
                 _ => geometry::side_toward(own, anchor, other.center()),
             };
             let (point, normal) = geometry::side_point(own, side);
-            let (spread, clear) = apart(normal);
+            let mark = |cap: Vec2| {
+                air.is_none().then(|| geometry::Mark {
+                    gap,
+                    across: normal.perp().abs().dot(ink.max(cap)),
+                    ahead: normal.abs().dot(ink.max(cap)),
+                })
+            };
+            let lead = |cap: Vec2| 2.0 * (gap + size.max(cap.max_element()));
+            let (spread, clear) = apart(normal, Vec2::ZERO);
             Attach {
                 node,
                 ident: ident(tree, node),
@@ -1486,14 +1505,21 @@ impl Projector {
                 normal,
                 spread,
                 clear,
-                mark: air.is_none().then(|| geometry::Mark {
-                    gap,
-                    across: normal.perp().abs().dot(ink),
-                    ahead: normal.abs().dot(ink),
-                }),
-                lead,
+                mark: mark(Vec2::ZERO),
+                lead: lead(Vec2::ZERO),
                 tall,
+                clears: 0.5 * tall + gap.max(0.0),
                 strand: repeats.then(|| strand(normal)),
+                cap: cap.map(|cap| {
+                    let (spread, clear) = apart(normal, cap);
+                    Capped {
+                        size: Vec2::new(normal.perp().abs().dot(cap), normal.abs().dot(cap)),
+                        spread,
+                        clear,
+                        mark: mark(cap),
+                        lead: lead(cap),
+                    }
+                }),
             }
         });
         let Some(UnitBody::Line(line)) = self.units.get_mut(&id).map(|u| &mut u.body) else {
@@ -1649,6 +1675,12 @@ impl Projector {
             RingInks {
                 reach: rings().filter_map(|r| r.ink).reduce(|a, b| a.union(&b)),
                 inks: rings().flat_map(|r| r.inks.iter().copied()).collect(),
+                // The units stand in the order they were added, which is
+                // not the rings' own once one is put inside another.
+                line: rings()
+                    .filter(|r| !r.inks.is_empty())
+                    .max_by_key(|r| r.extent.map(|(_, place)| place))
+                    .and_then(|r| r.line),
             }
         })
     }
@@ -1674,7 +1706,6 @@ impl Projector {
             return geometry::Stand {
                 point: at.point,
                 normal: at.normal,
-                back: self.back(&at),
             };
         }
         // A line from a node to itself leaves from the side it would.
@@ -1698,16 +1729,21 @@ impl Projector {
         }
     }
 
-    /// How far a path's end glyph at `attach` may move back past the
-    /// side's midpoint to keep its gap: as far as the reach box lies past
-    /// the node's drawn rectangle on that side — through its frame, never
-    /// into the node. O(1).
-    fn back(&self, attach: &Attach) -> f32 {
-        let Some(rect) = self.nodes.get(&attach.node).map(|n| n.rect) else {
-            return 0.0;
-        };
-        let inner = geometry::side_point(rect, attach.side).0;
-        (attach.point - inner).dot(attach.normal).max(0.0)
+    /// Where a path's end glyph at `node` stops that finds no ring's ink to
+    /// keep its gap from ([`PathEnd::stop`]): where the way the path leaves
+    /// by, from where its curve `way` starts, or ends where it is its `last`,
+    /// crosses the line through the middles of the largest beads of the
+    /// node's outermost drawn ring ([`line`](crate::projection::state::RingState::line)) — on the
+    /// side of the node whose outward normal is `normal`, where it leaves,
+    /// whichever way it does (#386). `None` for a node that draws no ring.
+    /// O(1), but for [`Self::rings_of`]' first look.
+    fn stop(&self, node: NodeId, normal: Vec2, way: Option<&Curve>, last: bool) -> Option<f32> {
+        let line = self.rings_of(self.nodes.get(&node)?).line?;
+        let (way, t) = (way?, f32::from(u8::from(last)));
+        // As the lay reads it ([`Track::ends`](crate::flow)).
+        let along = way.derivative(t).try_normalize().unwrap_or(Vec2::X);
+        let (from, out) = (way.point(t), if last { -along } else { along });
+        Some(line.crossing(from, out, out.dot(normal) < 0.0))
     }
 
     /// Phase C, before a side is fanned: what the nodes that the paths
@@ -1740,11 +1776,15 @@ impl Projector {
             let most = ends.entry(there.node).or_default();
             *most = most.max(*opacity);
         }
-        let air = ways.iter().map(|way| way.3[0].tall).fold(0.0, f32::max);
         let beside = half_bands(ways.iter().map(|way| {
             let crossings = self.line(way.1).map_or(0, |line| line.crossings);
             (way.3, if way.5 { way.4 } else { 0.0 }, crossings)
         }));
+        let reach = ways
+            .iter()
+            .zip(&beside)
+            .map(|(way, by)| way.3[0].tall.max(way.3[0].clears) + by);
+        let air = reach.fold(0.0, f32::max);
         let gap_of = |mark: Option<geometry::Mark>| mark.map_or(0.0, |mark| mark.gap);
         for (node, opacity) in ends {
             let (Some(rect), Some(way)) = (self.reach(node), ways.first()) else {
@@ -1761,8 +1801,8 @@ impl Projector {
                     // From its start to its end, so that both its ends say the
                     // same.
                     let (start, end) = if *k == 0 { (here, there) } else { (there, here) };
-                    let past =
-                        geometry::Past::of(start.point, end.point, *turn, rect, here.tall, gap_of(here.mark));
+                    let airs = [here.tall, here.clears, gap_of(here.mark), beside[at]];
+                    let past = geometry::Past::of([start.point, end.point], *turn, rect, airs);
                     let past = past.faded(opacity);
                     asked[at] = (asked[at].0.and(past), asked[at].1 + past.open);
                 }
@@ -2027,6 +2067,13 @@ impl Projector {
         // which no fan turns: the others fan round it.
         let bands = bands_of(node, &fan);
         let band_of = |m: &FanEnd| bands.binary_search_by_key(&far_side(&m.3), |b| b.far).ok();
+        // A path in none is fanned with its caps, the lines of a band by
+        // their bodies (V1-B49.5).
+        for m in &mut fan {
+            if in_band(&bands, m).is_none() {
+                (m.2, m.3) = (m.2.with_cap(), m.3.with_cap());
+            }
+        }
         // Where a path goes from here: its other end, or the first of its
         // own control points; and the turn it runs in there.
         let next = |m: &FanEnd| -> [Vec2; 2] {
@@ -2100,6 +2147,8 @@ impl Projector {
             arch: arch(m),
             room: room(m, short),
             band: band_of(m),
+            cap: m.2.cap.map(|cap| (cap.spread, cap.clear, cap.mark)),
+            opens: band_of(m).is_some_and(|b| bands[b].opens),
         };
         let hold = geometry::fan_hold(&fan.iter().map(|m| member((m, &0.0))).collect::<Vec<_>>());
         // In the order each turns toward its other end's lead, seen
@@ -2217,14 +2266,11 @@ impl Projector {
             })
             .collect();
         let shorts = geometry::shorts(&ways, worded);
-        let turns = geometry::fan(&fan.iter().zip(&shorts).map(member).collect::<Vec<_>>(), worded);
+        let mut turns = geometry::fan(&fan.iter().zip(&shorts).map(member).collect::<Vec<_>>(), worded);
         // Each band leaves midway between its first and its last.
-        let places: Vec<Option<(usize, [f32; 2])>> = fan
-            .iter()
-            .map(|m| band_of(m).and_then(|b| Some((b, bands[b].aside(m.7)?))))
-            .collect();
+        let places: Vec<Option<(usize, [f32; 2])>> = fan.iter().map(|m| in_band(&bands, m)).collect();
         let mut outer: Vec<Option<[f32; 2]>> = vec![None; bands.len()];
-        for (place, &(turn, _)) in places.iter().zip(&turns) {
+        for (place, &(turn, ..)) in places.iter().zip(&turns) {
             if let Some((b, _)) = *place {
                 outer[b].get_or_insert([turn; 2])[1] = turn;
             }
@@ -2235,7 +2281,7 @@ impl Projector {
             .zip(&turns)
             .zip(&places)
             .zip(&shorts)
-            .map(|(((m, &(turn, hold)), place), &short)| geometry::Lane {
+            .map(|(((m, &(turn, [hold, _])), place), &short)| geometry::Lane {
                 start: (
                     m.2.point,
                     Vec2::from_angle(turn).rotate(m.2.normal),
@@ -2265,6 +2311,37 @@ impl Projector {
             })
             .collect();
         let untangled = geometry::untangle(&lanes, worded);
+        let mut opens: Vec<Option<geometry::Opening>> = vec![None; fan.len()];
+        for (b, band) in bands.iter().enumerate().filter(|(_, band)| band.opens) {
+            let own: Vec<usize> = (0..fan.len())
+                .filter(|&i| places[i].is_some_and(|(at, _)| at == b))
+                .collect();
+            let lines: Vec<(&Attach, [f32; 2])> = (own.iter())
+                .map(|&i| {
+                    let back = fan[i].2.ident > fan[i].3.ident;
+                    let aside = places[i].map_or([0.0; 2], |(_, aside)| aside);
+                    (&fan[i].2, aside.map(|a| if back { -a } else { a }))
+                })
+                .collect();
+            let hold = own.iter().map(|&i| turns[i].1[1]).fold(0.0, f32::max);
+            let opened = opened_for_caps(&lines, band.woven.is_some(), middle(b), hold);
+            // All alike, or their caps would stand at different depths, but of
+            // lines that cross before they come together: of those one that
+            // another path holds further out goes half the way there.
+            let alike = own.iter().filter_map(|&i| {
+                let meets = band.woven?.meets(fan[i].2.point.distance(fan[i].3.point));
+                Some(CAPS_BEFORE * meets)
+            });
+            let alike = alike.fold(hold, f32::min);
+            for (&i, open) in own.iter().zip(opened) {
+                turns[i].1[1] = 0.5 * (alike + turns[i].1[1].max(alike));
+                if band.woven.is_some() && fan[i].2.cap.is_none() {
+                    // Its first glyph stands beside the cap, not behind it.
+                    turns[i].1[1] = turns[i].1[1].max(open.at);
+                }
+                opens[i] = Some(open);
+            }
+        }
         let tags: Vec<Arc<[Tag]>> = bands
             .iter()
             .map(|band| {
@@ -2280,29 +2357,34 @@ impl Projector {
             })
             .collect();
         (fan.iter().zip(&turns).zip(&untangled).zip(&places).zip(&shorts))
-            .map(|((((m, &(turn, hold)), &handles), place), &short)| {
-                let fanned = Fanned {
-                    turn,
-                    hold,
-                    handles,
-                    short,
-                    reach: arch(m).map_or(0.0, |arch| arch.open * arch.reach),
-                    alone: f32::from(alone && !worded),
-                    lean: if alone && !worded { turn } else { 0.0 },
-                    worded: f32::from(worded),
-                    band: place.map(|(b, aside)| Banded {
-                        aside,
-                        share: 1.0,
-                        room: geometry::Room::ALL,
-                        turn: middle(b),
-                        lead: bands[b].lead,
-                        arches: arch(m).map_or(0.0, |arch| arch.aligned()),
-                        weave: bands[b].weave(m),
-                    }),
-                };
-                let tags = place.map(|(b, _)| tags[b].clone()).unwrap_or_default();
-                ((m.0, m.1), (fanned, tags))
-            })
+            .zip(&opens)
+            .map(
+                |(((((m, &(turn, [hold, first])), &handles), place), &short), &open)| {
+                    let fanned = Fanned {
+                        turn,
+                        hold,
+                        first,
+                        handles,
+                        short,
+                        reach: arch(m).map_or(0.0, |arch| arch.open * arch.reach),
+                        alone: f32::from(alone && !worded),
+                        lean: if alone && !worded { turn } else { 0.0 },
+                        worded: f32::from(worded),
+                        band: place.map(|(b, aside)| Banded {
+                            aside,
+                            share: 1.0,
+                            room: geometry::Room::ALL,
+                            turn: middle(b),
+                            lead: bands[b].lead,
+                            arches: arch(m).map_or(0.0, |arch| arch.aligned()),
+                            weave: bands[b].weave(m),
+                            open,
+                        }),
+                    };
+                    let tags = place.map(|(b, _)| tags[b].clone()).unwrap_or_default();
+                    ((m.0, m.1), (fanned, tags))
+                },
+            )
             .collect()
     }
 
@@ -2361,6 +2443,10 @@ impl Projector {
             let band = fans.any(|fan| fan.band.is_some());
             let band = band.then(|| (here.side as u8, far_side(&there)));
             let band = band.map(|sides| *bands.entry(sides).or_insert(count));
+            let here = match band {
+                Some(_) => here,
+                None => here.with_cap(),
+            };
             let width = match line.end_air() {
                 Some(_) => here.clear / geometry::CLEARANCE,
                 None => 0.5 * here.lead,
@@ -2406,6 +2492,8 @@ impl Projector {
                     for (end, fan) in fans.iter_mut().enumerate() {
                         if let Some(band) = &mut fan.band {
                             band.room = if end == *k { room } else { geometry::Room::ALL };
+                            // It gives way as it would without a cap.
+                            band.open = None;
                         }
                     }
                     line_curves(start, end, fans, &line.via, line.straight)
@@ -2490,10 +2578,11 @@ impl Projector {
 
     /// Phase C, a connector's or link's lay: its curves from end to
     /// end, each end leaving its side turned by its fan (#296), through
-    /// its control points; its body along them — an ornament `repeat` as
-    /// whole glyphs gapped evenly from frame to frame, anything else as its
-    /// fit mode walks it — its caps at its ends, its label at its position
-    /// along it.
+    /// its control points; its caps where its last glyphs would stand
+    /// (ruling V1-B49.5, [`LineState::caps_at`]); its body along them, from
+    /// cap to cap — an ornament `repeat` as whole glyphs gapped evenly,
+    /// from frame to frame at an end without one, anything else as its fit
+    /// mode walks it; its label at its position along it.
     ///
     /// Or, for one whose ends are farther apart than the map's
     /// `far_beyond`, or whose body needs more than [`MAX_LINE_GLYPHS`], a
@@ -2553,6 +2642,23 @@ impl Projector {
             .map(|f| (f.shaped.clone(), f.shaped.size));
         let mut label_at = label_at;
         let mut label_center_at = label_at.map(|(t, offset)| label_center(&curves, t, offset));
+        let inks = [self.reach_inks(from), self.reach_inks(to)];
+        let stops = [
+            self.stop(from, start.normal, curves.first(), false),
+            self.stop(to, end.normal, curves.last(), true),
+        ];
+        let ends = [0, 1].map(|k| PathEnd {
+            inks: &inks[k],
+            stop: stops[k],
+            hold: fans[k].first,
+            joined: false,
+        });
+        let caps = if far {
+            [None, None]
+        } else {
+            line.caps_at(&curves, ends)
+        };
+        let cap_inks = [line.cap_ink(0), line.cap_ink(1)];
         let mut placed: [Option<Placed>; 3] = [None, None, None];
         if let Some(input) = flows[0].flow.as_ref().filter(|_| !far).map(|f| f.shaped.clone()) {
             let mut trace = Trace {
@@ -2561,21 +2667,31 @@ impl Projector {
             };
             let pitched = laid_pitched(&input, &resolved);
             let (replaced, p, last_pass, long, seat) = if pitched {
-                let inks = [self.reach_inks(from), self.reach_inks(to)];
-                let backs = [self.back(&start), self.back(&end)];
-                let params = (&curves, &openings, resolved.spacing, &inks, backs, fans);
+                let inks = [0, 1].map(|k| caps[k].map_or_else(|| inks[k].clone(), |cap| Arc::new([cap.ink])));
+                let stops = [0, 1].map(|k| caps[k].map_or(stops[k], |cap| Some(cap.place)));
+                let holds = [0, 1].map(|k| if caps[k].is_some() { 0.0 } else { fans[k].first });
+                let joined = caps.map(|cap| cap.is_some());
+                let params = (
+                    &curves,
+                    &openings,
+                    resolved.spacing,
+                    &inks,
+                    (stops, holds, joined),
+                );
                 memo::laid(&input, &params, || {
                     let ends = [0, 1].map(|k| PathEnd {
                         inks: &inks[k],
-                        back: backs[k],
-                        hold: fans[k].hold,
+                        stop: stops[k],
+                        hold: holds[k],
+                        joined: joined[k],
                     });
                     // Where it opens for a line that crosses it, its parts
                     // are laid each for itself.
                     let bare = PathEnd {
                         inks: &[],
-                        back: 0.0,
+                        stop: None,
                         hold: 0.0,
+                        joined: false,
                     };
                     let mut placed = PlacedRun::default();
                     let mut capped = false;
@@ -2609,9 +2725,22 @@ impl Projector {
                     }
                     _ => 0.0,
                 };
-                let held =
-                    [(0, &start), (1, &end)].map(|(k, a)| fans[k].worded * (fans[k].hold - own(k, a.normal)));
-                let laid_along = &geometry::cut_back(&curves, held);
+                let held = [(0, &start), (1, &end)].map(|(k, a)| match caps[k] {
+                    None => fans[k].worded * (fans[k].first - own(k, a.normal)),
+                    Some(_) => 0.0,
+                });
+                let way = (geometry::cut_back(&curves, held), openings.clone());
+                // Between its caps; one that is not repeated brings no air
+                // of its own, and keeps its spacing to them.
+                let air = match resolved.fit {
+                    FitMode::Repeat => 0.0,
+                    _ => resolved.spacing.max(0.0),
+                };
+                let between = |more: f32| {
+                    let cuts = caps.map(|cap| cap.map(|cap| cap.place + cap.reach + air + more));
+                    between_caps(&way, cuts, input.line_height)
+                };
+                let (laid_along, openings) = &between(0.0);
                 let own = label_center_at
                     .zip(label_size.as_ref())
                     .and_then(|(center, (_, size))| {
@@ -2643,18 +2772,42 @@ impl Projector {
                     (on, center - on)
                 });
                 let clear = Clearings {
-                    openings: &openings,
+                    openings,
                     labels: &labels,
                     free,
                     in_eye,
                 };
-                let params = (laid_along, clear, &resolved.fit, resolved.spacing, &text);
+                let params = (laid_along, clear, &resolved.fit, resolved.spacing, &text, caps);
                 memo::laid(&input, &params, || {
                     let (fit, spacing, cap) = (&resolved.fit, resolved.spacing, MAX_LINE_GLYPHS);
-                    let trace_in = Some(&mut trace);
-                    let (replaced, placed) = place_on_open_parted(
-                        &input, laid_along, clear, fit, spacing, &text, fonts, cap, trace_in,
-                    );
+                    let mut lay = |along: &[Curve], trace: &mut Trace| {
+                        let trace = Some(trace);
+                        place_on_open_parted(&input, along, clear, fit, spacing, &text, fonts, cap, trace)
+                    };
+                    let count = caps.iter().flatten().count();
+                    if count > 0 && laid_along.is_empty() {
+                        return (None, PlacedRun::default(), false, None);
+                    }
+                    // What it is spread by it is spread from its caps by:
+                    // read from a lay with its steps.
+                    let spreads = count > 0 && matches!(fit, FitMode::Spread);
+                    trace.loss_only = !spreads;
+                    let laid = lay(laid_along, &mut trace);
+                    let spread = match trace.laid[..] {
+                        [(first, long), (next, _), ..] if spreads => next - first - long - spacing.max(0.0),
+                        _ => 0.0,
+                    };
+                    let (replaced, placed) = if spread > 0.0 {
+                        let inside = (trace.laid.len() - 1) as f32;
+                        let share = spread * inside / (inside + count as f32);
+                        trace = Trace {
+                            loss_only: true,
+                            ..Trace::default()
+                        };
+                        lay(&between(share).0, &mut trace)
+                    } else {
+                        laid
+                    };
                     (replaced, placed, trace.capped, trace.seat)
                 })
             };
@@ -2687,7 +2840,13 @@ impl Projector {
                 flows[k].flow.as_ref().map(|f| f.shaped.clone()),
                 chain_point(&curves, at),
             ) {
-                let p = place_at_point(&input, point);
+                let p = match cap_inks[k - 1].zip(caps[k - 1]) {
+                    Some((ink, cap)) => {
+                        let row = Rect::new(Vec2::ZERO, row_size(&input));
+                        place_at_point(&input, cap.ink.center() + row.center() - ink.center())
+                    }
+                    None => place_at_point(&input, point),
+                };
                 placed[k] = Some(settle(flows[k].placed.as_ref(), &input, None, p));
             }
         }
@@ -3249,15 +3408,19 @@ impl Projector {
         // from the rings' inks; one of letters keeps clear of where its
         // path starts.
         let kept = letters.filter(|_| *fit == FitMode::Repeat);
-        let (inks, back, first) = match (kept, path.first()) {
-            (Some(air), Some(way)) => (&[][..], 0.0, air.at(way.derivative(0.0))),
-            _ => (inks, lean.stand.back, gap),
+        let (inks, stop, first) = match (kept, path.first()) {
+            (Some(air), Some(way)) => (&[][..], None, air.at(way.derivative(0.0))),
+            (_, way) => {
+                let (node, normal) = (line.attach[k]?.node, lean.stand.normal);
+                (inks, self.stop(node, normal, way, false), gap)
+            }
         };
         let lay = crate::flow::TrailLay {
             start: PathEnd {
                 inks,
-                back,
+                stop,
                 hold: 0.0,
+                joined: false,
             },
             first,
             spacing,
@@ -3873,20 +4036,25 @@ fn line_way(
     let ways = [turned(start, turns[0]), turned(end, turns[1])];
     if let Some((a, middle, room)) = band_middle(start, end, fans) {
         let mut ends = [(ways[0], fans[0].hold), (ways[1], fans[1].hold)];
+        let opens = fans.map(|fan| fan.band.and_then(|band| band.open));
         if let Some(weave) = a.weave {
             // Every line of the band is woven from the one node to the other.
             if start.ident < end.ident {
-                return weave.curves(&middle, ends, room.air);
+                let way = weave.curves(&middle, ends, room.air);
+                return geometry::opened(way, &middle, opens, None);
             }
             ends.reverse();
             let (curves, openings) = weave.curves(&geometry::run_back(&middle, &[]).0, ends, room.air);
-            return geometry::run_back(&curves, &openings);
+            let way = geometry::run_back(&curves, &openings);
+            return geometry::opened(way, &middle, opens, None);
         }
         let [least, most] = a.aside;
         let aside = least + (most - least) * room.air;
         let aside = if start.ident > end.ident { -aside } else { aside };
-        return (geometry::path_beside(&middle, aside, ends, a.arches), Vec::new());
+        let way = (geometry::path_beside(&middle, aside, ends, a.arches), Vec::new());
+        return geometry::opened(way, &middle, opens, Some(room.air));
     }
+    let (start, end) = (&start.with_cap(), &end.with_cap());
     let curves = geometry::path_through(
         (start.point, ways[0], start.lead + fans[0].hold),
         (end.point, ways[1], end.lead + fans[1].hold),
@@ -3952,7 +4120,8 @@ fn band_middle(
     let own = 1.0 - a.share.min(b.share);
     let way = |k: usize, band: Banded, here: &Attach, there: &Attach| {
         let alone = answered(here, there, [fans[k], fans[1 - k]]);
-        let lead = here.lead + fans[k].hold;
+        // Alone it leaves as its cap has it.
+        let lead = here.with_cap().lead + fans[k].hold;
         (
             here.point,
             turned(here, band.turn + own * (alone - band.turn)),
@@ -4129,6 +4298,11 @@ struct BandAt {
     lead: f32,
     /// The weave of its first line, where its lines cross (#443).
     woven: Option<geometry::Weave>,
+    /// Whether it opens here for the caps of its lines (V1-B49.5): where one
+    /// needs more room beside its neighbor than the band has between them.
+    /// Lines that run further apart come together at the node, and the fan
+    /// makes room for a cap there as for any other glyph.
+    opens: bool,
 }
 
 impl BandAt {
@@ -4152,6 +4326,85 @@ impl BandAt {
     }
 }
 
+/// Which of `bands` the path `m` is in, and where it runs in it; `None` for
+/// one in none. O(log bands + log lines).
+fn in_band(bands: &[BandAt], m: &FanEnd) -> Option<(usize, [f32; 2])> {
+    let b = bands.binary_search_by_key(&far_side(&m.3), |b| b.far).ok()?;
+    Some((b, bands[b].aside(m.7)?))
+}
+
+/// How far apart the centers of the first glyphs of two lines stand that
+/// leave a side beside each other, `turn` from its normal, so that they keep
+/// their gap: of a cap, where the line has one.
+fn room_beside(a: &Attach, b: &Attach, turn: f32) -> f32 {
+    let [(gap, a), (beside, b)] = [a.beside(turn), b.beside(turn)];
+    gap.max(beside) + 0.5 * (a + b)
+}
+
+/// How near to the first crossing of a band's lines their caps are held out
+/// for the sake of one level, as a share of the way there from the node.
+const CAPS_BEFORE: f32 = 0.6;
+
+/// How the `lines` of a band open at an end where one of them has a cap
+/// (ruling V1-B49.5), in the order they leave it in, each with how far beside
+/// the band's middle it runs, seen from this node, with the least air and
+/// with all of it: each two neighbors as far apart as their first glyphs
+/// need across the way the band leaves in, `turn` from the side's normal,
+/// and no further; the lines sharing what that moves them, unless they are
+/// `woven`, whose places here are about the middle. `hold` is how far the
+/// other paths at the node hold them out. None for a band without a cap
+/// here. O(lines); two allocations.
+fn opened_for_caps(
+    lines: &[(&Attach, [f32; 2])],
+    woven: bool,
+    turn: f32,
+    hold: f32,
+) -> Vec<geometry::Opening> {
+    // As far out as a cap is looked for, where it keeps its gap from a frame:
+    // its far edge, and a neighbor leaves its place beside it there. A woven
+    // line with a cap bends from the cap's center on, where that stands, as it
+    // goes to cross the others, and so does one with no cap beside it.
+    let along = turn + std::f32::consts::FRAC_PI_2;
+    let depths = lines.iter().filter_map(|(end, _)| {
+        end.cap?;
+        let (gap, deep) = end.beside(along);
+        Some([hold.max(gap + 0.5 * deep), 0.5 * deep])
+    });
+    let Some([at, past]) = depths.reduce(|a, b| [0, 1].map(|k| a[k].max(b[k]))) else {
+        return Vec::new();
+    };
+    let mut places = vec![[0.0_f32; 2]];
+    for two in lines.windows(2) {
+        let last = places[places.len() - 1];
+        // Side by side they come no nearer than the band has them.
+        let apart = |air: usize| if woven { 0.0 } else { two[1].1[air] - two[0].1[air] };
+        places.push([0, 1].map(|air| last[air] + room_beside(two[0].0, two[1].0, turn).max(apart(air))));
+    }
+    let over = [0, 1].map(|air| {
+        let moved = (places.iter().zip(lines))
+            .map(|(place, (_, own))| place[air] - if woven { 0.0 } else { own[air] });
+        let (least, most) = moved.fold((f32::INFINITY, f32::NEG_INFINITY), |(least, most), by| {
+            (least.min(by), most.max(by))
+        });
+        for place in &mut places {
+            place[air] -= 0.5 * (least + most);
+        }
+        0.5 * (most - least)
+    });
+    let capped = |k: usize| lines.get(k).is_some_and(|(line, _)| line.cap.is_some());
+    let beside = |k: usize| capped(k + 1) || k.checked_sub(1).is_some_and(capped);
+    let open = |(k, &aside): (usize, &[f32; 2])| geometry::Opening {
+        aside,
+        at: if woven && (capped(k) || !beside(k)) {
+            at
+        } else {
+            at + past
+        },
+        over,
+    };
+    places.iter().enumerate().map(open).collect()
+}
+
 /// The node and the side a line ends at, to sort by.
 fn far_side(far: &Attach) -> (NodeIdent, u8) {
     (far.ident, far.side as u8)
@@ -4171,12 +4424,18 @@ const LEAST_BAND_AIR: f32 = 0.5;
 /// flatter than one alone, and so passes the corner of a node beneath it lower.
 const INNERMOST: f32 = 0.05;
 
+/// How much further up yet, in the same steps, where its lines braid along the
+/// arch: they swing in over its flanks too, where they pass such corners.
+const BRAIDED: f32 = 0.15;
+
 /// How much higher than a line alone the middle of its band arches, for the
 /// innermost to stand as clear as that one, for each of the paths `ways` that
 /// leave one side, each its two ends, how far it is drawn, 0 for one that no
 /// band takes, and how often it is to cross those beside it: with all the air
 /// that [`bands_of`] leaves them, or the least that [`geometry::Weave`] does, and
-/// as far as the others are drawn. O(the paths, log them).
+/// as far as the others are drawn. A band that opens for its caps is as wide as
+/// they ask, and stands higher yet by what it opens, and one that braids by
+/// [`BRAIDED`]. O(the paths, log them).
 fn half_bands(ways: impl Iterator<Item = ([Attach; 2], f32, u8)> + Clone) -> Vec<f32> {
     /// What the lines of one band come to.
     #[derive(Default)]
@@ -4186,6 +4445,8 @@ fn half_bands(ways: impl Iterator<Item = ([Attach; 2], f32, u8)> + Clone) -> Vec
         of: usize,
         /// The widest step between two.
         wide: f32,
+        /// The widest that a cap of theirs takes, where they open for it.
+        caps: f32,
         /// The tallest line.
         unit: f32,
         /// The most crossings that one asks for.
@@ -4198,6 +4459,9 @@ fn half_bands(ways: impl Iterator<Item = ([Attach; 2], f32, u8)> + Clone) -> Vec
         band.all += drawn;
         band.of += 1;
         band.wide = band.wide.max(clear).max((1.0 + BAND_AIR) * here.tall);
+        for end in [here, there].iter().filter(|end| end.cap.is_some()) {
+            band.caps = band.caps.max(room_beside(end, end, 0.0));
+        }
         band.unit = band.unit.max(clear).max(here.tall);
         band.crossings = band.crossings.max(crossings);
     }
@@ -4213,11 +4477,14 @@ fn half_bands(ways: impl Iterator<Item = ([Attach; 2], f32, u8)> + Clone) -> Vec
             strands: Default::default(),
         };
         let others = (band.all - drawn).max(0.0);
+        let wide = band.wide.max(band.caps);
         let points = [here.point, there.point];
-        match weave.fitting(points) {
-            Some(weave) => others.min(1.0) * weave.swings(points[0].distance(points[1])),
-            None => (0.5 + INNERMOST) * others * band.wide,
-        }
+        let within = match weave.fitting(points) {
+            Some(weave) => others.min(1.0) * (weave.swings(points[0].distance(points[1])) + BRAIDED * wide),
+            None => 0.5 * others * wide,
+        };
+        // Lines held apart for their caps come back over the corners beneath.
+        within + others * (INNERMOST * wide + (wide - band.wide))
     })
     .collect()
 }
@@ -4266,6 +4533,12 @@ fn bands_of(node: NodeId, fan: &[FanEnd]) -> Vec<BandAt> {
             let woven = (repeats && asked > 0)
                 .then(|| weave.fitting([first.2.point, first.3.point]))
                 .flatten();
+            let tight = |(two, at): (&[&FanEnd], &[[f32; 2]])| {
+                let (a, b) = (&two[0].2, &two[1].2);
+                let capped = a.cap.is_some() || b.cap.is_some();
+                capped && (woven.is_some() || room_beside(a, b, 0.0) > at[1][1] - at[0][1])
+            };
+            let opens = band.windows(2).zip(at.windows(2)).any(tight);
             let middle = at[at.len() - 1].map(|at| 0.5 * (at + 0.5 * (last.2.tall - first.2.tall)));
             BandAt {
                 far: far_side(&first.3),
@@ -4276,6 +4549,7 @@ fn bands_of(node: NodeId, fan: &[FanEnd]) -> Vec<BandAt> {
                     .collect(),
                 lead: band.iter().map(|m| m.2.lead).fold(0.0, f32::max),
                 woven,
+                opens,
             }
         })
         .collect()
@@ -4332,6 +4606,76 @@ impl LineState {
         }
     }
 
+    /// Read the box round the ink of its start cap, `k` 0, or of its end
+    /// cap, once that is shaped: of all its glyphs, set in a row from 0
+    /// ([`place_at_point`]). An inking of a cap with letters whose shaping
+    /// is new.
+    fn read_cap(&mut self, k: usize, fonts: &mut FontSystemLease) {
+        let Some(run) = self.flows[k + 1].flow.as_ref().map(|f| &f.shaped) else {
+            self.cap_inks[k] = None;
+            return;
+        };
+        if self.cap_inks[k]
+            .as_ref()
+            .is_some_and(|(of, _)| Arc::ptr_eq(of, run))
+        {
+            return;
+        }
+        let inked = ring_inked(run, true, None, fonts);
+        let row = place_at_point(&inked, row_size(run) * 0.5);
+        let inks = row.glyphs.iter().filter_map(|g| glyph_ink(&inked, g));
+        let ink = inks.reduce(|a, b| {
+            let (from, to) = (a.origin.min(b.origin), a.max().max(b.max()));
+            Rect::new(from, to - from)
+        });
+        let ink = ink.filter(|ink| ink.size.min_element() > 0.0);
+        self.cap_inks[k] = Some((run.clone(), ink));
+    }
+
+    /// Where its caps stand along `curves`, each keeping from what lies at
+    /// its end of them what the body would without it ([`place_caps`]):
+    /// `ends`, and its gap. `None` for one that draws nothing. Cost:
+    /// [`place_caps`]'s.
+    fn caps_at(&self, curves: &[Curve], ends: [PathEnd<'_>; 2]) -> [Option<CapAt>; 2] {
+        let inks = [self.cap_ink(0), self.cap_ink(1)];
+        if inks == [None, None] {
+            return [None, None];
+        }
+        let Some(height) = self.flows[1..]
+            .iter()
+            .flat_map(|f| &f.flow)
+            .map(|f| f.shaped.line_height)
+            .reduce(f32::min)
+        else {
+            return [None, None];
+        };
+        let body = self.flows[0].flow.as_ref().zip(self.resolved.as_ref());
+        let beat = body.map_or(0.0, |(f, (r, _))| pattern_beat(&f.shaped, r.spacing));
+        let ways = [
+            curves.first().map(|c| c.derivative(0.0)),
+            curves.last().map(|c| c.derivative(1.0)),
+        ];
+        let caps = [0, 1].map(|k| {
+            let way = ways[k].and_then(Vec2::try_normalize).unwrap_or(Vec2::X);
+            Some(CapLay {
+                size: inks[k]?.size,
+                end: ends[k],
+                gap: self
+                    .end_air()
+                    .map_or_else(|| gap_and_ink(self).0, |air| air.at(way)),
+                beat,
+            })
+        });
+        place_caps(curves, 0.25 * height, caps)
+    }
+
+    /// The box round the ink of its start cap, `k` 0, or of its end cap, in
+    /// the row its glyphs are set in; `None` for no cap, or one that draws
+    /// nothing. O(1).
+    fn cap_ink(&self, k: usize) -> Option<Rect> {
+        self.cap_inks[k].as_ref().and_then(|(_, ink)| *ink)
+    }
+
     /// What a line of its body keeps clear, where that draws a letter.
     /// O(1).
     pub(crate) fn end_air(&self) -> Option<EndAir> {
@@ -4345,6 +4689,36 @@ impl LineState {
         let repeats = (self.resolved.as_ref()).is_some_and(|(r, _)| matches!(r.fit, FitMode::Repeat));
         repeats && self.end_air().is_some()
     }
+}
+
+/// What is left of a line's `way` and its openings between its caps, past
+/// `cuts` in from its start and its end, one that is not cut left as it is;
+/// measured by tables sampled for a text `height` tall. Cost: its tables.
+fn between_caps(
+    way: &(Vec<Curve>, Vec<Range<usize>>),
+    cuts: [Option<f32>; 2],
+    height: f32,
+) -> (Vec<Curve>, Vec<Range<usize>>) {
+    let mut way = way.clone();
+    if cuts == [None, None] {
+        return way;
+    }
+    for cut in cuts {
+        if let Some(cut) = cut {
+            let (before, left) = crate::flow::past(&way.0, cut, 0.25 * height);
+            let on = |k: usize| before.map_or(k + 1, |before| k.saturating_sub(before));
+            let openings = way.1.iter().map(|o| on(o.start)..on(o.end));
+            way = (left, openings.filter(|o| !o.is_empty()).collect());
+        }
+        way = geometry::run_back(&way.0, &way.1);
+    }
+    way
+}
+
+/// How wide and how tall the row is that [`place_at_point`] sets `run` in.
+/// O(its glyphs).
+fn row_size(run: &ShapedRun) -> Vec2 {
+    Vec2::new(run.glyphs.iter().map(|g| g.advance).sum(), run.line_height)
 }
 
 /// Whether a connector's or a link's body of `input`, resolved as

@@ -5,15 +5,17 @@
 //! steps between stay level.
 
 use glam::Vec2;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::document::element::DocKind;
 use crate::document::mutation::ops::{DocMutation, NodeOp};
 use crate::document::tests::writer_support::{request, single};
 use crate::flow::Rect;
+use crate::projection::layers::Layer;
 use crate::projection::state::LineState;
+use crate::projection::tests::band_cap_tests::{cap, glyphs, sharpest};
 use crate::projection::tests::fade_tests::evenly;
-use crate::projection::tests::hide_tests::{drawn, inks, left_out};
+use crate::projection::tests::hide_tests::{drawn, inks, left_out, runs};
 use crate::projection::tests::maps::{ident, kid, kids, load_map, node};
 use crate::projection::tests::side_by_side_tests::state;
 use crate::projection::tests::support::Projected;
@@ -58,14 +60,19 @@ fn boxes(places: &[Vec2], sizes: &[Vec2], framed: bool, to: &[u32]) -> Projected
             "sections": [], "position": [at.x, at.y], "min_size": [size.x, size.y], "links": links,
         });
         if framed {
-            own["frame"] = json!({"inset": FRAME, "rings": [{
-                "fit": "repeat", "size": 0.25, "color": "#30b082", "spans": [{"text": "\u{2500}"}],
-                "vertical": "\u{2502}", "corners": ["\u{256d}", "\u{256e}", "\u{256f}", "\u{2570}"],
-            }]});
+            own["frame"] = ring();
         }
         node(k + 1, (k > 0).then_some(k), own)
     });
     Projected::new(load_map(json!({ "nodes": steps.collect::<Vec<_>>() })))
+}
+
+/// The frame of a framed step.
+fn ring() -> Value {
+    json!({"inset": FRAME, "rings": [{
+        "fit": "repeat", "size": 0.25, "color": "#30b082", "spans": [{"text": "\u{2500}"}],
+        "vertical": "\u{2502}", "corners": ["\u{256d}", "\u{256e}", "\u{256f}", "\u{2570}"],
+    }]})
 }
 
 /// The links of the first step, in order.
@@ -631,19 +638,23 @@ fn test_projection_an_arch_moves_by_little_as_a_step_comes_near() {
     }
 }
 
-/// Steps of a row, `apart` from one another, each with its text, and the links
-/// `to` between them, from and to which, that read `text` and cross those beside
-/// them `crossings` times.
-fn banded(steps: u32, apart: f32, to: &[(u32, u32)], text: &str, crossings: u8) -> Projected {
+/// Steps of a row, `apart` from one another, each with its text and `framed` or
+/// not, and the links `to` between them, from and to which, each of them what
+/// `link` says.
+fn banded(steps: u32, apart: f32, framed: bool, to: &[(u32, u32)], link: &Value) -> Projected {
     let nodes = (1..=steps).map(|k| {
-        let links = to
-            .iter()
-            .filter(|(from, _)| *from == k)
-            .map(|(_, to)| json!({"to": to, "content": text, "size": 16.0, "crossings": crossings}));
-        let own = json!({
+        let links = to.iter().filter(|(from, _)| *from == k).map(|(_, to)| {
+            let mut link = link.clone();
+            link["to"] = json!(to);
+            link
+        });
+        let mut own = json!({
             "sections": [{"spans": [{"text": format!("step {k}")}]}], "min_size": [140.0, 52.0],
             "position": [(k - 1) as f32 * apart, 0.0], "links": links.collect::<Vec<_>>(),
         });
+        if framed {
+            own["frame"] = ring();
+        }
         node(k, (k > 1).then(|| k - 1), own)
     });
     Projected::new(load_map(json!({ "nodes": nodes.collect::<Vec<_>>() })))
@@ -652,9 +663,9 @@ fn banded(steps: u32, apart: f32, to: &[(u32, u32)], text: &str, crossings: u8) 
 /// Links between the same two steps, past one or two others, arch as one: each
 /// is the same arch beside its neighbor, bends one way but for three degrees,
 /// crosses none of the others, stays clear of every step it passes, all of its
-/// glyphs in view where the steps do not stand close, and starts and ends near its own two, whichever of them it
-/// is from. One that is to cross its neighbor does so along the arch, as clear
-/// of the steps.
+/// glyphs in view where the steps do not stand close, and starts and ends near
+/// its own two, whichever of them it is from. One that is to cross its neighbor
+/// does so along the arch, as clear of the steps.
 ///
 /// Controls: the lines beside the middle as those of any band (`path_beside`
 /// in `projection/geometry.rs`); a middle that arches as one alone does
@@ -664,7 +675,8 @@ fn banded(steps: u32, apart: f32, to: &[(u32, u32)], text: &str, crossings: u8) 
 /// fan has them (`arch_beside` there); no more height for the flanks (`FLANK`
 /// there); an innermost line as near the steps as a single one (`INNERMOST` in
 /// `projection/stages.rs`); a braid whose middle arches as one alone
-/// (`Weave::swings`), or that keeps the air of a level one (`band_middle` in
+/// (`Weave::swings`), or no higher than it swings in over its flanks (`BRAIDED`
+/// in `projection/stages.rs`), or that keeps the air of a level one (`band_middle` in
 /// `projection/stages.rs`); each line of a band taking a place of its own in
 /// the order of its side, so that in a tight row the next line there takes one
 /// of the band's (`placed` there).
@@ -702,7 +714,8 @@ fn test_projection_links_between_the_same_steps_arch_as_one() {
 /// as they are to cross, and no others.
 fn together(case: &str, apart: f32, to: &[(u32, u32)], (text, crossings): (&str, u8)) {
     let steps = to.iter().map(|(from, to)| *from.max(to)).max().expect("a link");
-    let p = banded(steps, apart, to, text, crossings);
+    let link = json!({"content": text, "size": 16.0, "crossings": crossings});
+    let p = banded(steps, apart, false, to, &link);
     // One over a band starts as far out as over a single line.
     let one = to.iter().all(|(a, b)| a.min(b) == &1 && *a.max(b) == steps);
     let most = if one { 80.0 } else { 135.0 };
@@ -740,6 +753,123 @@ fn together(case: &str, apart: f32, to: &[(u32, u32)], (text, crossings): (&str,
             ways.push((ends, way));
         }
     }
+}
+
+/// Caps take nothing from a band that arches: with them at one end of each line
+/// or at both, every glyph and every cap is in view, no cap meets another, and
+/// no line has a knee: it turns no more sharply than half as much again as the
+/// band does without, or than along a circle of `OPENING` units where it opens
+/// for its caps, as one of dots does.
+///
+/// Controls: caps where a level band would have them (`capped` left out of the
+/// gap in [`fan`](crate::projection::geometry::fan)); a band that stands no
+/// higher for the room of its caps, or only as much as it is wider for it
+/// (`caps` in `half_bands` of `projection/stages.rs`); and one that opens over a
+/// tenth of the way (`OPENING_REACH`).
+#[test]
+fn test_projection_a_band_with_caps_arches_as_one_without() {
+    const OPENING: f32 = 60.0;
+    let marks = "\u{2726} \u{b7} ";
+    for (text, crossings) in [(marks, 0), ("then it follows ", 0), ("\u{b7} ", 0), (marks, 1)] {
+        for to in [
+            &[(1, 3), (3, 1)][..],
+            &[(1, 3), (1, 3)],
+            &[(3, 1), (1, 3), (3, 1)],
+            &[(1, 4), (4, 1)],
+        ] {
+            for framed in [false, true] {
+                let bare = json!({"content": text, "size": 16.0, "crossings": crossings});
+                let lines = |link: &Value| {
+                    let steps = to.iter().map(|(from, to)| *from.max(to)).max().expect("a link");
+                    let p = banded(steps, 250.0, framed, to, link);
+                    let of = |k| kids(&p.doc, ident(&p.doc, k), DocKind::Link).into_iter();
+                    let ids: Vec<_> = (1..=steps)
+                        .flat_map(|k| of(k).map(move |id| (id, k == 1)))
+                        .collect();
+                    (p, ids)
+                };
+                let (p, ids) = lines(&bare);
+                let sharp = ids.iter().map(|id| sharpest(&way(&state(&p, id.0).path)));
+                let sharp = sharp.fold(0.0, f32::max);
+                for ends in [&["cap_start"][..], &["cap_start", "cap_end"]] {
+                    let mut link = bare.clone();
+                    for end in ends {
+                        link[*end] = json!({"spans": [{"text": "\u{25bc}"}]});
+                    }
+                    let (p, ids) = lines(&link);
+                    let case = format!("{text:?} {crossings} {to:?}, framed {framed}, {ends:?}");
+                    let mut caps: Vec<Rect> = Vec::new();
+                    for id in ids {
+                        let shown = runs(&p, id.0, Layer::Connections);
+                        let shown: usize = shown.iter().map(|run| inks(run).len()).sum();
+                        assert_eq!(shown, glyphs(&p, id.0).len(), "{case}: glyphs in view");
+                        let own: Vec<_> = (0..2).filter_map(|end| cap(&p, id, end)).collect();
+                        assert_eq!(own.len(), ends.len(), "{case}: caps");
+                        for cap in &own {
+                            let meet = caps.iter().find(|other| {
+                                let deep = cap.max().min(other.max()) - cap.origin.max(other.origin);
+                                deep.min_element() > 0.0
+                            });
+                            assert!(meet.is_none(), "{case}: {cap:?} in {meet:?}");
+                        }
+                        caps.extend(own);
+                        let line = state(&p, id.0);
+                        let opens = line
+                            .fans
+                            .iter()
+                            .any(|fan| fan.band.is_some_and(|band| band.open.is_some()));
+                        let way = way(&line.path);
+                        let turn = sharpest(&way);
+                        let most = (1.5 * sharp).max(if opens { 1.0 / OPENING } else { 0.0 });
+                        assert!(turn <= most, "{case}: turns by {turn}, without caps {sharp}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A link past a step that stands any way off the row shows all its glyphs: it
+/// goes round the step by as little as keeps the step from hiding one, so it
+/// bows also where its straight way would only pass too near. It opens and
+/// closes that bow without a jump, but for the one where it changes its half.
+/// Two links between the same steps show all of theirs too.
+///
+/// Control: a step asked for as the box it is, and not for what it hides
+/// (`Attach::clears`).
+#[test]
+fn test_projection_a_link_past_a_step_off_the_row_shows_all_its_glyphs() {
+    let mut faults = Vec::new();
+    for text in ["\u{2726} \u{b7} ", "then it follows "] {
+        for framed in [false, true] {
+            for to in [&[(1, 3)][..], &[(1, 3), (3, 1)]] {
+                let link = json!({"content": text, "size": 16.0});
+                let mut p = banded(3, 250.0, framed, to, &link);
+                let of = |k| kids(&p.doc, ident(&p.doc, k), DocKind::Link);
+                let ids = [of(1), of(3)].concat();
+                let case = format!("{text:?} {to:?}, framed {framed}");
+                let (mut was, mut jumps) = (None, Vec::new());
+                for half in -160..=160 {
+                    let y = 0.5 * half as f32;
+                    edit(&mut p, 2, NodeOp::SetPosition(Vec2::new(250.0, y)));
+                    let out: usize = ids.iter().map(|id| left_out(&p, *id)).sum();
+                    if half % 10 == 0 && out > 0 {
+                        faults.push(format!("{case}, {y} off: {out} glyphs out of view"));
+                    }
+                    let now = evenly(&way(&state(&p, ids[0]).path));
+                    let by = was
+                        .replace(now.clone())
+                        .map_or(0.0, |was: Vec<Vec2>| moved(&was, &now));
+                    if by > 4.0 {
+                        jumps.push((y, by));
+                    }
+                }
+                let one = matches!(jumps[..], [(y, _)] if y.abs() <= 2.0);
+                assert!(to.len() > 1 || one, "{case}: {jumps:?}");
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
 }
 
 /// Two links between the same two steps stay one arch, clear of the step they

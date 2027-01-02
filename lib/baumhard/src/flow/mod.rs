@@ -53,13 +53,13 @@ mod span;
 
 pub use curve::{chain_point, Curve};
 pub use outline::{offset, offset_keeping_corners, outline, ring_offset, Outline, Rect};
-/// The arc-length walk, for the projection's single-point questions — a
-/// label at a fraction of its curve, a voice's start at a fraction of its
-/// node's outline — answered by the walk placement itself uses.
-pub(crate) use path::ArcPath;
 /// A curve in its own frame, in `f64`: what a path's distances are
 /// measured on, its table's and the projection's samples' (#313, #356).
 pub(crate) use path::Local;
+/// The arc-length walk, for the projection's single-point questions — a
+/// label at a fraction of its curve, a voice's start at a fraction of its
+/// node's outline — answered by the walk placement itself uses.
+pub(crate) use path::{past, ArcPath};
 pub use path::{MAX_PATH_LENGTH, MAX_TABLE_SAMPLES};
 pub(crate) use place::clear::{place_ring_clear, placed_inks};
 /// The glyph steps a directional ring's one reshape charges, before its
@@ -132,7 +132,7 @@ pub(crate) use place::MOST_RING_SEARCH;
 /// there: what a connector and a link are laid with (#316).
 pub(crate) use place::{
     halves::letters::{EndAir, Reading},
-    pitch::{place_pitched_capped, place_trail, TrailEnd, TrailLay},
+    pitch::{pattern_beat, place_caps, place_pitched_capped, place_trail, CapAt, CapLay, TrailEnd, TrailLay},
     place_on_open_parted, Clearings, Trace,
 };
 /// The one reshape a placement along an open path may run past its

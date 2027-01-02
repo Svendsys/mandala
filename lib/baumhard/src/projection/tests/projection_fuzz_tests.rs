@@ -786,11 +786,12 @@ fn test_the_most_ring_glyphs_fill_the_inputs_share() {
 /// before it (`updated`, `laid_within`). The map is a ring of `🌸·` at a
 /// quarter of an ellipse 1,000 across, at the furthest whole `inset` the
 /// bound admits it (`edge`, found where the test runs; the emoji face is a
-/// compiled one), and 33 bare nodes, which seed the check's choices to a
-/// transaction whose first stage is `Ring::SetChannel`: a change of the
-/// ring's color channel, which keeps the map inside the bound and lays the
-/// ring again. The check projects it (one projected, none skipped, cut
-/// short or left). `LAID_AFTER` holds what the property itself recorded
+/// compiled one), and bare nodes, whose count seeds the check's choices. What
+/// a count leads to changes with every edit the check learns, so the test
+/// looks for it: the first count, of at most `COUNTS`, whose check changes
+/// the ring and lays it again. The check projects that map (one projected,
+/// none skipped, cut short or left), and no count's check fails.
+/// `LAID_AFTER` holds what the property itself recorded
 /// at its read after the check's last change — `updated`'s after-edit read
 /// of the transaction's commit or cancel, which lays the ring again too:
 /// a lay of the ring heavy enough that a quarter of the rate would refuse
@@ -798,15 +799,16 @@ fn test_the_most_ring_glyphs_fill_the_inputs_share() {
 ///
 /// Controls, run and seen red: with `updated`'s after-edit call alone at a
 /// quarter of the rate (reading four times the steps laid), the check
-/// fails, "a loaded map, step 0, stage 0 (Ring::SetChannel): a ring's lay
-/// took 131444 glyph steps, past the 46208 the bound allows its map"; with
-/// that call removed, and with `laid_within` returning the steps without
-/// calling the property, nothing is recorded after the change
-/// (`Some(0)`).
+/// fails at 26 bare nodes, "took 111788 glyph steps, past the 46208 its own
+/// bound allows it"; with that call removed, and with `laid_within` returning
+/// the steps without calling the property, "no after-edit read saw the ring
+/// laid again", every count's `Some(0)`.
 #[test]
 fn test_the_ring_an_edit_lays_again_is_held_to_its_work() {
     use crate::projection::tests::projection_fuzz::{projection_left, LAID_AFTER};
-    let map = |inset: f64| {
+    /// One in nine of the first 64 lays the ring again so.
+    const COUNTS: u64 = 256;
+    let map = |inset: f64, bare: u64| {
         let mut nodes = vec![json!({
             "id": 1,
             "position": [0.0, 0.0],
@@ -816,7 +818,7 @@ fn test_the_ring_an_edit_lays_again_is_held_to_its_work() {
         })];
         // The bare nodes set the arena's length the check's choices are
         // seeded by.
-        for id in 2..37 {
+        for id in 2..2 + bare {
             nodes.push(json!({"id": id, "position": [10.0, 10.0]}));
         }
         let text = serde_json::to_string(
@@ -825,28 +827,34 @@ fn test_the_ring_an_edit_lays_again_is_held_to_its_work() {
         .expect("the map serializes");
         crate::document::format::load(&text).expect("the map loads")
     };
-    let inset = edge(0.0, f64::from(EXTENT), |inset| within_bound(&map(inset)));
-    let doc = map(inset);
-    assert!(within_bound(&doc), "the map is inside the bound");
-    // The counts are this thread's: exactly what this check adds.
-    let ((projected, skipped, cut), left) = (projection_counts(), projection_left());
-    check_projects(&doc).unwrap_or_else(|why| panic!("the check: {why}"));
-    let ((projected_now, skipped_now, cut_now), left_now) = (projection_counts(), projection_left());
-    assert_eq!(
-        (
-            projected_now - projected,
-            skipped_now - skipped,
-            cut_now - cut,
-            left_now - left
-        ),
-        (1, 0, 0, 0),
-        "the map is projected through its edit"
-    );
-    let laid = LAID_AFTER.with(std::cell::Cell::get);
+    let inset = edge(0.0, f64::from(EXTENT), |inset| within_bound(&map(inset, 0)));
     let quarter = RING_STEPS_A_GLYPH / 4 * MOST_RING_GLYPHS + RING_SETUP_STEPS;
-    assert!(
-        laid.is_some_and(|steps| steps > quarter),
-        "the after-edit read saw {laid:?} steps of the ring laid again, not past a quarter of the rate, {quarter}"
+    let mut seen = Vec::new();
+    for bare in 0..COUNTS {
+        let doc = map(inset, bare);
+        assert!(within_bound(&doc), "the map is inside the bound");
+        // The counts are this thread's: exactly what this check adds.
+        let ((projected, skipped, cut), left) = (projection_counts(), projection_left());
+        check_projects(&doc).unwrap_or_else(|why| panic!("{bare} bare nodes: the check: {why}"));
+        let ((projected_now, skipped_now, cut_now), left_now) = (projection_counts(), projection_left());
+        let laid = LAID_AFTER.with(std::cell::Cell::get);
+        if laid.is_some_and(|steps| steps > quarter) {
+            assert_eq!(
+                (
+                    projected_now - projected,
+                    skipped_now - skipped,
+                    cut_now - cut,
+                    left_now - left
+                ),
+                (1, 0, 0, 0),
+                "the map is projected through its edit"
+            );
+            return;
+        }
+        seen.push(laid);
+    }
+    panic!(
+        "no after-edit read saw the ring laid again past a quarter of the rate, {quarter} steps: {seen:?}"
     );
 }
 

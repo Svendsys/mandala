@@ -331,6 +331,16 @@ pub struct PlacedRun {
     /// `flow/place/clear.rs`): what the ring takes besides its line height.
     /// 0 for every other placement.
     pub pushed: f32,
+    /// How far outside the curve it is laid along the middles of a
+    /// `repeat` ring's largest ornaments stand, whose inks stand on it:
+    /// `x`, half the width of the widest, over its left and right sides;
+    /// `y`, half the height of the tallest, over its top and bottom. Of all
+    /// its pattern's, not of those that come to a side; of a directional
+    /// ring, `x` of its vertical text's and `y` of its level one's. The line
+    /// through them is the one a path's end over a hole in the ring stands
+    /// on (ruling V1-B49.3). 0 for every other placement: a ring of letters
+    /// or of two lines has its glyphs' middles on its curve.
+    pub beads: Vec2,
 }
 
 /// How a frame's ring is laid, besides its fit (#291, rulings R32, R33,
@@ -2602,6 +2612,7 @@ impl PathWalk<'_> {
                 glyphs: laying.glyphs,
                 truncated,
                 pushed: 0.0,
+                beads: Vec2::ZERO,
             };
             return (run, placed);
         }
@@ -2909,6 +2920,7 @@ impl PathWalk<'_> {
                 glyphs,
                 truncated,
                 pushed: 0.0,
+                beads: Vec2::ZERO,
             },
         )
     }
@@ -3596,6 +3608,7 @@ pub(crate) fn too_long_to_lay(trace: Option<&mut Trace>, tables: usize) -> Place
         glyphs: Vec::new(),
         truncated: true,
         pushed: 0.0,
+        beads: Vec2::ZERO,
     }
 }
 
@@ -3710,7 +3723,8 @@ pub(crate) mod identity {
     }
 }
 
-/// Place `run` as one line centered on `center`: a far line's words.
+/// Place `run` as one line centered on `center`: a far line's
+/// words, or a cap's.
 /// Glyphs sit at their pen positions as shaped, the line as wide as its
 /// advances, all on one baseline; nothing is cut. A `center` that is
 /// not finite is read as the origin, so no position is `NaN`.
@@ -3735,6 +3749,7 @@ pub fn place_at_point(run: &ShapedRun, center: Vec2) -> PlacedRun {
         glyphs,
         truncated: run.glyphs.len() > MAX_PLACED_GLYPHS,
         pushed: 0.0,
+        beads: Vec2::ZERO,
     }
 }
 

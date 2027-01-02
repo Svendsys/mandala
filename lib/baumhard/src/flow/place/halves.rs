@@ -8451,6 +8451,7 @@ fn lay_halves(
                 glyphs: Vec::new(),
                 truncated: false,
                 pushed: 0.0,
+                beads: Vec2::ZERO,
             },
         )
     };
@@ -9092,6 +9093,7 @@ fn lay_halves(
         glyphs,
         truncated,
         pushed: 0.0,
+        beads: Vec2::ZERO,
     };
     Halved {
         run: Some(drawn),

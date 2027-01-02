@@ -1733,7 +1733,10 @@ element.
   own, whichever way the path runs (two marks the font sets touching
   keep a row's beat, as on a ring), its two end gaps among them, each
   measured to the boxes at its end (the frame's inks) or held as far out
-  as its junction's fan asks. The placed inks are measured: where an end
+  as its junction's fan asks. Where no ink of a frame is near, an end
+  goes in until its middle stands on the line through the middles of the
+  ring's largest beads (`PathEnd::stop`, `Projector::stop`, #386): over a
+  hole it sits in the ring as one more bead. The placed inks are measured: where an end
   gap is more than 0.0011 of a point off, or a gap between two inks more
   than a hundredth, as they can be round a tight bend or where a path
   folds back, the placement's trace, which only the crate reads, says so

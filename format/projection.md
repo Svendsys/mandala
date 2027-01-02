@@ -207,7 +207,10 @@ node to the node it leads to.
   to a nearer node does not run through that node where its own
   straight way would: it arches past it, as a link from the first step
   of a row to the third does, and the path to the step between stays
-  level. It leaves and arrives on one half, the one where its way lies
+  level. So it does too where that way would only pass so near the node
+  that one of its glyphs were left out, nearer than half their height and
+  the gap they keep from its frame, and by as little as shows them all.
+  It leaves and arrives on one half, the one where its way lies
   nearer the node's edge, or where there is little between them, as in
   an aligned row, over the row and to the right of a column, up to 55°
   from the side's normal. Between boxes that stand close, where the
@@ -233,7 +236,9 @@ node to the node it leads to.
   arch as one: each is an arch of its own beside its neighbor's, up to
   15° from it where it leaves, and the band stands as much higher as it
   is wide, so that its innermost passes the node as a path alone does;
-  a band that braids does so along the arch. The paths of a nest may
+  a band that braids does so along the arch, and stands a little higher.
+  One whose ends have caps takes the width that they need, and stands
+  higher still by what it opens for them, so that it hides no glyph. The paths of a nest may
   still cross where they leave the
   node by different sides, and where three or more skip ahead at once
   in a row whose steps stand on both hands of it. A way more than 20°
@@ -331,9 +336,18 @@ node to the node it leads to.
   line, a steep one a ladder. The gaps at its two ends are among them,
   each measured from its end glyph's ink to the nearest ink of the
   node's rings, or to its rectangle: the end glyph moves back past the
-  side's midpoint, through the rings and never into the rectangle, or
-  on, to keep it. Round a tight bend, at a sharp corner or where a path
-  folds back on itself, a gap between two inks may differ from the rest;
+  side's midpoint, or on, to keep it. Over a wide hole in a ring it goes
+  in no further than to stand centered on the line through the middles of
+  the largest beads of the outermost drawn ring — the tallest's along its
+  top and bottom, the widest's along its sides — and so sits in the ring
+  as one more of its beads. The ring does not yield: its beats stay where
+  they are. Of a ring of letters that line is the one its letters' middles
+  run on. Into the rectangle of a node that draws no ring it never goes.
+  As a node is dragged, the end of a path moves with the drag; only the
+  trail of a far one, which slides along the ring, may
+  step once from a bead to the ring's line, and back (#386, ruling
+  V1-B49.4). Round a tight bend, at a sharp corner or where a path folds
+  back on itself, a gap between two inks may differ from the rest;
   the glyphs then lie as evenly as was found. A `repeat` path whose text
   holds a letter holds [whole words](./schema.md#rings-of-letters),
   their letters evenly apart, a space's air left at either end; at an
@@ -376,8 +390,29 @@ node to the node it leads to.
   ([labels](#labels-on-words)), and stays open for a label another node
   hides.
 
-**Caps** are centered on the path's start (`cap_start`) and end
-(`cap_end`).
+**Caps** are the last glyphs of their line (ruling V1-B49.5), at its
+start (`cap_start`) and its end (`cap_end`), of a connector and a link
+alike. A cap stands where the path's end glyph would stand without it, by
+its own ink: it goes in until that keeps the path's gap to the nearest
+ink of the node's rings, or until its center stands on the outermost
+ring's own line, whichever comes first; at a node that draws no ring it
+keeps the gap to the rectangle. The body ends at it: between the two lies
+the gap that lies between the body's own glyphs, so `·` and `│` run up to
+the arrow's back and `✦` stands a step off, and no glyph of the body
+lies over the cap or past it. A body of another fit is laid between its
+caps, its `spacing` off them. Where paths share a side, their caps are
+held out to stand clear of each other as their end glyphs are. Lines side
+by side, and lines that cross, run by their bodies: how far apart they
+keep and how they wind about each other is the same with caps and
+without, and so is an end at which none of them has one. Only where one
+has a cap do they open, by as much as it needs beside its neighbors and
+no more: all of them together, each by one even bend over thirty times
+the length it moves over, or over what length there is; lines that cross,
+between their last crossing and the cap. Lines that run that far apart
+already do not move. The caps of such a band are held out alike, short of
+where its lines first cross. A path too short for a body keeps its caps; on one
+too short for two, each is centered on its own end of the path. A cap is
+drawn as written, never turned.
 
 **A label on a path** centers at `t`, a fraction of the path's length
 (held to `0..1`), moved `offset` along the path's normal there — positive
