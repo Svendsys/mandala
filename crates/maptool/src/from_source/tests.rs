@@ -7,7 +7,7 @@ use baumhard::arena::NodeId;
 use baumhard::document::element::DocElement;
 use baumhard::document::format::file as format;
 use baumhard::document::ids::{Document, NodeIdent};
-use baumhard::flow::chain_point;
+use baumhard::flow::{chain_point, Curve};
 use baumhard::font::fonts::{init, FontSystemLease};
 use baumhard::gfx_structs::run::RunShape;
 use baumhard::glam::Vec2;
@@ -154,7 +154,9 @@ fn reach(node: &Value) -> [f64; 4] {
 fn test_from_source_draws_what_any_reader_reads() {
     const TIE: &str =
         "Chive stands beside Damask from the first warm day of spring until the last of the roses is \
-                       cut, and the one keeps the greenfly off the leaves of the other; come \
+                       cut, and the one keeps the greenfly off the leaves of the other; through the dry \
+                       weeks of summer one can of water is enough for the two of them, for the leaves of the \
+                       rose shade the roots of the herb; come \
                        autumn both are cut to the ground, and the bed is dug over and left under straw until \
                        the first of them is up again";
     struct Beds;
@@ -291,7 +293,7 @@ fn test_from_source_lines_say_what_binds_two() {
     let mut files = package("seed", "pub(crate) mod inner;\npub mod bark;\nmod root;\n");
     files.push(file(
         "seed/src/inner.rs",
-        "pub struct Leaf { pub stem: std::collections::BTreeMap<std::path::PathBuf, Vec<std::rc::Rc<std::cell::RefCell<Stem>>>> }\npub struct Stem { width: u8 }\nimpl Stem { pub fn grow(&mut self) {} }\n",
+        "pub struct Leaf { pub stem: std::collections::BTreeMap<std::path::PathBuf, Vec<std::rc::Rc<std::cell::RefCell<std::option::Option<std::boxed::Box<Stem>>>>>> }\npub struct Stem { width: u8 }\nimpl Stem { pub fn grow(&mut self) {} }\n",
     ));
     files.push(file(
         "seed/src/bark.rs",
@@ -328,7 +330,7 @@ fn test_from_source_lines_say_what_binds_two() {
     assert!(held.contains(&"tool = \"2\""), "no comment is said: {held:?}");
     assert_eq!(
         links.iter().map(|link| link.trim()).collect::<Vec<_>>(),
-        ["stem: std::collections::BTreeMap<std::path::PathBuf, Vec<std::rc::Rc<std::cell::RefCell<Stem>>>>"]
+        ["stem: std::collections::BTreeMap<std::path::PathBuf, Vec<std::rc::Rc<std::cell::RefCell<std::option::Option<std::boxed::Box<Stem>>>>>>"]
     );
 }
 
@@ -532,9 +534,34 @@ fn test_from_source_lines_do_not_cross() {
     }
 }
 
+/// How much more sharply than a round over its ends the line `way` turns
+/// anywhere, over as far as one of its letters is high: a half round between
+/// two that go out the same way, whose ends' own headings are `outs`, and
+/// three quarters of one between two that go out across each other.
+fn sharpest(way: &[Curve], outs: [Vec2; 2], letter: f32) -> f32 {
+    const STEPS: usize = 400;
+    let points: Vec<Vec2> = (0..=STEPS)
+        .map(|at| chain_point(way, at as f32 / STEPS as f32).unwrap())
+        .collect();
+    let long: f32 = points.windows(2).map(|two| two[0].distance(two[1])).sum();
+    let over = points[STEPS] - points[0];
+    let wide = match outs[0] == outs[1] {
+        true => over.perp_dot(outs[0]).abs(),
+        false => over.length(),
+    };
+    let apart = (letter / long * STEPS as f32).ceil() as usize;
+    let heads: Vec<Vec2> = points.windows(2).map(|two| two[1] - two[0]).collect();
+    let turns = heads
+        .iter()
+        .zip(&heads[apart..])
+        .map(|(a, b)| a.angle_to(*b).abs());
+    turns.fold(0.0, f32::max) / (2.0 * apart as f32 * long / STEPS as f32 / wide)
+}
+
 /// A relation's line leaves and arrives square to the sides it runs between,
 /// and stands away from them over all of its way, however far one of the two
-/// lies behind the other.
+/// lies behind the other. It is one round gesture: nowhere does it turn much
+/// more sharply than a round over the same ends.
 #[test]
 fn test_from_source_relations_leave_square_to_their_sides() {
     let (mut seen, mut behind) = (0, 0);
@@ -553,13 +580,16 @@ fn test_from_source_relations_leave_square_to_their_sides() {
                 let way = projector.curve(id).unwrap();
                 let point = |share: f32| chain_point(way, share).unwrap();
                 let apart = (point(1.0) - point(0.0)).abs();
+                let outs = [0, 1].map(|end| match node["links"][0]["anchors"][end].as_str().unwrap() {
+                    "top" => -Vec2::Y,
+                    "right" => Vec2::X,
+                    "bottom" => Vec2::Y,
+                    _ => -Vec2::X,
+                });
+                let sharp = sharpest(way, outs, node["links"][0]["size"].as_f64().unwrap() as f32);
+                assert!(sharp < 2.2, "{at}: turns {sharp} times as sharply as a round");
                 for (end, (from, to)) in [(0.0, 0.01), (1.0, 0.99)].into_iter().enumerate() {
-                    let out = match node["links"][0]["anchors"][end].as_str().unwrap() {
-                        "top" => -Vec2::Y,
-                        "right" => Vec2::X,
-                        "bottom" => Vec2::Y,
-                        _ => -Vec2::X,
-                    };
+                    let out = outs[end];
                     let leaves = (point(to) - point(from)).normalize().dot(out);
                     assert!(leaves > 0.99, "{at}: end {end} leaves aslant, {leaves}");
                     let least = (1..100).map(|at| (point(at as f32 / 100.0) - point(from)).dot(out));

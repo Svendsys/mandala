@@ -10,6 +10,8 @@
 
 use std::f64::consts::TAU;
 
+use baumhard::flow::LINE_HEIGHT_FACTOR;
+
 /// A point, or a width and a height.
 pub type Pair = (f64, f64);
 
@@ -486,7 +488,8 @@ struct Stand {
 
 /// Bring each box of a round laid whose line says too little for its way
 /// nearer to what it hangs from: as far as it has to come, or as far as it
-/// touches nothing and no line crosses another for it.
+/// touches nothing and no line crosses another for it, or comes to run beside
+/// one for more than half its way.
 ///
 /// Cost: what [`lay`] has for one size, a dozen times at the most for each
 /// box that comes nearer.
@@ -557,10 +560,15 @@ pub fn nearer(root: Pair, petals: &[Petal], mut laid: Vec<LaidPetal>) -> Vec<Lai
                 && new.iter().enumerate().all(|(count, (to, stem, line))| {
                     let rest = new[..count].iter().map(|(.., line)| line);
                     let apart = |other: &usize| other != to && other != stem;
+                    // A short line may lie beside the start of a longer one all its way.
+                    let beside = |other: &Bow| {
+                        let along = |line| along_from(0, line, other);
+                        along(line) > along(&lines[*to]).max(6)
+                    };
                     !old()
                         .map(|other| &lines[other])
                         .chain(rest)
-                        .any(|other| cross(line, other))
+                        .any(|other| cross(line, other) || beside(other))
                         && !others()
                             .filter(apart)
                             .any(|other| line.over(&stands[other].hung.place, WIDE))
@@ -764,8 +772,13 @@ const CLOSE: f64 = 55.0;
 
 /// For how many of its points `one` runs along `other` once both have parted.
 fn along(one: &Bow, other: &Bow) -> usize {
+    along_from(8, one, other)
+}
+
+/// The same with all that `other` has `from` one of its points on.
+fn along_from(from: usize, one: &Bow, other: &Bow) -> usize {
     let beside = |point: &&Pair| {
-        other.points[8..]
+        other.points[from..]
             .windows(2)
             .any(|step| off(**point, step) < CLOSE)
     };
@@ -907,19 +920,117 @@ fn bow(points: [Pair; 4], arched: [Pair; 4]) -> Bow {
     }
 }
 
-/// The parts of the line from one place to another through two points, as the
-/// map draws it: square to both sides, and by each point along the line
-/// through those on either side of it.
-pub fn arc((a, out): (Pair, Pair), [c, d]: [Pair; 2], (b, back): (Pair, Pair)) -> [Bow; 3] {
+/// Where the turns of a line whose letters are `size` begin: the map draws
+/// it straight out of each end as far as two lines of its letters are high, or
+/// a quarter of the way between the ends where that is less.
+pub fn led(ends: [(Pair, Pair); 2], size: f64) -> [(Pair, Pair); 2] {
+    let [(a, _), (b, _)] = ends;
+    let lead = (2.0 * f64::from(LINE_HEIGHT_FACTOR) * size).min(0.25 * (b.0 - a.0).hypot(b.1 - a.1));
+    ends.map(|(at, out)| ((at.0 + out.0 * lead, at.1 + out.1 * lead), out))
+}
+
+/// The parts of the line from one place to another through `points`, as the
+/// map draws it where its turns begin at `led`: square to both sides, and by
+/// each point along the line through those on either side of it.
+pub fn arc(ends: [Pair; 2], led: [(Pair, Pair); 2], points: &[Pair]) -> Vec<Bow> {
+    let [(a, out), (b, back)] = led;
+    let all = [&[a], points, &[b]].concat();
+    let to = |from: usize, to: usize| (all[to].0 - all[from].0, all[to].1 - all[from].1);
+    let by = |at: usize, last: usize, next: usize| {
+        let way = to(last, next);
+        (all[at].0 + way.0 / 6.0, all[at].1 + way.1 / 6.0)
+    };
+    let end = all.len() - 1;
+    let part = |at: usize| {
+        let leave = match at {
+            0 => handle(a, out, to(0, 1), 0.0),
+            _ => by(at, at - 1, at + 1),
+        };
+        let arrive = match at + 1 == end {
+            true => handle(b, back, to(end, at), 0.0),
+            false => by(at + 1, at + 2, at),
+        };
+        [all[at], leave, arrive, all[at + 1]]
+    };
+    let straight = |from: Pair, to: Pair| [from, from, to, to];
+    let parts = [straight(ends[0], a)].into_iter().chain((0..end).map(part));
+    parts
+        .chain([straight(b, ends[1])])
+        .map(|part| bow(part, part))
+        .collect()
+}
+
+/// The points of a round way outside from where one end's turn begins to
+/// where the other's does, each a point and the way out, that goes at least as
+/// far out of each as `least`:
+/// half an ellipse between two that go out the same way, and three quarters
+/// of a round between two that go out across each other. An end that lies
+/// back runs level until it joins.
+pub fn about(ends: [(Pair, Pair); 2], least: [f64; 2]) -> Vec<Pair> {
+    let along = |way: Pair, out: Pair| way.0 * out.0 + way.1 * out.1;
     let to = |from: Pair, to: Pair| (to.0 - from.0, to.1 - from.1);
-    let by =
-        |at: Pair, last: Pair, next: Pair| (at.0 + (next.0 - last.0) / 6.0, at.1 + (next.1 - last.1) / 6.0);
-    [
-        [a, handle(a, out, to(a, c), 0.0), by(c, d, a), c],
-        [c, by(c, a, d), by(d, b, c), d],
-        [d, by(d, c, b), handle(b, back, to(b, d), 0.0), b],
-    ]
-    .map(|part| bow(part, part))
+    let go = |at: Pair, out: Pair, far: f64| (at.0 + out.0 * far, at.1 + out.1 * far);
+    let [(a, out), (b, back)] = ends;
+    let way = to(a, b);
+    // How far the turn at an end reaches, and where the way is farthest out,
+    // each with its heading there.
+    let (reach, stops) = if out == back {
+        let ahead = along(way, out);
+        let across = go(way, out, -ahead);
+        let wide = across.0.hypot(across.1);
+        let deep = least[0].max(ahead.max(0.0) + 0.46 * wide);
+        let heading = (across.0 / wide, across.1 / wide);
+        (
+            0.55 * wide,
+            vec![(go(go(a, out, deep), heading, wide / 2.0), heading)],
+        )
+    } else {
+        let chord = way.0.hypot(way.1);
+        let reach = 0.5 * chord;
+        // Neither of its sides is so short that the way is pinched there.
+        let deep = |least: f64, ahead: f64| least.max(reach + (0.7 * chord + ahead).max(0.0));
+        let low = go(go(a, out, deep(least[0], along(way, out))), back, reach);
+        let high = go(go(b, back, deep(least[1], -along(way, back))), out, reach);
+        (reach, vec![(low, back), (high, (-out.0, -out.1))])
+    };
+    // The points of an end's level run from where the turn begins, the legs
+    // of it longer the farther they are from there.
+    let level = |(at, out): (Pair, Pair), stop: Pair| {
+        let mut rest = along(to(at, stop), out) - reach;
+        let mut points = Vec::new();
+        if rest > 0.4 * reach {
+            points.push(go(at, out, rest));
+            let mut leg = 0.75 * reach;
+            while rest > 2.0 * leg {
+                rest -= leg;
+                leg *= 2.0;
+                points.push(go(at, out, rest));
+            }
+        }
+        points
+    };
+    let (first, last) = (
+        level(ends[0], stops[0].0),
+        level(ends[1], stops[stops.len() - 1].0),
+    );
+    let mut turns = vec![(first.first().copied().unwrap_or(a), out)];
+    turns.extend(&stops);
+    turns.push((last.first().copied().unwrap_or(b), (-back.0, -back.1)));
+    let mut points: Vec<Pair> = first.into_iter().rev().collect();
+    for turn in turns.windows(2) {
+        let [(from, leave), (stop, arrive)] = [turn[0], turn[1]];
+        let way = to(from, stop);
+        let (far, wide) = (along(way, leave), along(way, arrive));
+        let legs = (0.7 * (far + wide) / reach).round().max(2.0);
+        points.extend((1..legs as usize).map(|leg| {
+            let (sin, cos) = (leg as f64 / legs * std::f64::consts::FRAC_PI_2).sin_cos();
+            go(go(from, leave, far * sin), arrive, wide * (1.0 - cos))
+        }));
+        points.push(stop);
+    }
+    points.pop();
+    points.extend(last);
+    points
 }
 
 /// The names on the rim so far, and the last stretch of the line to each.
