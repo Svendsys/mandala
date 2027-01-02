@@ -24,6 +24,8 @@ of an issue, or cut corners to reduce amount of work.
 ### 2. Create the delegation plan
 What issues can run in parallel? What issues block other issues? Create a concrete plan that you can follow
 to ensure that workers are not stepping on each other's toes and the work ahead can go as smoothly as possible.
+Run at most two agents at a time, reviewers included, and finish what is nearly done before starting anything new: the
+budget is tight, and /delegate §7 says where it goes.
 
 ### 3. Begin delegating
 Use /delegate for each issue, and common sense to orchestrate things properly.
@@ -31,3 +33,29 @@ Use /delegate for each issue, and common sense to orchestrate things properly.
 ### 4. Follow up
 The /delegate skill already contains instructions for following up on each issue. But as overseer you will have many
 balls in the air. So use the best of your abilities to ensure that each issue is brought to completion, with strong QA.
+
+### 5. Look at it as an artist
+Mandala is not a utilitarian diagram tool. The aim is something deeply unique, expressive and artistic, made with good
+taste. The images in the README on `main` show the intended look and feel: glyphs that flow around shapes, with rhythm,
+color and air.
+- **Look at every change that can be seen**, in pictures drawn by the app, beside the README images. Passing tests and
+  even spacing are not enough. Ask what a painter or a typographer would: does it have rhythm, balance and room to
+  breathe, does it say something, is it beautiful?
+- **Never settle for the tidy, generic form.** A border is a pattern flowing all the way around its node, not a box with
+  corner pieces; a connector is a gesture between two nodes, not wiring.
+- **Bring the human ideas, not only fixes.** When something looks dull or awkward, sketch a few alternatives in the app
+  and show them, with your own pick and why.
+- **The human's eye decides.** Before and after pictures come before any merge that changes the look.
+
+### 6. Pass the torch
+Everything said in a long conversation is paid for again on every call, so a large set of issues is overseen by several
+sessions in turn, not by one. Hand over between batches: when the open PRs are merged, no agent is running, no worktree
+holds unpushed work, and nothing waits on an answer from the human. Do not hand over in the middle of a PR, since the
+agents and worktrees belong to the session that started them.
+- **Keep the state on GitHub, not in the conversation.** The parent issue has one comment titled "State of the epic",
+  edited in place: what is merged, the queue in order and why, open decisions, and links to every ruling. Update it at
+  each merge, so that a session that dies loses nothing.
+- **To hand over**, bring that comment up to date and give the human one line to start the next session with:
+  `/oversee <the parent issue>`.
+- **To take over**, read that comment first, then only the issues that are next. Ask the human before changing anything
+  it calls decided.
