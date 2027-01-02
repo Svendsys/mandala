@@ -335,8 +335,8 @@ elements: []
 
 - **Check before you drag.** A drag that starts on a node moves it (and its
   subtree; Alt alone, Shift with the selection), one on a selected path's
-  handle, a label or a portal end drags that, and one on empty canvas pans;
-  with Shift on empty canvas it is a rubber band. Each drag that edits the map
+  handle or a label drags that, and one on empty canvas pans; with Shift on
+  empty canvas it is a rubber band. Each drag that edits the map
   is one undo entry.
   `scene.hit_test X Y space=surface` tells you what is under a point.
 - **`input.click_node` needs the node on screen** (it clicks where a hand

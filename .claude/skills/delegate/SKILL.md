@@ -52,8 +52,8 @@ sub agents who were involved. If the PR has merge conflicts, personally resolve 
 ### 7. Keep the budget
 The project runs on a tight budget. Measured over 3,200 calls on this project, nearly half of the spending was agents
 writing their whole history to the prompt cache again after a pause of over five minutes, and an eighth was output. So:
-- **At most two agents at a time.** More share the machine's four cores, their builds take over five minutes, and every
-  one of them pays for its history again.
+- **At most three agents at a time, reviewers included.** More share the machine's four cores, their builds take over
+  five minutes, and every one of them pays for its history again.
 - **A short history.** Give a new agent a brief that stands on its own: the files, the rulings, what is settled. Resume
   an old one only for the review of its own PR, with all the findings in one message. For anything after that, start a
   new one.

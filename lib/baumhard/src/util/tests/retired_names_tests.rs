@@ -20,11 +20,6 @@ use std::path::{Path, PathBuf};
 
 use crate::util::doc_fixtures::repo_path;
 
-/// Whether Markdown is held to [`RETIRED`] too. The documents are
-/// rewritten for V1 by V1-E4 (#256), which turns this on; until then
-/// only the groups marked [`Group::in_markdown`] are looked for there.
-const HOLD_MARKDOWN: bool = false;
-
 /// Retired names that went for one reason and have one replacement.
 struct Group {
     /// The names, each matched as a whole token ([`names`]).
@@ -33,8 +28,6 @@ struct Group {
     reason: &'static str,
     /// What to write instead.
     instead: &'static str,
-    /// Held in Markdown already, before [`HOLD_MARKDOWN`] is on.
-    in_markdown: bool,
 }
 
 /// Every retired name, with its reason and its replacement.
@@ -43,7 +36,6 @@ const RETIRED: &[Group] = &[
         names: &["mindmap::"],
         reason: "the old model was a second source of truth beside the drawn tree",
         instead: "the `document::` module of baumhard",
-        in_markdown: true,
     },
     Group {
         names: &[
@@ -62,25 +54,21 @@ const RETIRED: &[Group] = &[
         ],
         reason: "the old model was a second source of truth beside the drawn tree",
         instead: "`Document`, its `Element`s and their style groups (`document::`)",
-        in_markdown: false,
     },
     Group {
         names: &[".mindmap.json"],
         reason: "V1 has one format, and no reader of the old one",
         instead: "a `.mandala.json` map",
-        in_markdown: false,
     },
     Group {
         names: &["unknown_keys", "MAX_UNKNOWN_KEYS"],
         reason: "a key the format does not have is refused, not carried through a save",
         instead: "the loader's named error",
-        in_markdown: false,
     },
     Group {
         names: &["parent_id", "derive_parent_id"],
         reason: "containment is the tree itself, not a field beside it",
         instead: "the element's parent in the arena",
-        in_markdown: false,
     },
     Group {
         names: &[
@@ -92,19 +80,16 @@ const RETIRED: &[Group] = &[
         ],
         reason: "a connector to the parent and a link between any two nodes are two concepts (D22)",
         instead: "a node's `connector`, or a `link` element",
-        in_markdown: false,
     },
     Group {
         names: &["cascade_rename", "fresh_child_id", "assign_dewey_ids"],
         reason: "an id is a number that never changes; it says nothing of the place in the tree",
         instead: "the element's stable id",
-        in_markdown: false,
     },
     Group {
         names: &["sync_node_from_tree"],
         reason: "an edit writes the document and the drawing follows; nothing is read back",
         instead: "`Document::apply`",
-        in_markdown: false,
     },
     Group {
         names: &[
@@ -126,7 +111,6 @@ const RETIRED: &[Group] = &[
         ],
         reason: "a mutation said twice what it reaches, and mixed an edit with a presentation",
         instead: "an edit (`edits`, `edit_bindings`) or a presentation; its selector says what it reaches",
-        in_markdown: false,
     },
     Group {
         names: &[
@@ -141,7 +125,6 @@ const RETIRED: &[Group] = &[
         ],
         reason: "a handler wrote the model behind the mutation's back, and a node named it by string",
         instead: "an edit handler that returns the edit (`edit_handlers`), fired by a verb",
-        in_markdown: false,
     },
     Group {
         names: &[
@@ -156,13 +139,11 @@ const RETIRED: &[Group] = &[
         ],
         reason: "a mutator AST had holes for the application to fill, which no map and no code did",
         instead: "the mutations themselves in the `MutatorNode`, or an edit handler (`edit_handlers`)",
-        in_markdown: false,
     },
     Group {
         names: &["RotateWhile"],
         reason: "it did nothing; it comes back when it is built (V2, #265)",
         instead: "`RepeatWhile`, or a presentation",
-        in_markdown: false,
     },
     Group {
         names: &[
@@ -175,7 +156,6 @@ const RETIRED: &[Group] = &[
         ],
         reason: "each edit wrote its own inverse and its own dirty flag, and could forget either",
         instead: "`Document::apply` or a transaction, which record the inverse and the revision",
-        in_markdown: false,
     },
     Group {
         names: &[
@@ -194,7 +174,6 @@ const RETIRED: &[Group] = &[
         ],
         reason: "a change is applied to the drawn tree in place; no tier is rebuilt",
         instead: "the projection, which re-derives what the changed elements feed",
-        in_markdown: false,
     },
     Group {
         names: &[
@@ -208,13 +187,11 @@ const RETIRED: &[Group] = &[
         ],
         reason: "each preview had its own side state, laid over the model by its own code",
         instead: "the one live transaction (D28), or a presentation",
-        in_markdown: false,
     },
     Group {
         names: &["apply_drag_delta", "ThrottledDrag"],
         reason: "a drag wrote the drawn tree and the model separately, and they could differ",
         instead: "the live transaction a drag holds until its release",
-        in_markdown: false,
     },
     Group {
         names: &[
@@ -229,7 +206,6 @@ const RETIRED: &[Group] = &[
         ],
         reason: "a line is one glyph pattern on a path, for a connector and a link alike",
         instead: "`SetPathAnchor`, `SetPathContent`, `SetPathCap`, `ResetPath`",
-        in_markdown: false,
     },
     Group {
         names: &[
@@ -240,7 +216,6 @@ const RETIRED: &[Group] = &[
         ],
         reason: "a label is an element of its own on a path",
         instead: "`SetLabelText`, `SetLabelPosition`",
-        in_markdown: false,
     },
     Group {
         names: &[
@@ -259,13 +234,11 @@ const RETIRED: &[Group] = &[
         ],
         reason: "a border is a frame of rings, each a text; there are no presets (D8)",
         instead: "the same Action with `Frame` for `Border` (`SetFrameField`, `CycleFrameContent`)",
-        in_markdown: false,
     },
     Group {
         names: &["range_kv"],
         reason: "a range of text is a selection, and has its own verb",
         instead: "`range`",
-        in_markdown: false,
     },
     Group {
         names: &[
@@ -285,7 +258,6 @@ const RETIRED: &[Group] = &[
             "a link has one form, a line; a far line's fading trails and words say what a marker did (B64)",
         instead: "`far: true` on a connector or a link, `defaults.far_beyond`, `ToggleFar`, \
                   `path far on|off|toggle`, `link <node> far`",
-        in_markdown: false,
     },
 ];
 
@@ -378,16 +350,11 @@ fn names(line: &str, token: &str) -> bool {
 
 /// Every retired name `files` (repo-relative path, text) says and may
 /// not, as the line a failure prints: where, the name, the reason and
-/// the replacement. `hold_markdown` is [`HOLD_MARKDOWN`], passed in so
-/// the control can read both settings.
-fn retired_names_in(files: &[(String, String)], hold_markdown: bool) -> Vec<String> {
+/// the replacement.
+fn retired_names_in(files: &[(String, String)]) -> Vec<String> {
     let mut found = Vec::new();
     for (relative, text) in files.iter().filter(|(relative, _)| relative != SELF) {
-        let markdown = relative.ends_with(".md");
         for group in RETIRED {
-            if markdown && !hold_markdown && !group.in_markdown {
-                continue;
-            }
             // Most files say no name of a group: look at the whole text
             // before looking at its lines.
             for name in group.names.iter().filter(|name| text.contains(**name)) {
@@ -417,9 +384,8 @@ fn planted(relative: &str, text: &str) -> Vec<(String, String)> {
 }
 
 /// **No file says a retired name** outside the tests that prove one is
-/// refused and the design history in `work_plans/`: Rust, shell, JSON,
-/// TOML, workflow and HTML files, and Markdown for the names already
-/// held there ([`HOLD_MARKDOWN`]).
+/// refused and the design history in `work_plans/`: Rust, Markdown,
+/// shell, JSON, TOML, workflow and HTML files.
 ///
 /// Preconditions: the walk read the repository (more than five hundred
 /// files, this one and one of each extension the issue names among
@@ -465,7 +431,7 @@ fn test_no_retired_concept_reappears() {
         }
     }
 
-    let found = retired_names_in(&files, HOLD_MARKDOWN);
+    let found = retired_names_in(&files);
     assert!(
         found.is_empty(),
         "{} retired name(s):\n  {}",
@@ -479,10 +445,10 @@ fn test_no_retired_concept_reappears() {
 /// of [`test_no_retired_concept_reappears`], and its boundary cases.
 #[test]
 fn test_a_planted_retired_name_is_reported_with_its_reason() {
-    let found = retired_names_in(
-        &planted("src/application/x.rs", "fn f() {}\nlet m = MindMap::new();\n"),
-        false,
-    );
+    let found = retired_names_in(&planted(
+        "src/application/x.rs",
+        "fn f() {}\nlet m = MindMap::new();\n",
+    ));
     assert_eq!(
         found,
         vec![
@@ -516,34 +482,26 @@ fn test_a_planted_retired_name_is_reported_with_its_reason() {
         ("\"id\": \"flower-layout\"", true),
         ("sunflower-layout", false),
     ] {
-        let found = retired_names_in(&planted("a.json", line), false);
+        let found = retired_names_in(&planted("a.json", line));
         assert_eq!(!found.is_empty(), says, "`{line}`: {found:?}");
     }
 
     // Every name of the list is found in every kind of file of the scope.
-    for file in ["a.rs", "a.sh", "a.json", ".github/workflows/a.yml"] {
+    for file in ["a.rs", "a.md", "a.sh", "a.json", ".github/workflows/a.yml"] {
         for name in RETIRED.iter().flat_map(|group| group.names) {
             assert_eq!(
-                retired_names_in(&planted(file, &format!("({name})")), false).len(),
+                retired_names_in(&planted(file, &format!("({name})"))).len(),
                 1,
                 "`{name}` in {file}"
             );
         }
     }
 
-    // Markdown: only what is held there already, until the switch is on.
-    let prose = planted("format/x.md", "a `portal` of `mindmap::loader`");
-    assert_eq!(retired_names_in(&prose, false).len(), 1, "`mindmap::` alone");
-    assert_eq!(retired_names_in(&prose, true).len(), 2, "both");
-
     // An allowance covers its own names in its own file, and no more.
     let (file, _, _) = REFUSAL_TESTS[1];
-    assert!(retired_names_in(&planted(file, "CustomMutation"), false).is_empty());
-    assert_eq!(retired_names_in(&planted(file, "MindMap"), false).len(), 1);
-    assert_eq!(
-        retired_names_in(&planted("src/x.rs", "CustomMutation"), false).len(),
-        1
-    );
+    assert!(retired_names_in(&planted(file, "CustomMutation")).is_empty());
+    assert_eq!(retired_names_in(&planted(file, "MindMap")).len(), 1);
+    assert_eq!(retired_names_in(&planted("src/x.rs", "CustomMutation")).len(), 1);
 }
 
 /// **No name of the list is a live name of the engine**: the glyph
