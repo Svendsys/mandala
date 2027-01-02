@@ -80,7 +80,8 @@ use crate::arena::NodeId;
 use crate::document::bounds::{clamp_canvas_coord, MAX_CANVAS_COORD};
 use crate::document::element::{DocElement, DocKind};
 use crate::document::ids::Document;
-use crate::document::mutation::ops::{DocMutation, DocMutatorTree, NodeOp};
+use crate::document::mutation::ops::{DocMutation, DocMutatorTree, NodeOp, PathOp};
+use crate::document::values::Anchor;
 use crate::engine::anchor::{in_tree_order, Anchors};
 use crate::engine::key::BranchKey;
 use crate::engine::mutator::Mutator;
@@ -1049,6 +1050,12 @@ fn laid_tree(tree: &mut [Member]) -> Vec<Footprint> {
 /// from the outermost. A drawn node whose parent is not drawn stays, the
 /// anchor of a tree of its own. Iterative.
 ///
+/// The line to each node it lays, from that node's parent, is freed: both
+/// its sides go to `auto`, so that they are chosen for where the nodes now
+/// stand (V1-B74.13 on #453). It is a walk of its own among the edit's, so
+/// one undo brings places and sides back together. No other line or link is
+/// written, and a line that is `auto` at both ends already is left out.
+///
 /// Cost: O(the subtrees) to lay them, and per tree once for each of the 2 ×
 /// [`MAX_SIDE_STEPS`] steps aside a look at the anchor's children; then per
 /// tree at most the [`probes`] × (2 × [`MAX_SIDE_STEPS`] + 1) tries. A try asks per node of the tree a query
@@ -1069,6 +1076,7 @@ pub fn cascade(doc: &Document, geometry: &dyn Geometry, nodes: &[NodeId]) -> Res
     }
     let mut clear = Clear::new(geometry, trees.iter().flat_map(|tree| &tree[1..]).map(|m| m.node));
     let mut planned: Vec<(NodeId, Vec2)> = Vec::new();
+    let mut lines: Vec<NodeId> = Vec::new();
     for mut tree in trees {
         let laid = laid_tree(&mut tree);
         let by = |laid: &Footprint, d: Vec2| laid.at(laid.rect.origin + d);
@@ -1101,9 +1109,34 @@ pub fn cascade(doc: &Document, geometry: &dyn Geometry, nodes: &[NodeId]) -> Res
                 member.node,
                 position_for(doc, member.node, member.drawn.rect, laid.rect.origin),
             ));
+            lines.extend(sided_line(doc, member.node));
         }
     }
-    Ok(positions(planned))
+    let mut walks = positions(planned);
+    walks.extend(freed(lines));
+    Ok(walks)
+}
+
+/// The line from `node` to its parent, where the map gives either end of
+/// it a side. O(the node's children).
+fn sided_line(doc: &Document, node: NodeId) -> Option<NodeId> {
+    doc.children(node).find(|&child| {
+        matches!(doc.get(child), Some(DocElement::Connector(line))
+            if line.path.anchors != (Anchor::Auto, Anchor::Auto))
+    })
+}
+
+/// The walk that sets both ends of each of `lines` to `auto`, if there is
+/// one. One walk for them all: each anchor is the line itself, and all take
+/// the same write.
+fn freed(lines: Vec<NodeId>) -> Option<(DocMutatorTree, Anchors)> {
+    (!lines.is_empty()).then(|| {
+        let free = Mutator::new(
+            DocMutation::Path(PathOp::SetAnchors(Anchor::Auto, Anchor::Auto)),
+            BranchKey::new(DocKind::Connector, 0),
+        );
+        (MutatorTree::new_with(free), Anchors::Nodes(lines))
+    })
 }
 
 /// A drawn node and what it takes up, with its drawn child nodes and what
