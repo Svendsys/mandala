@@ -55,7 +55,7 @@ const GROWN: f64 = 1.08;
 /// its words to end where its path does, up to three times as far; one that
 /// it opens further than this is too short, so that no line looks loose
 /// beside another.
-const OPENED: f64 = 0.06;
+const OPENED: f64 = 0.05;
 
 /// What the engine keeps between two letters one above the other, and a
 /// little, in shares of their size.
@@ -429,11 +429,14 @@ impl Cut {
         }
     }
 
-    /// What it says, with its air. A mark that it ends with has a space after
+    /// What it says, with its air, and without a comma at its end, which lies
+    /// so low that it would stand nearer a node than any letter, and off the
+    /// middle of its side. Another mark that it ends with has a space after
     /// it: without one the engine takes the mark for what parts two copies of
     /// the text, and draws it in none that stands alone.
     fn text(&self) -> String {
         let (air, says) = (" ".repeat(self.air), &self.source[..self.says]);
+        let says = says.trim_end_matches(',');
         let mark = self.air == 0 && says.ends_with(|end: char| !end.is_alphanumeric());
         format!("{air}{says}{}{air}", if mark { " " } else { "" })
     }
