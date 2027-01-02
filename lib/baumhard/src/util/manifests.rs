@@ -1483,7 +1483,7 @@ name = "test_bench"
     /// targets, so it declares what the app depends on where it runs, at
     /// the app's requirements and features: the root's plain, non-wasm and
     /// unix tables, less the generated `workspace-hack` (#254). For the
-    /// `from_source` target it declares what maptool reads Rust with,
+    /// `from_source` target it declares what maptool reads a repository with,
     /// at maptool's.
     #[test]
     fn test_the_fuzz_crate_depends_on_what_the_app_does() {
@@ -1509,11 +1509,13 @@ name = "test_bench"
             "precondition: the fuzzer's own"
         );
         let mut reader = specs(&read("crates/maptool/Cargo.toml"), &["dependencies"], &workspace);
-        reader.retain(|name, _| ["proc-macro2", "syn"].contains(&name.as_str()));
+        reader.retain(|name, _| ["proc-macro2", "syn", "toml_edit"].contains(&name.as_str()));
         for (name, spec) in &mut reader {
-            *spec = spec.replace("workspace=true", &format!("version={}", workspace[name]));
+            if spec.contains("workspace=true") {
+                *spec = spec.replace("workspace=true", &format!("version={}", workspace[name]));
+            }
         }
-        assert_eq!(reader.len(), 2, "precondition: maptool's manifest is read");
+        assert_eq!(reader.len(), 3, "precondition: maptool's manifest is read");
         app.extend(reader);
         assert_eq!(fuzz, app);
     }
@@ -1796,7 +1798,7 @@ name = "test_bench"
     const DECLARATIONS_PER_MANIFEST: [(&str, usize); 6] = [
         ("Cargo.toml", 30),
         ("crates/mandalactl/Cargo.toml", 9),
-        ("crates/maptool/Cargo.toml", 6),
+        ("crates/maptool/Cargo.toml", 7),
         ("lib/baumhard/Cargo.toml", 32),
         ("lib/guarded_file/Cargo.toml", 1),
         ("lib/mandala_derive/Cargo.toml", 3),
