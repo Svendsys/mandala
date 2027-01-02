@@ -99,7 +99,6 @@ that no span can be pinned to.
 - `Mandala Emoji`
 - `Mandala Ornaments`
 - `Mexican Ornaments`
-- `Norse`
 - `Noto Sans Devanagari`
 - `Noto Sans Egyptian Hieroglyphs`
 - `Noto Sans Hebrew`

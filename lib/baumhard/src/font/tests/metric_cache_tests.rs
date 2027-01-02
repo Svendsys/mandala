@@ -313,7 +313,7 @@ pub fn do_glyph_advance_distinct_per_face() {
         AppFont::PublicPixel,
         AppFont::MexicanOrnaments,
         AppFont::XTypewriter,
-        AppFont::Norse,
+        AppFont::Novem,
         AppFont::African,
     ];
     let widths: Vec<f32> = FACES.iter().map(|f| glyph_advance(Some(*f), 33.5, "M")).collect();

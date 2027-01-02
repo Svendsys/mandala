@@ -494,7 +494,7 @@ mod tests {
         assert!(native_only_refusal(&Action::RescanFonts, true).is_some());
         let replace = Action::ReplaceFontFamily {
             family: "Nope Sans".into(),
-            with: "Norse".into(),
+            with: "Novem".into(),
         };
         assert!(native_only_refusal(&replace, true).is_none());
     }

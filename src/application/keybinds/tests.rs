@@ -1863,7 +1863,7 @@ fn test_parametric_font_family_size_resolve() {
     let cfg = KeybindConfig {
         set_font_family: vec![ParametricBinding {
             combo: "F7".into(),
-            args: vec!["Norse".into()],
+            args: vec!["Novem".into()],
         }],
         set_font: vec![
             ParametricBinding {
@@ -1884,7 +1884,7 @@ fn test_parametric_font_family_size_resolve() {
     let resolved = cfg.resolve();
     assert_eq!(
         resolved.action_for_context(InputContext::Document, "f7", false, false, false),
-        Some(Action::SetFontFamily("Norse".into())),
+        Some(Action::SetFontFamily("Novem".into())),
     );
     assert_eq!(
         resolved.action_for_context(InputContext::Document, "f8", false, false, false),
@@ -2406,15 +2406,15 @@ fn sentinel_parametric_rows() -> Vec<(&'static str, &'static [&'static str], Act
         ),
         (
             "set_font_family",
-            &["Norse"],
-            Action::SetFontFamily("Norse".into()),
+            &["Novem"],
+            Action::SetFontFamily("Novem".into()),
         ),
         (
             "replace_font_family",
-            &["Nope Sans", "Norse"],
+            &["Nope Sans", "Novem"],
             Action::ReplaceFontFamily {
                 family: "Nope Sans".into(),
-                with: "Norse".into(),
+                with: "Novem".into(),
             },
         ),
         (

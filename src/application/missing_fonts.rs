@@ -504,10 +504,10 @@ mod tests {
             Some("1 font missing, drawn in Inter Variable: \"Evilz\"")
         );
         assert_eq!(replace_line(&missing).as_deref(), Some("font replace \"Evilz\" "));
-        let (answer, _) = line(&mut removed, "font replace \"Evilz\" Norse");
+        let (answer, _) = line(&mut removed, "font replace \"Evilz\" Novem");
         assert_eq!(
             answer,
-            Ok("font replace: \"Evilz\" is now Norse; no font is missing".to_string())
+            Ok("font replace: \"Evilz\" is now Novem; no font is missing".to_string())
         );
     }
 
@@ -569,27 +569,27 @@ mod tests {
         );
         let before = baumhard::document::format::save(doc.doc()).expect("saves");
         let depth = doc.doc().history().count();
-        let (answer, _) = line(&mut doc, "font replace \"Nope Sans\" Norse");
+        let (answer, _) = line(&mut doc, "font replace \"Nope Sans\" Novem");
         assert_eq!(
             answer,
             Ok(
-                "font replace: \"Nope Sans\" is now Norse; 1 font missing, drawn in Inter Variable: \
+                "font replace: \"Nope Sans\" is now Novem; 1 font missing, drawn in Inter Variable: \
                  \"Only Defined\""
                     .to_string()
             )
         );
-        let (answer, _) = line(&mut doc, "font replace \"Only Defined\" Norse");
+        let (answer, _) = line(&mut doc, "font replace \"Only Defined\" Novem");
         assert_eq!(
             answer,
-            Ok("font replace: \"Only Defined\" is now Norse; no font is missing".to_string())
+            Ok("font replace: \"Only Defined\" is now Novem; no font is missing".to_string())
         );
         assert_eq!(doc.doc().history().count(), depth + 2, "one undo entry each");
         let after = baumhard::document::format::save(doc.doc()).expect("saves");
         assert_eq!(
             after,
             before
-                .replace("\"Nope Sans\"", "\"Norse\"")
-                .replace("\"Only Defined\"", "\"Norse\"")
+                .replace("\"Nope Sans\"", "\"Novem\"")
+                .replace("\"Only Defined\"", "\"Novem\"")
         );
         assert_eq!(doc.font_notice(), None);
         let only = Some("1 font missing, drawn in Inter Variable: \"Only Defined\"");
@@ -615,7 +615,7 @@ mod tests {
         let mut doc = doc();
         on_open(&mut doc, false);
         let depth = doc.doc().history().count();
-        let (refused, _) = line(&mut doc, "font replace \"Public Pixel\" Norse");
+        let (refused, _) = line(&mut doc, "font replace \"Public Pixel\" Novem");
         assert_eq!(
             refused,
             Err("font replace: 'Public Pixel' is compiled in, not an installed family".to_string())
@@ -623,11 +623,11 @@ mod tests {
         let (refused, _) = line(&mut doc, "font replace \"Nope Sans\" \"\"");
         assert!(refused.is_err(), "{refused:?}");
         assert_eq!(doc.doc().history().count(), depth, "the refusals applied nothing");
-        let (answer, _) = line(&mut doc, "font replace \"Nope Sans\" Norse");
+        let (answer, _) = line(&mut doc, "font replace \"Nope Sans\" Novem");
         assert_eq!(
             answer,
             Ok(
-                "font replace: \"Nope Sans\" is now Norse; 1 font missing, drawn in Inter Variable: \
+                "font replace: \"Nope Sans\" is now Novem; 1 font missing, drawn in Inter Variable: \
                  \"Other Missing\""
                     .to_string()
             )
@@ -635,7 +635,7 @@ mod tests {
         assert_eq!(doc.doc().history().count(), depth + 1, "one undo entry");
         let saved = baumhard::document::format::save(doc.doc()).expect("saves");
         assert!(
-            !saved.contains("Nope Sans") && saved.matches("\"Norse\"").count() == 2,
+            !saved.contains("Nope Sans") && saved.matches("\"Novem\"").count() == 2,
             "{saved}"
         );
         let (answer, _) = line(&mut doc, "font replace \"Other Missing\" \"Galatia SIL\"");

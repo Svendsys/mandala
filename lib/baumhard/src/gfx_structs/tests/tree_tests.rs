@@ -21,7 +21,7 @@ use crate::engine::tree::Placement;
 use crate::engine::walker::walk_tree_from;
 use crate::font::fonts;
 use crate::font::fonts::AppFont::{
-    self, DenseLetters, EgyptienneZierinitialien, FasterOne, NorseBold, Novem, Pinewood, PublicPixel,
+    self, DenseLetters, EgyptienneZierinitialien, FasterOne, Novem, Pinewood, PublicPixel, XTypewriterBold,
 };
 use crate::gfx_structs::area::{
     DeltaGlyphArea, GlyphArea, GlyphAreaCommand, GlyphAreaCommandType, GlyphAreaField,
@@ -1783,7 +1783,7 @@ pub fn do_complex_tree_mutation() {
                 vec![
                     GfxMutation::area_command(GlyphAreaCommand::SetRegionFont(
                         Range::new(0, 1),
-                        AppFont::Norse,
+                        AppFont::Novem,
                     )),
                     GfxMutation::area_command(GlyphAreaCommand::GrowFont(10.0)),
                     GfxMutation::area_command(GlyphAreaCommand::NudgeDown(100.0)),
@@ -1806,7 +1806,7 @@ pub fn do_complex_tree_mutation() {
             .hard_get(Range::new(0, 1))
             .font
             .unwrap(),
-        AppFont::Norse
+        AppFont::Novem
     );
 
     assert_eq!(
@@ -1824,7 +1824,7 @@ pub fn do_complex_tree_mutation() {
             .hard_get(Range::new(0, 1))
             .font
             .unwrap(),
-        AppFont::Norse
+        AppFont::Novem
     );
 
     assert_eq!(
@@ -1842,7 +1842,7 @@ pub fn do_complex_tree_mutation() {
             .hard_get(Range::new(0, 1))
             .font
             .unwrap(),
-        AppFont::Norse
+        AppFont::Novem
     );
     assert_eq!(
         aaa.get().glyph_area().unwrap().position,
@@ -1859,7 +1859,7 @@ pub fn do_complex_tree_mutation() {
             .hard_get(Range::new(0, 1))
             .font
             .unwrap(),
-        AppFont::Norse
+        AppFont::Novem
     );
 
     assert_eq!(
@@ -1878,7 +1878,7 @@ pub fn do_complex_tree_mutation() {
             .hard_get(Range::new(0, 1))
             .font
             .unwrap(),
-        AppFont::Norse
+        AppFont::Novem
     );
 
     assert_eq!(
@@ -2077,7 +2077,7 @@ pub fn do_simple_tree_mutation() {
         .insert_child(
             mutator_root,
             GfxMutator::new(
-                GfxMutation::area_delta(make_mutator(Some(NorseBold), None, Vec2::new(-1.0, -5.0))),
+                GfxMutation::area_delta(make_mutator(Some(XTypewriterBold), None, Vec2::new(-1.0, -5.0))),
                 2,
             ),
             Placement::Last,
@@ -2152,7 +2152,7 @@ pub fn do_simple_tree_mutation() {
             GlyphAreaField::position(69.0, 65.0),
             GlyphAreaField::ColorFontRegions(ColorFontRegions::new_from(vec![ColorFontRegion::new(
                 Range::new(0, 1),
-                Some(NorseBold),
+                Some(XTypewriterBold),
                 None,
             )])),
         ],

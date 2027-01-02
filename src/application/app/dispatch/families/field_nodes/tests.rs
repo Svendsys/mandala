@@ -1368,7 +1368,7 @@ fn test_the_missing_font_notice_follows_edits_undo_and_redo() {
     assert_eq!(doc.font_notice(), Some(both), "a new family missing shows again");
     let replace = Action::ReplaceFontFamily {
         family: "Nope Sans".into(),
-        with: "Norse".into(),
+        with: "Novem".into(),
     };
     assert_eq!(run(&replace, &mut doc), DispatchOutcome::Handled);
     let one = "1 font missing, drawn in Inter Variable: \"public pixel\" (did you mean \"Public Pixel\"?)";

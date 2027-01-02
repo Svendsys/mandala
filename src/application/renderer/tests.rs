@@ -681,7 +681,7 @@ fn test_sampled_row_regions_split_and_clamp_to_the_shown_width() {
         .collect::<Vec<_>>()
     };
 
-    // `▸ ` + `Norse` + `  ` + `Aa` + `    a family`, all shown.
+    // `▸ ` + `Novem` + `  ` + `Aa` + `    a family`, all shown.
     assert_eq!(
         spans_of(9, 2, 23, Some(c)),
         vec![(0, 9, Some(d)), (9, 11, Some(c)), (11, 23, Some(d))]
@@ -705,14 +705,14 @@ fn test_sampled_row_regions_split_and_clamp_to_the_shown_width() {
 }
 
 /// `measure_max_glyph_advance` measures in the face it is given: the wider
-/// of `M` and `|` in Norse, whose letters are narrower than the default
+/// of `M` and `|` in RC Rocket, whose letters are narrower than the default
 /// face's. The expectation is the wider of the two's own advances, read
 /// one at a time.
 #[test]
 fn test_measure_max_glyph_advance_measures_in_the_given_face() {
     use baumhard::font::metric_cache::glyph_advance_with;
     baumhard::font::fonts::init();
-    let (size, face) = (18.0, Some(AppFont::Norse));
+    let (size, face) = (18.0, Some(AppFont::RCRocketRegular));
     let mut fs = baumhard::font::fonts::acquire_font_system_write("renderer::tests (face advance)");
     let [wide, narrow] = ["M", "|"].map(|letter| {
         let advance = glyph_advance_with(&mut fs, face, size, letter);
