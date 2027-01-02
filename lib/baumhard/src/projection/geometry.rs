@@ -1221,37 +1221,47 @@ const AMONG: f32 = 0.5;
 const ASLANT: f32 = 2.0;
 /// How many times the places of a side are found anew from how its paths leave
 /// the outline at the last ones.
-const PLACED: usize = 4;
+const PLACED: usize = 5;
+/// How often the way along the side between two paths is halved to where they
+/// clear each other.
+const STEPPED: usize = 10;
+/// How many steps the hold takes each time towards where the paths fit a side
+/// too short for them.
+const HELD: usize = 3;
+/// The least two paths part as they are held out, as a share of what those of
+/// their side do in the mean.
+const PARTS: f32 = 0.25;
 /// How short of room a side is, as a share, whose lines part evenly.
 const EVENLY: f32 = 0.5;
 
 /// The side of a node that several paths leave, each from a place of its own.
 pub(crate) struct Shared<'a> {
+    starts: &'a [Start],
     rim: &'a Rim<'a>,
     run: Run,
     /// Where one path alone there starts, and the side's normal.
     point: Vec2,
     normal: Vec2,
-    /// Their places, in order.
+    /// Their places, in order, and the turns from the side's normal that they
+    /// leave them in.
     pub(crate) places: Vec<Place>,
-    /// How far each starts and runs from the one before ([`Start::apart`]).
-    apart: Vec<[f32; 2]>,
-    /// What share of the room they need the side is too short by, and what
-    /// share of it lies past the side's corners.
-    short: f32,
-    past: f32,
+    pub(crate) turns: Vec<f32>,
+    /// How far out all of them are held, where the side is too short for them.
+    pub(crate) held: f32,
 }
 
 impl<'a> Shared<'a> {
     /// The side of `rim` whose middle is `point` and whose normal is `normal`,
     /// for paths of `starts`, in order, each of which leaves in the turn
     /// `leaves` says where the outline turns so. They start [`AIRY`] apart
-    /// where the side holds that between its corners, closer where it does not,
-    /// and where not even that fits as close as it leaves them; evenly about its
-    /// middle, or as far as the side has room with the one there that goes
-    /// straight ahead ([`Start::weight`]). O(the starts).
+    /// where the side holds that between its corners, closer where it does not;
+    /// evenly about its middle, or as far as the side has room with the one
+    /// there that goes straight ahead ([`Start::weight`]). Where they do not
+    /// fit even as close as they clear each other, they part the more evenly
+    /// and are all held out as far as lets them fit, each two as far apart
+    /// there as they need. O(the starts).
     pub(crate) fn new(
-        starts: &[Start],
+        starts: &'a [Start],
         rim: &'a Rim<'a>,
         (point, normal): (Vec2, Vec2),
         free: [f32; 2],
@@ -1260,68 +1270,147 @@ impl<'a> Shared<'a> {
         let apart: Vec<[f32; 2]> = starts.windows(2).map(|two| two[0].apart(&two[1])).collect();
         let widest = apart.iter().map(|apart| apart[0]).fold(0.0, f32::max);
         let run = rim.run(point, normal, free);
-        let off = (point - run.from).dot(normal);
+        let [before, after] = run.room;
         let all: f32 = starts.iter().map(Start::weight).sum();
         let mut side = Shared {
+            starts,
             rim,
             run,
             point,
             normal,
             places: vec![Place::default(); starts.len()],
-            apart,
-            short: 0.0,
-            past: 0.0,
+            turns: Vec::new(),
+            held: 0.0,
         };
+        let last = starts.len() - 1;
+        // What a path's turn comes to where the side's paths part evenly about
+        // `mean`, as far as `even` says.
+        let parted = |k: usize, normal: f32, [even, mean]: [f32; 2]| {
+            let (turn, to) = (leaves(k, normal), starts[k].to);
+            let evenly = mean + (2.0 * k as f32 / last as f32 - 1.0) * SPLAY_CAP;
+            let evenly = evenly.clamp(to.min(0.0) - PAST_WAY, to.max(0.0) + PAST_WAY);
+            turn + even * (evenly - turn)
+        };
+        let mut parts = [0.0; 2];
         for _ in 0..PLACED {
-            // How far apart two start to clear each other across their way.
-            let aslant = |k: usize| {
-                let turn = |k: usize| leaves(k, side.places[k].normal) - side.places[k].normal;
-                let across = (0.5 * (turn(k) + turn(k + 1))).cos();
-                across.max(ASLANT.recip()).recip()
-            };
-            let pairs = side.apart.iter().enumerate();
-            let least: Vec<f32> = pairs
-                .map(|(k, apart)| apart[0].max(apart[1] * aslant(k)))
-                .collect();
-            let airy = least
-                .iter()
-                .zip(&side.apart)
-                .map(|(least, apart)| least.max(AIRY * apart[0]));
-            let airy: Vec<f32> = airy.collect();
-            let [need, wants] = [&least, &airy].map(|all| all.iter().sum::<f32>());
+            let turn = |k: usize, normal: f32| parted(k, normal, parts);
+            side.turns = side.turned(turn);
+            let least = side.gaps(0.0, &apart, turn);
+            let need: f32 = least.iter().sum();
+            let room = before + after;
+            let short = (1.0 - room / need).max(0.0);
+            let airy = least.iter().zip(&apart);
+            let airy: Vec<f32> = airy.map(|(gap, apart)| gap.max(AIRY * apart[0])).collect();
+            let wants: f32 = airy.iter().sum();
             let air = ((side.run.side - widest - need) / (wants - need)).clamp(0.0, 1.0);
             let air = if air.is_finite() { air } else { 0.0 };
-            let takes = need + air * (wants - need);
-            let [before, after] = side.run.room;
-            let fits = if takes > before + after {
-                (before + after) / takes
+            let (gaps, takes) = if short > 0.0 {
+                let part: f32 = (0..last)
+                    .map(|k| side.parts(side.turns[k + 1] - side.turns[k]))
+                    .sum();
+                let mut gaps = least;
+                let mut takes = side.gaps(side.held, &apart, turn).iter().sum::<f32>();
+                for _ in 0..HELD {
+                    side.held = (side.held + (takes - room) / part).max(0.0);
+                    gaps = side.gaps(side.held, &apart, turn);
+                    takes = gaps.iter().sum();
+                }
+                // What the last step leaves over, all of them share.
+                gaps.iter_mut().for_each(|gap| *gap *= room / takes);
+                (gaps, room)
             } else {
-                1.0
+                side.held = 0.0;
+                let gaps = least.iter().zip(&airy);
+                let gaps = gaps.map(|(least, airy)| least + air * (airy - least));
+                (gaps.collect(), (need + air * (wants - need)).min(room))
             };
-            side.short = 1.0 - fits;
-            side.past = 1.0 - (side.run.side / (fits * takes)).min(1.0);
-            let mut along = vec![-0.5 * fits * takes; starts.len()];
-            for k in 1..starts.len() {
-                along[k] = along[k - 1] + fits * (least[k - 1] + air * (airy[k - 1] - least[k - 1]));
+            let mut along = vec![-0.5 * takes; starts.len()];
+            for (k, gap) in gaps.iter().enumerate() {
+                along[k + 1] = along[k] + gap;
             }
-            let mean = along
-                .iter()
-                .zip(starts)
-                .map(|(along, start)| along * start.weight());
-            let half = 0.5 * fits * takes;
-            let slide = (-mean.sum::<f32>() / all).max(half - before).min(after - half);
-            for (k, start) in starts.iter().enumerate() {
-                let (_, turned) = side.stand(along[k] + slide, 0.0);
-                let off = off + start.off(leaves(k, turned) - turned);
-                side.places[k] = Place {
-                    at: side.stand(along[k] + slide, off).0,
-                    normal: turned,
-                    along: along[k] + slide,
-                    off,
-                };
+            let mean = (along.iter().zip(starts)).map(|(along, start)| along * start.weight());
+            let slide = -mean.sum::<f32>() / all;
+            let slide = slide.max(0.5 * takes - before).min(after - 0.5 * takes);
+            for (k, &along) in along.iter().enumerate() {
+                side.places[k] = side.place(k, along + slide, turn).0;
             }
+            // How short the side is, as a share of what its paths need, or what
+            // share of that lies past its corners.
+            let crowded = short.max(1.0 - (side.run.side / takes).min(1.0));
+            let places = side.places.iter().enumerate();
+            let sum: f32 = places.map(|(k, place)| leaves(k, place.normal)).sum();
+            let mean = sum / starts.len() as f32;
+            parts = [
+                smoothstep((0.0, EVENLY), crowded),
+                mean.clamp(SPLAY_CAP - ARCH_CAP, ARCH_CAP - SPLAY_CAP),
+            ];
+        }
+        side.turns = side.turned(|k, normal| parted(k, normal, parts));
+        for k in 0..=last {
+            side.places[k] = side.place(k, side.places[k].along, |k, _| side.turns[k]).0;
         }
         side
+    }
+
+    /// The turns the paths leave in from where they start, in order, where
+    /// `turn` is that of the one in a place from an outline that turns so.
+    fn turned(&self, turn: impl Fn(usize, f32) -> f32) -> Vec<f32> {
+        let places = self.places.iter().enumerate();
+        let mut turns: Vec<f32> = places.map(|(k, place)| turn(k, place.normal)).collect();
+        in_order(&mut turns);
+        turns
+    }
+
+    /// Where the path in place `k` starts `along` the side: its first glyph as
+    /// far off the outline as that of one that leaves along its normal; and the
+    /// turn it leaves in, as `turn` has it. O(1).
+    fn place(&self, k: usize, along: f32, turn: impl Fn(usize, f32) -> f32) -> (Place, f32) {
+        let (_, normal) = self.stand(along, 0.0);
+        let turn = turn(k, normal);
+        let off = (self.point - self.run.from).dot(self.normal);
+        let off = off + self.starts[k].off(turn - normal);
+        let place = Place {
+            at: self.stand(along, off).0,
+            normal,
+            along,
+            off,
+        };
+        (place, turn)
+    }
+
+    /// How far two neighbors whose turns are `turn` apart part as they go, as a
+    /// share of the way.
+    fn parts(&self, turn: f32) -> f32 {
+        let fan = (self.turns[self.turns.len() - 1] - self.turns[0]) / (self.turns.len() - 1) as f32;
+        (2.0 * (0.5 * turn).sin()).max((PARTS * fan).max(0.01))
+    }
+
+    /// How far apart along the side each two neighbors start, about the middle
+    /// between their places so far, so that they clear each other by `apart`
+    /// ([`Start::apart`]) where both are held out by `held` and leave in the
+    /// turns that `turn` says. O(the paths).
+    fn gaps(&self, held: f32, apart: &[[f32; 2]], turn: impl Fn(usize, f32) -> f32 + Copy) -> Vec<f32> {
+        let gap = |(k, apart): (usize, &[f32; 2])| {
+            let middle = 0.5 * (self.places[k].along + self.places[k + 1].along);
+            let clear = |gap: f32| {
+                let (one, from) = self.place(k, middle - 0.5 * gap, turn);
+                let (two, to) = self.place(k + 1, middle + 0.5 * gap, turn);
+                let way = Vec2::from_angle(0.5 * (from + to)).rotate(self.normal);
+                let owes = apart.map(|apart| apart - held * self.parts(to - from));
+                let by = two.at - one.at;
+                by.length() >= owes[0] && by.dot(way.perp()) >= owes[1]
+            };
+            let (mut low, mut high) = (0.0, ASLANT * apart[0].max(apart[1]));
+            for _ in 0..STEPPED {
+                let mid = 0.5 * (low + high);
+                match clear(mid) {
+                    true => high = mid,
+                    false => low = mid,
+                }
+            }
+            high
+        };
+        apart.iter().enumerate().map(gap).collect()
     }
 
     /// Where one starts `along` the side from its middle and `off` it, from
@@ -1337,41 +1426,6 @@ impl<'a> Shared<'a> {
     pub(crate) fn strand(&self, k: usize, aside: f32) -> Vec2 {
         let Place { along, off, .. } = self.places[k];
         self.stand(along + aside, off).0
-    }
-
-    /// Puts the turns of the paths from the side's normal in order, each of
-    /// which goes the way of `ways`, and says how far out all of them are held
-    /// where the side is too short for them: there they part the more evenly,
-    /// the shorter it is, and each as far as that leaves two too near. O(the
-    /// paths).
-    pub(crate) fn part(&self, turns: &mut [f32], ways: &[f32]) -> f32 {
-        in_order(turns);
-        let crowded = self.short.max(self.past);
-        if crowded <= 0.0 {
-            return 0.0;
-        }
-        let last = (turns.len() - 1) as f32;
-        let mean = turns.iter().sum::<f32>() / turns.len() as f32;
-        let mean = mean.clamp(SPLAY_CAP - ARCH_CAP, ARCH_CAP - SPLAY_CAP);
-        let even = smoothstep((0.0, EVENLY), crowded);
-        for (k, (turn, way)) in turns.iter_mut().zip(ways).enumerate() {
-            let evenly = mean + (2.0 * k as f32 / last - 1.0) * SPLAY_CAP;
-            let to = evenly.clamp(way.min(0.0) - PAST_WAY, way.max(0.0) + PAST_WAY);
-            *turn += even * (to - *turn);
-        }
-        in_order(turns);
-        // Two that leave as one never part, however far they are held.
-        let fan = (turns[turns.len() - 1] - turns[0]) / last;
-        let pairs = turns.windows(2).zip(self.places.windows(2)).zip(&self.apart);
-        pairs.fold(0.0, |most: f32, ((turns, places), apart)| {
-            let across = Vec2::from_angle(0.5 * (turns[0] + turns[1]))
-                .rotate(self.normal)
-                .perp();
-            let by = places[1].at - places[0].at;
-            let lacks = (apart[0] - by.length()).max(apart[1] - by.dot(across));
-            let parts = 2.0 * (0.5 * (turns[1] - turns[0])).sin();
-            most.max(lacks.clamp(0.0, 2.0 * self.short * apart[0]) / parts.max(fan).max(0.01))
-        })
     }
 }
 

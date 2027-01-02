@@ -2372,7 +2372,11 @@ impl Projector {
         let rim = self.rim(node);
         let shared = match (&rim, fan.first()) {
             (Some(rim), Some(m)) if groups.len() > 1 => {
-                let leaves = |k: usize, normal: f32| ray(&fan[groups[k].start], normal);
+                let leaves = |k: usize, normal: f32| {
+                    let m = &fan[groups[k].start];
+                    let turn = ray(m, normal);
+                    arch(m).map_or(turn, |arch| arch.leaves(turn))
+                };
                 Some(geometry::Shared::new(
                     &starts,
                     rim,
@@ -2417,25 +2421,17 @@ impl Projector {
             .collect();
         let mut out = 0.0;
         if let Some(side) = &shared {
-            let mut rays: Vec<f32> = (groups.iter().zip(&side.places))
-                .map(|(group, place)| {
-                    let (m, member) = (&fan[group.start], &members[group.start]);
-                    let turn = member.arched(ray(m, place.normal));
-                    member.fixed.unwrap_or(turn)
-                })
-                .collect();
-            let ways: Vec<f32> = groups.iter().map(|group| toward(&fan[group.start])).collect();
-            let hold = side.part(&mut rays, &ways);
             let room = |m: &FanEnd| {
                 let most = 0.25 * m.2.point.distance(m.3.point);
                 room(m, 0.0).map_or(most, |room| most.min(room))
             };
-            out = fan.iter().map(room).fold(hold, f32::min);
-            for (group, ray) in groups.iter().zip(&rays) {
+            out = fan.iter().map(room).fold(side.held, f32::min);
+            for (group, turn) in groups.iter().zip(&side.turns) {
+                let ray = members[group.start].fixed.unwrap_or(*turn);
                 let middle = 0.5 * (turns[group.start].0 + turns[group.end - 1].0);
                 for (m, (turn, hold)) in fan[group.clone()].iter().zip(&mut turns[group.clone()]) {
                     (*turn, *hold) = match parted(m) {
-                        true => (*ray, [out; 2]),
+                        true => (ray, [out; 2]),
                         false => (*turn + ray - middle, hold.map(|hold| hold + out)),
                     };
                 }
