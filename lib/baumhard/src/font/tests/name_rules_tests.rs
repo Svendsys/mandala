@@ -59,9 +59,9 @@ fn test_decode_name_record_utf16_be_ascii() {
 /// Decoding through the encoding tag gives the clean string with no
 /// interior NULs.
 pub fn do_decode_name_record_utf16_be_ascii() {
-    let bytes = utf16_be("Norse Bold");
+    let bytes = utf16_be("Copper Bold");
     assert_eq!(bytes[0], 0x00);
-    assert_eq!(decode_name_record(&bytes, NameEncoding::Utf16Be), "Norse Bold");
+    assert_eq!(decode_name_record(&bytes, NameEncoding::Utf16Be), "Copper Bold");
 }
 
 #[test]
@@ -206,7 +206,7 @@ pub fn do_camel_case_rejects_unusable_names() {
     assert_eq!(camel_case("1234"), None);
     assert_eq!(camel_case("12 34"), None);
     assert!(!is_usable_font_name("日本語"));
-    assert!(is_usable_font_name("Norse"));
+    assert!(is_usable_font_name("Copper"));
 }
 
 #[test]
@@ -327,8 +327,8 @@ fn test_family_key_groups_container_pairs() {
 
 /// Font hosts ship one face as both `.ttf` and `.otf` with different
 /// random suffixes. The stem prefix up to the first `-`, lowercased,
-/// is what brings the pair together — and what keeps `Norse` and
-/// `NorseBold` apart, since the style is part of the stem prefix
+/// is what brings the pair together — and what keeps `Copper` and
+/// `CopperBold` apart, since the style is part of the stem prefix
 /// there rather than after the dash.
 ///
 /// The last pair is the key's blind spot, and the reason
@@ -340,7 +340,7 @@ pub fn do_family_key_groups_container_pairs() {
     assert_eq!(family_key("AmberLeaf-z8R1a"), "amberleaf");
     assert_eq!(family_key("Pinecone-OVyJo"), "pinecone");
     assert_eq!(family_key("PineCone-ZVgOl"), "pinecone");
-    assert_ne!(family_key("Norse-KaWl"), family_key("NorseBold-2Kge"));
+    assert_ne!(family_key("Copper-KaWl"), family_key("CopperBold-2Kge"));
     assert_eq!(family_key("Novem"), "novem");
     assert_eq!(
         family_key("NotoSerifTibetan-Bold"),
@@ -356,9 +356,9 @@ pub fn do_family_key_groups_container_pairs() {
 fn scrambled_sample() -> Vec<FontCandidate> {
     vec![
         candidate("tin-drum-font/TinDrum-WYdO.ttf", Some("Tin Drum")),
-        candidate("norse-font/NorseBold-2Kge.otf", Some("Norse Bold")),
+        candidate("copper-font/CopperBold-2Kge.otf", Some("Copper Bold")),
         candidate("amber-leaf-font/AmberLeaf-jELql.otf", Some("Amber Leaf")),
-        candidate("norse-font/Norse-KaWl.otf", Some("Norse")),
+        candidate("copper-font/Copper-KaWl.otf", Some("Copper")),
         candidate("amber-leaf-font/AmberLeaf-z8R1a.ttf", Some("Amber Leaf")),
     ]
 }
@@ -377,7 +377,7 @@ fn test_select_font_variants_sorts_by_variant_name() {
 pub fn do_select_font_variants_sorts_by_variant_name() {
     let selection = select_font_variants(scrambled_sample());
     let names: Vec<&str> = selection.fonts.iter().map(|font| font.variant.as_str()).collect();
-    assert_eq!(names, ["AmberLeaf", "Norse", "NorseBold", "TinDrum"]);
+    assert_eq!(names, ["AmberLeaf", "Copper", "CopperBold", "TinDrum"]);
 }
 
 #[test]

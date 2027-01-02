@@ -1140,17 +1140,17 @@ fn test_a_font_replaced_during_an_animated_edit_is_gone_from_the_map_and_the_edi
         let running = result(init, json!({"id": 1, "cmd": "query.animations"}));
         assert_eq!(running["moving"], true, "precondition: the edit runs");
         let replaced = if by_action {
-            let action = json!({"ReplaceFontFamily": {"family": "Nope Sans", "with": "Norse"}});
+            let action = json!({"ReplaceFontFamily": {"family": "Nope Sans", "with": "Novem"}});
             ipc(init, json!({"id": 1, "cmd": "act.action", "action": action}))
         } else {
-            console(init, "font replace \"Nope Sans\" Norse")
+            console(init, "font replace \"Nope Sans\" Novem")
         };
         assert_eq!(replaced["ok"], true, "{replaced}");
         let saved = document_mut(init).save_json().expect("saves");
         assert_eq!(
             (
                 saved.matches("Nope Sans").count(),
-                saved.matches("\"Norse\"").count()
+                saved.matches("\"Novem\"").count()
             ),
             (0, 2),
             "by action: {by_action}: {saved}"

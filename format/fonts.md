@@ -99,7 +99,6 @@ that no span can be pinned to.
 - `Mandala Emoji`
 - `Mandala Ornaments`
 - `Mexican Ornaments`
-- `Norse`
 - `Noto Sans Devanagari`
 - `Noto Sans Egyptian Hieroglyphs`
 - `Noto Sans Hebrew`
@@ -332,7 +331,9 @@ licenses cannot share one font file, which is why there are two ornament
 faces. Each face's `info.txt` and `misc/` record its source and license. An
 `info.txt` whose `license:` line is a label and no named license quotes
 the terms and their source on a `terms:` line, which
-`font/tests/license_tests.rs` holds every bundled face to.
+`font/tests/license_tests.rs` holds every bundled face to. `./build.sh` ships
+each face's `info.txt` and `misc/*.txt` in `font-licenses/<face>/`, beside the
+native binary and in `dist/`, and the same test holds that step to it.
 
 ### Between installed faces
 
