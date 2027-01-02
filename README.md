@@ -158,8 +158,9 @@ turns the same loop into a short captioned GIF for a human to review;
   the `.mandala.json` loader and saver, the projector and its glyph
   layers. Most interesting logic lives here.
 - [`crates/maptool/`](crates/maptool/) — CLI for `.mandala.json` files,
-  a client of the document: `show`, `grep`, `export`, `verify` and
-  `apply` (`maptool --help`).
+  a client of the document: `show`, `grep`, `export`, `verify`,
+  `apply` and `from-source`, which draws a repository as a map
+  (`maptool --help`).
 - [`crates/mandalactl/`](crates/mandalactl/) — CLI client for a running
   app's `--ipc` socket (see "Driving the app from a terminal").
 - [`lib/guarded_file/`](lib/guarded_file/) — the one writer of a file at

@@ -1591,7 +1591,10 @@ name = "maptool"
 version = "0.1.0"
 dependencies = [
  "baumhard",
+ "proc-macro2",
  "regex",
+ "serde_json",
+ "syn 3.0.9",
  "workspace-hack",
 ]
 

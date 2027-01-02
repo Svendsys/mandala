@@ -28,7 +28,8 @@
 //! `apply` changes it the one way a document changes — an
 //! [`EditRequest`](baumhard::document::writer::EditRequest) handed to
 //! [`Document::apply`] — and writes it with [`Document::save_json`] and
-//! [`file::write`].
+//! [`file::write`]. `from-source` reads no map: it draws one from a
+//! checked-out repository's source, and writes it the same way.
 //!
 //! Exit status: `0` when the verb did its work, `1` when it could not (a
 //! map that does not load, no match, a command that failed, a write that
@@ -47,6 +48,7 @@ use regex::{Regex, RegexBuilder};
 
 mod apply;
 mod export;
+mod from_source;
 mod grep;
 mod map;
 mod show;
@@ -55,9 +57,11 @@ mod verify;
 /// What `maptool --help` prints, and what follows a usage error.
 const USAGE: &str = "\
 Usage: maptool <command> <map.mandala.json> [args...]
+       maptool from-source <directory> -o <map.mandala.json>
 
-Every command reads the map the way the app does; a map the app would
-refuse is refused with the loader's message, naming its JSON path.
+Every command but from-source reads the map the way the app does; a map
+the app would refuse is refused with the loader's message, naming its
+JSON path.
 
 Commands:
   show <map>                    Print the node tree, one line per node,
@@ -153,7 +157,35 @@ Commands:
                                 limit; what it writes on stderr is
                                 passed on. No matching section exits 1,
                                 and so does a command that fails, before
-                                anything is written.";
+                                anything is written.
+  from-source <directory> -o <map> [--nodes <n>]
+                                Draw the repository checked out at
+                                <directory> as a map, and write it to
+                                <map>, replacing what is there. The root
+                                is the repository; around it stand its
+                                packages (of a repository that is one
+                                package, its modules), around those their
+                                modules, and outermost its types and
+                                functions. Each line to one of those is
+                                its own source, each ring the names of
+                                functions and types, and a dotted line
+                                says that one type uses or implements
+                                another. Rust is the one language read.
+                                The map has at most <n> nodes, from 10
+                                to 400, 120 unless told, spent on what
+                                weighs most; stdout says how much was
+                                drawn, how much was left out, and which
+                                files were skipped and why. Read are the
+                                files that git tracks, and git must be
+                                installed: a directory that is no git
+                                checkout is refused. Tests, benches,
+                                examples, build scripts, generated and
+                                vendored code are left out. A link is
+                                not followed, and a file larger than 2
+                                MiB, or that does not parse, is skipped;
+                                more than 128 MiB of source is refused.
+                                Nothing of the repository is run. The
+                                same source gives the same map.";
 
 /// Why a run did not succeed: the exit status and the message for it.
 #[derive(Debug)]
@@ -211,6 +243,7 @@ fn run(args: &[String]) -> Result<String, CliError> {
             Ok(out)
         }
         "export" => export(rest),
+        "from-source" => from_source(rest),
         "verify" => {
             let [map] = positional::<1>("verify", rest, &[])?.0;
             let doc = read(map)?;
@@ -320,6 +353,48 @@ fn export(args: &[String]) -> Result<String, CliError> {
         .map(|_| String::new())
         .map_err(|refusal| failed("export", refusal)),
     }
+}
+
+/// `from-source <directory> -o <map> [--nodes <n>]`.
+fn from_source(args: &[String]) -> Result<String, CliError> {
+    let usage = |message: String| CliError::Usage(format!("from-source: {message}"));
+    let (mut directory, mut out, mut nodes) = (None, None, from_source::NODES);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-o" => {
+                out = Some(
+                    args.next()
+                        .ok_or_else(|| usage("-o needs the <map> to write".into()))?,
+                )
+            }
+            "--nodes" => {
+                let range = from_source::MIN_NODES..=from_source::MAX_NODES;
+                let count = args
+                    .next()
+                    .and_then(|count| count.parse().ok())
+                    .filter(|count| range.contains(count));
+                nodes = count.ok_or_else(|| {
+                    usage(format!(
+                        "--nodes needs a number from {} to {}",
+                        range.start(),
+                        range.end()
+                    ))
+                })?;
+            }
+            flag if flag.starts_with('-') => return Err(usage(format!("unknown flag: {flag}"))),
+            _ if directory.is_none() => directory = Some(arg),
+            _ => return Err(usage(format!("one <directory> at a time, found another: {arg}"))),
+        }
+    }
+    let directory =
+        Path::new(directory.ok_or_else(|| usage("expected the <directory> of a checkout".into()))?);
+    let out = out.ok_or_else(|| usage("expected -o <map>, the map to write".into()))?;
+    file::write_target(out).map_err(CliError::Failed)?;
+    let (map, account) = from_source::from_source(directory, nodes)
+        .map_err(|why| CliError::Failed(format!("from-source: {}: {why}", tilde_path(directory))))?;
+    file::write(out, &map).map_err(CliError::Failed)?;
+    Ok(format!("{}: {account}", tilde_path(Path::new(out))))
 }
 
 /// A refusal of the guarded writer as `verb`'s failure, home folded.

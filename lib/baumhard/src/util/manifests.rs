@@ -1787,7 +1787,7 @@ name = "test_bench"
     const DECLARATIONS_PER_MANIFEST: [(&str, usize); 6] = [
         ("Cargo.toml", 30),
         ("crates/mandalactl/Cargo.toml", 9),
-        ("crates/maptool/Cargo.toml", 3),
+        ("crates/maptool/Cargo.toml", 6),
         ("lib/baumhard/Cargo.toml", 32),
         ("lib/guarded_file/Cargo.toml", 1),
         ("lib/mandala_derive/Cargo.toml", 3),

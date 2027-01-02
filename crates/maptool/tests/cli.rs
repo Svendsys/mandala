@@ -879,10 +879,10 @@ fn test_apply_refuses_no_match_and_bad_command_lines() {
 
 // --- the command line -------------------------------------------------
 
-/// `--help` lists exactly the five verbs, each at the start of its line,
+/// `--help` lists exactly the six verbs, each at the start of its line,
 /// and `convert` — deleted with the old format — is an unknown command.
 #[test]
-fn test_help_lists_exactly_the_five_verbs() {
+fn test_help_lists_exactly_the_six_verbs() {
     let run = maptool(&["--help"]);
     assert_eq!(run.status, 0);
     let verbs: Vec<&str> = run
@@ -892,7 +892,10 @@ fn test_help_lists_exactly_the_five_verbs() {
         .filter(|line| !line.starts_with(' '))
         .filter_map(|line| line.split(' ').next())
         .collect();
-    assert_eq!(verbs, ["show", "grep", "export", "verify", "apply"]);
+    assert_eq!(
+        verbs,
+        ["show", "grep", "export", "verify", "apply", "from-source"]
+    );
     // What the help owes a user of `apply` (amendment E1.1): how to match
     // regardless of case, that matching is per line, and that a command
     // is not time-bounded. Each sentence is whole in the help.
@@ -918,4 +921,60 @@ fn test_help_lists_exactly_the_five_verbs() {
     let run = maptool(&[]);
     assert_eq!(run.status, 2);
     assert!(run.stderr.contains("maptool: missing command"), "{}", run.stderr);
+}
+
+// --- from-source ------------------------------------------------------
+
+/// A checkout becomes a map that `verify` finds nothing wrong with, and
+/// stdout says what is on it.
+#[test]
+fn test_from_source_writes_a_map_that_verifies_clean() {
+    let dir = TempDir::new("maptool-from-source");
+    let source = dir.join("seed");
+    std::fs::create_dir_all(source.join("src")).unwrap();
+    std::fs::write(source.join("Cargo.toml"), "[package]\nname = \"seed\"\n").unwrap();
+    std::fs::write(
+        source.join("src/lib.rs"),
+        "pub struct Root;\nimpl Root { pub fn reach(&self) {} }\npub mod leaf { pub struct Vein; }\n",
+    )
+    .unwrap();
+    for args in [["init", "-q"], ["add", "-A"]] {
+        assert!(Command::new("git")
+            .args(args)
+            .current_dir(&source)
+            .status()
+            .unwrap()
+            .success());
+    }
+    let map = dir.join("seed.mandala.json");
+    let run = maptool(&["from-source", arg(&source), "-o", arg(&map)]);
+    assert_eq!((run.status, run.stderr.as_str()), (0, ""));
+    assert!(
+        run.stdout.contains("2 of 2 types drawn, 0 left out\n"),
+        "{}",
+        run.stdout
+    );
+    let run = maptool(&["verify", arg(&map)]);
+    assert_eq!(run.status, 0);
+    assert!(!run.stdout.contains("warning"), "{}", run.stdout);
+}
+
+/// A command line it cannot run exits 2, a directory that is no checkout
+/// 1, and neither writes a map.
+#[test]
+fn test_from_source_refusals_write_nothing() {
+    let dir = TempDir::new("maptool-from-source");
+    let (bare, map) = (arg(dir.path()).to_string(), dir.join("out.mandala.json"));
+    for (args, status, why) in [
+        (vec!["-o", arg(&map)], 2, "<directory>"),
+        (vec![&bare], 2, "-o"),
+        (vec![&bare, "-o", arg(&map), "--nodes", "9"], 2, "from 10 to 400"),
+        (vec![&bare, "-o", arg(&map), "--node"], 2, "--node"),
+        (vec![&bare, "-o", arg(&map)], 1, "not a git checkout"),
+    ] {
+        let run = maptool(&[&["from-source"], args.as_slice()].concat());
+        assert_eq!(run.status, status, "{args:?}: {}", run.stderr);
+        assert!(run.stderr.contains(why), "{args:?}: {}", run.stderr);
+        assert!(!map.exists(), "{args:?} wrote a map");
+    }
 }
