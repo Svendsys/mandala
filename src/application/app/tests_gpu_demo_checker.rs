@@ -722,6 +722,11 @@ fn drawn_paths(doc: &Document) -> (Vec<DrawnPath>, Frames, f32) {
             }
         }
     }
+    for p in paths.iter_mut().filter(|p| p.words) {
+        for inks in [&mut p.inks, &mut p.drawn] {
+            along(&p.curves, inks);
+        }
+    }
     for (line, end, ink) in caps {
         let Some(p) = lines.iter().position(|&l| l == line).map(|at| &mut paths[at]) else {
             continue;
@@ -762,6 +767,25 @@ fn drawn_paths(doc: &Document) -> (Vec<DrawnPath>, Frames, f32) {
         stack.extend(doc.children(id));
     }
     (paths, frames, zoom)
+}
+
+/// `inks`, listed along the path `curves` from its start to its end, each
+/// where the path comes nearest its middle. A line of words lists its
+/// letters as its text reads, which runs against the path wherever the
+/// path runs leftward (`format/schema.md`, "A connector reads stretch by
+/// stretch"), one stretch or all of it.
+fn along(curves: &[baumhard::flow::Curve], inks: &mut [Ink]) {
+    const STEPS: usize = 256;
+    let way: Vec<Vec2> = curves
+        .iter()
+        .flat_map(|c| (0..=STEPS).map(move |s| c.point(s as f32 / STEPS as f32)))
+        .collect();
+    inks.sort_by_cached_key(|ink| {
+        (0..way.len()).min_by(|&a, &b| {
+            let from = |at: usize| way[at].distance_squared(ink.center());
+            from(a).total_cmp(&from(b))
+        })
+    });
 }
 
 /// The box round `inks`.
@@ -985,6 +1009,8 @@ struct End {
 /// at 3, red on (j). On cords' and braids' lines that cross: opened for
 /// each other nowhere (`Wave::opens`), red on (h); with their letters laid
 /// 16 units low (`InkLay::cluster`), red on (g) at the fanned ends too.
+/// With the letters of a line of words left as its text lists them (`along`
+/// gone), red on (a) and (g) at mandala's lines that run leftward.
 #[test]
 fn test_maps_hold_the_connector_rules() {
     /// The furthest a curve turns from its side's normal, in degrees (#450).
