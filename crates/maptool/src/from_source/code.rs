@@ -16,8 +16,9 @@ use baumhard::document::ids::{Document, NodeIdent};
 use baumhard::document::mutation::compose::replace_spans;
 use baumhard::document::values::FontSize;
 use baumhard::document::writer::{ChangeSource, EditRequest};
-use baumhard::flow::{chain_point, Curve, PlacedGlyph, LINE_HEIGHT_FACTOR};
-use baumhard::font::fonts::{init, FontSystemLease};
+use baumhard::flow::{chain_point, Curve, PlacedGlyph, ShapedRun, LINE_HEIGHT_FACTOR};
+use baumhard::font::fonts::{glyph_outline_ink, init, FontSystemLease};
+use baumhard::font::{LayoutGlyph, SwashCache};
 use baumhard::gfx_structs::run::RunShape;
 use baumhard::glam::Vec2;
 use baumhard::projection::{GlyphLayers, Projector};
@@ -45,6 +46,17 @@ pub const LEAST: f64 = 0.75;
 const STEP: f64 = 1.08;
 const SCALES: (f64, f64) = (0.78, 1.27);
 const NEAR: f64 = 1.012;
+
+/// How much further apart than in running text the letters of a full line
+/// stand at the most, in shares of their size. The engine opens a line for
+/// its words to end where its path does, up to three times as far; one that
+/// it opens further than this is too short, so that no line looks loose
+/// beside another.
+const OPENED: f64 = 0.06;
+
+/// What the engine keeps between two letters one above the other, and a
+/// little, in shares of their size.
+const STACKED: f32 = 0.165;
 
 /// A line of the map being written.
 pub struct Line {
@@ -75,6 +87,9 @@ struct Laid {
     reach: usize,
     /// How far along its path its last letter lies from its first.
     covers: f64,
+    /// How much of that is its letters standing further apart than
+    /// [`OPENED`].
+    loose: f64,
     came: Came,
 }
 
@@ -326,9 +341,11 @@ impl Cut {
     /// Take in how the line came out.
     fn learn(&mut self, laid: &Laid) {
         self.most = self.most.max(laid.covers);
-        let covers = laid.covers / self.most.max(1.0);
+        let covers = (laid.covers - laid.loose) / self.most.max(1.0);
+        // What it says without the marks at its end that are not drawn.
+        let said = (laid.reach.saturating_sub(self.air)).min(self.says);
         let short = match laid.came {
-            Came::Once if self.way == Way::Air => {
+            Came::Once if self.way == Way::Air && laid.loose == 0.0 => {
                 // Twice as much air where that too leaves every word its
                 // place, for a path a little longer to hold none twice.
                 self.done = self.covers.replace(covers).is_some();
@@ -337,13 +354,13 @@ impl Cut {
                 }
                 return;
             }
-            Came::Once if covers >= FULL => {
-                (self.covers, self.done) = (Some(covers), true);
+            Came::Once if covers >= FULL && laid.loose == 0.0 => {
+                (self.says, self.covers, self.done) = (said, Some(covers), true);
                 return;
             }
             Came::Once => {
                 if self.best.as_ref().is_none_or(|(most, ..)| covers > *most) {
-                    self.best = Some((covers, self.scale, self.source[..self.says].to_string()));
+                    self.best = Some((covers, self.scale, self.source[..said].to_string()));
                 }
                 true
             }
@@ -548,17 +565,51 @@ fn came(projector: &Projector, path: NodeId, size: f64) -> Option<Laid> {
         (Some(first), Some(last)) => (stands(last) - stands(first)).abs() + 0.6 * size,
         _ => 0.0,
     };
+    let loose = (opened(run, &drawn) - OPENED * size).max(0.0) * each as f64;
+    let reach = came.iter().copied().max().unwrap_or(0);
     Some(Laid {
         covers,
-        reach: came.iter().copied().max().unwrap_or(0),
+        loose,
+        reach,
         came: match came.first() {
             None => Came::Not,
             Some(_) if each < came.len() => Came::Again(came.len().div_ceil(each)),
             first if first != ends.iter().flatten().next() || !came.is_sorted() => Came::Turned,
-            _ if each < all => Came::Part,
+            // The engine keeps the marks a text ends with for what parts two
+            // copies of it, and draws none of them in one.
+            _ if each < all && text[reach..].contains(char::is_alphanumeric) => Came::Part,
             _ => Came::Once,
         },
     })
+}
+
+/// How much further apart than in running text the middle two letters of
+/// `placed` stand, of those of one word. Two that stand one above the other
+/// are never nearer than [`STACKED`], so up to that they tell nothing.
+/// O(its letters).
+fn opened(run: &ShapedRun, placed: &[&PlacedGlyph]) -> f64 {
+    let (mut fonts, mut cache) = (FontSystemLease::new("maptool::from_source"), SwashCache::new());
+    let glyphs: Vec<_> = run.layout_glyphs().collect();
+    let mut ink = |glyph: &LayoutGlyph| glyph_outline_ink(fonts.fonts(), &mut cache, glyph);
+    let inks: Vec<_> = glyphs.iter().map(|glyph| ink(glyph)).collect();
+    let middle = |mut gaps: Vec<f32>| {
+        gaps.sort_by(f32::total_cmp);
+        gaps.get(gaps.len() / 2).copied()
+    };
+    let inked = |at: usize| Some((inks.get(at).copied()??, glyphs[at]));
+    let own = (1..glyphs.len()).filter_map(|at| {
+        let ((a, one), (b, two)) = (inked(at - 1)?, inked(at)?);
+        Some(two.x + b.0.x - one.x - a.1.x)
+    });
+    let own = middle(own.collect()).unwrap_or(0.0);
+    let gaps = placed.windows(2).filter_map(|two| {
+        let (at, to) = (two[0].glyph as usize, two[1].glyph as usize);
+        let (((low, high), glyph), ((least, most), _)) = (inked(at)?, inked(to)?);
+        let gap = (two[1].pos + least - two[0].pos - high).max(two[0].pos + low - two[1].pos - most);
+        let tells = gap.x >= gap.y || gap.y > STACKED * glyph.font_size;
+        (at.abs_diff(to) == 1).then_some(if tells { gap.max_element() } else { own })
+    });
+    f64::from(middle(gaps.collect()).unwrap_or(own) - own)
 }
 
 /// The course of `path`: its points, and how far along it each lies.
