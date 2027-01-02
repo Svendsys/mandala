@@ -3856,6 +3856,8 @@ dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
  "half",
+ "hashbrown 0.17.1",
+ "indexmap",
  "libc",
  "linux-raw-sys 0.12.1",
  "log",

@@ -29,6 +29,8 @@ publish = false
 ### BEGIN HAKARI SECTION
 [dependencies]
 half = { version = "2", default-features = false, features = ["num-traits"] }
+hashbrown = { version = "0.17", default-features = false, features = ["default-hasher", "inline-more"] }
+indexmap = { version = "2" }
 num-traits = { version = "0.2", features = ["libm"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = { version = "1" }
