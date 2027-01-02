@@ -116,6 +116,11 @@ fn read_all(files: &[SourceFile]) -> (Model, Vec<(String, String)>) {
         if generated(&file.text) {
             continue;
         }
+        // A module is called by its path, and a name is one line.
+        if file.path.contains(char::is_control) {
+            skipped.push((file.path.clone(), "a control character in its path".into()));
+            continue;
+        }
         let module = scan.module_of(*package, &file.path[folder.len()..]);
         if let Err(why) = scan.file(module, &file.text) {
             skipped.push((file.path.clone(), why));
@@ -151,7 +156,8 @@ fn package_name(manifest: &str) -> Option<(String, String)> {
                 .trim_start();
             let quote = value.chars().next().filter(|c| ['"', '\''].contains(c))?;
             let name = value[1..].split(quote).next()?;
-            (!name.is_empty() && name.len() <= 64).then(|| (name.to_string(), manifest_line(line)))
+            let named = (1..=64).contains(&name.len()) && !name.contains(char::is_control);
+            named.then(|| (name.to_string(), manifest_line(line)))
         })
 }
 

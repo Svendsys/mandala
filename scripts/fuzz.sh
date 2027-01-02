@@ -21,7 +21,9 @@
 #     glyph_mutation_raw   lib/baumhard/src/gfx_structs/tests/fuzz_findings
 #
 # The ipc_* targets compile the app (`src/application`) as well as
-# baumhard; their seeds are the frames in fuzz/seeds/ipc_*.
+# baumhard; their seeds are the frames in fuzz/seeds/ipc_*. from_source
+# compiles maptool's `from-source`, without `--cfg fuzzing`, under which
+# proc-macro2 forgets where each token stands.
 #
 # Each input is held to a time and a memory budget: `-timeout` (seconds
 # per input) and `-rss_limit_mb`, and a length ceiling `-max_len` per
@@ -40,10 +42,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TARGETS=(load_raw load_structured flow_raw flow_structured flow_structured_every_face glyph_mutation_raw glyph_mutation_structured projection_edits edits_raw edits_structured presentations_raw presentations_structured verbs_raw verbs_structured ipc_frames ipc_dispatch)
+TARGETS=(load_raw load_structured flow_raw flow_structured flow_structured_every_face glyph_mutation_raw glyph_mutation_structured projection_edits edits_raw edits_structured presentations_raw presentations_structured verbs_raw verbs_structured ipc_frames ipc_dispatch from_source)
 
 usage() {
-  sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 if [ "${1:-}" = "--list" ]; then
@@ -113,6 +115,8 @@ case "$TARGET" in
   # Frames of an IPC connection, at most 32 of them read.
   ipc_frames) MAX_LEN=65536 ;;
   ipc_dispatch) MAX_LEN=16384 ;;
+  # Its seeds include brackets nested to the reader's bound and past it.
+  from_source) MAX_LEN=16384 ;;
 esac
 
 EXTRA=()
@@ -177,7 +181,11 @@ if ! cargo metadata --locked --format-version 1 >/dev/null; then
   echo "fuzz.sh: fuzz/Cargo.lock is out of date; see test_the_fuzz_lockfile_locks_what_the_workspace_locks for how to refresh it" >&2
   exit 1
 fi
-cargo fuzz run "$TARGET" "${ARGS[@]}" -- \
+BUILD=()
+if [ "$TARGET" = from_source ]; then
+  BUILD+=(--no-cfg-fuzzing)
+fi
+cargo fuzz run ${BUILD[@]+"${BUILD[@]}"} "$TARGET" "${ARGS[@]}" -- \
   -max_total_time="$SECONDS_BUDGET" \
   -max_len="$MAX_LEN" \
   -timeout=20 \

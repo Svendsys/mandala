@@ -1,0 +1,28 @@
+//! A garden.
+use std::collections::{BTreeMap, HashMap as Map};
+
+/// A stem.
+#[derive(Clone)]
+pub struct Stem<'a, T: Copy> { pub width: u8, leaves: Vec<Leaf<'a>>, of: T }
+pub enum Leaf<'a> { Green(&'a str), Dry { days: u32 } }
+pub trait Grows { const MOST: usize = 3; fn grow(&mut self, by: usize) -> bool; }
+impl<'a, T: Copy> Grows for Stem<'a, T> {
+    fn grow(&mut self, by: usize) -> bool { self.width += by as u8; true }
+}
+impl<'a, T: Copy> Stem<'a, T> {
+    pub fn leaves(&self) -> &[Leaf<'a>] { &self.leaves }
+    pub async unsafe fn r#loop(self: Box<Self>, f: impl Fn(u8) -> [u8; 4]) -> Option<Leaf<'a>> { None }
+}
+pub type Bed<'a> = BTreeMap<String, Stem<'a, u8>>;
+pub union Word { a: u32, b: f32 }
+pub fn plant(bed: &mut Bed<'_>, name: &str) -> Result<(), String> {
+    let text = r#"two
+lines "and" more"#;
+    if name.is_empty() { Err("no \u{1f33f} name".into()) } else if text == name { Ok(()) } else { Ok(()) }
+}
+pub const SEEDS: &[u8] = b"\x00\n";
+macro_rules! sow { ($($x:tt)*) => { $($x)* }; }
+sow! { pub struct Hidden; }
+#[cfg(test)]
+mod tests { use super::*; #[test] fn grows() { assert!(true); } }
+pub mod soil { pub struct Loam(pub super::Word); impl Loam { pub fn new() -> Self { todo!() } } }

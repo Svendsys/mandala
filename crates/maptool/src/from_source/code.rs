@@ -409,6 +409,8 @@ pub fn write(map: &mut Value, lines: &[Line]) -> Result<(Document, Vec<f64>), St
     let mut layers = GlyphLayers::new();
     let mut fonts = FontSystemLease::new("maptool::from_source");
     let mut projector = Projector::project_full(&document, &mut layers, &mut fonts);
+    #[cfg(test)]
+    baumhard::util::test_faces::hold_layers(&layers, &mut fonts);
     drop(fonts);
     let paths: Vec<Option<NodeId>> = lines.iter().map(|line| path(&document, line)).collect();
     let start = |(line, path): (&Line, &Option<NodeId>)| {

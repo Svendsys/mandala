@@ -11,13 +11,13 @@
 
 use std::path::Path;
 
-mod checkout;
-mod choose;
+pub(crate) mod checkout;
+pub(crate) mod choose;
 mod code;
-mod compose;
+pub(crate) mod compose;
 mod model;
 mod round;
-mod rust;
+pub(crate) mod rust;
 #[cfg(test)]
 mod tests;
 
@@ -32,7 +32,7 @@ pub const MIN_NODES: usize = 10;
 pub const MAX_NODES: usize = 400;
 
 /// One language's half of the work.
-trait Reader {
+pub(crate) trait Reader {
     /// Whether the file at `path`, relative to the repository, is one to
     /// read. Tests, generated and vendored code are not.
     fn reads(&self, path: &str) -> bool;
@@ -46,9 +46,9 @@ trait Reader {
 /// the map's text, and the account of what was drawn and what was not.
 pub fn from_source(dir: &Path, nodes: usize) -> Result<(String, String), String> {
     let root = dir.canonicalize().map_err(|e| format!("cannot open it: {e}"))?;
-    let folder = root
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    let folder = root.file_name().map_or_else(String::new, |name| {
+        name.to_string_lossy().replace(char::is_control, " ")
+    });
     draw(&root, &folder, nodes, &rust::Rust)
 }
 

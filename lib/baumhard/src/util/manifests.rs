@@ -1482,7 +1482,9 @@ name = "test_bench"
     /// The fuzz crate compiles the app's own source for the `ipc_*`
     /// targets, so it declares what the app depends on where it runs, at
     /// the app's requirements and features: the root's plain, non-wasm and
-    /// unix tables, less the generated `workspace-hack` (#254).
+    /// unix tables, less the generated `workspace-hack` (#254). For the
+    /// `from_source` target it declares what maptool reads Rust with,
+    /// at maptool's.
     #[test]
     fn test_the_fuzz_crate_depends_on_what_the_app_does() {
         let read =
@@ -1506,6 +1508,13 @@ name = "test_bench"
             fuzz.remove("libfuzzer-sys").is_some(),
             "precondition: the fuzzer's own"
         );
+        let mut reader = specs(&read("crates/maptool/Cargo.toml"), &["dependencies"], &workspace);
+        reader.retain(|name, _| ["proc-macro2", "syn"].contains(&name.as_str()));
+        for (name, spec) in &mut reader {
+            *spec = spec.replace("workspace=true", &format!("version={}", workspace[name]));
+        }
+        assert_eq!(reader.len(), 2, "precondition: maptool's manifest is read");
+        app.extend(reader);
         assert_eq!(fuzz, app);
     }
 

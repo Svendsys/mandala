@@ -10,8 +10,9 @@
 # directory's own `rust-toolchain.toml` pins the nightly.
 #
 # The targets are thin: each hands its bytes to a property function —
-# the ipc_* targets' in `src/application/app/ipc_fuzz.rs`, the others' in
-# baumhard's tests trees (`document::tests::format_fuzz`,
+# the ipc_* targets' in `src/application/app/ipc_fuzz.rs`, from_source's in
+# `crates/maptool/src/from_source_fuzz.rs`, the others' in baumhard's tests
+# trees (`document::tests::format_fuzz`,
 # `document::tests::edit_fuzz`, `document::tests::presentation_fuzz`,
 # `flow::tests::flow_fuzz`, `gfx_structs::tests::glyph_layer_fuzz`,
 # `projection::tests::projection_fuzz`) and panics on the `Err` it
@@ -58,6 +59,10 @@ strum_macros = "0.28.0"
 web-time = "1.1.0"
 wgpu = { version = "30.0.1", features = ["webgl"] }
 winit = { version = "0.30.13", features = ["serde"] }
+# What `maptool from-source` reads Rust with, for the `from_source` target,
+# which compiles that module itself: maptool's manifest's, the same way.
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+syn = { version = "3.0.9", features = ["full"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.5", features = ["process"] }
@@ -190,6 +195,13 @@ bench = false
 [[bin]]
 name = "ipc_dispatch"
 path = "fuzz_targets/ipc_dispatch.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "from_source"
+path = "fuzz_targets/from_source.rs"
 test = false
 doc = false
 bench = false

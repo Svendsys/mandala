@@ -49,6 +49,8 @@ use regex::{Regex, RegexBuilder};
 mod apply;
 mod export;
 mod from_source;
+#[cfg(test)]
+mod from_source_fuzz;
 mod grep;
 mod map;
 mod show;
