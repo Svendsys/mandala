@@ -30,6 +30,10 @@ use super::compose::{advance, FONT};
 /// How often a line is laid out at the most.
 const ROUNDS: usize = 40;
 
+/// The part of its path that a line covers: as it stands, and were it opened
+/// no further than [`OPENED`].
+pub type Covers = [f64; 2];
+
 /// How much of its path a line has to cover, from its first letter to its
 /// last, to be a full one: of what words have room on, for a frame at an
 /// end of it keeps its rings clear of them.
@@ -147,10 +151,10 @@ struct Cut {
     air: usize,
     /// What came out once and whole and covered the most of its path: how
     /// much, in letters how many times as large, and the text.
-    best: Option<([f64; 2], f64, String)>,
+    best: Option<(Covers, f64, String)>,
     /// How much of its path it covers, if it says once and whole what it
     /// says: as it stands, and were it opened no further than [`OPENED`].
-    covers: Option<[f64; 2]>,
+    covers: Option<Covers>,
     done: bool,
     /// Whether that is laid out as well, for the lines beside it to run as
     /// they will, and whether it is cut a second time, as they run so.
@@ -378,7 +382,7 @@ impl Cut {
             }
             Came::Once => {
                 // Full as it stands before all, and then the least open.
-                let worth = |covers: &[f64; 2]| (covers[0] >= FULL, covers[1]);
+                let worth = |covers: &Covers| (covers[0] >= FULL, covers[1]);
                 if self
                     .best
                     .as_ref()
@@ -451,7 +455,7 @@ impl Cut {
 /// after that each line alone, as often as its text has to be cut again:
 /// [`ROUNDS`] times at the most. So it grows with the map and with the
 /// letters on its lines, and not with the one times the other.
-pub fn write(map: &mut Value, lines: &[Line]) -> Result<(Document, Vec<[f64; 2]>), String> {
+pub fn write(map: &mut Value, lines: &[Line]) -> Result<(Document, Vec<Covers>), String> {
     for line in lines {
         let source = line.source.first().map_or("", |piece| piece.as_str());
         set(map, line, &source[..token(source).unwrap_or(0)], 1.0);

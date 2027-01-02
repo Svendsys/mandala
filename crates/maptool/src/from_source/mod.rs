@@ -88,7 +88,7 @@ fn draw(root: &Path, folder: &str, nodes: usize, reader: &dyn Reader) -> Result<
     let mut plan = choose(&short).ok_or_else(|| nothing(&model, found, &skipped))?;
     let (mut map, mut left) = compose::compose(&model, &plan, &near)?;
     for _ in 0..ROUNDS {
-        let floats = |(leaf, covers): &&(usize, [f64; 2])| {
+        let floats = |(leaf, covers): &&(usize, code::Covers)| {
             covers[0] < code::LEAST && (near.is_empty() || near.contains_key(leaf))
         };
         let floating: BTreeSet<usize> = left.iter().filter(floats).map(|(leaf, _)| *leaf).collect();

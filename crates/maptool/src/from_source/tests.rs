@@ -588,6 +588,50 @@ fn test_from_source_keeps_short_leaves_where_no_other_is() {
     }
 }
 
+/// How much further apart than in running text each line's letters stand, in
+/// shares of their size: the middle one of its steps from a letter of a word
+/// to the next, where the line lies so level that a step is as long as the
+/// letter is wide. Lines with fewer than eight such steps are left out.
+fn openings(map: &str) -> Vec<f32> {
+    let (document, projector) = projected(map);
+    let opening = |id: NodeId| {
+        let RunShape::Path { run, placed } = projector.laid(id)?.shaped() else {
+            return None;
+        };
+        let text = run.buffer.layout_runs().next()?.text;
+        let glyphs: Vec<_> = run.layout_glyphs().collect();
+        let steps = placed.glyphs.windows(2).filter_map(|two| {
+            let (one, next) = (glyphs[two[0].glyph as usize], glyphs[two[1].glyph as usize]);
+            let way = two[1].pos - two[0].pos;
+            let word = one.end == next.start && !text[one.start..next.end].contains(' ');
+            (word && way.y.abs() < 0.2 * way.x.abs()).then(|| (way.length() - one.w) / one.font_size)
+        });
+        let mut steps: Vec<f32> = steps.collect();
+        steps.sort_by(f32::total_cmp);
+        (steps.len() >= 8).then(|| steps[steps.len() / 2])
+    };
+    let lines = document.tree().descendants().filter(|id| {
+        let held = document.get(*id);
+        matches!(held, Some(DocElement::Connector(_) | DocElement::Link(_)))
+    });
+    lines.filter_map(opening).collect()
+}
+
+/// The letters of one line stand as close as those of the next: a text the
+/// engine would have to draw apart is not one a line is given.
+#[test]
+fn test_from_source_lines_are_evenly_spaced() {
+    let dir = checkout(&workspace(4, 4));
+    let (map, _) = from_source(&dir.join("plot"), 90).unwrap();
+    let mut open = openings(&map);
+    open.sort_by(f32::total_cmp);
+    let (least, most) = (open[open.len() / 10], open[open.len() - 1 - open.len() / 10]);
+    assert!(
+        open.len() > 20 && most - least < 0.1,
+        "{least} to {most}: {open:?}"
+    );
+}
+
 /// On the largest round as on the usual one, a line says as much as its way
 /// holds: of a hundred at the most five stand drawn apart.
 #[test]

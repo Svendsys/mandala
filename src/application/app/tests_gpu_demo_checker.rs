@@ -1341,7 +1341,8 @@ fn test_maps_hold_the_connector_rules() {
             }
         }
         // (j) one style, one ink gap; of words as steep, one step.
-        let mut styles: std::collections::BTreeMap<(&str, bool), Vec<(usize, f32, f32)>> = Default::default();
+        type Steps = Vec<(usize, f32, f32)>;
+        let mut styles: std::collections::BTreeMap<(&str, bool), Steps> = Default::default();
         for (i, p) in paths.iter().enumerate().filter(|(_, p)| p.inks.len() >= 3) {
             let (gap, steep) = if p.words {
                 words_step(&p.inks)

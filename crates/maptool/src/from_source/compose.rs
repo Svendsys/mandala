@@ -86,7 +86,7 @@ pub fn compose(
     model: &Model,
     plan: &Plan,
     near: &BTreeMap<usize, f64>,
-) -> Result<(String, Vec<(usize, [f64; 2])>), String> {
+) -> Result<(String, Vec<(usize, code::Covers)>), String> {
     let arms = || plan.branches.iter().flat_map(|branch| &branch.arms);
     let leaves: Vec<usize> = arms().flat_map(|arm| arm.leaves.iter().copied()).collect();
     let mut map = Map {
@@ -457,7 +457,7 @@ impl<'a> Map<'a> {
     /// are not full, with what is covered. A relation its line has no room for
     /// is not drawn, and the lines at either end of it are cut again: where one
     /// less shares their side, they run another way.
-    fn finish(self, title: &str) -> Result<(String, BTreeMap<usize, [f64; 2]>), String> {
+    fn finish(self, title: &str) -> Result<(String, BTreeMap<usize, code::Covers>), String> {
         let mut map = json!({ "format": 1, "name": title, "background": NIGHT, "nodes": self.nodes });
         let (mut lines, mut short) = (self.lines, BTreeMap::new());
         loop {
