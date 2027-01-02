@@ -938,14 +938,7 @@ fn test_from_source_writes_a_map_that_verifies_clean() {
         "pub struct Root;\nimpl Root { pub fn reach(&self) {} }\npub mod leaf { pub struct Vein; }\n",
     )
     .unwrap();
-    for args in [["init", "-q"], ["add", "-A"]] {
-        assert!(Command::new("git")
-            .args(args)
-            .current_dir(&source)
-            .status()
-            .unwrap()
-            .success());
-    }
+    std::fs::create_dir(source.join(".git")).unwrap();
     let map = dir.join("seed.mandala.json");
     let run = maptool(&["from-source", arg(&source), "-o", arg(&map)]);
     assert_eq!((run.status, run.stderr.as_str()), (0, ""));
@@ -957,6 +950,21 @@ fn test_from_source_writes_a_map_that_verifies_clean() {
     let run = maptool(&["verify", arg(&map)]);
     assert_eq!(run.status, 0);
     assert!(!run.stdout.contains("warning"), "{}", run.stdout);
+
+    // What is there stays, until the flag that the refusal names is given.
+    let drawn = std::fs::read(&map).unwrap();
+    std::fs::write(&map, "my own map").unwrap();
+    let run = maptool(&["from-source", arg(&source), "-o", arg(&map)]);
+    assert_eq!(run.status, 1);
+    assert!(
+        run.stderr.contains("exists; --overwrite replaces it"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(std::fs::read(&map).unwrap(), b"my own map");
+    let run = maptool(&["from-source", arg(&source), "-o", arg(&map), "--overwrite"]);
+    assert_eq!((run.status, run.stderr.as_str()), (0, ""));
+    assert_eq!(std::fs::read(&map).unwrap(), drawn);
 }
 
 /// A command line it cannot run exits 2, a directory that is no checkout
@@ -968,7 +976,12 @@ fn test_from_source_refusals_write_nothing() {
     for (args, status, why) in [
         (vec!["-o", arg(&map)], 2, "<directory>"),
         (vec![&bare], 2, "-o"),
-        (vec![&bare, "-o", arg(&map), "--nodes", "9"], 2, "from 10 to 400"),
+        (vec![&bare, "-o", arg(&map), "--nodes", "9"], 2, "from 10 to 130"),
+        (
+            vec![&bare, "-o", arg(&map), "--nodes", "131"],
+            2,
+            "lines would cross",
+        ),
         (vec![&bare, "-o", arg(&map), "--node"], 2, "--node"),
         (vec![&bare, "-o", arg(&map)], 1, "not a git checkout"),
     ] {

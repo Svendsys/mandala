@@ -1298,6 +1298,7 @@ dependencies = [
  "strum",
  "strum_macros",
  "syn 3.0.9",
+ "toml_edit",
  "web-time",
  "wgpu",
  "winit",

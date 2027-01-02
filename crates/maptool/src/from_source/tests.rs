@@ -3,9 +3,6 @@
 //! `from-source` on repositories made up for the test, each a checkout of
 //! its own.
 
-use std::path::Path;
-use std::process::Command;
-
 use baumhard::document::element::DocElement;
 use baumhard::document::format::file as format;
 use baumhard::document::ids::Document;
@@ -18,29 +15,13 @@ use baumhard::util::test_faces::hold_layers;
 use baumhard::util::test_temp::TempDir;
 use serde_json::Value;
 
-use super::checkout::{SourceFile, MAX_FILE_BYTES, MAX_TOTAL_BYTES};
+use super::checkout::{SourceFile, MAX_DEPTH, MAX_ENTRIES, MAX_FILE_BYTES, MAX_TOTAL_BYTES};
 use super::model::{Item, Kind, Model, Relation};
 use super::rust::Rust;
 use super::{draw, from_source, Reader, MAX_NODES, MIN_NODES, NODES};
 
-/// Run git in `dir`, away from the configuration of whoever runs the test.
-fn git(dir: &Path, args: &[&str]) {
-    let run = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .output()
-        .expect("git runs");
-    assert!(
-        run.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-}
-
-/// `files` written in their order to a folder `plot` and added to a new
-/// repository there.
+/// `files` written in their order to a folder `plot`, which an empty
+/// `.git` makes a checkout.
 fn checkout(files: &[(String, String)]) -> TempDir {
     let dir = TempDir::new("from-source");
     let root = dir.join("plot");
@@ -49,8 +30,7 @@ fn checkout(files: &[(String, String)]) -> TempDir {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
-    git(&root, &["init", "-q"]);
-    git(&root, &["add", "-A"]);
+    std::fs::create_dir_all(root.join(".git")).unwrap();
     dir
 }
 
@@ -448,39 +428,69 @@ fn test_from_source_lines_do_not_end_at_a_beginning() {
     }
 }
 
+/// How many lines of source `map` has, and which of them cross.
+fn crossed(map: &str) -> (usize, Vec<(usize, usize)>) {
+    let (document, projector) = projected(map);
+    let ways: Vec<Vec<_>> = (document.tree().descendants())
+        .filter(|id| matches!(document.get(*id), Some(DocElement::Connector(_))))
+        .map(|id| {
+            let way = projector.curve(id).unwrap();
+            // But for its ends, where a fan is drawn together.
+            (2..=38)
+                .map(|at| chain_point(way, at as f32 / 40.0).unwrap())
+                .collect()
+        })
+        .collect();
+    let steps = |at: usize| ways[at].windows(2);
+    let meet = |one: usize, other: usize| {
+        steps(one).any(|a| {
+            steps(other).any(|b| {
+                let beside = |line: &[Vec2], point: Vec2| (line[1] - line[0]).perp_dot(point - line[0]);
+                beside(a, b[0]) * beside(a, b[1]) < 0.0 && beside(b, a[0]) * beside(b, a[1]) < 0.0
+            })
+        })
+    };
+    let pairs = (0..ways.len()).flat_map(|one| (0..one).map(move |other| (one, other)));
+    (
+        ways.len(),
+        pairs.filter(|(one, other)| meet(*one, *other)).collect(),
+    )
+}
+
 /// No line of source crosses another: not in a wide fan at the side of the
-/// round, nor in one at its top.
+/// round, nor in one at its top, nor on the largest round.
 #[test]
 fn test_from_source_lines_do_not_cross() {
     for (packages, modules) in [(1, 3), (1, 5), (1, 9), (2, 3), (3, 4), (5, 4), (8, 3)] {
         let dir = checkout(&workspace(packages, modules));
-        let (map, _) = from_source(&dir.join("plot"), NODES).unwrap();
-        let (document, projector) = projected(&map);
-        let ways: Vec<Vec<_>> = (document.tree().descendants())
-            .filter(|id| matches!(document.get(*id), Some(DocElement::Connector(_))))
-            .map(|id| {
-                let way = projector.curve(id).unwrap();
-                // But for its ends, where a fan is drawn together.
-                (2..=38)
-                    .map(|at| chain_point(way, at as f32 / 40.0).unwrap())
-                    .collect()
-            })
-            .collect();
-        let steps = |at: usize| ways[at].windows(2);
-        let meet = |one: usize, other: usize| {
-            steps(one).any(|a| {
-                steps(other).any(|b| {
-                    let beside = |line: &[Vec2], point: Vec2| (line[1] - line[0]).perp_dot(point - line[0]);
-                    beside(a, b[0]) * beside(a, b[1]) < 0.0 && beside(b, a[0]) * beside(b, a[1]) < 0.0
-                })
-            })
+        for nodes in [NODES, MAX_NODES] {
+            let (map, _) = from_source(&dir.join("plot"), nodes).unwrap();
+            let (lines, crossed) = crossed(&map);
+            assert!(
+                lines > 10 && crossed.is_empty(),
+                "{packages} of {modules}, {nodes} nodes: {crossed:?}"
+            );
+        }
+    }
+}
+
+/// On the largest round as on the usual one, a line says as much as its way
+/// holds: of a hundred at the most five stand drawn apart.
+#[test]
+fn test_from_source_lines_fill_the_largest_round() {
+    let dir = checkout(&workspace(5, 8));
+    for nodes in [NODES, MAX_NODES] {
+        let (map, _) = from_source(&dir.join("plot"), nodes).unwrap();
+        let nodes = nodes_of(&map);
+        let [held, _] = lines(&nodes);
+        let blank = |line: &str| {
+            line.split(|letter| letter != ' ')
+                .filter(|run| run.len() > 2)
+                .map(str::len)
+                .sum::<usize>()
         };
-        let crossed = (0..ways.len()).flat_map(|one| (0..one).map(move |other| (one, other)));
-        let crossed: Vec<_> = crossed.filter(|(one, other)| meet(*one, *other)).collect();
-        assert!(
-            ways.len() > 10 && crossed.is_empty(),
-            "{packages} of {modules}: {crossed:?}"
-        );
+        let apart: Vec<&&str> = held.iter().filter(|line| blank(line) * 10 > line.len()).collect();
+        assert!(held.len() > 100 && apart.len() * 20 <= held.len(), "{apart:?}");
     }
 }
 
@@ -544,6 +554,14 @@ fn test_from_source_reads_the_repositorys_own_code_alone() {
         ("tests/all.rs", "Whole"),
         ("vendor/dep/lib.rs", "Foreign"),
         ("src/tests.rs", "Beside"),
+        ("target/debug/out.rs", "Built"),
+        ("made/CACHEDIR.TAG", ""),
+        ("made/lib.rs", "Cached"),
+        (".hidden/lib.rs", "Hidden"),
+        ("other/.git/HEAD", ""),
+        ("other/src/lib.rs", "Nested"),
+        ("linked/.git", ""),
+        ("linked/src/lib.rs", "Worktree"),
     ] {
         files.push(file(&format!("seed/{path}"), &format!("pub struct {name};")));
     }
@@ -552,11 +570,175 @@ fn test_from_source_reads_the_repositorys_own_code_alone() {
         "// @generated by a tool\npub struct Made;",
     ));
     let dir = checkout(&files);
-    std::fs::write(dir.join("plot/seed/src/new.rs"), "pub struct Untracked;").unwrap();
-    let (map, _) = from_source(&dir.join("plot"), NODES).unwrap();
+    let (map, account) = from_source(&dir.join("plot"), NODES).unwrap();
     assert!(map.contains("Kept"));
-    for name in ["Inline", "Whole", "Foreign", "Beside", "Made", "Untracked"] {
+    for name in [
+        "Inline", "Whole", "Foreign", "Beside", "Made", "Built", "Cached", "Hidden", "Nested", "Worktree",
+    ] {
         assert!(!map.contains(name), "{name} is on the map");
+    }
+    for folder in ["linked", "other"] {
+        let says = format!("skipped seed/{folder}: another checkout\n");
+        assert!(account.contains(&says), "{account}");
+    }
+}
+
+/// What git keeps of a repository is data as well, and none of it is read:
+/// no command that its configuration names is run, and no path that its
+/// index names is opened.
+#[cfg(unix)]
+#[test]
+fn test_from_source_takes_nothing_from_git() {
+    let dir = checkout(&package("seed", "pub struct Kept;"));
+    let (git, ran) = (dir.join("plot/.git"), dir.join("ran"));
+    let secret = dir.join("secret.rs");
+    std::fs::write(&secret, "pub struct Secret;").unwrap();
+    for folder in ["objects", "refs"] {
+        std::fs::create_dir(git.join(folder)).unwrap();
+    }
+    std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    // A promised object that is not there sends git to the remote, through
+    // the command that the repository names.
+    let command = format!("touch {}", ran.display());
+    std::fs::write(
+        git.join("config"),
+        format!(
+            "[core]\nrepositoryformatversion = 1\nfsmonitor = {command}\nsshCommand = {command}\n\
+             [extensions]\npartialClone = origin\n\
+             [remote \"origin\"]\nurl = ssh://none/none\npromisor = true\n"
+        ),
+    )
+    .unwrap();
+    // One entry, a regular file, under the absolute path; the checksum of
+    // zeros is one git takes for not written.
+    let path = secret.to_str().unwrap().as_bytes();
+    let mut index = b"DIRC\0\0\0\x02\0\0\0\x01".to_vec();
+    index.extend([0; 24]);
+    index.extend([0, 0, 0x81, 0xa4]);
+    index.extend([0; 32]);
+    index.extend((path.len() as u16).to_be_bytes());
+    index.extend(path);
+    index.resize(12 + (62 + path.len()) / 8 * 8 + 8, 0);
+    index.extend([0; 20]);
+    std::fs::write(git.join("index"), index).unwrap();
+
+    let (map, account) = from_source(&dir.join("plot"), NODES).unwrap();
+    assert!(map.contains("Kept") && !map.contains("Secret"));
+    assert!(!account.contains("skipped"), "{account}");
+    assert!(!ran.exists(), "a command of the repository's was run");
+}
+
+/// The files are read in the order of their paths, whatever order they
+/// came to the disk in.
+#[test]
+fn test_from_source_reads_in_the_order_of_the_paths() {
+    let names = ["m", "a", "z", "k", "b", "y", "c", "x", "d", "w"];
+    let files: Vec<_> = names
+        .iter()
+        .flat_map(|name| [format!("{name}/lib.rs"), format!("{name}.rs")])
+        .map(|path| file(&path, ""))
+        .collect();
+    let dir = checkout(&files);
+    let read = super::checkout::read(&dir.join("plot"), |_| true).unwrap();
+    let paths: Vec<String> = read.files.into_iter().map(|file| file.path).collect();
+    let mut sorted: Vec<String> = files.into_iter().map(|(path, _)| path).collect();
+    sorted.sort();
+    assert_eq!(paths, sorted);
+}
+
+/// A `#` is an attribute's with a bracket after it. Any other is source,
+/// and is drawn.
+#[test]
+fn test_from_source_keeps_the_marks_of_a_macro() {
+    let body = "quote!(#a #(#b),* #!c #{d})";
+    let text = format!("pub struct Kept;\n#[inline]\npub fn made() {{ #![allow(unused)] {body} }}");
+    let source = SourceFile {
+        path: "src/lib.rs".into(),
+        text,
+    };
+    let manifest = SourceFile {
+        path: "Cargo.toml".into(),
+        text: "[package]\nname = \"seed\"".into(),
+    };
+    let (model, skipped) = Rust.read(&[manifest, source]);
+    assert_eq!(skipped, []);
+    let made = model.items.iter().find(|item| item.name == "made").unwrap();
+    assert_eq!(made.body, format!("{{ {body} }}"));
+}
+
+/// A package is named by what its `Cargo.toml` says as TOML, however that
+/// is spelled, and a file that is none is named.
+#[test]
+fn test_from_source_reads_a_manifest_as_toml() {
+    let named = |manifest: &str| {
+        let manifest = SourceFile {
+            path: "Cargo.toml".into(),
+            text: manifest.into(),
+        };
+        let (model, skipped) = Rust.read(&[manifest]);
+        let packages = model.items.into_iter().filter(|item| item.kind == Kind::Package);
+        let said: Vec<_> = packages.map(|item| (item.name, item.signature)).collect();
+        (said, skipped)
+    };
+    for (manifest, says) in [
+        (
+            "[package] # comment\nname = \"seed\" # its own",
+            "name = \"seed\"",
+        ),
+        ("[ package ]\nedition = \"2021\"\nname='seed'", "name='seed'"),
+        ("package.name = \"seed\"", "name = \"seed\""),
+        ("package = { name = \"seed\" }", "name = \"seed\""),
+    ] {
+        let seed = vec![("seed".to_string(), says.to_string())];
+        assert_eq!(named(manifest), (seed, vec![]), "{manifest}");
+    }
+    let quoted = "[workspace]\nsays = \"\"\"\n[package]\nname = \"no\"\n\"\"\"";
+    for none in [quoted, "[package]\nname = 3", "[package]\nname = \"a\\u202eb\""] {
+        assert_eq!(named(none), (vec![], vec![]), "{none}");
+    }
+    let (said, skipped) = named("[package\nname = \"seed\"");
+    assert_eq!(said, []);
+    assert!(
+        skipped.len() == 1 && skipped[0].1.starts_with("not TOML: "),
+        "{skipped:?}"
+    );
+}
+
+/// A mark that turns the text around it, or ends a line, does not reach
+/// the map, from a literal, a path, a manifest or the folder's name.
+#[test]
+fn test_from_source_draws_no_mark_that_is_not_seen() {
+    let marks = [
+        '\u{61c}', '\u{200e}', '\u{200f}', '\u{2028}', '\u{2029}', '\u{202a}', '\u{202e}', '\u{2066}',
+        '\u{2069}',
+    ];
+    for mark in marks {
+        let files = [
+            (
+                "Cargo.toml",
+                "[workspace.dependencies]\na = { path = \"?a\" }\nb = \"?\"".into(),
+            ),
+            ("a/Cargo.toml", "[package]\nname = \"a\"".into()),
+            (
+                "a/src/lib.rs",
+                "pub struct Kept;\npub fn first() { say(\"one?two\") }".to_string(),
+            ),
+            ("a/src/b?.rs", "pub struct Lost;".into()),
+            ("b/Cargo.toml", "[package]\nname = \"b\"".into()),
+            ("b/src/lib.rs", "pub struct Other;".into()),
+        ];
+        let put = |text: &str| text.replace('?', &mark.to_string());
+        let files: Vec<_> = files
+            .iter()
+            .map(|(path, text)| file(&put(path), &put(text)))
+            .collect();
+        let dir = checkout(&files);
+        let root = dir.join(&format!("plot{mark}x"));
+        std::fs::rename(dir.join("plot"), &root).unwrap();
+        let (map, account) = from_source(&root, NODES).unwrap();
+        assert!(map.contains("Kept") && map.contains("plot x"), "{map}");
+        assert!(!map.contains(mark) && !account.contains(mark), "{mark:?}");
+        assert!(account.contains("a control character in its path"), "{account}");
     }
 }
 
@@ -590,8 +772,8 @@ fn test_from_source_names_and_skips_a_file_it_cannot_read() {
     }
 }
 
-/// A tracked link is not followed out of the repository, neither a file's
-/// nor a folder's.
+/// A link is not followed out of the repository, neither a file's nor a
+/// folder's.
 #[cfg(unix)]
 #[test]
 fn test_from_source_follows_no_link() {
@@ -599,16 +781,12 @@ fn test_from_source_follows_no_link() {
     std::fs::create_dir(dir.join("outside")).unwrap();
     std::fs::write(dir.join("outside/secret.rs"), "pub struct Secret;").unwrap();
     let source = dir.join("plot/seed/src");
-    std::fs::create_dir(source.join("deep")).unwrap();
-    std::fs::write(source.join("deep/secret.rs"), "pub struct Shallow;").unwrap();
     std::os::unix::fs::symlink(dir.join("outside/secret.rs"), source.join("link.rs")).unwrap();
-    git(&dir.join("plot"), &["add", "-A"]);
-    std::fs::remove_dir_all(source.join("deep")).unwrap();
     std::os::unix::fs::symlink(dir.join("outside"), source.join("deep")).unwrap();
     let (map, account) = from_source(&dir.join("plot"), NODES).unwrap();
     assert!(map.contains("Kept") && !map.contains("Secret"));
     assert!(
-        account.contains("skipped seed/src/deep/secret.rs: a link"),
+        account.contains("skipped seed/src/link.rs: a link; links are not followed\n"),
         "{account}"
     );
 }
@@ -624,6 +802,31 @@ fn test_from_source_refuses_what_it_cannot_draw() {
     let other = checkout(&[file("main.py", "print('no')")]);
     let refused = from_source(&other.join("plot"), NODES).unwrap_err();
     assert!(refused.contains("only Rust is known"), "{refused}");
+
+    // Rust that was read, and has nothing of what is drawn.
+    let refused = |files: &[(String, String)]| {
+        let dir = checkout(files);
+        from_source(&dir.join("plot"), NODES).unwrap_err()
+    };
+    let macros = refused(&package("seed", "#[macro_export]\nmacro_rules! one { () => {} }"));
+    assert!(macros.contains("only macros, constants or nothing"), "{macros}");
+    let loose = refused(&[file("main.rs", "pub struct Loose;")]);
+    assert!(loose.contains("no Cargo.toml here names a package"), "{loose}");
+    // The one file that there is does not parse, and is named.
+    let broken = refused(&package("seed", "pub struct Broken {"));
+    assert!(broken.contains("\nskipped seed/src/lib.rs: "), "{broken}");
+    let huge = refused(&[file("lib.rs", &" ".repeat(MAX_FILE_BYTES as usize + 1))]);
+    assert!(
+        huge.starts_with("no file here could be read\nskipped lib.rs: larger"),
+        "{huge}"
+    );
+    let mut many = package("seed", "");
+    many.extend((0..14).map(|n| file(&format!("seed/src/m{n:02}.rs"), "struct {")));
+    let many = refused(&many);
+    assert!(
+        many.contains("m09.rs") && !many.contains("m10.rs") && many.ends_with("\nand 4 more"),
+        "{many}"
+    );
 }
 
 /// The help names the numbers the tool holds to.
@@ -634,6 +837,8 @@ fn test_from_source_help_names_its_bounds() {
         format!("from {MIN_NODES} to {MAX_NODES}, {NODES} unless told"),
         format!("larger than {} MiB", MAX_FILE_BYTES >> 20),
         format!("more than {} MiB of source", MAX_TOTAL_BYTES >> 20),
+        format!("more than {MAX_DEPTH} folders deep"),
+        format!("more than {MAX_ENTRIES} files and folders"),
     ] {
         assert!(help.contains(&says), "the help does not say: {says}");
     }

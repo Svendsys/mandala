@@ -1,0 +1,7 @@
+//// Cargo.toml
+[package] # the one
+name = "noted" # its name
+[dependencies]
+serde = { version = "1" } # data
+//// src/lib.rs
+pub struct Kept { one: u8 }

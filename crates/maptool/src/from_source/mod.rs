@@ -7,7 +7,8 @@
 //! ([`rust`] is the one there is). The other half knows maps: [`choose`]
 //! picks what a map has room for, [`round`] gives each its place, [`compose`]
 //! colors and letters it, and [`code`] cuts each line of source to its way.
-//! The source is data: it is read and parsed, and nothing of it is run.
+//! The source is data: it is found by [`checkout`]'s own walk, read and
+//! parsed. Nothing of it is run, and no program is run over it.
 
 use std::path::Path;
 
@@ -22,14 +23,27 @@ pub(crate) mod rust;
 mod tests;
 
 use checkout::SourceFile;
-use model::Model;
+use model::{Kind, Model};
 
 /// The nodes a map has unless told otherwise.
 pub const NODES: usize = 120;
 /// The fewest nodes a map may be held to: the root and a little around it.
 pub const MIN_NODES: usize = 10;
-/// The most. Past it a map is no picture any more.
-pub const MAX_NODES: usize = 400;
+/// The most. The round of a map grows with its nodes, and the source of a
+/// line does not: a little past this, lines cross on most repositories, and
+/// further on many stand on ways several times as long as what they say.
+pub const MAX_NODES: usize = 130;
+
+/// The skipped files named where there is nothing to draw.
+const MOST_NAMED: usize = 10;
+
+/// Whether `letter` is one that is not seen and changes what is: a control
+/// character, a mark that turns the direction of the text around it, or one
+/// that ends a line.
+fn unseen(letter: char) -> bool {
+    letter.is_control()
+        || matches!(letter, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
 
 /// One language's half of the work.
 pub(crate) trait Reader {
@@ -46,9 +60,9 @@ pub(crate) trait Reader {
 /// the map's text, and the account of what was drawn and what was not.
 pub fn from_source(dir: &Path, nodes: usize) -> Result<(String, String), String> {
     let root = dir.canonicalize().map_err(|e| format!("cannot open it: {e}"))?;
-    let folder = root.file_name().map_or_else(String::new, |name| {
-        name.to_string_lossy().replace(char::is_control, " ")
-    });
+    let folder = root
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().replace(unseen, " "));
     draw(&root, &folder, nodes, &rust::Rust)
 }
 
@@ -60,12 +74,34 @@ fn draw(root: &Path, folder: &str, nodes: usize, reader: &dyn Reader) -> Result<
     let mut skipped = checkout.skipped;
     skipped.extend(unread);
     skipped.sort();
-    let plan = choose::choose(&model, folder, nodes)
-        .ok_or("no source here that can be read: of the languages, only Rust is known")?;
+    let found = !checkout.files.is_empty();
+    let plan = choose::choose(&model, folder, nodes).ok_or_else(|| nothing(&model, found, &skipped))?;
     let map = compose::compose(&model, &plan)?;
     let mut account = plan.account(&model);
     for (path, why) in skipped {
         account.push_str(&format!("skipped {}: {why}\n", path.escape_debug()));
     }
     Ok((map, account))
+}
+
+/// Why there is nothing to draw: `found` says whether any file was read at
+/// all, and `skipped` are those that were not.
+fn nothing(model: &Model, found: bool, skipped: &[(String, String)]) -> String {
+    let why = match found {
+        false if skipped.is_empty() => {
+            return "no source here that can be read: of the languages, only Rust is known".into();
+        }
+        false => "no file here could be read",
+        true if !model.items.iter().any(|item| item.kind == Kind::Package) => {
+            "no Cargo.toml here names a package"
+        }
+        true => "the source read here defines no type and no function that can be drawn, only macros, constants or nothing",
+    };
+    let named = skipped.iter().take(MOST_NAMED);
+    let named = named.map(|(path, why)| format!("\nskipped {}: {why}", path.escape_debug()));
+    let more = match skipped.len().saturating_sub(MOST_NAMED) {
+        0 => String::new(),
+        more => format!("\nand {more} more"),
+    };
+    format!("{why}{}{more}", named.collect::<String>())
 }

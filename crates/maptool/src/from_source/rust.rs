@@ -13,7 +13,7 @@ use syn::spanned::Spanned as _;
 
 use super::checkout::SourceFile;
 use super::model::{Item, Kind, Model, Relation, MOST_BODY};
-use super::Reader;
+use super::{unseen, Reader};
 
 /// How far a file's nesting may reach, in tokens counted as
 /// [`Tokens::read`] counts them: what the parser, which recurses, is given
@@ -27,8 +27,8 @@ const PARSER_STACK: usize = 1 << 30;
 const MOST_USES: usize = 20;
 
 /// Directories whose files are not the repository's own code, or not the
-/// code that it is there for.
-const LEFT_OUT: [&str; 14] = [
+/// code that it is there for. What a build wrote is left out by the walk.
+const LEFT_OUT: [&str; 13] = [
     "tests",
     "test",
     "testdata",
@@ -42,7 +42,6 @@ const LEFT_OUT: [&str; 14] = [
     "third-party",
     "external",
     "generated",
-    "target",
 ];
 
 /// The reader of Rust.
@@ -91,19 +90,23 @@ fn read_all(files: &[SourceFile]) -> (Model, Vec<(String, String)>) {
     // that hold a file, as a longer path sorts after its own start.
     let mut packages: BTreeMap<&str, usize> = BTreeMap::new();
     let mut manifest = "";
+    let mut skipped = Vec::new();
     for file in files {
         if let Some(folder) = file.path.strip_suffix("Cargo.toml") {
             if folder.is_empty() {
                 manifest = &file.text;
             }
-            if let Some((name, line)) = package_name(&file.text) {
-                let package = scan.add(Kind::Package, name, None);
-                scan.items[package].signature = line;
-                packages.insert(folder, package);
+            match package_name(&file.text) {
+                Ok(Some((name, line))) => {
+                    let package = scan.add(Kind::Package, name, None);
+                    scan.items[package].signature = line;
+                    packages.insert(folder, package);
+                }
+                Ok(None) => {}
+                Err(why) => skipped.push((file.path.clone(), why)),
             }
         }
     }
-    let mut skipped = Vec::new();
     for file in files.iter().filter(|file| file.path.ends_with(".rs")) {
         // A file of no package is no part of anything that is built.
         let Some((folder, package)) = packages
@@ -117,7 +120,7 @@ fn read_all(files: &[SourceFile]) -> (Model, Vec<(String, String)>) {
             continue;
         }
         // A module is called by its path, and a name is one line.
-        if file.path.contains(char::is_control) {
+        if file.path.contains(unseen) {
             skipped.push((file.path.clone(), "a control character in its path".into()));
             continue;
         }
@@ -137,28 +140,30 @@ fn read_all(files: &[SourceFile]) -> (Model, Vec<(String, String)>) {
     )
 }
 
-/// The `name` in the `[package]` table of a `Cargo.toml`, which holds it
-/// as a plain string, and the line that says it.
-fn package_name(manifest: &str) -> Option<(String, String)> {
-    let mut lines = manifest
-        .lines()
-        .map(str::trim)
-        .skip_while(|line| *line != "[package]")
-        .skip(1);
-    lines
-        .by_ref()
-        .take_while(|line| !line.starts_with('['))
-        .find_map(|line| {
-            let value = line
-                .strip_prefix("name")?
-                .trim_start()
-                .strip_prefix('=')?
-                .trim_start();
-            let quote = value.chars().next().filter(|c| ['"', '\''].contains(c))?;
-            let name = value[1..].split(quote).next()?;
-            let named = (1..=64).contains(&name.len()) && !name.contains(char::is_control);
-            named.then(|| (name.to_string(), manifest_line(line)))
-        })
+/// The `name` in the `[package]` table of a `Cargo.toml`, and how it says
+/// it. Nothing where there is no such table, as in a workspace's own, or no
+/// name that can stand on a map. `Err` where the file is no TOML.
+fn package_name(manifest: &str) -> Result<Option<(String, String)>, String> {
+    let read = toml_edit::Document::parse(manifest).map_err(|e| {
+        format!(
+            "not TOML: {}",
+            e.message().lines().next().unwrap_or("it cannot be read")
+        )
+    })?;
+    let package = read.get("package").and_then(|package| package.as_table_like());
+    let Some((key, value)) = package.and_then(|package| package.get_key_value("name")) else {
+        return Ok(None);
+    };
+    let name = value
+        .as_str()
+        .filter(|name| (1..=64).contains(&name.len()) && !name.contains(unseen));
+    let said = key
+        .span()
+        .zip(value.span())
+        .and_then(|(key, value)| manifest.get(key.start..value.end));
+    Ok(name
+        .zip(said)
+        .map(|(name, said)| (name.to_string(), manifest_line(said))))
 }
 
 /// A line of a `Cargo.toml` without its comment.
@@ -173,7 +178,11 @@ fn manifest_line(line: &str) -> String {
         quote.is_none() && *letter == '#'
     });
     let line = comment.map_or(line, |(at, _)| &line[..at]);
-    line.split_whitespace().collect::<Vec<_>>().join(" ")
+    let words = line.split(|letter: char| letter.is_whitespace() || unseen(letter));
+    words
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The line of the repository's own `Cargo.toml` that names the package
@@ -254,12 +263,19 @@ impl<'a> Tokens<'a> {
                     ));
                 }
                 TokenTree::Punct(mark) if mark.as_char() == '#' => {
-                    // `#[…]` and `#![…]`.
-                    if matches!(stream.peek(), Some(TokenTree::Punct(bang)) if bang.as_char() == '!') {
-                        stream.next();
-                    }
-                    if matches!(stream.peek(), Some(TokenTree::Group(_))) {
-                        stream.next();
+                    // `#[…]` and `#![…]` are attributes. Any other `#` is a
+                    // token of a macro's own, as in `quote!(#name)`.
+                    let bang = stream
+                        .next_if(|next| matches!(next, TokenTree::Punct(bang) if bang.as_char() == '!'));
+                    let attribute = stream.next_if(|next| {
+                        matches!(next, TokenTree::Group(group) if group.delimiter() == Delimiter::Bracket)
+                    });
+                    if attribute.is_none() {
+                        let marks = [Some(TokenTree::Punct(mark)), bang];
+                        row.extend(marks.into_iter().flatten().map(|mark| Token {
+                            bytes: mark.span().byte_range(),
+                            word: false,
+                        }));
                     }
                 }
                 TokenTree::Punct(mark) => {
@@ -328,7 +344,7 @@ impl<'a> Tokens<'a> {
             if end.is_some_and(|end| end < bytes.start) {
                 line.push(' ');
             }
-            let rows = spelled(at).split(char::is_control).map(str::trim);
+            let rows = spelled(at).split(unseen).map(str::trim);
             line.push_str(&rows.filter(|row| !row.is_empty()).collect::<Vec<_>>().join(" "));
             end = Some(bytes.end);
             at += 1;

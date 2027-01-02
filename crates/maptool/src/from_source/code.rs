@@ -587,23 +587,24 @@ fn held(course: &[(Vec2, f64)], wide: f64, size: f64) -> f64 {
 /// a word that goes on, and 0 where it only begins something. None is at a
 /// mark that stands alone: a line takes one at the end of its text for what
 /// parts two copies of it, and sets it before the first word.
+///
+/// Costs: one pass over `text`, no further than the token that passes
+/// [`MOST_TEXT`].
 fn ends(text: &str) -> Vec<(usize, usize)> {
     let mut ends = Vec::new();
     let mut at = 0;
-    while let Some(first) = text[at..].chars().next() {
+    // Whether anything since the last blank is a letter or a digit.
+    let mut says = false;
+    while let Some(first) = text[at..].chars().next().filter(|_| at < MOST_TEXT) {
         let rest = &text[at..];
         let Some(long) = token(rest) else { break };
         at += long;
+        let last = rest[..long].rsplit(char::is_whitespace).next().unwrap_or("");
+        says = (says && last.len() == long) || last.contains(char::is_alphanumeric);
         let next = text[at..].trim_start().chars().next();
         let level = match first {
             _ if first.is_whitespace() => continue,
-            _ if !text[..at]
-                .rsplit(char::is_whitespace)
-                .next()
-                .is_some_and(|last| last.contains(char::is_alphanumeric)) =>
-            {
-                continue;
-            }
+            _ if !says => continue,
             ',' | ';' | ')' | '}' | '>' | ']' => 3,
             _ if first == '=' || next == Some('=') || OPENERS.contains(&&rest[..long]) => 0,
             // What follows belongs to it.
@@ -616,6 +617,10 @@ fn ends(text: &str) -> Vec<(usize, usize)> {
     }
     ends
 }
+
+/// How much of a text [`ends`] looks at, in bytes: more than any line has
+/// room for.
+const MOST_TEXT: usize = 8192;
 
 /// The words that only begin something.
 const OPENERS: [&str; 20] = [
@@ -634,9 +639,13 @@ fn token(text: &str) -> Option<usize> {
     }
     // A text in quotes, raw or not, is one token.
     let head = run(&|letter| matches!(letter, 'r' | 'b' | 'c'));
-    let marks = text[head..].len() - text[head..].trim_start_matches('#').len();
+    // Only a raw one has marks; they are not counted again at each `#`.
+    let marks = match text[..head].ends_with('r') {
+        true => text[head..].len() - text[head..].trim_start_matches('#').len(),
+        false => 0,
+    };
     let open = head + marks;
-    if head <= 2 && text[open..].starts_with('"') && (marks == 0 || text[..head].ends_with('r')) {
+    if head <= 2 && text[open..].starts_with('"') {
         if text[..head].ends_with('r') {
             let close = format!("\"{}", "#".repeat(marks));
             return text[open + 1..]
@@ -676,7 +685,7 @@ fn token(text: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::ends;
+    use super::{ends, MOST_TEXT};
 
     /// What a name is set to follows its `=`: a cut at either only begins.
     #[test]
@@ -694,5 +703,21 @@ mod tests {
                 (text, 3),
             ]
         );
+    }
+
+    /// A text without a blank is gone over once, and no further than a line
+    /// can take. The token that passes the bound is whole.
+    #[test]
+    fn test_ends_of_a_long_text_without_a_blank() {
+        let long = "a+".repeat(MOST_TEXT / 4);
+        let most = ends(&long);
+        assert_eq!(most.len(), long.len(), "each token of it is an end");
+        let longer = "abc+".repeat(MOST_TEXT * 64);
+        let (last, _) = *ends(&longer).last().expect("it has ends");
+        assert_eq!(last, MOST_TEXT);
+        let word = format!("{}{}", "+a".repeat(MOST_TEXT / 2 - 1), "b".repeat(MOST_TEXT));
+        assert_eq!(ends(&word).last().expect("it has ends").0, word.len());
+        // Nothing but marks says nothing.
+        assert_eq!(ends(&"#".repeat(MOST_TEXT * 64)), []);
     }
 }

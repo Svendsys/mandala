@@ -63,6 +63,7 @@ winit = { version = "0.30.13", features = ["serde"] }
 # which compiles that module itself: maptool's manifest's, the same way.
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 syn = { version = "3.0.9", features = ["full"] }
+toml_edit = { version = "0.25.17", default-features = false, features = ["parse"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.5", features = ["process"] }

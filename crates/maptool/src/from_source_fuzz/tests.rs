@@ -28,6 +28,15 @@ fn test_the_from_source_seeds_hold_the_properties() {
     assert_eq!(past.skipped, ["nested too deeply"]);
     let path = reached("control_character_in_a_path");
     assert_eq!(path.skipped, ["a control character in its path"]);
+    let marks = reached("marks_in_a_macro");
+    assert!(marks.skipped.is_empty() && marks.nodes > 1, "{marks:?}");
+    let noted = reached("manifest_with_comments");
+    assert!(noted.skipped.is_empty() && noted.nodes > 1, "{noted:?}");
+    let torn = reached("manifest_that_is_no_toml").skipped;
+    assert!(torn.len() == 1 && torn[0].starts_with("not TOML: "), "{torn:?}");
+    let turned = reached("turned_marks");
+    assert_eq!(turned.skipped, ["a control character in its path"]);
+    assert!(turned.nodes > 1, "{turned:?}");
     assert_eq!(
         reached("nothing"),
         Reached {

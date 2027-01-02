@@ -6,12 +6,14 @@ license.workspace = true
 
 [dependencies]
 baumhard = { path = "../../lib/baumhard" }
-# What `from-source` lexes and parses Rust with: `span-locations` says
-# where in the file a token stands, which is how the map quotes the source.
+# What `from-source` lexes and parses Rust with, and a `Cargo.toml`
+# (`toml_edit`): `span-locations` says where in the file a token stands,
+# which is how the map quotes the source.
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 regex = "1.13.1"
 serde_json.workspace = true
 syn = { workspace = true, features = ["full"] }
+toml_edit = { version = "0.25.17", default-features = false, features = ["parse"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # One feature set for every shared dependency, whatever a native

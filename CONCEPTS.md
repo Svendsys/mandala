@@ -3770,8 +3770,9 @@ Rust is the one there is; the composer knows maps and no language. It
 draws a mandala: packages on an ellipse about the root, modules on a
 second, types and functions on a rim that closes. Every word on such a
 map is in the source, and each of its lines is the piece of it that binds
-the two it joins. The source is data: it is read as git lists it and
-parsed, and nothing of it is run. `maptool --help` is
-the reference.
+the two it joins. The source is data: the tool walks the folder itself, follows no
+link, and parses what it finds, tracked by git or not; nothing of it is
+run, and neither is git, whose configuration in the repository could name
+a command. `maptool --help` is the reference.
 
 ---
