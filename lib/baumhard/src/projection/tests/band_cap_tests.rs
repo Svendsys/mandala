@@ -10,8 +10,8 @@ use serde_json::{json, Value};
 
 use super::connector_tests::{gap, inks};
 use super::corpus::structure;
-use super::maps::load_map;
-use super::side_by_side_tests::{beside, joined, nearest, room, stands, state, way, Pair, Stand};
+use super::maps::{load_map, node};
+use super::side_by_side_tests::{beside, joined, moved, nearest, room, stands, state, way, Pair, Stand};
 use super::support::Projected;
 use crate::arena::NodeId;
 use crate::document::element::{CapData, DocElement, DocKind, SpanData};
@@ -264,7 +264,7 @@ fn test_projection_a_band_gives_way_the_same_with_a_cap_and_without() {
 ///
 /// Controls, run and seen red: `OPENING_REACH` at 8 ("8", the first "turns
 /// 0.1098, 0.0719 without a cap"); the cap's lead for the body's ("34");
-/// `room_beside` doubled ("13"); woven lines opening from their last crossing
+/// `room_beside` doubled ("14"); woven lines opening from their last crossing
 /// whatever the bend ("17").
 #[test]
 fn test_projection_a_band_opens_for_a_cap_without_a_bend_of_its_own() {
@@ -317,10 +317,10 @@ fn test_projection_a_band_opens_for_a_cap_without_a_bend_of_its_own() {
 /// The caps of a braid keep three quarters of theirs at the least, and the
 /// lines that cross in front of one leave it free.
 ///
-/// Controls, run and seen red: `room_beside` doubled ("967", the first "3.13
-/// of its gap") and at a fifth ("1027", "0.363"); `opened` with no opening
+/// Controls, run and seen red: `room_beside` doubled ("956", the first "3.13
+/// of its gap") and at a fifth ("1030", "0.363"); `opened` with no opening
 /// ("863"); woven neighbors beginning to bend level with the cap's center
-/// ("9") or not held out to the cap's depth ("86", both "0 of its gap").
+/// ("15", "0.0186") or not held out to the cap's depth ("82", "0 of its gap").
 #[test]
 fn test_projection_a_band_opens_as_far_as_a_cap_needs() {
     let (mut faults, mut seen) = (Vec::new(), 0);
@@ -424,4 +424,203 @@ fn test_projection_a_band_given_a_cap_in_place_equals_a_full_projection() {
         step(taken(lines[2].0));
         step(taken(lines[0].0));
     }
+}
+
+/// Node 1 with the `links` given to node 2 at `at`, and the line of node 3 at
+/// `other` beside them; each node 150 by 80, and with a frame or without.
+fn linked(at: Vec2, other: Option<Vec2>, links: Vec<Value>, framed: bool) -> Projected {
+    let style = |at: Vec2| {
+        let mut style = json!({"min_size": [150.0, 80.0], "position": at.to_array()});
+        if !framed {
+            style["frame"] = json!({"rings": []});
+        }
+        style
+    };
+    let mut first = style(Vec2::ZERO);
+    let beside = json!({"to": 3, "size": 17.0, "spans": [{"text": "· "}]});
+    first["links"] = links.into_iter().chain(other.map(|_| beside)).collect();
+    let mut nodes = vec![node(1, None, first), node(2, None, style(at))];
+    nodes.extend(other.map(|at| node(3, None, style(at))));
+    Projected::new_shared(load_map(json!({ "nodes": nodes })))
+}
+
+/// `count` links to node 2 that hold `text` and cross as often as it says,
+/// with a cap at the ends that `caps` says.
+fn links(count: usize, (text, crossings): (&str, usize), caps: [bool; 2]) -> Vec<Value> {
+    let span = |text: &str| json!({"spans": [{"text": text}]});
+    let mut link = span(text);
+    link["to"] = json!(2);
+    link["size"] = json!(17.0);
+    link["crossings"] = json!(crossings);
+    for (end, _) in ["cap_start", "cap_end"].into_iter().zip(caps).filter(|end| end.1) {
+        link[end] = span("▼");
+    }
+    vec![link; count]
+}
+
+/// The caps of a band beside another path of its node stand about level
+/// across the way it leaves in, within about ten units of the middle of them
+/// (fifteen, where they cross twice), and none lies over another or over the path.
+///
+/// Controls, run and seen red: the lines of a band held out each by what it
+/// needs itself ("24", up to "29.1 deep"); all alike with no regard to where
+/// they cross (`CAPS_BEFORE` at 60: "6", "0 clear"); `OPENING_REACH` at 2 ("2").
+#[test]
+fn test_projection_the_caps_of_a_band_beside_a_path_stand_about_level() {
+    let (mut faults, mut seen) = (Vec::new(), 0);
+    let ends = [
+        [(-140.0, 320.0), (160.0, 320.0)],
+        [(-140.0, 320.0), (60.0, 360.0)],
+        [(-240.0, 300.0), (-20.0, 320.0)],
+        [(300.0, 60.0), (300.0, -60.0)],
+    ];
+    for (ends, up) in ends.iter().flat_map(|ends| [(ends, 1.0), (ends, -1.0)]) {
+        let [at, other] = ends.map(|at| up * Vec2::from(at));
+        for (text, count) in [("· ", 2), ("· ", 3), ("✦ ", 3)] {
+            for crossings in [0, 1, 2] {
+                let p = linked(at, Some(other), links(count, (text, crossings), [true; 2]), true);
+                let lines = joined(&p);
+                let side = state(&p, lines[0].0).attach[0].unwrap();
+                let turn = state(&p, lines[0].0).fans[0].band.unwrap().turn;
+                let out = Vec2::from_angle(turn).rotate(side.normal);
+                let caps: Vec<Rect> = (lines[..count].iter())
+                    .filter_map(|&line| cap(&p, line, 0))
+                    .collect();
+                let deep = caps.iter().map(|ink| (ink.center() - side.point).dot(out));
+                let level = deep.clone().fold(0.0, f32::max) - deep.fold(f32::INFINITY, f32::min);
+                let path = glyphs(&p, lines[count].0);
+                let near = |others: &[Rect], cap: &Rect| {
+                    let gaps = others.iter().map(|ink| gap(cap, ink));
+                    gaps.fold(f32::INFINITY, f32::min)
+                };
+                let clear = (1..caps.len())
+                    .map(|k| near(&caps[..k], &caps[k]))
+                    .fold(f32::INFINITY, f32::min);
+                let from_path = caps.iter().map(|c| near(&path, c)).fold(f32::INFINITY, f32::min);
+                seen += caps.len();
+                // Lines that cross twice have less room to be held out alike in.
+                let limit = if crossings < 2 { 22.0 } else { 30.0 };
+                if level > limit || clear <= 0.0 || from_path <= 0.0 {
+                    faults.push(format!(
+                        "{at} {other} {text:?} {count} {crossings}: {level} deep, {clear} clear, {from_path} from the path"
+                    ));
+                }
+            }
+        }
+    }
+    assert_eq!(seen, 192, "every cap is drawn");
+    assert!(faults.is_empty(), "{} {faults:#?}", faults.len());
+}
+
+/// A band beside another path turns no sharper than a third over what it does
+/// there without caps.
+///
+/// Controls, run and seen red: the cap's lead for the body's ("1", "0.271"
+/// against "0.116"); `room_beside` doubled ("2").
+#[test]
+fn test_projection_caps_beside_a_path_make_no_knee() {
+    let mut faults = Vec::new();
+    let maps = [
+        ((300.0, 60.0), (300.0, -60.0), "· ", [true, false]),
+        ((300.0, 180.0), (300.0, 60.0), "✦ ", [true, true]),
+    ];
+    for (at, other, text, caps) in maps {
+        for count in [2, 3] {
+            let turns = [caps, [false; 2]].map(|caps| {
+                let p = linked(at.into(), Some(other.into()), links(count, (text, 0), caps), true);
+                let ways = joined(&p)
+                    .into_iter()
+                    .take(count)
+                    .map(|line| sharpest(&way(&p, line)));
+                ways.fold(0.0, f32::max)
+            });
+            if turns[0] > turns[1] * 4.0 / 3.0 {
+                faults.push(format!("{at:?} {text:?} {count}: {turns:?}"));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{} {faults:#?}", faults.len());
+}
+
+/// Nodes that touch, or lie at the same place, leave a band no way at all to
+/// run: with caps, and woven or not, every point of it is still a number.
+///
+/// Control, run and seen red: `bend` taking its turn as it comes ("9", the
+/// first "Vec2(NaN, NaN)").
+#[test]
+fn test_projection_a_capped_band_between_touching_nodes_is_finite() {
+    let mut faults = Vec::new();
+    for (at, framed) in [((0.0, 80.0), true), ((150.0, 0.0), true), ((0.0, 0.0), false)] {
+        for (count, crossings) in [(2, 0), (3, 0), (2, 1), (2, 2), (3, 1), (3, 2)] {
+            let p = linked(
+                at.into(),
+                None,
+                links(count, ("· ", crossings), [true; 2]),
+                framed,
+            );
+            for (id, _) in joined(&p) {
+                let text = format!("{:?}", p.projector.curve(id));
+                if text.contains("NaN") || text.contains("inf") {
+                    faults.push(format!("{at:?} {count} {crossings}: {text}"));
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{} {faults:#?}", faults.len());
+}
+
+/// The ends of a capped braid follow a node that is dragged: with each unit
+/// it moves, no point of a line moves by more than two units beyond that,
+/// but where the braid gains or loses a crossing.
+///
+/// Controls, run and seen red: `open_woven` ending its arc at the end of a
+/// curve ("10", the first "3.26") or at the nearest place, however sharp
+/// ("3"), or past the first crossing ("5", "7.02"); the cap's lead for the
+/// body's ("10", "11.7").
+#[test]
+fn test_projection_a_capped_braid_does_not_twitch_as_a_node_is_dragged() {
+    let (mut faults, mut seen) = (Vec::new(), 0);
+    let drags = [
+        ((-150.0, 260.0), 3, 2),
+        ((-150.0, 260.0), 2, 2),
+        ((-150.0, 260.0), 3, 1),
+        ((-150.0, 260.0), 2, 3),
+        ((300.0, 120.0), 3, 2),
+        ((20.0, -280.0), 4, 2),
+        ((-220.0, -200.0), 2, 1),
+    ];
+    for (from, count, crossings) in drags {
+        let from = Vec2::from(from);
+        let mut last: Option<(Vec<Vec<Vec2>>, _)> = None;
+        for step in 0..200 {
+            let band = Band {
+                stand: Stand {
+                    at: from + from.normalize() * step as f32,
+                    sides: ["auto"; 2],
+                },
+                count,
+                text: "· ",
+                crossings,
+                caps: (0..count).flat_map(|k| [(k, 0), (k, 1)]).collect(),
+            };
+            let p = band.laid(true);
+            let lines = joined(&p);
+            let ways: Vec<_> = lines.iter().map(|&line| way(&p, line)).collect();
+            let woven = |&(id, _): &(NodeId, bool)| {
+                let band = state(&p, id).fans[0].band?;
+                band.weave.map(|weave| weave.crossings)
+            };
+            let woven: Vec<_> = lines.iter().map(woven).collect();
+            if let Some((was, _)) = last.as_ref().filter(|(_, as_often)| *as_often == woven) {
+                let by = moved(was, &ways);
+                seen += 1;
+                if by > 3.0 {
+                    faults.push(format!("{from} {count} {crossings} step {step}: {by}"));
+                }
+            }
+            last = Some((ways, woven));
+        }
+    }
+    assert!(seen > 1300, "{seen}");
+    assert!(faults.is_empty(), "{} {faults:#?}", faults.len());
 }

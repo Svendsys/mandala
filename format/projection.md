@@ -318,7 +318,8 @@ has a cap do they open, by as much as it needs beside its neighbors and
 no more: all of them together, each by one even bend over thirty times
 the length it moves over, or over what length there is; lines that cross,
 between their last crossing and the cap. Lines that run that far apart
-already do not move. A path too short for a body keeps its caps; on one
+already do not move. The caps of such a band are held out alike, short of
+where its lines first cross. A path too short for a body keeps its caps; on one
 too short for two, each is centered on its own end of the path. A cap is
 drawn as written, never turned.
 

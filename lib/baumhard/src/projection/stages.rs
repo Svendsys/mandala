@@ -2007,7 +2007,15 @@ impl Projector {
                 .collect();
             let hold = own.iter().map(|&i| turns[i].1[1]).fold(0.0, f32::max);
             let opened = opened_for_caps(&lines, band.woven.is_some(), middle(b), hold);
+            // All alike, or their caps would stand at different depths, but of
+            // lines that cross before they come together.
+            let alike = own.iter().filter_map(|&i| {
+                let meets = band.woven?.meets(fan[i].2.point.distance(fan[i].3.point));
+                Some(CAPS_BEFORE * meets)
+            });
+            let alike = alike.fold(hold, f32::min);
             for (&i, open) in own.iter().zip(opened) {
+                turns[i].1[1] = turns[i].1[1].max(alike);
                 if band.woven.is_some() && fan[i].2.cap.is_none() {
                     // Its first glyph stands beside the cap, not behind it.
                     turns[i].1[1] = turns[i].1[1].max(open.at);
@@ -3748,6 +3756,10 @@ fn room_beside(a: &Attach, b: &Attach, turn: f32) -> f32 {
     let [(gap, a), (beside, b)] = [a.beside(turn), b.beside(turn)];
     gap.max(beside) + 0.5 * (a + b)
 }
+
+/// How near to the first crossing of a band's lines their caps are held out
+/// for the sake of one level, as a share of the way there from the node.
+const CAPS_BEFORE: f32 = 0.6;
 
 /// How the `lines` of a band open at an end where one of them has a cap
 /// (ruling V1-B49.5), in the order they leave it in, each with how far beside
