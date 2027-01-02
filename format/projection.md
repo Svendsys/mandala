@@ -307,25 +307,20 @@ ink of the node's rings, or until its center stands on the outermost
 ring's own line, whichever comes first; at a node that draws no ring it
 keeps the gap to the rectangle. The body ends at it: between the two lies
 the gap that lies between the body's own glyphs, so `·` and `│` run up to
-the arrow's back and `✦` stands a step off, and no glyph of the body lies
-over the cap or past it. A body of another fit is laid between its caps,
-its `spacing` off them. Where paths share a side, their caps are held out
-to stand clear of each other as their end glyphs are. Lines side by side,
-and lines that cross, run by their bodies: how far apart they keep and
-how they wind about each other is the same with caps and without, and so
-is an end at which none of them has one. Only where one has a cap do they
-open, by as much as it needs beside its neighbors and no more, all of
-them together and softly: lines side by side over thirty times the length
-they move over, or over what length there is; lines that cross between
-their last crossing and the cap. The caps of one band on one side of a
-node stand in one row: equally far before the side, each clear of its
-neighbor, and a line that has none begins in that row too. Where another
-path leaves the side beside them, the row moves along the side to stay by
-the frame, as far as the side is long (lines that cross by half of what
-they lack, or their first crossing would be pinched); what that leaves,
-the whole row stands off together, and no further. A path too short for a
-body keeps its caps; on one too short for two, each is centered on its
-own end of the path. A cap is drawn as written, never turned.
+the arrow's back and `✦` stands a step off, and no glyph of the body
+lies over the cap or past it. A body of another fit is laid between its
+caps, its `spacing` off them. Where paths share a side, their caps are
+held out to stand clear of each other as their end glyphs are. Lines side
+by side, and lines that cross, run by their bodies: how far apart they
+keep and how they wind about each other is the same with caps and
+without, and so is an end at which none of them has one. Only where one
+has a cap do they open, by as much as it needs beside its neighbors and
+no more: all of them together, each by one even bend over thirty times
+the length it moves over, or over what length there is; lines that cross,
+between their last crossing and the cap. Lines that run that far apart
+already do not move. A path too short for a body keeps its caps; on one
+too short for two, each is centered on its own end of the path. A cap is
+drawn as written, never turned.
 
 **A label on a path** centers at `t`, a fraction of the path's length
 (held to `0..1`), moved `offset` along the path's normal there — positive

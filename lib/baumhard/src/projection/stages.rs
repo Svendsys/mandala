@@ -1468,7 +1468,6 @@ impl Projector {
                 mark: mark(Vec2::ZERO),
                 lead: lead(Vec2::ZERO),
                 tall,
-                side_half: 0.5 * normal.perp().abs().dot(own.size),
                 strand: repeats.then(|| strand(normal)),
                 cap: cap.map(|cap| {
                     let (spread, clear) = apart(normal, cap);
@@ -1835,6 +1834,7 @@ impl Projector {
             room: room(m, short),
             band: band_of(m),
             cap: m.2.cap.map(|cap| (cap.spread, cap.clear, cap.mark)),
+            opens: band_of(m).is_some_and(|b| bands[b].opens),
         };
         let hold = geometry::fan_hold(&fan.iter().map(|m| member((m, &0.0))).collect::<Vec<_>>());
         // In the order each turns toward its other end's lead, seen
@@ -1951,7 +1951,7 @@ impl Projector {
             })
             .collect();
         let shorts = geometry::shorts(&ways, worded);
-        let turns = geometry::fan(&fan.iter().zip(&shorts).map(member).collect::<Vec<_>>(), worded);
+        let mut turns = geometry::fan(&fan.iter().zip(&shorts).map(member).collect::<Vec<_>>(), worded);
         // Each band leaves midway between its first and its last.
         let places: Vec<Option<(usize, [f32; 2])>> = fan.iter().map(|m| in_band(&bands, m)).collect();
         let mut outer: Vec<Option<[f32; 2]>> = vec![None; bands.len()];
@@ -1993,45 +1993,25 @@ impl Projector {
             })
             .collect();
         let untangled = geometry::untangle(&lanes, worded);
-        // How the bands open for their caps; one beside another, before
-        // that is moved aside.
-        let here: Vec<Vec<usize>> = (0..bands.len())
-            .map(|b| {
-                let own = |&i: &usize| places[i].is_some_and(|(at, _)| at == b);
-                (0..fan.len()).filter(own).collect()
-            })
-            .collect();
-        let spread: Vec<Option<CapRow>> = (bands.iter().zip(&here).enumerate())
-            .map(|(b, (band, own))| {
-                let back = key.0 > band.far.0;
-                let aside = |i: usize| places[i].map_or([0.0; 2], |(_, aside)| aside);
-                let line = |&i: &usize| (&fan[i].2, aside(i).map(|a| if back { -a } else { a }));
-                let lines: Vec<_> = own.iter().map(line).collect();
-                CapRow::of(&lines, band.woven.is_some(), middle(b))
-            })
-            .collect();
         let mut opens: Vec<Option<geometry::Opening>> = vec![None; fan.len()];
-        for (row, own) in spread.iter().zip(&here) {
-            let (Some(row), Some(&first), Some(&last)) = (row, own.first(), own.last()) else {
-                continue;
-            };
-            let next = [first.checked_sub(1), Some(last + 1).filter(|&i| i < fan.len())];
-            let beside = [0, 1].map(|k| {
-                let i = next[k]?;
-                let other = places[i].and_then(|(b, _)| spread[b].as_ref());
-                let edge = &fan[if k == 0 { first } else { last }].2;
-                Some(match other {
-                    Some(other) => row.room_to_row(other, k, room_beside(edge, &fan[i].2, other.turn)),
-                    None => row.room_to_path(turns[i].0, k, room_beside(edge, &fan[i].2, turns[i].0)),
+        for (b, band) in bands.iter().enumerate().filter(|(_, band)| band.opens) {
+            let own: Vec<usize> = (0..fan.len())
+                .filter(|&i| places[i].is_some_and(|(at, _)| at == b))
+                .collect();
+            let lines: Vec<(&Attach, [f32; 2])> = (own.iter())
+                .map(|&i| {
+                    let back = key.0 > band.far.0;
+                    let aside = places[i].map_or([0.0; 2], |(_, aside)| aside);
+                    (&fan[i].2, aside.map(|a| if back { -a } else { a }))
                 })
-            });
-            // As far out as any of its lines can be held.
-            let most = own.iter().map(|&i| {
-                let ahead = 0.25 * fan[i].2.point.distance(fan[i].3.point) * row.turn.cos();
-                room(&fan[i], shorts[i]).map_or(ahead, |room| ahead.min(room))
-            });
-            let opened = row.opened(beside, most.fold(f32::INFINITY, f32::min));
+                .collect();
+            let hold = own.iter().map(|&i| turns[i].1[1]).fold(0.0, f32::max);
+            let opened = opened_for_caps(&lines, band.woven.is_some(), middle(b), hold);
             for (&i, open) in own.iter().zip(opened) {
+                if band.woven.is_some() && fan[i].2.cap.is_none() {
+                    // Its first glyph stands beside the cap, not behind it.
+                    turns[i].1[1] = turns[i].1[1].max(open.at);
+                }
                 opens[i] = Some(open);
             }
         }
@@ -2270,14 +2250,10 @@ impl Projector {
             self.stop(from, start.normal, curves.first(), false),
             self.stop(to, end.normal, curves.last(), true),
         ];
-        let holds = [
-            first_hold(&start, &fans[0], &curves, false),
-            first_hold(&end, &fans[1], &curves, true),
-        ];
         let ends = [0, 1].map(|k| PathEnd {
             inks: &inks[k],
             stop: stops[k],
-            hold: holds[k],
+            hold: fans[k].first,
             joined: false,
         });
         let caps = if far {
@@ -2296,7 +2272,7 @@ impl Projector {
             let (replaced, p, last_pass, long, seat) = if pitched {
                 let inks = [0, 1].map(|k| caps[k].map_or_else(|| inks[k].clone(), |cap| Arc::new([cap.ink])));
                 let stops = [0, 1].map(|k| caps[k].map_or(stops[k], |cap| Some(cap.place)));
-                let holds = [0, 1].map(|k| if caps[k].is_some() { 0.0 } else { holds[k] });
+                let holds = [0, 1].map(|k| if caps[k].is_some() { 0.0 } else { fans[k].first });
                 let joined = caps.map(|cap| cap.is_some());
                 let params = (
                     &curves,
@@ -2353,7 +2329,7 @@ impl Projector {
                     _ => 0.0,
                 };
                 let held = [(0, &start), (1, &end)].map(|(k, a)| match fans[k].worded {
-                    true if caps[k].is_none() => holds[k] - own(k, a.normal),
+                    true if caps[k].is_none() => fans[k].first - own(k, a.normal),
                     _ => 0.0,
                 });
                 let way = (geometry::cut_back(&curves, held), openings.clone());
@@ -3615,23 +3591,21 @@ fn line_way(
         let mut ends = [(ways[0], fans[0].hold), (ways[1], fans[1].hold)];
         let opens = fans.map(|fan| fan.band.and_then(|band| band.open));
         if let Some(weave) = a.weave {
-            let eyes = geometry::Weave::eyes(weave.of, weave.crossings);
-            let course = geometry::Course::Woven { eyes };
             // Every line of the band is woven from the one node to the other.
             if start.node < end.node {
                 let way = weave.curves(&middle, ends, room.air);
-                return geometry::opened(way, &middle, opens, course);
+                return geometry::opened(way, &middle, opens, None);
             }
             ends.reverse();
             let (curves, openings) = weave.curves(&geometry::run_back(&middle, &[]).0, ends, room.air);
             let way = geometry::run_back(&curves, &openings);
-            return geometry::opened(way, &middle, opens, course);
+            return geometry::opened(way, &middle, opens, None);
         }
         let [least, most] = a.aside;
         let aside = least + (most - least) * room.air;
         let aside = if start.node > end.node { -aside } else { aside };
         let way = (geometry::path_beside(&middle, aside, ends), Vec::new());
-        return geometry::opened(way, &middle, opens, geometry::Course::Beside { air: room.air });
+        return geometry::opened(way, &middle, opens, Some(room.air));
     }
     let (start, end) = (&start.with_cap(), &end.with_cap());
     let curves = geometry::path_through(
@@ -3732,6 +3706,11 @@ struct BandAt {
     lead: f32,
     /// The weave of its first line, where its lines cross (#443).
     woven: Option<geometry::Weave>,
+    /// Whether it opens here for the caps of its lines (V1-B49.5): where one
+    /// needs more room beside its neighbor than the band has between them.
+    /// Lines that run further apart come together at the node, and the fan
+    /// makes room for a cap there as for any other glyph.
+    opens: bool,
 }
 
 impl BandAt {
@@ -3770,238 +3749,64 @@ fn room_beside(a: &Attach, b: &Attach, turn: f32) -> f32 {
     gap.max(beside) + 0.5 * (a + b)
 }
 
-/// How far along its `way`, or back along it for its `last` end, the first
-/// glyph of a line is held at the end `end` of it: as its fan says, or to its
-/// row where its band opens for a cap ([`geometry::Opening::row`]). O(1), or
-/// O(the curves up to the row).
-fn first_hold(end: &Attach, fan: &Fanned, way: &[Curve], last: bool) -> f32 {
-    let Some(open) = fan.band.and_then(|band| band.open) else {
-        return fan.first;
-    };
-    geometry::length_to(way, last, |point| (point - end.point).dot(end.normal) >= open.row)
-}
-
-/// How the lines of a band stand at a node where one of them has a cap and
-/// the band opens for it (ruling V1-B49.5), before the other paths there are
-/// seen: in one row before the side, each two neighbors as far apart as their
-/// first glyphs need across the way the band leaves in and no further.
-struct CapRow {
-    /// The turn the band leaves in, from the side's normal.
-    turn: f32,
+/// How the `lines` of a band open at an end where one of them has a cap
+/// (ruling V1-B49.5), in the order they leave it in, each with how far beside
+/// the band's middle it runs, seen from this node, with the least air and
+/// with all of it: each two neighbors as far apart as their first glyphs
+/// need across the way the band leaves in, `turn` from the side's normal,
+/// and no further; the lines sharing what that moves them, unless they are
+/// `woven`, whose places here are about the middle. `hold` is how far the
+/// other paths at the node hold them out. None for a band without a cap
+/// here. O(lines); two allocations.
+fn opened_for_caps(
+    lines: &[(&Attach, [f32; 2])],
     woven: bool,
-    /// Each line, in the order they leave in.
-    lines: Vec<RowPlace>,
-    /// How far from the caps' centers to their far edge.
-    past: f32,
-    /// Half the length of the side.
-    side: f32,
-}
-
-/// A line's place in a [`CapRow`].
-struct RowPlace {
-    /// How far beside the band's middle it runs, with the least air and with
-    /// all of it; 0 for a woven one, whose place here is about the middle.
-    course: [f32; 2],
-    /// How far beside the middle it stands in a row as close as it can be.
-    close: f32,
-    /// The same where the band has all the room that its lines run apart in,
-    /// as `course` has it: where it has more than they need here, they leave
-    /// straight on.
-    wide: [f32; 2],
-    /// How far its first glyph's center is before the side, where it keeps its
-    /// gap from a frame, and how much room that takes along the side.
-    depth: f32,
-    across: f32,
-    capped: bool,
-}
-
-/// What another path at the node leaves a [`CapRow`] on one side of it: how
-/// much further that way it may move for each unit that it stands further
-/// before the side, and how much it lacks at the side itself.
-#[derive(Clone, Copy)]
-struct RowRoom {
-    each: f32,
-    lacks: f32,
-}
-
-impl CapRow {
-    /// That of `lines`, each with how far beside the band's middle it runs,
-    /// seen from this node, with the least air and with all of it, the band
-    /// leaving `turn` from the normal: the lines share what the caps move
-    /// them, unless they are `woven`. `None` for a band without a cap here.
-    /// O(lines).
-    fn of(lines: &[(&Attach, [f32; 2])], woven: bool, turn: f32) -> Option<Self> {
-        let caps = lines.iter().filter(|(line, _)| line.cap.is_some());
-        let past = caps.map(|(line, _)| 0.5 * line.beside(std::f32::consts::FRAC_PI_2).1);
-        let past = past.reduce(f32::max)?;
-        let mut places: Vec<RowPlace> = Vec::with_capacity(lines.len());
-        for (k, &(line, course)) in lines.iter().enumerate() {
-            let course = if woven { [0.0; 2] } else { course };
-            let need = k.checked_sub(1).map(|k| room_beside(lines[k].0, line, turn));
-            let from = places.last().zip(need);
-            let (gap, deep) = line.beside(std::f32::consts::FRAC_PI_2);
-            let place = RowPlace {
-                course,
-                close: from.map_or(0.0, |(last, need)| last.close + need),
-                wide: [0, 1].map(|air| {
-                    let wide = |(last, need): (&RowPlace, f32)| {
-                        last.wide[air] + need.max(course[air] - last.course[air])
-                    };
-                    from.map_or(0.0, wide)
-                }),
-                depth: gap + 0.5 * deep,
-                across: line.beside(0.0).1,
-                capped: line.cap.is_some(),
-            };
-            places.push(place);
-        }
-        // Each about the middle that moves no line further than it has to.
-        let over = |at: &dyn Fn(&RowPlace) -> f32| {
-            let ends = (places.iter().map(at))
-                .fold([f32::INFINITY, f32::NEG_INFINITY], |[least, most], by| {
-                    [least.min(by), most.max(by)]
-                });
-            0.5 * (ends[0] + ends[1])
-        };
-        let close = over(&|line| line.close - line.course[0]);
-        let wide = [0, 1].map(|air| over(&|line| line.wide[air] - line.course[air]));
+    turn: f32,
+    hold: f32,
+) -> Vec<geometry::Opening> {
+    // As far out as a cap is looked for, where it keeps its gap from a frame:
+    // its far edge, and a neighbor leaves its place beside it there. A woven
+    // line with a cap bends from the cap's center on, where that stands, as it
+    // goes to cross the others, and so does one with no cap beside it.
+    let along = turn + std::f32::consts::FRAC_PI_2;
+    let depths = lines.iter().filter_map(|(end, _)| {
+        end.cap?;
+        let (gap, deep) = end.beside(along);
+        Some([hold.max(gap + 0.5 * deep), 0.5 * deep])
+    });
+    let Some([at, past]) = depths.reduce(|a, b| [0, 1].map(|k| a[k].max(b[k]))) else {
+        return Vec::new();
+    };
+    let mut places = vec![[0.0_f32; 2]];
+    for two in lines.windows(2) {
+        let last = places[places.len() - 1];
+        // Side by side they come no nearer than the band has them.
+        let apart = |air: usize| if woven { 0.0 } else { two[1].1[air] - two[0].1[air] };
+        places.push([0, 1].map(|air| last[air] + room_beside(two[0].0, two[1].0, turn).max(apart(air))));
+    }
+    let over = [0, 1].map(|air| {
+        let moved = (places.iter().zip(lines))
+            .map(|(place, (_, own))| place[air] - if woven { 0.0 } else { own[air] });
+        let (least, most) = moved.fold((f32::INFINITY, f32::NEG_INFINITY), |(least, most), by| {
+            (least.min(by), most.max(by))
+        });
         for place in &mut places {
-            place.close -= close;
-            place.wide = [0, 1].map(|air| place.wide[air] - wide[air]);
+            place[air] -= 0.5 * (least + most);
         }
-        Some(Self {
-            turn,
-            woven,
-            lines: places,
-            past,
-            side: lines[0].0.side_half,
-        })
-    }
-
-    /// How far along the side its first line stands, `k` 0, or its last, `k`
-    /// 1, from where the band's middle is there; positive toward that end: as
-    /// close together as they can be, and with all the room they run in.
-    fn edge(&self, k: usize) -> [f32; 2] {
-        let place = if k == 0 {
-            self.lines.first()
+        0.5 * (most - least)
+    });
+    let capped = |k: usize| lines.get(k).is_some_and(|(line, _)| line.cap.is_some());
+    let beside = |k: usize| capped(k + 1) || k.checked_sub(1).is_some_and(capped);
+    let open = |(k, &aside): (usize, &[f32; 2])| geometry::Opening {
+        aside,
+        at: if woven && (capped(k) || !beside(k)) {
+            at
         } else {
-            self.lines.last()
-        };
-        let edge = place.map_or([0.0; 2], |place| [place.close, place.wide[1]]);
-        edge.map(|aside| aside * toward(k) / geometry::slant(self.turn.cos()))
-    }
-
-    /// What a path that leaves `turn` from the normal leaves it on side `k`,
-    /// the centers of their glyphs `room` apart across that path. O(1).
-    fn room_to_path(&self, turn: f32, k: usize, room: f32) -> RowRoom {
-        RowRoom {
-            each: toward(k) * (sideways(turn) - sideways(self.turn)),
-            lacks: self.edge(k)[0] + room / geometry::slant(turn.cos()),
-        }
-    }
-
-    /// The same of another row, which gives way by as much. O(1).
-    fn room_to_row(&self, other: &Self, k: usize, room: f32) -> RowRoom {
-        let RowRoom { each, lacks } = self.room_to_path(other.turn, k, room);
-        RowRoom {
-            each: 0.5 * each,
-            lacks: 0.5 * (lacks + other.edge(1 - k)[0]),
-        }
-    }
-
-    /// Each line's opening, in their order, where the other paths leave the
-    /// row the room `beside` it: moved along the side away from them as far
-    /// as they ask, within the side's length, and where that is not enough,
-    /// the whole row held out as far as it is, at most to `most` before the
-    /// side. Its lines stand as far apart as they run in the band where that
-    /// leaves room, and close in where it does not. O(lines).
-    fn opened(&self, beside: [Option<RowRoom>; 2], most: f32) -> Vec<geometry::Opening> {
-        let depth = self.lines.iter().filter(|line| line.capped);
-        let depth = depth.map(|line| line.depth).fold(0.0, f32::max);
-        // How far it may move each way with all of it before the side.
-        let free = [0, 1].map(|k| {
-            let line = if k == 0 {
-                self.lines.first()
-            } else {
-                self.lines.last()
-            };
-            let half = 0.5 * line.map_or(0.0, |line| line.across);
-            (self.side - half - self.edge(k)[0] - toward(k) * depth * sideways(self.turn)).max(0.0)
-        });
-        // How far out the room that grows by `each` is the `lacks` wide.
-        let out = |each: f32, lacks: f32| match lacks > 0.0 {
-            true => lacks / each.max(1e-3),
-            false => 0.0,
-        };
-        // A woven row that is all moved aside pinches its first crossing: it
-        // moves by half of what it lacks, and is held out for the rest.
-        let gives = |k: usize, lacks: f32| match self.woven {
-            true => free[1 - k].min(0.5 * lacks.max(0.0)),
-            false => free[1 - k],
-        };
-        let asked =
-            [0, 1].map(|k| beside[k].map_or(0.0, |room| out(room.each, room.lacks - gives(k, room.lacks))));
-        let both = match beside {
-            [Some(a), Some(b)] => out(a.each + b.each, a.lacks + b.lacks),
-            _ => 0.0,
-        };
-        let held = depth.max(asked[0].max(asked[1]).max(both).min(most));
-        // How far it may move each way, as close as it can be.
-        let room =
-            [0, 1].map(|k| beside[k].map_or(free[k], |room| (held * room.each - room.lacks).min(free[k])));
-        let wider = [0, 1].map(|k| self.edge(k)[1] - self.edge(k)[0]);
-        let share = ((room[0] + room[1]) / (wider[0] + wider[1]).max(1e-3)).clamp(0.0, 1.0);
-        let [least, greatest] = [0, 1].map(|k| toward(k) * (room[k] - share * wider[k]));
-        let moved = match least <= greatest {
-            true => 0.0_f32.clamp(least, greatest),
-            false => 0.5 * (least + greatest),
-        };
-        let moved = moved * self.turn.cos();
-        let (ahead, across) = (geometry::slant(self.turn.cos()), self.turn.sin());
-        let asides = |line: &RowPlace| {
-            line.wide
-                .map(|wide| line.close + (wide - line.close) * share + moved)
-        };
-        let over = [0, 1].map(|air| {
-            let over = self
-                .lines
-                .iter()
-                .map(|line| (asides(line)[air] - line.course[air]).abs());
-            over.fold(0.0, f32::max)
-        });
-        let capped = |k: usize| self.lines.get(k).is_some_and(|line| line.capped);
-        let open = |(k, line): (usize, &RowPlace)| {
-            let aside = asides(line);
-            // Each stands at its place from the caps' centers on, and one
-            // without a cap leaves it at the far edge of the cap beside it;
-            // the first glyph of a woven one stands there, not behind it.
-            let level = line.capped || !(capped(k + 1) || k > 0 && capped(k - 1));
-            let from = if level { held } else { held + self.past };
-            let row = match self.woven && !level {
-                true => from,
-                false => line.depth + held - depth,
-            };
-            geometry::Opening {
-                aside,
-                at: (from + aside[0] * across) / ahead,
-                over,
-                row,
-                moved,
-            }
-        };
-        self.lines.iter().enumerate().map(open).collect()
-    }
-}
-
-/// Which way along the side the first line of a row is, `k` 0, and the last.
-fn toward(k: usize) -> f32 {
-    [-1.0, 1.0][k]
-}
-
-/// How far along the side a path that leaves it `turn` from its normal comes
-/// for each unit it goes ahead. O(1).
-fn sideways(turn: f32) -> f32 {
-    turn.sin() / geometry::slant(turn.cos())
+            at + past
+        },
+        over,
+    };
+    places.iter().enumerate().map(open).collect()
 }
 
 /// The node and the side a line ends at, to sort by.
@@ -4062,6 +3867,12 @@ fn bands_of(node: NodeId, fan: &[FanEnd]) -> Vec<BandAt> {
             let woven = (repeats && asked > 0)
                 .then(|| weave.fitting([first.2.point, first.3.point]))
                 .flatten();
+            let tight = |(two, at): (&[&FanEnd], &[[f32; 2]])| {
+                let (a, b) = (&two[0].2, &two[1].2);
+                let capped = a.cap.is_some() || b.cap.is_some();
+                capped && (woven.is_some() || room_beside(a, b, 0.0) > at[1][1] - at[0][1])
+            };
+            let opens = band.windows(2).zip(at.windows(2)).any(tight);
             let middle = at[at.len() - 1].map(|at| 0.5 * (at + 0.5 * (last.2.tall - first.2.tall)));
             BandAt {
                 far: far_side(&first.3),
@@ -4072,6 +3883,7 @@ fn bands_of(node: NodeId, fan: &[FanEnd]) -> Vec<BandAt> {
                     .collect(),
                 lead: band.iter().map(|m| m.2.lead).fold(0.0, f32::max),
                 woven,
+                opens,
             }
         })
         .collect()
