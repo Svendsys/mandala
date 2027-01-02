@@ -9,7 +9,7 @@
       "min_size": [1200.0, 690.0],
       "shape": "ellipse",
       "sections": [{"offset": [0.0, 210.0], "min_size": [1200.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 225.0, "color": "#fff1d0", "spans": [{"text": "mandala"}]}],
-      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "✦", "color": "#f2d08a90"}, "font": "Galatia SIL", "size": 0.085, "color": "#f2d08a", "spans": [{"text": "resolve_text_in · strip_comments · drawn\nplace_pitched_capped · path_through"}]}, {"channel": 1, "fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#c9a86a90"}, "font": "Galatia SIL", "size": 0.068, "color": "#c9a86a", "spans": [{"text": "MindMapDocument · GlyphMatrix · GlyphModel · GlyphAreaField\nCamera2D · DocKind · Subtree · EditDef · ShapedRun · Rows"}]}, {"channel": 2, "fit": "repeat", "spacing": 7.0, "font": "Galatia SIL", "size": 0.055, "color": "#8f86c8b8", "spans": [{"text": "✦ "}]}]}
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "✦", "color": "#f2d08a90"}, "font": "Galatia SIL", "size": 0.085, "color": "#f2d08a", "spans": [{"text": "resolve_text_in · strip_comments · drawn\nplace_pitched_capped · clusters_of · pitch"}]}, {"channel": 1, "fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#c9a86a90"}, "font": "Galatia SIL", "size": 0.068, "color": "#c9a86a", "spans": [{"text": "MindMapDocument · GlyphMatrix · GlyphModel · GlyphAreaField\nCamera2D · DocKind · Subtree · EditDef · ShapedRun · Curve"}]}, {"channel": 2, "fit": "repeat", "spacing": 7.0, "font": "Galatia SIL", "size": 0.055, "color": "#8f86c8b8", "spans": [{"text": "✦ "}]}]}
     },
     {
       "id": 2,
@@ -18,7 +18,7 @@
       "min_size": [544.0, 260.0],
       "shape": "ellipse",
       "sections": [{"offset": [0.0, 75.0], "min_size": [544.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 92.0, "color": "#78cfc6", "spans": [{"text": "baumhard"}]}],
-      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "✦", "color": "#78cfc690"}, "font": "Galatia SIL", "size": 0.15, "color": "#78cfc6d0", "spans": [{"text": "replace_spans · clusters_of\nplace_directional · run_phases"}]}, {"channel": 1, "fit": "repeat", "spacing": 7.0, "font": "Galatia SIL", "size": 0.1, "color": "#78cfc690", "spans": [{"text": "✦ "}]}]},
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "✦", "color": "#78cfc690"}, "font": "Galatia SIL", "size": 0.15, "color": "#78cfc6d0", "spans": [{"text": "path_through · replace_spans\nplace_directional · run_phases"}]}, {"channel": 1, "fit": "repeat", "spacing": 7.0, "font": "Galatia SIL", "size": 0.1, "color": "#78cfc690", "spans": [{"text": "✦ "}]}]},
       "connector": {"fit": "repeat", "size": 46.0, "color": "#78cfc6", "anchors": ["right", "left"], "spans": [{"text": "use baumhard::gfx_structs::camera::Camera2D", "font": "Galatia SIL"}]}
     },
     {
@@ -241,7 +241,7 @@
       "min_size": [210.0, 140.0],
       "shape": "ellipse",
       "sections": [{"offset": [0.0, 38.0], "min_size": [210.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#78cfc6", "spans": [{"text": "flow"}]}],
-      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#78cfc690"}, "font": "Galatia SIL", "size": 0.165, "color": "#78cfc6b0", "spans": [{"text": "place_letter_line · pitch\nplace_trail · clears_at"}]}]},
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#78cfc690"}, "font": "Galatia SIL", "size": 0.165, "color": "#78cfc6b0", "spans": [{"text": "place_letter_line · from\nplace_trail · clears_at"}]}]},
       "connector": {"fit": "repeat", "size": 38.0, "color": "#78cfc6f0", "anchors": ["right", "left"], "spans": [{"text": "pub mod flow; fn place_pitched_capped( run", "font": "Galatia SIL"}]}
     },
     {
@@ -395,28 +395,28 @@
       "id": 43,
       "parent": 40,
       "position": [3683.0, 3230.0],
-      "min_size": [307.0, 62.0],
-      "shape": "ellipse",
-      "sections": [{"min_size": [307.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "GlyphLayers"}]}],
-      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct GlyphLayers { sections: GfxTree, frames: GfxTree", "font": "Galatia SIL"}]}
-    },
-    {
-      "id": 44,
-      "parent": 40,
-      "position": [3442.0, 3371.0],
       "min_size": [223.0, 62.0],
       "shape": "ellipse",
       "sections": [{"min_size": [223.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Projector"}]}],
       "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct Projector { nodes: FxHashMap<NodeId, NodeState", "font": "Galatia SIL"}]}
     },
     {
-      "id": 45,
+      "id": 44,
       "parent": 40,
-      "position": [3195.0, 3500.0],
+      "position": [3442.0, 3371.0],
       "min_size": [274.0, 62.0],
       "shape": "ellipse",
       "sections": [{"min_size": [274.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "PhaseWork"}]}],
       "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct PhaseWork { queued: FxHashSet<Dependent>, carry: BinaryHeap", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 45,
+      "parent": 40,
+      "position": [3195.0, 3500.0],
+      "min_size": [231.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [231.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "LineState"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct LineState { ends: Option<(NodeId, NodeId)>, drawn: bool", "font": "Galatia SIL"}]}
     },
     {
       "id": 46,
@@ -1035,7 +1035,7 @@
       "min_size": [643.0, 260.0],
       "shape": "ellipse",
       "sections": [{"offset": [0.0, 75.0], "min_size": [643.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 92.0, "color": "#f0a080", "spans": [{"text": "guarded_file"}]}],
-      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "✦", "color": "#f0a08090"}, "font": "Galatia SIL", "size": 0.15, "color": "#f0a080d0", "spans": [{"text": "no_parent · check · beside\nsymlink · publish · path"}]}, {"channel": 1, "fit": "repeat", "spacing": 7.0, "font": "Galatia SIL", "size": 0.1, "color": "#f0a08090", "spans": [{"text": "✦ "}]}]},
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "✦", "color": "#f0a08090"}, "font": "Galatia SIL", "size": 0.15, "color": "#f0a080d0", "spans": [{"text": "no_parent · check · path\nsymlink · publish · beside"}]}, {"channel": 1, "fit": "repeat", "spacing": 7.0, "font": "Galatia SIL", "size": 0.1, "color": "#f0a08090", "spans": [{"text": "✦ "}]}]},
       "connector": {"fit": "repeat", "size": 46.0, "color": "#f0a080", "anchors": ["bottom", "top"], "spans": [{"text": "fn publish( path: &Path, overwrite", "font": "Galatia SIL"}]}
     },
     {
