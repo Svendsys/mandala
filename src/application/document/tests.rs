@@ -212,8 +212,8 @@ fn test_an_interaction_begun_mid_animation_outlives_the_edits_end() {
 
 /// Every map directly under `maps/` — the maps the cut-over converted
 /// and committed in the saver's spelling — read off the disk so a new
-/// one is covered the day it lands. `maps/demos/` is hand-written and
-/// is not in the saver's spelling, so it is not held to this.
+/// one is covered the day it lands. `maps/demos/` is for the most part
+/// hand-written and not in the saver's spelling, so it is not held to this.
 fn converted_maps() -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
     let root = baumhard::util::doc_fixtures::repo_path("maps");

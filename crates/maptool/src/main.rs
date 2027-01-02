@@ -175,7 +175,9 @@ Commands:
                                 type or function its own definition, and
                                 from one type to another the field, the
                                 variant, the bound or the `impl` that
-                                makes the one need the other. Each ring is
+                                makes the one need the other. One too
+                                short for its way goes on with the next
+                                signature or definition. Each ring is
                                 the names of functions and types. Rust is
                                 the one language read.
                                 The map has at most <n> nodes, from 10

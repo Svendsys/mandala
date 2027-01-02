@@ -185,6 +185,7 @@ impl Cut {
 
     /// The best end of a text of no more than `most` bytes, of those not
     /// tried yet: one that closes a clause where one is near, or else a word.
+    /// One that only begins something is taken where there is no more to say.
     fn end(&self, most: usize) -> Option<usize> {
         let most = most.min(self.long.saturating_sub(1));
         let last = |level: usize| {
@@ -199,7 +200,7 @@ impl Cut {
             .filter(|end| near(end, 0.8))
             .or(last(2).filter(|end| near(end, 0.75)))
             .or(last(1))
-            .or(last(0).filter(|_| self.short == 0))
+            .or(last(0).filter(|_| self.short == 0 && !(self.spare && self.pieces.len() > 1)))
     }
 
     /// Take the next end between what was too short and what was too long,
@@ -604,7 +605,7 @@ fn ends(text: &str) -> Vec<(usize, usize)> {
                 continue;
             }
             ',' | ';' | ')' | '}' | '>' | ']' => 3,
-            _ if next == Some('=') || OPENERS.contains(&&rest[..long]) => 0,
+            _ if first == '=' || next == Some('=') || OPENERS.contains(&&rest[..long]) => 0,
             // What follows belongs to it.
             _ if matches!(next, Some(':' | '(' | '<' | '!' | '.')) => 1,
             '"' | '\'' | '_' => 2,
@@ -671,4 +672,27 @@ fn token(text: &str) -> Option<usize> {
             .find(|two| text.starts_with(**two))
             .map_or(first.len_utf8(), |two| two.len()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ends;
+
+    /// What a name is set to follows its `=`: a cut at either only begins.
+    #[test]
+    fn test_ends_before_a_value_only_begin() {
+        let text = "seed = {path=\"./seed\"}";
+        let ends = ends(text);
+        let ends: Vec<_> = ends.iter().map(|(end, good)| (&text[..*end], *good)).collect();
+        assert_eq!(
+            ends,
+            [
+                ("seed", 0),
+                ("seed = {path", 0),
+                ("seed = {path=", 0),
+                ("seed = {path=\"./seed\"", 2),
+                (text, 3),
+            ]
+        );
+    }
 }

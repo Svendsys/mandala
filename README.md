@@ -40,6 +40,8 @@ These three are screenshots of the app. Their maps are in
 [`maps/demos/`](maps/demos/): [Genesis](maps/demos/genesis.mandala.json),
 [the family](maps/demos/family.mandala.json) and
 [the Orchard house](maps/demos/orchard.mandala.json).
+Beside them lies [Mandala itself](maps/demos/mandala.mandala.json), its
+own source code drawn by `maptool from-source`.
 
 Four earlier studies for the same look:
 

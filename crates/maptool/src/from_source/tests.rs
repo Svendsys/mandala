@@ -422,6 +422,32 @@ fn test_from_source_lines_are_cut_to_their_way() {
     assert_eq!(seen, held.len() + links.len());
 }
 
+/// A line that has more to say does not end where it has only begun to.
+#[test]
+fn test_from_source_lines_do_not_end_at_a_beginning() {
+    let names: Vec<String> = (1..6).map(|long| format!("bed{}", "_dug".repeat(long))).collect();
+    // More functions than the map has nodes for: some are left to be said.
+    let dig =
+        |at: usize| format!("pub fn dig_{at}(deep: u8, wide: u8) -> Vec<(u32, String)> {{ Vec::new() }}\n");
+    let digs: String = (0..8).map(dig).collect();
+    let mut files: Vec<_> = names.iter().flat_map(|name| package(name, &digs)).collect();
+    // Each path is longer than its line, so that the cut falls within it.
+    let needs = names
+        .iter()
+        .map(|name| format!("{name} = {{path=\"{}{name}\"}}\n", "./".repeat(25)));
+    files.push(file(
+        "Cargo.toml",
+        &format!("[workspace.dependencies]\n{}", needs.collect::<String>()),
+    ));
+    let (nodes, _) = drawn(&files, MIN_NODES);
+    let [held, links] = lines(&nodes);
+    for line in held.iter().chain(&links) {
+        let line = line.trim_end();
+        let begun = line.ends_with('=') || line.ends_with("path");
+        assert!(!begun, "{line:?} only begins to say something");
+    }
+}
+
 /// No line of source crosses another: not in a wide fan at the side of the
 /// round, nor in one at its top.
 #[test]
