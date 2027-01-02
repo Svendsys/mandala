@@ -534,15 +534,8 @@ pub fn nearer(root: Pair, petals: &[Petal], mut laid: Vec<LaidPetal>) -> Vec<Lai
             new.extend((bears.iter()).map(|leaf| (*leaf, at, way(&hung.place, &stands[*leaf].hung))));
             let old = || (1..stands.len()).filter(|other| new.iter().all(|(new, ..)| new != other));
             let others = || (0..stands.len()).filter(|other| *other != at);
-            let over = |line: &Bow, place: &Place| {
-                let point = |middle: &Pair| Place {
-                    middle: *middle,
-                    size: (WIDE, WIDE),
-                };
-                line.points.iter().any(|at| point(at).near(place, 0.0))
-            };
             let clear = others().all(|other| !hung.place.near(&stands[other].hung.place, AIR))
-                && old().all(|other| !over(&lines[other], &hung.place))
+                && old().all(|other| !lines[other].over(&hung.place, WIDE))
                 && new.iter().enumerate().all(|(count, (to, stem, line))| {
                     let rest = new[..count].iter().map(|(.., line)| line);
                     let apart = |other: &usize| other != to && other != stem;
@@ -552,7 +545,7 @@ pub fn nearer(root: Pair, petals: &[Petal], mut laid: Vec<LaidPetal>) -> Vec<Lai
                         .any(|other| cross(line, other))
                         && !others()
                             .filter(apart)
-                            .any(|other| over(line, &stands[other].hung.place))
+                            .any(|other| line.over(&stands[other].hung.place, WIDE))
                 });
             if clear {
                 for (at, _, line) in new {
@@ -760,24 +753,27 @@ fn off(point: Pair, step: &[Pair]) -> f64 {
     (point.0 - a.0 - share * way.0).hypot(point.1 - a.1 - share * way.1)
 }
 
-/// Whether two lines cross, but for where both leave one place.
+/// Whether two lines cross, but for where both leave one place, whether their
+/// fans turn them as far as they ask or to an arch.
 fn cross(one: &Bow, other: &Bow) -> bool {
     let turn = |a: Pair, b: Pair, c: Pair| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
     let parted = |a: &[Pair], b: &[Pair]| {
         turn(a[0], a[1], b[0]) * turn(a[0], a[1], b[1]) < 0.0
             && turn(b[0], b[1], a[0]) * turn(b[0], b[1], a[1]) < 0.0
     };
-    let steps = || other.points[1..].windows(2);
-    one.near(other, 0.0)
-        && one.points[1..]
-            .windows(2)
-            .any(|step| steps().any(|other| parted(step, other)))
+    let met = |one: &[Pair], other: &[Pair]| {
+        let mut steps = one[1..].windows(2);
+        steps.any(|step| other[1..].windows(2).any(|other| parted(step, other)))
+    };
+    one.near(other, 0.0) && (met(&one.points, &other.points) || met(&one.arched, &other.arched))
 }
 
 /// A line by points along it, and the corners of the box they lie in.
 #[derive(Clone, Copy)]
-struct Bow {
+pub struct Bow {
     points: [Pair; 21],
+    /// The same where the fan turns it twice as far, to a round arch.
+    arched: [Pair; 21],
     low: Pair,
     high: Pair,
 }
@@ -792,6 +788,33 @@ impl Bow {
             || apart(self.low.1, other.high.1)
             || apart(other.low.1, self.high.1))
     }
+
+    /// Whether a line so `wide` along it may touch `place`, whether its fan
+    /// turns it as far as it asks or to an arch.
+    pub fn over(&self, place: &Place, wide: f64) -> bool {
+        let half = ((place.size.0 + wide) / 2.0, (place.size.1 + wide) / 2.0);
+        let mut steps = self.points.windows(2).chain(self.arched.windows(2));
+        steps.any(|step| {
+            // What of the step lies between two sides of the box, and then
+            // between the other two.
+            let between = |a: f64, b: f64, half: f64, (from, to): Pair| {
+                let way = b - a;
+                match way.abs() < f64::EPSILON {
+                    true if a.abs() < half => (from, to),
+                    true => (1.0, 0.0),
+                    false => {
+                        let (one, other) = ((-half - a) / way, (half - a) / way);
+                        (from.max(one.min(other)), to.min(one.max(other)))
+                    }
+                }
+            };
+            let (a, b) = (step[0], step[1]);
+            let of = |at: Pair| (at.0 - place.middle.0, at.1 - place.middle.1);
+            let (a, b) = (of(a), of(b));
+            let part = between(a.1, b.1, half.1, between(a.0, b.0, half.0, (0.0, 1.0)));
+            part.0 < part.1
+        })
+    }
 }
 
 /// How far from square to its side a line of a fan leaves toward its end: no
@@ -802,24 +825,27 @@ const SPLAY: f64 = 40.0 * std::f64::consts::PI / 180.0;
 /// out of it, near to how the map draws it: it leaves turned to where it goes,
 /// as one of a fan, and arrives square to the side, and each end holds its way
 /// for about half of how far the other lies ahead of it.
-fn line((a, out): (Pair, Pair), (b, back): (Pair, Pair)) -> Bow {
+pub fn line((a, out): (Pair, Pair), (b, back): (Pair, Pair)) -> Bow {
     let way = (b.0 - a.0, b.1 - a.1);
-    let handle = |from: Pair, out: Pair, way: Pair, splay: f64| {
+    let handle = |from: Pair, out: Pair, way: Pair, turn: f64| {
         let off = (out.0 * way.1 - out.1 * way.0).atan2(out.0 * way.0 + out.1 * way.1);
-        let (sin, cos) = off.clamp(-splay, splay).sin_cos();
+        let (sin, cos) = (turn * off).clamp(-SPLAY, SPLAY).sin_cos();
         let out = (out.0 * cos - out.1 * sin, out.0 * sin + out.1 * cos);
         let ahead = (out.0 * way.0 + out.1 * way.1).abs();
         let reach = 0.5523 * ahead.max(way.0.hypot(way.1) / 3.0);
         (from.0 + out.0 * reach, from.1 + out.1 * reach)
     };
-    let (c, d) = (handle(a, out, way, SPLAY), handle(b, back, (-way.0, -way.1), 0.0));
-    let points: [Pair; 21] = std::array::from_fn(|at| {
-        let t = at as f64 / 20.0;
-        let u = 1.0 - t;
-        let parts = [u * u * u, 3.0 * t * u * u, 3.0 * t * t * u, t * t * t];
-        let along = |way: [f64; 4]| way.iter().zip(parts).map(|(way, part)| way * part).sum::<f64>();
-        (along([a.0, c.0, d.0, b.0]), along([a.1, c.1, d.1, b.1]))
-    });
+    let run = |turn: f64| -> [Pair; 21] {
+        let (c, d) = (handle(a, out, way, turn), handle(b, back, (-way.0, -way.1), 0.0));
+        std::array::from_fn(|at| {
+            let t = at as f64 / 20.0;
+            let u = 1.0 - t;
+            let parts = [u * u * u, 3.0 * t * u * u, 3.0 * t * t * u, t * t * t];
+            let along = |way: [f64; 4]| way.iter().zip(parts).map(|(way, part)| way * part).sum::<f64>();
+            (along([a.0, c.0, d.0, b.0]), along([a.1, c.1, d.1, b.1]))
+        })
+    };
+    let points = run(1.0);
     let corner = |most: fn(f64, f64) -> f64| {
         let far = points.iter().copied();
         far.reduce(|a, b| (most(a.0, b.0), most(a.1, b.1)))
@@ -827,6 +853,7 @@ fn line((a, out): (Pair, Pair), (b, back): (Pair, Pair)) -> Bow {
     };
     Bow {
         points,
+        arched: run(2.0),
         low: corner(f64::min),
         high: corner(f64::max),
     }
@@ -956,6 +983,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A line touches a place that only the arch its fan may turn it to
+    /// runs over, and one that lies between two of its points.
+    #[test]
+    fn test_over_sees_the_arch_and_between_the_points() {
+        let drawn = line(((-3643.0, 108.0), (-1.0, 0.0)), ((-9637.0, -314.0), (1.0, 0.0)));
+        let under = Place {
+            middle: (-6633.5, -312.0),
+            size: (293.0, 62.0),
+        };
+        assert!(drawn.over(&under, WIDE));
+        let (from, to) = (drawn.points[9], drawn.points[10]);
+        let speck = |down: f64| Place {
+            middle: ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0 + down),
+            size: (1.0, 1.0),
+        };
+        assert!(drawn.over(&speck(0.0), 1.0) && !drawn.over(&speck(2000.0), 1.0));
+
+        // A line that starts between the two shapes, and leaves through the
+        // arch, crosses it.
+        let mid = |way: &[Pair; 21]| ((way[9].0 + way[10].0) / 2.0, (way[9].1 + way[10].1) / 2.0);
+        let (near, far) = (mid(&drawn.points), mid(&drawn.arched));
+        let out = (far.0 - near.0, far.1 - near.1);
+        let along = |share: f64| (near.0 + share * out.0, near.1 + share * out.1);
+        let long = out.0.hypot(out.1);
+        let out = (out.0 / long, out.1 / long);
+        let through = line((along(0.5), out), (along(2.0), (-out.0, -out.1)));
+        assert!(cross(&drawn, &through) && cross(&through, &drawn));
     }
 
     /// A line leaves turned to where it goes, but by no more than the map

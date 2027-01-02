@@ -34,6 +34,10 @@ const ROUNDS: usize = 40;
 /// end of it keeps its rings clear of them.
 pub const FULL: f64 = 0.9;
 
+/// How much of its path the line to a leaf has to cover: with less it floats
+/// between the two it joins, and another leaf is drawn in place of it.
+pub const LEAST: f64 = 0.75;
+
 /// The steps that the letters of a line grow and shrink by where no end of
 /// its source fills its path, how far they may, and how near to each other
 /// a size too small and one too large are left.

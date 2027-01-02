@@ -10,6 +10,7 @@
 //! The source is data: it is found by [`checkout`]'s own walk, read and
 //! parsed. Nothing of it is run, and no program is run over it.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub(crate) mod checkout;
@@ -33,6 +34,10 @@ pub const MIN_NODES: usize = 10;
 /// line does not: a little past this, lines cross on most repositories, and
 /// further on many stand on ways several times as long as what they say.
 pub const MAX_NODES: usize = 130;
+
+/// How often items whose source is too short for their lines leave their
+/// seats to the next best, at the most.
+const CHOICES: usize = 8;
 
 /// The skipped files named where there is nothing to draw.
 const MOST_NAMED: usize = 10;
@@ -75,8 +80,21 @@ fn draw(root: &Path, folder: &str, nodes: usize, reader: &dyn Reader) -> Result<
     skipped.extend(unread);
     skipped.sort();
     let found = !checkout.files.is_empty();
-    let plan = choose::choose(&model, folder, nodes).ok_or_else(|| nothing(&model, found, &skipped))?;
-    let map = compose::compose(&model, &plan)?;
+    let mut short = BTreeSet::new();
+    let choose = |short: &BTreeSet<usize>| choose::choose(&model, folder, nodes, short);
+    let mut plan = choose(&short).ok_or_else(|| nothing(&model, found, &skipped))?;
+    let (mut map, mut left) = compose::compose(&model, &plan)?;
+    for _ in 0..CHOICES {
+        let before = short.len();
+        short.extend(&left);
+        if short.len() == before {
+            break;
+        }
+        // Where nothing else can be drawn, they are.
+        let Some(next) = choose(&short) else { break };
+        plan = next;
+        (map, left) = compose::compose(&model, &plan)?;
+    }
     let mut account = plan.account(&model);
     for (path, why) in skipped {
         account.push_str(&format!("skipped {}: {why}\n", path.escape_debug()));

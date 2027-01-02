@@ -97,6 +97,8 @@ impl Plan {
 /// What the choosing knows of each item, by its place in the model.
 struct Weighed<'a> {
     model: &'a Model,
+    /// The items whose source is too short for the line to a leaf.
+    short: &'a BTreeSet<usize>,
     children: Vec<Vec<usize>>,
     /// The lines of an item and of all it holds.
     lines: Vec<usize>,
@@ -107,7 +109,7 @@ struct Weighed<'a> {
 }
 
 impl<'a> Weighed<'a> {
-    fn of(model: &'a Model) -> Self {
+    fn of(model: &'a Model, short: &'a BTreeSet<usize>) -> Self {
         let count = model.items.len();
         let mut users = vec![0_usize; count];
         for (_, to, _) in model.relations.keys() {
@@ -119,6 +121,7 @@ impl<'a> Weighed<'a> {
         }
         let mut weighed = Self {
             model,
+            short,
             children: vec![Vec::new(); count],
             lines: model.items.iter().map(|item| item.lines).collect(),
             worth: Vec::new(),
@@ -152,13 +155,15 @@ impl<'a> Weighed<'a> {
     }
 
     /// Whether `place` can be a leaf: a type, or a public function that no
-    /// type holds, of a name that a map has room for.
+    /// type holds, of a name that a map has room for and not too short.
     fn is_leaf(&self, place: usize) -> bool {
         let item = &self.model.items[place];
         let free = item
             .parent
             .is_some_and(|parent| self.model.items[parent].kind != Kind::Type);
-        let fits = !item.signature.is_empty() && item.name.chars().count() <= LONGEST_NAME;
+        let fits = !self.short.contains(&place)
+            && !item.signature.is_empty()
+            && item.name.chars().count() <= LONGEST_NAME;
         fits && (item.kind == Kind::Type || item.kind == Kind::Function && item.public && free)
     }
 
@@ -304,10 +309,10 @@ fn share(seats: usize, weights: &[f64], most: &[usize]) -> Vec<usize> {
     shares
 }
 
-/// Choose at most `nodes` nodes of `model`. `None` where it holds nothing
-/// that can be drawn.
-pub fn choose(model: &Model, folder: &str, nodes: usize) -> Option<Plan> {
-    let weighed = Weighed::of(model);
+/// Choose at most `nodes` nodes of `model`, none of the `short` a leaf.
+/// `None` where it holds nothing else that can be drawn.
+pub fn choose(model: &Model, folder: &str, nodes: usize, short: &BTreeSet<usize>) -> Option<Plan> {
+    let weighed = Weighed::of(model, short);
     let mut packages: Vec<usize> = (0..model.items.len())
         .filter(|place| model.items[*place].kind == Kind::Package && weighed.leaves[*place] > 0)
         .collect();

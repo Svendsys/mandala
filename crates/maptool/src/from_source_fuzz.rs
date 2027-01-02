@@ -131,14 +131,15 @@ pub fn check_source(bytes: &[u8]) -> Result<Reached, String> {
         skipped: skipped.into_iter().map(|(_, why)| why).collect(),
         nodes: 0,
     };
-    let Some(plan) = choose::choose(&model, FOLDER, NODES) else {
+    let Some(plan) = choose::choose(&model, FOLDER, NODES, &BTreeSet::new()) else {
         return Ok(reached);
     };
     if plan.account(&model).lines().count() != 4 {
         return Err("the account is not a line for each kind".into());
     }
-    let plan = choose::choose(&model, FOLDER, MIN_NODES).ok_or("fewer nodes, and nothing to draw")?;
-    let map = compose::compose(&model, &plan)?;
+    let plan = choose::choose(&model, FOLDER, MIN_NODES, &BTreeSet::new())
+        .ok_or("fewer nodes, and nothing to draw")?;
+    let (map, _) = compose::compose(&model, &plan)?;
     file::load("the map", map.as_bytes()).map_err(|refusal| format!("the map does not load: {refusal}"))?;
     let map: Value = serde_json::from_str(&map).map_err(|e| e.to_string())?;
     reached.nodes = map["nodes"].as_array().map_or(0, Vec::len);

@@ -77,8 +77,9 @@ struct Arc<'a> {
     size: f64,
 }
 
-/// The map of `plan`, in the saver's spelling.
-pub fn compose(model: &Model, plan: &Plan) -> Result<String, String> {
+/// The map of `plan`, in the saver's spelling, and the leaves whose source
+/// is too short for their lines.
+pub fn compose(model: &Model, plan: &Plan) -> Result<(String, Vec<usize>), String> {
     let arms = || plan.branches.iter().flat_map(|branch| &branch.arms);
     let leaves: Vec<usize> = arms().flat_map(|arm| arm.leaves.iter().copied()).collect();
     let mut map = Map {
@@ -266,7 +267,9 @@ pub fn compose(model: &Model, plan: &Plan) -> Result<String, String> {
             size: arc.size,
         });
     }
-    map.finish(&plan.title)
+    let (map, short) = map.finish(&plan.title)?;
+    let short = ids.into_iter().filter(|(_, id)| short.contains(id));
+    Ok((map, short.map(|(leaf, _)| leaf).collect()))
 }
 
 /// The size of a box of `size` with its rings, which reach `past` it.
@@ -435,24 +438,24 @@ impl<'a> Map<'a> {
 
     /// The map's file, each line cut to its length. A relation its line has
     /// no room for is not drawn.
-    fn finish(self, title: &str) -> Result<String, String> {
+    fn finish(self, title: &str) -> Result<(String, Vec<usize>), String> {
         let mut map = json!({ "format": 1, "name": title, "background": NIGHT, "nodes": self.nodes });
         let (mut document, covers) = code::write(&mut map, &self.lines)?;
-        let broken = self
-            .lines
-            .iter()
-            .zip(covers)
-            .filter(|(line, covers)| line.link && *covers < code::FULL);
-        let broken: Vec<usize> = broken.map(|(line, _)| line.node as usize - 1).collect();
+        let least = |line: &Line| if line.link { code::FULL } else { code::LEAST };
+        let short = self.lines.iter().zip(covers);
+        let short = short.filter(|(line, covers)| *covers < least(line));
+        let (broken, short): (Vec<&Line>, Vec<&Line>) =
+            short.map(|(line, _)| line).partition(|line| line.link);
         if !broken.is_empty() {
-            for node in broken {
-                if let Some(node) = map["nodes"][node].as_object_mut() {
+            for line in broken {
+                if let Some(node) = map["nodes"][line.node as usize - 1].as_object_mut() {
                     node.remove("links");
                 }
             }
             document = baumhard::document::format::file::load("the map drawn", map.to_string().as_bytes())?;
         }
-        document.save_json().map_err(|e| e.to_string())
+        let short = short.iter().map(|line| line.node as usize).collect();
+        Ok((document.save_json().map_err(|e| e.to_string())?, short))
     }
 }
 
@@ -531,7 +534,20 @@ fn arcs<'a>(plan: &'a Plan, mut leaves: Vec<Leaf>) -> Vec<Arc<'a>> {
             continue;
         }
         let size = size.min(1.3 * CODE[3]).round();
-        drawn.push((first, far, (middle.0 + out.0 * bulge, middle.1 + out.1 * bulge)));
+        // Nor one that touches a name on its way.
+        let peak = (middle.0 + out.0 * bulge, middle.1 + out.1 * bulge);
+        let way = ((end.0 - start.0) / chord, (end.1 - start.1) / chord);
+        let halves = [
+            round::line((start, leave.out()), (peak, (-way.0, -way.1))),
+            round::line((end, arrive.out()), (peak, way)),
+        ];
+        let mut others = leaves
+            .iter()
+            .filter(|leaf| ![a.item, b.item].contains(&leaf.item));
+        if others.any(|leaf| halves.iter().any(|half| half.over(&leaf.hung.place, size))) {
+            continue;
+        }
+        drawn.push((first, far, peak));
         arcs.push(Arc {
             from: a.item,
             to: b.item,

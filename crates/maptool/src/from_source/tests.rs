@@ -3,9 +3,10 @@
 //! `from-source` on repositories made up for the test, each a checkout of
 //! its own.
 
+use baumhard::arena::NodeId;
 use baumhard::document::element::DocElement;
 use baumhard::document::format::file as format;
-use baumhard::document::ids::Document;
+use baumhard::document::ids::{Document, NodeIdent};
 use baumhard::flow::chain_point;
 use baumhard::font::fonts::{init, FontSystemLease};
 use baumhard::gfx_structs::run::RunShape;
@@ -194,10 +195,10 @@ fn test_from_source_draws_what_any_reader_reads() {
         }
     }
     let dir = checkout(&[
-        file("roses.bed", "Damask is pink\nMoss is mossy"),
+        file("roses.bed", "Damask is pink until the first frost\nMoss is mossy"),
         file(
             "herbs.bed",
-            "Thyme creeps\nSage stands\nDill waves\nMint spreads\nChive sprouts",
+            "Thyme creeps\nSage stands\nDill waves\nMint spreads\nChive sprouts as the last of the snow goes",
         ),
         file("rake.tool", "Handle of ash"),
     ]);
@@ -373,22 +374,7 @@ fn test_from_source_lines_are_cut_to_their_way() {
         let letters = |text: String| text.replace(' ', "");
         let drawn: String = drawn.collect();
         assert_eq!(letters(drawn), letters(text.to_string()));
-        // What a frame's rings hold clear at its end is not the line's.
-        let way = projector.curve(id).unwrap();
-        let points: Vec<Vec2> = (0..=200)
-            .map(|at| chain_point(way, at as f32 / 200.0).unwrap())
-            .collect();
-        let stands = |at: usize| {
-            let place = placed.glyphs[at].pos;
-            let far = |at: &usize| points[*at].distance_squared(place + Vec2::new(8.0, 20.0));
-            (0..=200).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap()
-        };
-        let long = |from: usize, to: usize| -> f32 {
-            let steps = points[from..=to].windows(2);
-            steps.map(|step| step[0].distance(step[1])).sum()
-        };
-        let (from, to) = (stands(0), stands(placed.glyphs.len() - 1));
-        let covers = long(from.min(to), from.max(to)) / long(0, 200);
+        let covers = covered(&projector, id);
         assert!(covers > 0.65, "{text:?} leaves its way bare: {covers}");
         // A relation that could say no more is not drawn.
         if matches!(document.get(id), Some(DocElement::Link(_))) {
@@ -457,11 +443,81 @@ fn crossed(map: &str) -> (usize, Vec<(usize, usize)>) {
     )
 }
 
+/// How much of its way the line `id` covers, from its first letter to its
+/// last.
+fn covered(projector: &Projector, id: NodeId) -> f32 {
+    let RunShape::Path { placed, .. } = projector.laid(id).unwrap().shaped() else {
+        panic!("a line with no way");
+    };
+    // What a frame's rings hold clear at its end is not the line's.
+    let way = projector.curve(id).unwrap();
+    let points: Vec<Vec2> = (0..=200)
+        .map(|at| chain_point(way, at as f32 / 200.0).unwrap())
+        .collect();
+    let stands = |at: usize| {
+        let place = placed.glyphs[at].pos;
+        let far = |at: &usize| points[*at].distance_squared(place + Vec2::new(8.0, 20.0));
+        (0..=200).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap()
+    };
+    let long = |from: usize, to: usize| -> f32 {
+        let steps = points[from..=to].windows(2);
+        steps.map(|step| step[0].distance(step[1])).sum()
+    };
+    let (from, to) = (stands(0), stands(placed.glyphs.len() - 1));
+    // The last letter is as wide as the others on the whole.
+    let letters = placed.glyphs.len() as f32;
+    long(from.min(to), from.max(to)) / long(0, 200) * letters / (letters - 1.0)
+}
+
+/// Each name or frame of `map` that a line which is not its own touches:
+/// what the node says, and what the one the line is held by does. A name is
+/// its box, a frame the ellipse its rings reach to.
+fn stood_on(map: &str) -> Vec<(String, String)> {
+    let (document, projector) = projected(map);
+    let nodes = nodes_of(map);
+    let ident = |node: &Value| node["id"].as_u64().unwrap();
+    let mut met = Vec::new();
+    for node in &nodes {
+        let held = document.node_by_ident(NodeIdent(ident(node) as u32)).unwrap();
+        for child in document.children(held) {
+            let (other, size) = match document.get(child) {
+                Some(DocElement::Connector(_)) => (&node["parent"], &node["connector"]["size"]),
+                Some(DocElement::Link(_)) => (&node["links"][0]["to"], &node["links"][0]["size"]),
+                _ => continue,
+            };
+            let (own, half) = (
+                [ident(node), other.as_u64().unwrap()],
+                size.as_f64().unwrap() / 3.0,
+            );
+            let way = projector.curve(child).unwrap();
+            let points: Vec<Vec2> = (0..=400)
+                .filter_map(|at| chain_point(way, at as f32 / 400.0))
+                .collect();
+            for stands in nodes.iter().filter(|stands| !own.contains(&ident(stands))) {
+                let [left, top, right, bottom] = reach(stands);
+                let (wide, high) = ((right - left) / 2.0 + half, (bottom - top) / 2.0 + half);
+                let touched = points.iter().any(|point| {
+                    let across = (f64::from(point.x) - (left + right) / 2.0).abs() / wide;
+                    let down = (f64::from(point.y) - (top + bottom) / 2.0).abs() / high;
+                    match stands["frame"].is_null() {
+                        true => across < 1.0 && down < 1.0,
+                        false => across.hypot(down) < 1.0,
+                    }
+                });
+                if touched {
+                    met.push((said(stands).to_string(), said(node).to_string()));
+                }
+            }
+        }
+    }
+    met
+}
+
 /// No line of source crosses another: not in a wide fan at the side of the
 /// round, nor in one at its top, nor on the largest round.
 #[test]
 fn test_from_source_lines_do_not_cross() {
-    for (packages, modules) in [(1, 3), (1, 5), (1, 9), (2, 3), (3, 4), (5, 4), (8, 3)] {
+    for (packages, modules) in [(1, 3), (1, 5), (1, 9), (2, 3), (3, 4)] {
         let dir = checkout(&workspace(packages, modules));
         for nodes in [NODES, MAX_NODES] {
             let (map, _) = from_source(&dir.join("plot"), nodes).unwrap();
@@ -470,6 +526,40 @@ fn test_from_source_lines_do_not_cross() {
                 lines > 10 && crossed.is_empty(),
                 "{packages} of {modules}, {nodes} nodes: {crossed:?}"
             );
+        }
+    }
+}
+
+/// However many nodes there are, no line runs over a name or a frame that is
+/// not its own, and none floats between two that it does not reach: a leaf
+/// with too little source for its line is not the one that is drawn.
+#[test]
+fn test_from_source_lines_reach_their_own_names_alone() {
+    for (packages, modules) in [(5, 4), (8, 3), (1, 20)] {
+        let dir = checkout(&workspace(packages, modules));
+        for nodes in [MIN_NODES, 40, NODES, MAX_NODES] {
+            let at = format!("{packages} of {modules}, {nodes} nodes");
+            let (map, _) = from_source(&dir.join("plot"), nodes).unwrap();
+            let stood = stood_on(&map);
+            assert!(stood.is_empty(), "{at}: {stood:?}");
+            let (document, projector) = projected(&map);
+            let mut lines = 0;
+            // A module is drawn for what it holds, however short its own line.
+            for node in nodes_of(&map).iter().filter(|node| node["frame"].is_null()) {
+                let held = NodeIdent(node["id"].as_u64().unwrap() as u32);
+                for child in document.children(document.node_by_ident(held).unwrap()) {
+                    if let Some(DocElement::Connector(_) | DocElement::Link(_)) = document.get(child) {
+                        let (covers, name) = (covered(&projector, child), said(node));
+                        assert!(covers > 0.65, "{at}: the line of {name} floats: {covers}");
+                        lines += 1;
+                    }
+                }
+            }
+            assert!(lines > 0, "{at}: no line");
+            if nodes >= NODES {
+                let (_, crossed) = crossed(&map);
+                assert!(crossed.is_empty(), "{at}: {crossed:?}");
+            }
         }
     }
 }
