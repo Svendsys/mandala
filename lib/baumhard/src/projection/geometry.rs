@@ -482,6 +482,9 @@ pub(crate) struct Past {
     pub(crate) held: [f32; 2],
     /// What the shorter ones that arch ask of it, to nest over them.
     pub(crate) over: Over,
+    /// The same, were none of them and it held to a half: so how high it stands
+    /// is known before the halves are ([`Past::nested`]).
+    pub(crate) free: Over,
 }
 
 impl Past {
@@ -569,6 +572,28 @@ impl Past {
         }
     }
 
+    /// The same, with what the shorter ones ask of it were none held to a half.
+    /// O(1).
+    pub(crate) fn unheld(self) -> Past {
+        Past {
+            held: [0.0; 2],
+            over: self.free,
+            ..self
+        }
+    }
+
+    /// The turn off its way from `start` to `end`, `lead` as in
+    /// [`Past::risen`], in which it leaves on either half to stand over the
+    /// shorter ones that arch there, before any is held to one; and how far it
+    /// runs straight on first, which beside those is as far as a fan holds it
+    /// out to clear them by `clear` ([`fan`]). O(1).
+    pub(crate) fn nested(self, [start, end]: [Vec2; 2], lead: f32, clear: f32) -> [(f32, f32); 2] {
+        let free = self.unheld();
+        let off = Arch::new(free, end - start, 0, 0.0, lead).off(1.0);
+        let held = lead.max(free.over.open * held_out(NESTED, f32::MAX, clear));
+        [-off, off].map(|turn| if turn > 0.0 { (turn, held) } else { (0.0, lead) })
+    }
+
     /// Whether a path that goes the way `other` lies so near one of the way
     /// `way` from the same place that an arch over that, which leaves it in
     /// `turn`, comes near it: `1` where that is no narrower than the turn
@@ -614,6 +639,7 @@ impl Past {
             tops: most(self.tops, other.tops),
             held: most(self.held, other.held),
             over: self.over.and(other.over),
+            free: self.free.and(other.free),
         }
     }
 

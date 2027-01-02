@@ -9,8 +9,11 @@ use serde_json::{json, Value};
 
 use crate::arena::NodeId;
 use crate::document::element::DocKind;
+use crate::document::format::load;
+use crate::document::mutation::compose;
 use crate::document::mutation::ops::{DocMutation, NodeOp};
-use crate::document::tests::writer_support::{request, single};
+use crate::document::tests::writer_support::{request, saved, single};
+use crate::document::writer::EditRequest;
 use crate::flow::Rect;
 use crate::projection::layers::Layer;
 use crate::projection::state::LineState;
@@ -952,6 +955,200 @@ fn test_projection_a_link_past_a_step_goes_round_it_on_the_free_half() {
             let free = halves.iter().skip_while(|half| !half.1).collect::<Vec<_>>();
             if halves.len() > 3 || !matches!(free[..], [_, (0, false)]) {
                 faults.push(format!("{case}: below the row or not from {halves:?}"));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// Nodes of 140 by 52, `framed` or not, each with its parent and its place, and
+/// the links `to` between them, from and to which.
+fn around(framed: bool, of: &[(Option<u32>, Vec2)], to: &[(u32, u32)]) -> Projected {
+    around_with(framed, of, to, &[])
+}
+
+/// [`around`], where the lines to the nodes of `lines` have the connector
+/// named there.
+fn around_with(
+    framed: bool,
+    of: &[(Option<u32>, Vec2)],
+    to: &[(u32, u32)],
+    lines: &[(u32, &Value)],
+) -> Projected {
+    let nodes = (1..).zip(of).map(|(k, (parent, at))| {
+        let links = to.iter().filter(|(from, _)| *from == k);
+        let links = links.map(|(_, to)| json!({"to": to, "content": "\u{2726} \u{b7} ", "size": 16.0}));
+        let mut own = json!({
+            "sections": [{"spans": [{"text": format!("step {k}")}]}], "min_size": [140.0, 52.0],
+            "position": [at.x, at.y], "links": links.collect::<Vec<_>>(),
+        });
+        if framed {
+            own["frame"] = ring();
+        }
+        if let Some((_, line)) = lines.iter().find(|(to, _)| *to == k) {
+            own["connector"] = (*line).clone();
+        }
+        node(k, *parent, own)
+    });
+    Projected::new(load_map(json!({ "nodes": nodes.collect::<Vec<_>>() })))
+}
+
+/// Which half a long link takes between two children as far off on either hand
+/// hangs on where they stand, not on which has the newest line: over a row and
+/// to the right of a column, after an edit as after a save and a load. Each of
+/// the two gets a further link in turn, whose line is then the youngest.
+///
+/// Control: lines as long in the order of their [`NodeId`] alone
+/// (`Way::by_length` in `projection/stages.rs`).
+#[test]
+fn test_projection_a_long_link_keeps_its_half_over_a_reload() {
+    let mut faults = Vec::new();
+    for framed in [false, true] {
+        for column in [false, true] {
+            for (off, to) in [60.0, 70.0, 80.0, 90.0, 100.0]
+                .into_iter()
+                .flat_map(|off| [(off, 2), (off, 3)])
+            {
+                // A column's children stand apart by their width.
+                let at = |along: f32, off: f32| match column {
+                    true => Vec2::new(off * 2.0, along),
+                    false => Vec2::new(along, off),
+                };
+                let places = [
+                    (None, at(0.0, 0.0)),
+                    (Some(1), at(250.0, -off)),
+                    (Some(1), at(250.0, off)),
+                    (Some(1), at(250.0, 0.0)),
+                    (Some(4), at(500.0, 0.0)),
+                ];
+                let mut p = around(framed, &places, &[(1, 5)]);
+                let long = links(&p)[0].path.clone();
+                let was = evenly(&way(&long));
+                let [one, other] = [1, to].map(|k| ident(&p.doc, k));
+                let more = compose::connect(&p.doc, &[one], other, false).unwrap();
+                p.apply(EditRequest::new(more, "connect")).unwrap();
+                p.check().unwrap();
+                let again = Projected::new(load(&saved(&p.doc)).unwrap());
+                let [now, then] = [&p, &again].map(|p| evenly(&way(&links(p)[0].path)));
+                let by = moved(&now, &then);
+                let case = format!("{framed} {column} {off} {to}");
+                if by > 1.0 {
+                    faults.push(format!("{case}: {by} away after a reload"));
+                }
+                // Over the row, to the right of the column: to the left of a way
+                // to the right, and of one down.
+                for (way, when) in [(&was, "before"), (&now, "after")] {
+                    if !side(way) {
+                        faults.push(format!("{case}: on the other half {when}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// A link and its way back past a step keep their places beside each other, and
+/// do not cross, while the step that they join to the first is dragged off the
+/// row and their arch closes: neither changes places with the other at one end
+/// and back again. They move by more than ten units only as they go to another
+/// side of it.
+///
+/// Control: each seen at the top of its own arch, not of the one they share
+/// (`shared` in `Projector::fanned`).
+#[test]
+fn test_projection_a_link_and_its_way_back_keep_their_places_as_their_arch_closes() {
+    for framed in [false, true] {
+        let marks = json!({"content": "\u{2726} \u{b7} ", "size": 16.0});
+        let mut p = banded(3, 250.0, framed, &[(1, 3), (3, 1)], &marks);
+        let mut was: Option<[Vec<Vec2>; 2]> = None;
+        let (mut jumps, mut crossed) = (Vec::new(), Vec::new());
+        for y in (160..=400).map(|half| half as f32 * 0.5) {
+            edit(&mut p, 3, NodeOp::SetPosition(Vec2::new(500.0, y)));
+            let now = [1, 3].map(|k| {
+                let link = kid(&p.doc, ident(&p.doc, k), DocKind::Link);
+                way(&state(&p, link).path)
+            });
+            let [a, b] = [0, 1].map(|k: usize| &now[k][4..now[k].len() - 4]);
+            if !crosses(a, b).is_empty() {
+                crossed.push(y);
+            }
+            let now = now.map(|way| evenly(&way));
+            if let Some(was) = &was {
+                if (0..2).any(|k| moved(&was[k], &now[k]) > 10.0) {
+                    jumps.push(y);
+                }
+            }
+            was = Some(now);
+        }
+        assert!(crossed.is_empty(), "{framed}: they cross at {crossed:?}");
+        let change = jumps
+            .last()
+            .zip(jumps.first())
+            .map_or(0.0, |(last, first)| last - first);
+        assert!(
+            jumps.len() <= 3 && change <= 2.0,
+            "{framed}: they jump at {jumps:?}"
+        );
+    }
+}
+
+/// A node holds a link past it to the free half whichever way its own line comes
+/// to it: one far above the row, which its line reaches from the top of the
+/// first step round into its left side, and one whose line is straight or has a
+/// point of its own. All glyphs of the link stay in view, also where a shorter
+/// link arches beneath it and takes it higher than it stands by itself.
+///
+/// Controls: a path that does not arch itself holds none (`one.goes` asked of
+/// the shorter ones too in `Projector::hold_aside`); a link taken as high as it
+/// stands by itself (the turn of `Past::nested` left out there); and one over
+/// shorter ones taken to run straight on no further than alone (`held` in
+/// `Past::nested`).
+#[test]
+fn test_projection_a_link_goes_round_a_step_whose_own_line_comes_round_to_it() {
+    let mut faults = Vec::new();
+    let own = [
+        json!({}),
+        json!({"straight": true}),
+        json!({"control_points": [[0.0, -12.0]]}),
+    ];
+    // A second step off the row holds the link to the other half too.
+    let (level, off) = ((100..=200).step_by(5), (115..=200).step_by(5));
+    let near = level.map(|up| (up, 0.0)).chain(off.map(|up| (up, 10.0)));
+    let near: Vec<(i32, f32)> = near.collect();
+    // Past three steps, over two links, to one further off.
+    let far = [(240, 0.0), (240, 5.0), (240, 10.0), (240, 15.0)];
+    for own in &own {
+        for (gap, to, places) in [
+            (250.0, &[(1, 4)][..], &near[..]),
+            (250.0, &[(1, 4), (1, 3)], &near),
+            (260.0, &[(1, 5), (1, 4), (1, 3)], &far),
+        ] {
+            for &(up, low) in places {
+                let row = |k: u32, y: f32| ((k > 0).then_some(k), Vec2::new(k as f32 * gap, y));
+                let above = (Some(1), Vec2::new(gap, -up as f32));
+                let p = around_with(
+                    true,
+                    &[
+                        row(0, 0.0),
+                        row(1, low),
+                        row(2, 0.0),
+                        row(3, 0.0),
+                        row(4, 0.0),
+                        above,
+                    ],
+                    to,
+                    &[(6, own)],
+                );
+                for (k, id) in kids(&p.doc, ident(&p.doc, 1), DocKind::Link)
+                    .into_iter()
+                    .enumerate()
+                {
+                    let lost = left_out(&p, id);
+                    if lost > 0 {
+                        faults.push(format!("{own} {up} above, {low} low: {lost} of {:?}", to[k]));
+                    }
+                }
             }
         }
     }

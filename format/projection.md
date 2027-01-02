@@ -225,7 +225,10 @@ node to the node it leads to.
   more of them together where neither half asks for more than the
   other, or a shorter one holds it to its own half: for as long as its
   arch on the other would touch the node that the shorter one goes to,
-  whichever side that one leaves by. A path that goes on past the end
+  whichever side that one leaves by, and whichever way it comes to that
+  node. Of shorter ones as long, the place where they end says which
+  comes first, so a map read back is drawn as it was saved. A path that
+  goes on past the end
   of a shorter one that arches leaves 10° further out than that, also
   where its own way is free or nearly so, and on the half where it
   passes that end, so that the two nest; where 55° or 75° hold that
