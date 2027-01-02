@@ -407,6 +407,9 @@ pub(crate) struct Lean {
 /// opacity ([`Levels`](super::fade::Levels)).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Fanned {
+    /// How far from the middle of its side it starts
+    /// ([`places`](super::geometry::places)).
+    pub(crate) at: Vec2,
     /// The turn from the side's normal.
     pub(crate) turn: f32,
     /// How far out the path runs as it leaves, and how far out its first
@@ -474,6 +477,7 @@ pub(crate) struct Banded {
 impl Default for Fanned {
     fn default() -> Self {
         Fanned {
+            at: Vec2::ZERO,
             turn: 0.0,
             hold: 0.0,
             first: 0.0,
@@ -510,6 +514,7 @@ impl Fanned {
             mixed(opens().map(|(share, opening)| (share, opening.map_or(0.0, |opening| of(&opening)))))
         };
         Fanned {
+            at: Vec2::new(mix(|fan| fan.at.x), mix(|fan| fan.at.y)),
             turn: mix(|fan| fan.turn),
             hold: mix(|fan| fan.hold),
             first: mix(|fan| fan.first),
@@ -614,6 +619,14 @@ impl Attach {
             mark: cap.mark,
             lead: cap.lead,
             ..self
+        }
+    }
+
+    /// The end at the place its fan has for it. O(1).
+    pub(crate) fn placed(&self, fan: &Fanned) -> Attach {
+        Attach {
+            point: self.point + fan.at,
+            ..*self
         }
     }
 

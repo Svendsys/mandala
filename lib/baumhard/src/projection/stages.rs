@@ -2139,8 +2139,14 @@ impl Projector {
         let facing = |m: &&FanEnd| matches!(sides(m), Some(Sides::Facing(..)));
         let mut over: Vec<f32> = fan.iter().filter(facing).map(toward).collect();
         over.sort_by(f32::total_cmp);
+        // The turn it runs in where it gets to there.
+        let arrives = |m: &FanEnd| {
+            let [first, then] = next(m);
+            let runs = then - if m.4.is_empty() { first } else { m.2.point };
+            geometry::turn_to(m.2.normal, runs)
+        };
         let ranged = |m: &FanEnd| {
-            let ([first, then], from, to) = (next(m), m.2.point, toward(m));
+            let to = toward(m);
             // The furthest out of them that lies within this one.
             let within = match to < 0.0 {
                 true => over.get(over.partition_point(|&t| t <= to)),
@@ -2150,8 +2156,7 @@ impl Projector {
                 Some(Sides::Round(..)) => within.map_or(0.0, |t| (t * to.signum()).max(0.0)),
                 _ => 0.0,
             };
-            let runs = then - if m.4.is_empty() { first } else { from };
-            geometry::range(to, geometry::turn_to(m.2.normal, runs), within)
+            geometry::range(to, arrives(m), within)
         };
         // How far ahead of its side a fan may hold a path out that goes
         // on to a side facing it.
@@ -2180,6 +2185,10 @@ impl Projector {
                 Some(Sides::Alike) => 0.0,
             }
         };
+        // The turn it leaves in beside others, where the outline turns so.
+        let ray = |m: &FanEnd, normal: f32| {
+            geometry::ray(normal, toward(m), arrives(m), lean(m))
+        };
         let arches = self.arches(&fan);
         let arch = |m: &FanEnd| arches.get(&(m.0, m.1)).copied();
         let member = |(m, &short): (&FanEnd, &f32)| geometry::FanMember {
@@ -2196,7 +2205,6 @@ impl Projector {
             cap: m.2.cap.map(|cap| (cap.spread, cap.clear, cap.mark)),
             opens: band_of(m).is_some_and(|b| bands[b].opens),
         };
-        let hold = geometry::fan_hold(&fan.iter().map(|m| member((m, &0.0))).collect::<Vec<_>>());
         // In the order each turns toward its other end's lead, seen
         // from where the fan's leads end: the way their curves run;
         // a straight path by the turn it leaves in.
@@ -2210,9 +2218,9 @@ impl Projector {
                 .map(|m| m.2.point.distance(m.3.point))
                 .fold(f32::INFINITY, f32::min);
         let reach = if worded {
-            (lead + hold).min(quarter)
+            lead.min(quarter)
         } else {
-            lead + hold
+            lead
         };
         // Nor from past where a path between facing sides is held to.
         let held = |m: &FanEnd| Some(lead + room(m, 0.0)?);
@@ -2315,6 +2323,40 @@ impl Projector {
             let between = || group(a).cmp(&group(b)).then_with(bent).then_with(filed);
             x.total_cmp(&y).then_with(between)
         });
+        // Each path starts at a place of its own, and a band at one.
+        let mut groups: Vec<Range<usize>> = Vec::new();
+        for i in 0..fan.len() {
+            let band = |i: usize| in_band(&bands, &fan[i]).map(|(b, _)| b);
+            match groups.last_mut() {
+                Some(group) if band(i).is_some() && band(i) == band(group.start) => group.end = i + 1,
+                _ => groups.push(i..i + 1),
+            }
+        }
+        let starts: Vec<geometry::Start> = (groups.iter())
+            .map(|group| {
+                let aside = |m: &FanEnd| in_band(&bands, m).map_or(0.0, |(_, aside)| aside[0].abs());
+                let of = &fan[group.clone()];
+                let marks = of.iter().map(|m| m.2.mark);
+                geometry::Start {
+                    turn: ray(&of[0], 0.0),
+                    half: of.iter().map(aside).fold(0.0, f32::max),
+                    clear: of.iter().map(|m| m.2.clear).fold(0.0, f32::max),
+                    mark: marks.reduce(|a, b| Some(a?.widest(&b?))).flatten(),
+                }
+            })
+            .collect();
+        let shared = match (self.rim(node), fan.first()) {
+            (Some(rim), Some(m)) if groups.len() > 1 => {
+                Some(geometry::Shared::new(&starts, &rim, m.2.point, m.2.normal))
+            }
+            _ => None,
+        };
+        let middle_of_side = fan.first().map_or(Vec2::ZERO, |m| m.2.point);
+        for (group, place) in groups.iter().zip(shared.iter().flat_map(|side| &side.places)) {
+            for m in &mut fan[group.clone()] {
+                m.2.point += place.at;
+            }
+        }
         let ways: Vec<Option<[f32; 3]>> = fan
             .iter()
             .map(|m| {
@@ -2327,7 +2369,38 @@ impl Projector {
             })
             .collect();
         let shorts = geometry::shorts(&ways, worded);
-        let mut turns = geometry::fan(&fan.iter().zip(&shorts).map(member).collect::<Vec<_>>(), worded);
+        // A band fans by itself, and leaves as one path would.
+        let members: Vec<geometry::FanMember> = fan.iter().zip(&shorts).map(member).collect();
+        let mut turns: Vec<(f32, [f32; 2])> = (groups.iter())
+            .flat_map(|group| {
+                let worded = fan[group.clone()].iter().any(|m| words(&m.0));
+                geometry::fan(&members[group.clone()], worded)
+            })
+            .collect();
+        let mut out = 0.0;
+        if let Some(side) = &shared {
+            let mut rays: Vec<f32> = (groups.iter().zip(&side.places))
+                .map(|(group, place)| {
+                    let (m, member) = (&fan[group.start], &members[group.start]);
+                    let turn = member.arched(ray(m, place.normal));
+                    member.fixed.unwrap_or(turn)
+                })
+                .collect();
+            let ways: Vec<f32> = groups.iter().map(|group| toward(&fan[group.start])).collect();
+            let hold = side.part(&mut rays, &ways, fan[0].2.normal);
+            let room = |m: &FanEnd| {
+                let most = 0.25 * m.2.point.distance(m.3.point);
+                room(m, 0.0).map_or(most, |room| most.min(room))
+            };
+            out = fan.iter().map(room).fold(hold, f32::min);
+            for (group, ray) in groups.iter().zip(&rays) {
+                let middle = 0.5 * (turns[group.start].0 + turns[group.end - 1].0);
+                for (turn, hold) in &mut turns[group.clone()] {
+                    *turn += ray - middle;
+                    *hold = hold.map(|hold| hold + out);
+                }
+            }
+        }
         // Each band leaves midway between its first and its last.
         let places: Vec<Option<(usize, [f32; 2])>> = fan.iter().map(|m| in_band(&bands, m)).collect();
         let mut outer: Vec<Option<[f32; 2]>> = vec![None; bands.len()];
@@ -2366,7 +2439,7 @@ impl Projector {
                         false => aside[0],
                     },
                     way: Vec2::from_angle(middle(b)).rotate(m.2.normal),
-                    lead: bands[b].lead,
+                    lead: bands[b].lead + out,
                     arches: arch(m).map_or(0.0, |arch| arch.aligned()),
                 }),
             })
@@ -2422,6 +2495,7 @@ impl Projector {
             .map(
                 |(((((m, &(turn, [hold, first])), &handles), place), &short), &open)| {
                     let fanned = Fanned {
+                        at: m.2.point - middle_of_side,
                         turn,
                         hold,
                         first,
@@ -2436,7 +2510,7 @@ impl Projector {
                             share: 1.0,
                             room: geometry::Room::ALL,
                             turn: middle(b),
-                            lead: bands[b].lead,
+                            lead: bands[b].lead + out,
                             arches: arch(m).map_or(0.0, |arch| arch.aligned()),
                             weave: bands[b].weave(m),
                             open,
@@ -4084,6 +4158,7 @@ fn line_way(
     via: &[Vec2],
     straight: bool,
 ) -> (Vec<Curve>, Vec<Range<usize>>) {
+    let (start, end) = (&start.placed(&fans[0]), &end.placed(&fans[1]));
     if straight {
         return (vec![Curve::Line(start.point, end.point)], Vec::new());
     }
@@ -4215,6 +4290,7 @@ fn label_stand(
     tags: &[Tag],
     curves: &[Curve],
 ) -> Option<f32> {
+    let (start, end) = (&start.placed(&fans[0]), &end.placed(&fans[1]));
     let (band, middle, room) = band_middle(start, end, fans)?;
     let forth = start.ident < end.ident;
     let free: Vec<(&Tag, f32)> = tags.iter().filter_map(|tag| Some((tag, tag.free?))).collect();

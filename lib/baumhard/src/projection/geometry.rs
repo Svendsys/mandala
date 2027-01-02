@@ -5,7 +5,7 @@
 //! points, where a label sits and a voice starts. Pure functions over plain
 //! values; `format/projection.md` is the spelling of every rule here.
 
-use std::f32::consts::FRAC_PI_4;
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 use std::ops::Range;
 
 use glam::{DVec2, Vec2};
@@ -775,6 +775,15 @@ pub(crate) struct Mark {
 }
 
 impl Mark {
+    /// As large as both.
+    pub(crate) fn widest(&self, other: &Mark) -> Mark {
+        Mark {
+            gap: self.gap.max(other.gap),
+            across: self.across.max(other.across),
+            ahead: self.ahead.max(other.ahead),
+        }
+    }
+
     /// How far apart the centers of a mark of `self` and one of `other` must
     /// be to clear each other by the wider gap, where the paths that carry
     /// them leave their side `turn` from its normal in the mean: they stand
@@ -1147,6 +1156,175 @@ pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, [f32; 2])> {
         .collect()
 }
 
+/// What one path, or a band as one, takes of a side it shares ([`Shared`]):
+/// how far beside its middle it reaches (`half`), which only a band does; its
+/// mark, or for a line of words how much it clears by; and the turn from the
+/// side's normal it would leave the side's middle in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Start {
+    pub(crate) half: f32,
+    pub(crate) clear: f32,
+    pub(crate) mark: Option<Mark>,
+    pub(crate) turn: f32,
+}
+
+impl Start {
+    /// How far apart this one and `other` start to clear each other, straight
+    /// across the way they leave.
+    fn apart(&self, other: &Start) -> f32 {
+        let clear = match (&self.mark, &other.mark) {
+            (Some(own), Some(beside)) => own.clear(beside, 0.0, 0.0),
+            _ => self.clear.max(other.clear),
+        };
+        self.half + clear + other.half
+    }
+
+    /// How much further apart along their side that is, which they leave at a
+    /// slant.
+    fn slant(&self, other: &Start) -> f32 {
+        (0.5 * (self.turn + other.turn))
+            .clamp(-SPLAY_CAP, SPLAY_CAP)
+            .cos()
+            .recip()
+    }
+}
+
+/// Where a path starts on a side it shares: how far from where one alone
+/// there would, and the turn from the side's normal to the outline's there.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Place {
+    pub(crate) at: Vec2,
+    pub(crate) normal: f32,
+}
+
+/// How far apart paths start that have all the room they want, as times of
+/// what they need.
+const AIRY: f32 = 1.5;
+/// How far past a line's own way, or the normal, a side too short for its
+/// lines may turn it to part them.
+const PAST_WAY: f32 = 15.0 * std::f32::consts::PI / 180.0;
+/// How short of room a side is, as a share, whose lines part evenly.
+const EVENLY: f32 = 0.5;
+
+/// The side of a node that several paths leave, each from a place of its own.
+#[derive(Clone, Debug)]
+pub(crate) struct Shared {
+    /// Their places, in order.
+    pub(crate) places: Vec<Place>,
+    /// How far each clears the one before.
+    apart: Vec<f32>,
+    /// What share of the room they need the side is too short by.
+    short: f32,
+}
+
+impl Shared {
+    /// The side of `rim` whose middle is `point` and whose normal is `normal`,
+    /// for paths of `starts`, in order. They start evenly about its middle:
+    /// [`AIRY`] apart where the side holds that between its corners, closer
+    /// where it does not, and where not even that fits as close as it leaves
+    /// them. O(the starts).
+    pub(crate) fn new(starts: &[Start], rim: &Rim, point: Vec2, normal: Vec2) -> Self {
+        let pairs = || starts.windows(2).map(|two| (&two[0], &two[1]));
+        let apart: Vec<f32> = pairs().map(|(a, b)| a.apart(b)).collect();
+        let least: Vec<f32> = pairs().zip(&apart).map(|((a, b), apart)| apart * a.slant(b)).collect();
+        let (need, airy): (f32, f32) = (least.iter().sum(), AIRY * apart.iter().sum::<f32>());
+        let run = rim.run(point, normal);
+        let widest = apart.iter().copied().fold(0.0, f32::max);
+        let air = ((run.room[0] - widest - need) / (airy - need)).clamp(0.0, 1.0);
+        let air = if air.is_finite() { air } else { 0.0 };
+        let takes = need + air * (airy - need);
+        let fits = if takes > run.room[1] { run.room[1] / takes } else { 1.0 };
+        let mut along = -0.5 * fits * takes;
+        let mut places = Vec::with_capacity(starts.len());
+        for k in 0..starts.len() {
+            if k > 0 {
+                along += fits * (least[k - 1] + air * (AIRY * apart[k - 1] - least[k - 1]));
+            }
+            let stand = rim.stand(run.at(along));
+            places.push(Place {
+                at: stand.point - run.from,
+                normal: turn_to(normal, stand.normal),
+            });
+        }
+        Shared {
+            places,
+            apart,
+            short: 1.0 - fits,
+        }
+    }
+
+    /// Puts the turns of the paths from the side's `normal` in order, each of
+    /// which goes the way of `ways`, and says how far out all of them are held
+    /// where the side is too short for them: there they part the more evenly,
+    /// the shorter it is, and each as far as that leaves two too near. O(the
+    /// paths).
+    pub(crate) fn part(&self, turns: &mut [f32], ways: &[f32], normal: Vec2) -> f32 {
+        in_order(turns);
+        if self.short <= 0.0 {
+            return 0.0;
+        }
+        let last = (turns.len() - 1) as f32;
+        let mean = turns.iter().sum::<f32>() / turns.len() as f32;
+        let mean = mean.clamp(SPLAY_CAP - ARCH_CAP, ARCH_CAP - SPLAY_CAP);
+        let even = smoothstep((0.0, EVENLY), self.short);
+        for (k, (turn, way)) in turns.iter_mut().zip(ways).enumerate() {
+            let evenly = mean + (2.0 * k as f32 / last - 1.0) * SPLAY_CAP;
+            let to = evenly.clamp(way.min(0.0) - PAST_WAY, way.max(0.0) + PAST_WAY);
+            *turn += even * (to - *turn);
+        }
+        in_order(turns);
+        let pairs = turns.windows(2).zip(self.places.windows(2)).zip(&self.apart);
+        pairs.fold(0.0, |most: f32, ((turns, places), apart)| {
+            let across = Vec2::from_angle(0.5 * (turns[0] + turns[1])).rotate(normal).perp();
+            let lacks = apart - (places[1].at - places[0].at).dot(across);
+            let parts = 2.0 * (0.5 * (turns[1] - turns[0])).sin();
+            most.max(lacks.clamp(0.0, 2.0 * self.short * apart) / parts.max(0.01))
+        })
+    }
+}
+
+/// Turns as near those of `turns` as leaves none under the one before it.
+fn in_order(turns: &mut [f32]) {
+    let mut up = turns.to_vec();
+    for k in 1..up.len() {
+        up[k] = up[k].max(up[k - 1]);
+    }
+    for k in (1..turns.len()).rev() {
+        turns[k - 1] = turns[k - 1].min(turns[k]);
+    }
+    for (turn, up) in turns.iter_mut().zip(up) {
+        *turn = 0.5 * (*turn + up);
+    }
+}
+
+/// How much of the way to its other end, and of the turn of the outline where
+/// it starts, a path of a fan leaves in at most ([`ray`]).
+const RAY_WAY: f32 = 0.49;
+const RAY_NORMAL: f32 = 0.35;
+
+/// The turn one of several paths leaves a side in that goes `way` from the
+/// side's normal and arrives in the turn `arrives`, where the outline turns by
+/// `normal` from it: as an arch that arrives so would, or less far out, and
+/// some of the outline's; or its own `lean` where that is further.
+pub(crate) fn ray(normal: f32, way: f32, arrives: f32, lean: f32) -> f32 {
+    let way = way.clamp(-FRAC_PI_2, FRAC_PI_2);
+    let most = RAY_WAY * way.abs();
+    let back = arrives * way.signum();
+    let arch = if back < 0.0 {
+        most
+    } else {
+        // All but the way back, it may come round either way.
+        let either = most * ((back - 3.0 * FRAC_PI_4) / FRAC_PI_4).clamp(0.0, 1.0);
+        (2.0 * way.abs() - back).clamp(either, most)
+    };
+    let turn = RAY_NORMAL * normal.clamp(way.min(0.0), way.max(0.0)) + arch * way.signum();
+    if lean.abs() > turn.abs() {
+        lean
+    } else {
+        turn
+    }
+}
+
 /// Between which turns from `normal` the ways from `from` lie that pass
 /// `node` within `air`: any, where it reaches round behind `from`. O(1).
 pub(crate) fn turns_to(from: Vec2, normal: Vec2, node: Rect, air: f32) -> (f32, f32) {
@@ -1189,7 +1367,7 @@ impl FanMember {
     }
 
     /// `turn`, or as far as it arches past a node in its way, its arch's.
-    fn arched(&self, turn: f32) -> f32 {
+    pub(crate) fn arched(&self, turn: f32) -> f32 {
         self.arch.map_or(turn, |arch| {
             turn + arch.aligned() * (arch.turn - turn) + arch.off(1.0)
         })
@@ -4477,6 +4655,52 @@ impl<'a> Rim<'a> {
         self.round.nearest(ray_exit(self.outline, toward))
     }
 
+    /// The side of it whose normal is `normal`, as voices stand along it
+    /// either way from where one does nearest `point`.
+    fn run(&self, point: Vec2, normal: Vec2) -> Run {
+        let (center, half) = (self.outline.rect().center(), 0.5 * self.outline.rect().size);
+        let middle = self.nearest(point);
+        let from = self.stand(middle).point;
+        // An ellipse's corner is where it comes nearest one of its rect.
+        let corner = |aside: f32| {
+            let corner = center + half * (normal + aside * normal.perp());
+            let way = (self.nearest(corner) - middle).abs();
+            way.min(self.length() - way)
+        };
+        let near = corner(1.0).min(corner(-1.0));
+        let far = match self.outline {
+            Outline::RoundedRect { .. } => near + self.outline.corner_radius() * ROUND_CORNER,
+            Outline::Ellipse { .. } => near + ROUND_CORNER * half.element_product().sqrt(),
+        };
+        let step = 2.0 * far / (RUN - 1) as f32;
+        let mut ran = [(0.0, 0.0); RUN];
+        let mut last: Option<Vec2> = None;
+        for (k, at) in ran.iter_mut().enumerate() {
+            let along = k as f32 * step - far;
+            let point = self.stand(middle + along).point;
+            at.0 = along;
+            at.1 = last.map_or(0.0, |last| last.distance(point));
+            last = Some(point);
+        }
+        for k in 1..RUN {
+            ran[k].1 += ran[k - 1].1;
+        }
+        let whole = ran[RUN - 1].1;
+        let mut run = Run {
+            middle,
+            from,
+            ran,
+            room: [0.0, 0.0],
+        };
+        let half_way = read_at(&run.ran, 0.0, |at| (at.0, at.1));
+        for at in &mut run.ran {
+            at.1 -= half_way;
+        }
+        let corners = [-near, near].map(|along| read_at(&run.ran, along, |at| (at.0, at.1)).abs());
+        run.room = [2.0 * corners[0].min(corners[1]), 2.0 * half_way.min(whole - half_way)];
+        run
+    }
+
     /// Where along it is nearest `point`. O(1), but for an ellipse a search.
     pub(crate) fn nearest(&self, point: Vec2) -> f32 {
         self.round.nearest(point)
@@ -4497,6 +4721,38 @@ impl<'a> Rim<'a> {
             normal: at.normal,
         }
     }
+}
+
+/// How much of a turn past the middle of a corner a side too short for its
+/// paths reaches round it.
+const ROUND_CORNER: f32 = 20.0 * std::f32::consts::PI / 180.0;
+/// How many places along it a side is measured at.
+const RUN: usize = 33;
+
+/// One side of a [`Rim`], measured as voices stand along it.
+struct Run {
+    /// Where its middle is along the rim, and the one that stands there.
+    middle: f32,
+    from: Vec2,
+    /// How far along the rim from there, and how far that is as they stand.
+    ran: [(f32, f32); RUN],
+    /// How long it is from corner to corner, and round them.
+    room: [f32; 2],
+}
+
+impl Run {
+    /// Where along the rim one stands `way` from its middle.
+    fn at(&self, way: f32) -> f32 {
+        self.middle + read_at(&self.ran, way, |at| (at.1, at.0))
+    }
+}
+
+/// What `ran` says at `at`, each of it read as a place and a value there.
+fn read_at(ran: &[(f32, f32)], at: f32, read: impl Fn(&(f32, f32)) -> (f32, f32)) -> f32 {
+    let after = ran.partition_point(|one| read(one).0 < at).clamp(1, ran.len() - 1);
+    let [(a, from), (b, to)] = [&ran[after - 1], &ran[after]].map(read);
+    let share = ((at - a) / (b - a)).clamp(0.0, 1.0);
+    from + if share.is_finite() { share } else { 0.0 } * (to - from)
 }
 
 /// The inverse of [`label_center`]: the label place nearest `point` on
