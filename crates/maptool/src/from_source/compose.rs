@@ -9,7 +9,7 @@
 use baumhard::font::fonts::{acquire_font_system_write, app_font_by_family, measure_text_block_unbounded};
 use baumhard::font::metric_cache::glyph_advance;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::choose::{Arm, Plan};
 use super::code::{self, Line};
@@ -34,10 +34,12 @@ const LEAF_SIZE: f64 = 52.0;
 const CODE: [f64; 4] = [46.0, 38.0, 31.0, 24.0];
 /// A node with a frame: its height, how far its rings reach past it, and
 /// the size of its letters.
-const ROOT: (f64, f64, f64) = (460.0, 165.0, 150.0);
-const ROOT_WIDTH: f64 = 800.0;
-const BRANCH: (f64, f64, f64) = (210.0, 66.0, 74.0);
+const ROOT: (f64, f64, f64) = (690.0, 250.0, 225.0);
+const ROOT_WIDTH: f64 = 1200.0;
+const BRANCH: (f64, f64, f64) = (260.0, 82.0, 92.0);
 const ARM: (f64, f64, f64) = (140.0, 36.0, 54.0);
+/// How many letters a line to a branch or to an arm has to choose from.
+const SAYS: usize = 700;
 /// How much of a definition the line to a leaf may say, in bytes.
 const LEAF_SAYS: usize = 200;
 /// The longest declaration a line to a branch is made long enough for.
@@ -52,15 +54,27 @@ struct Map<'a> {
     lines: Vec<Line>,
     /// The names in rings so far: a map says each once.
     said: BTreeSet<&'a str>,
-    /// The functions a line says already.
+    /// The functions and the types a line says already, and whatever else
+    /// of the source one does.
     told: BTreeSet<usize>,
+    given: BTreeSet<&'a str>,
 }
 
-/// A leaf on the map.
+/// A leaf on the rim.
 struct Leaf {
     item: usize,
-    id: usize,
     hung: Hung,
+}
+
+/// A relation drawn: the items it binds, the sides of their boxes it runs
+/// between, how far its peak lies from halfway, and its words and their size.
+struct Arc<'a> {
+    from: usize,
+    to: usize,
+    sides: (Side, Side),
+    peak: Pair,
+    text: &'a str,
+    size: f64,
 }
 
 /// The map of `plan`, in the saver's spelling.
@@ -75,11 +89,12 @@ pub fn compose(model: &Model, plan: &Plan) -> Result<String, String> {
             .iter()
             .map(|leaf| model.items[*leaf].name.as_str())
             .collect(),
+        given: BTreeSet::new(),
         // What a leaf is or holds is its own line's to say.
         told: leaves
             .iter()
             .flat_map(|leaf| {
-                let text = definition(model, *leaf);
+                let text = definition(model, plan, *leaf).join(" ");
                 let says = move |item: &usize| {
                     let at = text.find(&model.items[*item].signature);
                     at.is_some_and(|at| at < LEAF_SAYS)
@@ -100,16 +115,35 @@ pub fn compose(model: &Model, plan: &Plan) -> Result<String, String> {
             noded
         })
         .collect();
-    let petals: Vec<round::Petal> = plan
+    // What the line to each branch and to each of its arms says: that to the
+    // branch has more to choose from, and chooses last.
+    let mut told: Vec<(Vec<String>, VecDeque<Vec<String>>)> = Vec::new();
+    for (branch, arms) in plan.branches.iter().zip(&ordered) {
+        let noded = arms.iter().filter_map(|arm| arm.node.as_ref());
+        let arms = noded.map(|(item, _, names)| map.telling(*item, names)).collect();
+        let own = match plan.root == Some(branch.item) {
+            true => Vec::new(),
+            false => map.telling(branch.item, &branch.names),
+        };
+        told.push((own, arms));
+    }
+    let mut petals: Vec<round::Petal> = plan
         .branches
         .iter()
         .zip(&ordered)
-        .map(|(branch, arms)| round::Petal {
+        .zip(&told)
+        .map(|((branch, arms), (own, told))| round::Petal {
             size: (plan.root != Some(branch.item)).then(|| framed(branch_size(&branch.label), BRANCH.1)),
-            line: declared(&model.items[branch.item].signature),
+            most: long(&own.join(" "), CODE[0]),
+            least: declared(&model.items[branch.item].signature),
             arms: arms
                 .iter()
-                .map(|arm| round::Arm {
+                .scan(told.iter(), |told, arm| {
+                    let says = arm.node.as_ref().and_then(|_| told.next());
+                    Some((arm, says))
+                })
+                .map(|(arm, says)| round::Arm {
+                    most: says.map_or((0.0, 0.0), |says| long(&says.join(" "), CODE[1])),
                     size: arm
                         .node
                         .as_ref()
@@ -117,7 +151,10 @@ pub fn compose(model: &Model, plan: &Plan) -> Result<String, String> {
                     leaves: arm
                         .leaves
                         .iter()
-                        .map(|leaf| leaf_size(&model.items[*leaf].name))
+                        .map(|leaf| round::Leaf {
+                            size: leaf_size(&model.items[*leaf].name),
+                            most: long(&definition(model, plan, *leaf).join(" "), CODE[2]),
+                        })
                         .collect(),
                 })
                 .collect(),
@@ -125,6 +162,25 @@ pub fn compose(model: &Model, plan: &Plan) -> Result<String, String> {
         .collect();
     let laid = round::lay(framed((ROOT_WIDTH, ROOT.0), ROOT.1), &petals)
         .ok_or("the map has no room for its nodes; ask for fewer with --nodes")?;
+    let places = laid
+        .iter()
+        .flat_map(|petal| &petal.arms)
+        .flat_map(|arm| &arm.leaves);
+    let items = ordered.iter().flatten().flat_map(|arm| &arm.leaves);
+    let on_rim = items.zip(places).map(|(item, hung)| Leaf {
+        item: *item,
+        hung: *hung,
+    });
+    let arcs = arcs(plan, on_rim.collect());
+    // What an arc runs to stays on the rim.
+    let items = ordered.iter().flatten().flat_map(|arm| &arm.leaves);
+    let leaves = petals.iter_mut().flat_map(|petal| &mut petal.arms);
+    for (item, leaf) in items.zip(leaves.flat_map(|arm| &mut arm.leaves)) {
+        if arcs.iter().any(|arc| [arc.from, arc.to].contains(item)) {
+            leaf.most = round::ENDLESS;
+        }
+    }
+    let laid = round::nearer(framed((ROOT_WIDTH, ROOT.0), ROOT.1), &petals, laid);
 
     let root = map.node(&plan.title, (0.0, 0.0), (ROOT_WIDTH, ROOT.0), ROOT.2, TITLE);
     let (inner, outer) = (map.words(&plan.names, 78), map.words(&plan.others, 112));
@@ -133,8 +189,16 @@ pub fn compose(model: &Model, plan: &Plan) -> Result<String, String> {
         outer.map(|text| letters(&text, 0.068, BRONZE, "·")),
         Some(ornament("✦ ", 0.055, &format!("{VIOLET}b8"), 7.0)),
     ]) });
-    let mut hung = Vec::new();
-    for (at, ((branch, arms), laid)) in plan.branches.iter().zip(&ordered).zip(&laid).enumerate() {
+    let mut ids = BTreeMap::new();
+    let told = told.into_iter();
+    for (at, (((branch, arms), laid), (own, mut told))) in plan
+        .branches
+        .iter()
+        .zip(&ordered)
+        .zip(&laid)
+        .zip(told)
+        .enumerate()
+    {
         let hue = HUES[at % HUES.len()];
         let mut holder = root;
         if let Some(place) = &laid.node {
@@ -145,13 +209,11 @@ pub fn compose(model: &Model, plan: &Plan) -> Result<String, String> {
                 names.map(|text| letters(&text, 0.15, &format!("{hue}d0"), "✦")),
                 Some(ornament("✦ ", 0.1, &format!("{hue}90"), 7.0)),
             ]) });
-            let module = model.items[branch.item].kind != Kind::Package;
-            let source = map.telling(branch.item, if module { &branch.names } else { &[] });
-            map.connect(holder, root, place, source, CODE[0], hue);
+            map.connect(holder, root, place, own, CODE[0], hue);
         }
         for (arm, laid) in arms.iter().zip(&laid.arms) {
             let mut stem = holder;
-            if let (Some((item, label, names)), Some(place)) = (&arm.node, &laid.node) {
+            if let (Some((_, label, names)), Some(place)) = (&arm.node, &laid.node) {
                 stem = map.node(label, place.place.middle, arm_size(label), ARM.2, hue);
                 let words = map.words(names, 44);
                 map.nodes[stem - 1]["frame"] = json!({ "rings": rings([
@@ -160,7 +222,7 @@ pub fn compose(model: &Model, plan: &Plan) -> Result<String, String> {
                         None => ornament("· ", 0.165, &format!("{hue}90"), 4.0),
                     }),
                 ]) });
-                let source = map.telling(*item, names);
+                let source = told.pop_front().unwrap_or_default();
                 map.connect(stem, holder, place, source, CODE[1], &format!("{hue}f0"));
             }
             for (leaf, place) in arm.leaves.iter().zip(&laid.leaves) {
@@ -180,19 +242,30 @@ pub fn compose(model: &Model, plan: &Plan) -> Result<String, String> {
                     id,
                     stem,
                     place,
-                    definition(model, *leaf),
+                    definition(model, plan, *leaf),
                     CODE[2],
                     &format!("{hue}e0"),
                 );
-                hung.push(Leaf {
-                    item: *leaf,
-                    id,
-                    hung: *place,
-                });
+                ids.insert(*leaf, id);
             }
         }
     }
-    map.relate(plan, hung);
+    for arc in arcs {
+        let (Some(from), Some(to)) = (ids.get(&arc.from), ids.get(&arc.to)) else { continue };
+        map.nodes[from - 1]["links"] = json!([{
+            "to": to, "color": format!("{VIOLET}b0"),
+            "anchors": [arc.sides.0.name(), arc.sides.1.name()],
+            "control_points": [[arc.peak.0.round(), arc.peak.1.round()]],
+        }]);
+        map.lines.push(Line {
+            at: format!("/nodes/{}/links/0", from - 1),
+            node: *from as u32,
+            link: true,
+            source: vec![arc.text.to_string()],
+            spare: false,
+            size: arc.size,
+        });
+    }
     map.finish(&plan.title)
 }
 
@@ -202,7 +275,7 @@ fn framed(size: Pair, past: f64) -> Pair {
 }
 
 fn branch_size(label: &str) -> Pair {
-    ((measure(label, BRANCH.2).0 + 130.0).max(310.0), BRANCH.0)
+    ((measure(label, BRANCH.2).0 + 160.0).max(385.0), BRANCH.0)
 }
 
 /// How long a line to a branch is that has room for its `declaration`, set
@@ -210,10 +283,13 @@ fn branch_size(label: &str) -> Pair {
 fn declared(declaration: &str) -> Pair {
     let letters = declaration.chars().count();
     let fits = |long: f64| if letters <= DECLARED { long } else { 0.0 };
-    (
-        fits(advance(declaration, CODE[0])),
-        fits(1.15 * 1.2 * CODE[0] * letters as f64),
-    )
+    let (level, upright) = long(declaration, CODE[0]);
+    (fits(level), fits(1.15 * upright))
+}
+
+/// How long `text` is at `size` set level and set upright.
+fn long(text: &str, size: f64) -> Pair {
+    (advance(text, size), 1.2 * size * text.chars().count() as f64)
 }
 
 fn arm_size(label: &str) -> Pair {
@@ -230,24 +306,29 @@ fn held(model: &Model, item: usize) -> impl Iterator<Item = usize> + '_ {
     (item + 1..model.items.len()).filter(move |other| model.items[*other].parent == Some(item))
 }
 
-/// A leaf's definition, a function's with its body, and after it the
-/// signatures of the functions it holds, but for those it says already.
-fn definition(model: &Model, item: usize) -> String {
+/// A leaf's definition, a function's with its body, after it the signatures
+/// of the functions it holds, but for those it says already, and then what
+/// else the source says of it, but for what an arc of `plan` may.
+fn definition(model: &Model, plan: &Plan, item: usize) -> Vec<String> {
     let own = &model.items[item];
-    let mut text = match own.body.as_str() {
+    let mut pieces = vec![match own.body.as_str() {
         "" => own.signature.clone(),
         body => format!("{} {body}", own.signature),
-    };
-    for public in [true, false] {
+    }];
+    let arcs = |text: &str| plan.relations.iter().any(|(.., arc)| arc == text);
+    let of = |public: bool| {
         let held = held(model, item).map(|function| &model.items[function]);
-        for function in held.filter(|function| function.public == public) {
-            if text.len() < 600 && !text.contains(&function.signature) {
-                text.push(' ');
-                text.push_str(&function.signature);
-            }
+        held.filter(move |function| function.public == public)
+            .map(|function| &function.signature)
+    };
+    let more = own.more.iter().filter(|more| !arcs(more));
+    for piece in of(true).chain(of(false)).chain(more) {
+        let long: usize = pieces.iter().map(String::len).sum();
+        if long < 600 && !piece.is_empty() && !pieces.iter().any(|text| text.contains(piece.as_str())) {
+            pieces.push(piece.clone());
         }
     }
-    text
+    pieces
 }
 
 impl<'a> Map<'a> {
@@ -274,7 +355,15 @@ impl<'a> Map<'a> {
     }
 
     /// Hang node `id` from `parent` by a line of `source`.
-    fn connect(&mut self, id: usize, parent: usize, hung: &Hung, source: String, size: f64, color: &str) {
+    fn connect(
+        &mut self,
+        id: usize,
+        parent: usize,
+        hung: &Hung,
+        source: Vec<String>,
+        size: f64,
+        color: &str,
+    ) {
         let node = &mut self.nodes[id - 1];
         node["parent"] = json!(parent);
         node["connector"] = json!({ "color": color, "anchors": [hung.from.name(), hung.to.name()] });
@@ -283,27 +372,42 @@ impl<'a> Map<'a> {
             node: id as u32,
             link: false,
             source,
+            spare: size != CODE[2],
             size,
         });
     }
 
-    /// What the source says `item` is, and after it the functions of
-    /// `names` that no line says yet: more than a line has room for.
-    fn telling(&mut self, item: usize, names: &[usize]) -> String {
-        let mut text = self.model.items[item].signature.clone();
-        for name in names {
-            if text.chars().count() > 260 {
+    /// What the source says `item` is, after it the functions of `names`,
+    /// then what else is said of `item` and all that stands in it, its types
+    /// first, each only where no line says it yet: more than a line has room for.
+    fn telling(&mut self, item: usize, names: &[usize]) -> Vec<String> {
+        let model = self.model;
+        let own = &model.items[item];
+        let mut pieces = vec![own.signature.clone()];
+        let mut long = own.signature.chars().count();
+        let types = held(model, item).filter(|other| model.items[*other].kind == Kind::Type);
+        let items = |places: Vec<usize>| {
+            places
+                .into_iter()
+                .map(|at| (Some(at), model.items[at].signature.as_str()))
+        };
+        let more = own.more.iter().map(|more| (None, more.as_str()));
+        let first = items(names.to_vec()).chain(more).chain(items(types.collect()));
+        for (at, piece) in first.chain(items(held(model, item).collect())) {
+            if long > SAYS {
                 break;
             }
-            let signature = &self.model.items[*name].signature;
-            if !signature.is_empty() && self.told.insert(*name) {
-                if !text.is_empty() {
-                    text.push(' ');
-                }
-                text.push_str(signature);
+            let new = match at {
+                Some(at) => self.told.insert(at),
+                None => self.given.insert(piece),
+            };
+            if new && !piece.is_empty() {
+                long += piece.chars().count();
+                pieces.push(piece.to_string());
             }
         }
-        text
+        pieces.retain(|piece| !piece.is_empty());
+        pieces
     }
 
     /// As many of the names of `items` not said yet as `letters` letters
@@ -329,105 +433,16 @@ impl<'a> Map<'a> {
             .then(|| lines.join("\n").trim_end().to_string())
     }
 
-    /// Draw the strongest relations between leaves that stand near each
-    /// other, each the words that make it, along an arc outside the rim. Of
-    /// two that would cross the stronger is drawn, and one a leaf.
-    fn relate(&mut self, plan: &Plan, mut leaves: Vec<Leaf>) {
-        let angle = |leaf: &Leaf| {
-            let (x, y) = leaf.hung.place.middle;
-            (y / 0.75).atan2(x)
-        };
-        leaves.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
-        let count = leaves.len();
-        let mut drawn: Vec<(usize, usize, Pair)> = Vec::new();
-        for (from, to, text) in &plan.relations {
-            if drawn.len() >= count / 7 {
-                break;
-            }
-            let find = |item: &usize| leaves.iter().position(|leaf| leaf.item == *item);
-            let (Some(from), Some(to)) = (find(from), find(to)) else { continue };
-            // The shorter way round from the one to the other.
-            let way = (to + count - from) % count;
-            let (first, far) = if way <= count - way {
-                (from, way)
-            } else {
-                (to, count - way)
-            };
-            let clear = |(other, long, _): &(usize, usize, Pair)| {
-                let apart = (other + count - first) % count;
-                let back = (first + count - other) % count;
-                apart > far || back > *long || back + far < *long || apart + long < far
-            };
-            let met = |(other, long, _): &(usize, usize, Pair)| {
-                let apart = (other + count - first) % count;
-                let back = (first + count - other) % count;
-                apart > far && back > *long
-                    || apart > 0 && apart + long < far
-                    || back > 0 && back + far < *long
-            };
-            if far > NEAR || !drawn.iter().all(|other| clear(other) && met(other)) {
-                continue;
-            }
-            let (a, b) = (&leaves[from], &leaves[to]);
-            let wide = advance(text, 1.0) / text.chars().count().max(1) as f64;
-            let (leave, arrive) = (a.hung.to.opposite(), b.hung.to.opposite());
-            let (start, end) = (a.hung.place.at(leave), b.hung.place.at(arrive));
-            let middle = ((start.0 + end.0) / 2.0, (start.1 + end.1) / 2.0);
-            let chord = (end.0 - start.0).hypot(end.1 - start.1).max(1.0);
-            let mut out = ((start.1 - end.1) / chord, (end.0 - start.0) / chord);
-            if out.0 * middle.0 + out.1 * middle.1 < 0.0 {
-                out = (-out.0, -out.1);
-            }
-            let past = |point: Pair| (point.0 - middle.0) * out.0 + (point.1 - middle.1) * out.1;
-            // Beyond every name it goes round, and every line that is inside.
-            let between = (0..=far).flat_map(|step| {
-                let place = &leaves[(first + step) % count].hung.place;
-                [Side::Top, Side::Right, Side::Bottom, Side::Left].map(|side| past(place.at(side)))
-            });
-            let inside = drawn
-                .iter()
-                .filter(|(other, long, _)| (other + count - first) % count + long < far)
-                .map(|(_, _, peak)| past(*peak));
-            let least = between.chain(inside).fold(0.0, f64::max) + 60.0;
-            // How many of its letters an arc holds at the size of one.
-            let holds = |bulge: f64| {
-                let peak = (middle.0 + out.0 * bulge, middle.1 + out.1 * bulge);
-                let half = |(a, b): (Pair, Pair)| {
-                    let (across, down) = ((b.0 - a.0).abs(), (b.1 - a.1).abs());
-                    1.1 * (across * across + down * down) / (across * wide + down * 1.2).max(1.0)
-                };
-                half((start, peak)) + half((peak, end))
-            };
-            let bulge = (0.28 * chord).max(least);
-            let size = holds(bulge) * 0.9 / text.chars().count() as f64;
-            // One too long for its arc or lost on it is not drawn.
-            if !(CODE[3]..1.5 * CODE[3]).contains(&size) {
-                continue;
-            }
-            let size = size.min(1.3 * CODE[3]).round();
-            drawn.push((first, far, (middle.0 + out.0 * bulge, middle.1 + out.1 * bulge)));
-            let (id, to) = (a.id, b.id);
-            self.nodes[id - 1]["links"] = json!([{
-                "to": to, "color": format!("{VIOLET}b0"),
-                "anchors": [leave.name(), arrive.name()],
-                "control_points": [[(out.0 * bulge).round(), (out.1 * bulge).round()]],
-            }]);
-            self.lines.push(Line {
-                at: format!("/nodes/{}/links/0", id - 1),
-                node: id as u32,
-                link: true,
-                source: text.clone(),
-                size,
-            });
-        }
-    }
-
     /// The map's file, each line cut to its length. A relation its line has
     /// no room for is not drawn.
     fn finish(self, title: &str) -> Result<String, String> {
         let mut map = json!({ "format": 1, "name": title, "background": NIGHT, "nodes": self.nodes });
-        let (mut document, cut) = code::write(&mut map, &self.lines)?;
-        let broken = self.lines.iter().zip(cut).filter(|(line, cut)| line.link && *cut);
+        let (mut document, covers) = code::write(&mut map, &self.lines)?;
+        let broken = self
+            .lines
+            .iter()
+            .zip(covers)
+            .filter(|(line, covers)| line.link && *covers < code::FULL);
         let broken: Vec<usize> = broken.map(|(line, _)| line.node as usize - 1).collect();
         if !broken.is_empty() {
             for node in broken {
@@ -439,6 +454,94 @@ impl<'a> Map<'a> {
         }
         document.save_json().map_err(|e| e.to_string())
     }
+}
+
+/// The strongest relations between leaves that stand near each
+/// other, each the words that make it, along an arc outside the rim. Of
+/// two that would cross the stronger is drawn, and one a leaf.
+fn arcs<'a>(plan: &'a Plan, mut leaves: Vec<Leaf>) -> Vec<Arc<'a>> {
+    let angle = |leaf: &Leaf| {
+        let (x, y) = leaf.hung.place.middle;
+        (y / 0.75).atan2(x)
+    };
+    leaves.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
+    let count = leaves.len();
+    let mut drawn: Vec<(usize, usize, Pair)> = Vec::new();
+    let mut arcs = Vec::new();
+    for (from, to, text) in &plan.relations {
+        if drawn.len() >= count / 7 {
+            break;
+        }
+        let find = |item: &usize| leaves.iter().position(|leaf| leaf.item == *item);
+        let (Some(from), Some(to)) = (find(from), find(to)) else { continue };
+        // The shorter way round from the one to the other.
+        let way = (to + count - from) % count;
+        let (first, far) = if way <= count - way {
+            (from, way)
+        } else {
+            (to, count - way)
+        };
+        let clear = |(other, long, _): &(usize, usize, Pair)| {
+            let apart = (other + count - first) % count;
+            let back = (first + count - other) % count;
+            apart > far || back > *long || back + far < *long || apart + long < far
+        };
+        let met = |(other, long, _): &(usize, usize, Pair)| {
+            let apart = (other + count - first) % count;
+            let back = (first + count - other) % count;
+            apart > far && back > *long || apart > 0 && apart + long < far || back > 0 && back + far < *long
+        };
+        if far > NEAR || !drawn.iter().all(|other| clear(other) && met(other)) {
+            continue;
+        }
+        let (a, b) = (&leaves[from], &leaves[to]);
+        let wide = advance(text, 1.0) / text.chars().count().max(1) as f64;
+        let (leave, arrive) = (a.hung.to.opposite(), b.hung.to.opposite());
+        let (start, end) = (a.hung.place.at(leave), b.hung.place.at(arrive));
+        let middle = ((start.0 + end.0) / 2.0, (start.1 + end.1) / 2.0);
+        let chord = (end.0 - start.0).hypot(end.1 - start.1).max(1.0);
+        let mut out = ((start.1 - end.1) / chord, (end.0 - start.0) / chord);
+        if out.0 * middle.0 + out.1 * middle.1 < 0.0 {
+            out = (-out.0, -out.1);
+        }
+        let past = |point: Pair| (point.0 - middle.0) * out.0 + (point.1 - middle.1) * out.1;
+        // Beyond every name it goes round, and every line that is inside.
+        let between = (0..=far).flat_map(|step| {
+            let place = &leaves[(first + step) % count].hung.place;
+            [Side::Top, Side::Right, Side::Bottom, Side::Left].map(|side| past(place.at(side)))
+        });
+        let inside = drawn
+            .iter()
+            .filter(|(other, long, _)| (other + count - first) % count + long < far)
+            .map(|(_, _, peak)| past(*peak));
+        let least = between.chain(inside).fold(0.0, f64::max) + 60.0;
+        // How many of its letters an arc holds at the size of one.
+        let holds = |bulge: f64| {
+            let peak = (middle.0 + out.0 * bulge, middle.1 + out.1 * bulge);
+            let half = |(a, b): (Pair, Pair)| {
+                let (across, down) = ((b.0 - a.0).abs(), (b.1 - a.1).abs());
+                1.1 * (across * across + down * down) / (across * wide + down * 1.2).max(1.0)
+            };
+            half((start, peak)) + half((peak, end))
+        };
+        let bulge = (0.28 * chord).max(least);
+        let size = holds(bulge) * 0.9 / text.chars().count() as f64;
+        // One too long for its arc or lost on it is not drawn.
+        if !(CODE[3]..1.5 * CODE[3]).contains(&size) {
+            continue;
+        }
+        let size = size.min(1.3 * CODE[3]).round();
+        drawn.push((first, far, (middle.0 + out.0 * bulge, middle.1 + out.1 * bulge)));
+        arcs.push(Arc {
+            from: a.item,
+            to: b.item,
+            sides: (leave, arrive),
+            peak: (out.0 * bulge, out.1 * bulge),
+            text,
+            size,
+        });
+    }
+    arcs
 }
 
 /// The color halfway between two.

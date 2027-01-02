@@ -31,6 +31,8 @@ const AIR: f64 = 26.0;
 /// How far each row of names that would touch stands beyond the one before.
 const ROW: f64 = 64.0;
 const ROWS: usize = 5;
+/// How many sizes of a map are tried, each a little larger.
+const TRIES: usize = 90;
 
 /// A leaf may stand aside of its arm where the way to it has less than this
 /// of the way its fan leaves by: about where another side of the arm faces
@@ -38,6 +40,13 @@ const ROWS: usize = 5;
 const ASIDE: f64 = 0.8;
 /// How far ahead a leaf lies at the least for its line not to hook back to it.
 const HOOK: f64 = 0.2;
+
+/// How much longer a line is than the way straight to its end, about.
+const BENT: f64 = 1.1;
+/// How much of a line its frames keep free of letters, about.
+const FREE: f64 = 40.0;
+/// How wide a line is with the air about it.
+const WIDE: f64 = 60.0;
 
 /// A side of a box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,19 +111,28 @@ impl Place {
 }
 
 /// One petal to lay: the size of its own box, if it has one, how long the
-/// line to it is at the least where it runs level and where it runs
-/// upright, and its arms.
+/// line to it is at the least and at the most where it runs level and where
+/// it runs upright, and its arms.
 pub struct Petal {
     pub size: Option<Pair>,
-    pub line: Pair,
+    pub least: Pair,
+    pub most: Pair,
     pub arms: Vec<Arm>,
 }
 
-/// An arm to lay: the size of its own box, if it has one, and those of its
-/// leaves.
+/// An arm to lay: the size of its own box, if it has one, how long the line
+/// to it is at the most, as [`Petal::most`] says it, and its leaves.
 pub struct Arm {
     pub size: Option<Pair>,
-    pub leaves: Vec<Pair>,
+    pub most: Pair,
+    pub leaves: Vec<Leaf>,
+}
+
+/// A leaf to lay: the size of its box, and how long the line to it is at the
+/// most.
+pub struct Leaf {
+    pub size: Pair,
+    pub most: Pair,
 }
 
 /// A box and the line to it: the side it leaves what it hangs from by, and
@@ -228,9 +246,13 @@ fn order(petals: &[Petal]) -> (Vec<usize>, f64) {
 
 /// Lay `petals` about a root of `size`. `None` only where no size of the
 /// map keeps all its boxes apart.
+///
+/// Cost: [`TRIES`] sizes at the most, and for each every box and every line
+/// is held against all before it: O(boxes² + lines²), of which two lines are
+/// followed point by point only where their boxes meet.
 pub fn lay(root: Pair, petals: &[Petal]) -> Option<Vec<LaidPetal>> {
     let mut grown = 1.0;
-    for _ in 0..90 {
+    for _ in 0..TRIES {
         if let Some(laid) = try_lay(root, petals, grown) {
             return Some(laid);
         }
@@ -416,8 +438,8 @@ fn try_lay(root: Pair, petals: &[Petal], grown: f64) -> Option<Vec<LaidPetal>> {
             let fans: Vec<Vec<(Side, Bow)>> = asides.into_iter().map(fan).collect();
             let fan = fans.iter().min_by_key(|fan| crossed(fan))?;
             let mut leaves = Vec::new();
-            for ((point, size), (from, _)) in points.iter().zip(&arm.leaves).zip(fan) {
-                leaves.push(names.hang(*point, *size, *from)?);
+            for ((point, leaf), (from, _)) in points.iter().zip(&arm.leaves).zip(fan) {
+                leaves.push(names.hang(*point, leaf.size, *from)?);
             }
             drawn.extend(leaves.iter().map(|leaf: &Hung| {
                 let (from, to) = (stem.at(leaf.from), leaf.place.at(leaf.to));
@@ -432,6 +454,126 @@ fn try_lay(root: Pair, petals: &[Petal], grown: f64) -> Option<Vec<LaidPetal>> {
     (!(0..boxes.len()).any(touch)).then(|| laid.into_iter().flatten().collect())
 }
 
+/// The length of a line that is to come no nearer. Not infinite: no part of
+/// its way is to be no number.
+pub const ENDLESS: Pair = (f64::MAX, f64::MAX);
+
+/// A box of a whole round, the one it hangs from, and how long its line is
+/// at the most.
+struct Stand {
+    hung: Hung,
+    stem: usize,
+    most: Pair,
+}
+
+/// Bring each box of a round laid whose line says too little for its way
+/// nearer to what it hangs from: as far as it has to come, or as far as it
+/// touches nothing and no line crosses another for it.
+///
+/// Cost: what [`lay`] has for one size, a dozen times at the most for each
+/// box that comes nearer.
+pub fn nearer(root: Pair, petals: &[Petal], mut laid: Vec<LaidPetal>) -> Vec<LaidPetal> {
+    const STEPS: usize = 12;
+    let middle = Place {
+        middle: (0.0, 0.0),
+        size: root,
+    };
+    let middle = Hung {
+        place: middle,
+        from: Side::Top,
+        to: Side::Top,
+    };
+    let mut stands = vec![Stand {
+        hung: middle,
+        stem: 0,
+        most: (0.0, 0.0),
+    }];
+    let mut stand = |hung: Hung, stem: usize, most: Pair| {
+        stands.push(Stand { hung, stem, most });
+        stands.len() - 1
+    };
+    for (petal, laid) in petals.iter().zip(&laid) {
+        let holder = laid.node.map_or(0, |node| stand(node, 0, petal.most));
+        for (arm, laid) in petal.arms.iter().zip(&laid.arms) {
+            let stem = laid.node.map_or(holder, |node| stand(node, holder, arm.most));
+            for (leaf, hung) in arm.leaves.iter().zip(&laid.leaves) {
+                stand(*hung, stem, leaf.most);
+            }
+        }
+    }
+    let way = |from: &Place, hung: &Hung| {
+        let (a, b) = (from.at(hung.from), hung.place.at(hung.to));
+        line((a, hung.from.out()), (b, hung.to.out()))
+    };
+    let mut lines: Vec<Bow> = (stands.iter())
+        .map(|stand| way(&stands[stand.stem].hung.place, &stand.hung))
+        .collect();
+    for at in 1..stands.len() {
+        let Stand { hung, stem, most } = stands[at];
+        let from = stands[stem].hung.place;
+        let (start, end) = (from.at(hung.from), hung.place.at(hung.to));
+        let (across, down) = ((end.0 - start.0).abs(), (end.1 - start.1).abs());
+        let chord = across.hypot(down).max(1.0);
+        let most = (across * most.0 + down * most.1) / (BENT * chord * chord) + FREE / chord;
+        if most >= 1.0 {
+            continue;
+        }
+        let bears: Vec<usize> = (1..stands.len())
+            .filter(|other| stands[*other].stem == at)
+            .collect();
+        for step in 0..STEPS {
+            let share = most + (1.0 - most) * step as f64 / STEPS as f64;
+            let moved = (
+                (end.0 - start.0) * (share - 1.0),
+                (end.1 - start.1) * (share - 1.0),
+            );
+            let mut hung = hung;
+            hung.place.middle.0 += moved.0;
+            hung.place.middle.1 += moved.1;
+            let mut new = vec![(at, stem, way(&from, &hung))];
+            new.extend((bears.iter()).map(|leaf| (*leaf, at, way(&hung.place, &stands[*leaf].hung))));
+            let old = || (1..stands.len()).filter(|other| new.iter().all(|(new, ..)| new != other));
+            let others = || (0..stands.len()).filter(|other| *other != at);
+            let over = |line: &Bow, place: &Place| {
+                let point = |middle: &Pair| Place {
+                    middle: *middle,
+                    size: (WIDE, WIDE),
+                };
+                line.points.iter().any(|at| point(at).near(place, 0.0))
+            };
+            let clear = others().all(|other| !hung.place.near(&stands[other].hung.place, AIR))
+                && old().all(|other| !over(&lines[other], &hung.place))
+                && new.iter().enumerate().all(|(count, (to, stem, line))| {
+                    let rest = new[..count].iter().map(|(.., line)| line);
+                    let apart = |other: &usize| other != to && other != stem;
+                    !old()
+                        .map(|other| &lines[other])
+                        .chain(rest)
+                        .any(|other| cross(line, other))
+                        && !others()
+                            .filter(apart)
+                            .any(|other| over(line, &stands[other].hung.place))
+                });
+            if clear {
+                for (at, _, line) in new {
+                    lines[at] = line;
+                }
+                stands[at].hung = hung;
+                break;
+            }
+        }
+    }
+    let mut stands = stands.into_iter().skip(1).map(|stand| stand.hung);
+    for petal in &mut laid {
+        petal.node = petal.node.and_then(|_| stands.next());
+        for arm in &mut petal.arms {
+            arm.node = arm.node.and_then(|_| stands.next());
+            arm.leaves = stands.by_ref().take(arm.leaves.len()).collect();
+        }
+    }
+    laid
+}
+
 /// How far from the root its petals stand for the line to each to have room,
 /// by about where round the root each is.
 fn longest(petals: &[Petal], round: &[usize], start: f64, whole: f64) -> f64 {
@@ -441,7 +583,7 @@ fn longest(petals: &[Petal], round: &[usize], start: f64, whole: f64) -> f64 {
         let way = ((at + share / 2.0) * TAU).sin_cos();
         at += share;
         let (down, across) = (way.0.abs(), way.1.abs());
-        let (level, upright) = petals[*petal].line;
+        let (level, upright) = petals[*petal].least;
         (across * level + down * upright) / (across + FLAT * down)
     });
     reach.fold(0.0, f64::max)
@@ -592,12 +734,13 @@ impl Lines<'_> {
             size: (40.0, 40.0),
         };
         let others = || self.others.iter().filter(|other| other.middle != to.middle);
-        let boxed = line[1..20]
+        let boxed = line.points[1..20]
             .iter()
             .any(|point| others().any(|other| here(point).near(other, 0.0)));
-        let far = line[8..].iter().filter(|point| {
-            let laid = self.laid.iter().flat_map(|laid| laid[8..].windows(2));
-            laid.into_iter().any(|step| off(**point, step) < CLOSE)
+        let by: Vec<&Bow> = self.laid.iter().filter(|laid| line.near(laid, CLOSE)).collect();
+        let far = line.points[8..].iter().filter(|point| {
+            let mut laid = by.iter().flat_map(|laid| laid.points[8..].windows(2));
+            laid.any(|step| off(**point, step) < CLOSE)
         });
         let crossed = self.laid.iter().any(|laid| cross(line, laid));
         let weight = |met: bool, weight: f64| f64::from(u8::from(met)) * weight;
@@ -624,14 +767,32 @@ fn cross(one: &Bow, other: &Bow) -> bool {
         turn(a[0], a[1], b[0]) * turn(a[0], a[1], b[1]) < 0.0
             && turn(b[0], b[1], a[0]) * turn(b[0], b[1], a[1]) < 0.0
     };
-    let steps = || other[1..].windows(2);
-    one[1..]
-        .windows(2)
-        .any(|step| steps().any(|other| parted(step, other)))
+    let steps = || other.points[1..].windows(2);
+    one.near(other, 0.0)
+        && one.points[1..]
+            .windows(2)
+            .any(|step| steps().any(|other| parted(step, other)))
 }
 
-/// A line by points along it.
-type Bow = [Pair; 21];
+/// A line by points along it, and the corners of the box they lie in.
+#[derive(Clone, Copy)]
+struct Bow {
+    points: [Pair; 21],
+    low: Pair,
+    high: Pair,
+}
+
+impl Bow {
+    /// Whether the boxes of two lines come within `air` of each other:
+    /// where not, neither do the lines.
+    fn near(&self, other: &Bow, air: f64) -> bool {
+        let apart = |low: f64, high: f64| low > high + air;
+        !(apart(self.low.0, other.high.0)
+            || apart(other.low.0, self.high.0)
+            || apart(self.low.1, other.high.1)
+            || apart(other.low.1, self.high.1))
+    }
+}
 
 /// How far from square to its side a line of a fan leaves toward its end: no
 /// further than the way there.
@@ -652,13 +813,23 @@ fn line((a, out): (Pair, Pair), (b, back): (Pair, Pair)) -> Bow {
         (from.0 + out.0 * reach, from.1 + out.1 * reach)
     };
     let (c, d) = (handle(a, out, way, SPLAY), handle(b, back, (-way.0, -way.1), 0.0));
-    std::array::from_fn(|at| {
+    let points: [Pair; 21] = std::array::from_fn(|at| {
         let t = at as f64 / 20.0;
         let u = 1.0 - t;
         let parts = [u * u * u, 3.0 * t * u * u, 3.0 * t * t * u, t * t * t];
         let along = |way: [f64; 4]| way.iter().zip(parts).map(|(way, part)| way * part).sum::<f64>();
         (along([a.0, c.0, d.0, b.0]), along([a.1, c.1, d.1, b.1]))
-    })
+    });
+    let corner = |most: fn(f64, f64) -> f64| {
+        let far = points.iter().copied();
+        far.reduce(|a, b| (most(a.0, b.0), most(a.1, b.1)))
+            .unwrap_or_default()
+    };
+    Bow {
+        points,
+        low: corner(f64::min),
+        high: corner(f64::max),
+    }
 }
 
 /// The names on the rim so far, and the last stretch of the line to each.
@@ -716,6 +887,18 @@ mod tests {
         line(end(from, to.from), end(&to.place, to.to))
     }
 
+    /// A line leans out of the fan it starts in and comes square to the side
+    /// it ends at.
+    #[test]
+    fn test_line_leans_as_it_leaves_and_is_square_as_it_comes() {
+        let points = line(((0.0, 0.0), (1.0, 0.0)), ((400.0, 300.0), (-1.0, 0.0))).points;
+        let slope = |from: usize| {
+            let (a, b) = (points[from], points[from + 1]);
+            (b.1 - a.1) / (b.0 - a.0)
+        };
+        assert!(slope(0) > 0.5 && slope(19) < 0.2, "{} {}", slope(0), slope(19));
+    }
+
     /// The lines from one box to those about it each go their own way: none
     /// crosses another or runs along it. The first stand as the modules of a
     /// large package do; of the second, each line's own easiest way is not
@@ -763,8 +946,12 @@ mod tests {
             assert_eq!(drawn.len(), about.len());
             for (at, one) in drawn.iter().enumerate() {
                 for (before, other) in drawn[..at].iter().enumerate() {
-                    let beside = |point: &&Pair| other[8..].windows(2).any(|step| off(**point, step) < CLOSE);
-                    let along = one[8..].iter().filter(beside).count();
+                    let beside = |point: &&Pair| {
+                        other.points[8..]
+                            .windows(2)
+                            .any(|step| off(**point, step) < CLOSE)
+                    };
+                    let along = one.points[8..].iter().filter(beside).count();
                     assert!(!cross(one, other) && along == 0, "{before} and {at}: {along}");
                 }
             }
@@ -776,10 +963,239 @@ mod tests {
     #[test]
     fn test_line_leaves_turned_and_arrives_square() {
         for (down, turned) in [(500.0, 26.6), (1500.0, 40.0)] {
-            let line = line(((0.0, 0.0), (1.0, 0.0)), ((1000.0, down), (-1.0, 0.0)));
+            let line = line(((0.0, 0.0), (1.0, 0.0)), ((1000.0, down), (-1.0, 0.0))).points;
             let way = |a: Pair, b: Pair| (b.1 - a.1).atan2(b.0 - a.0).to_degrees();
             assert!((way(line[0], line[1]) - turned).abs() < 5.0, "{:?}", line[1]);
             assert!(way(line[19], line[20]).abs() < 8.0, "{:?}", line[19]);
         }
+    }
+
+    /// Each box of a round but the root, and where the line to it comes from.
+    fn stood(root: Pair, laid: &[LaidPetal]) -> Vec<(Place, Hung)> {
+        let middle = Place {
+            middle: (0.0, 0.0),
+            size: root,
+        };
+        let mut all = Vec::new();
+        for petal in laid {
+            let petal_node = petal.node.unwrap();
+            all.push((middle, petal_node));
+            for arm in &petal.arms {
+                all.extend(arm.node.map(|node| (petal_node.place, node)));
+                let stem = arm.node.unwrap_or(petal_node).place;
+                all.extend(arm.leaves.iter().map(|leaf| (stem, *leaf)));
+            }
+        }
+        all
+    }
+
+    /// The boxes of a round before and after [`nearer`], of which none has come
+    /// to touch another or the root, and no line to cross another.
+    fn brought(root: Pair, petals: &[Petal]) -> Vec<((Place, Hung), (Place, Hung))> {
+        let laid = lay(root, petals).unwrap();
+        let before = stood(root, &laid);
+        let after = stood(root, &nearer(root, petals, laid));
+        let crossed = |all: &[(Place, Hung)], a: usize, b: usize| {
+            cross(&bow(&all[a].0, &all[a].1), &bow(&all[b].0, &all[b].1))
+        };
+        for (at, (_, one)) in after.iter().enumerate() {
+            let (x, y) = one.place.middle;
+            assert!(x.is_finite() && y.is_finite(), "{at} stands nowhere");
+            assert!(!one.place.near(&after[0].0, AIR), "{at} touches the root");
+            for (old, (_, other)) in after[..at].iter().enumerate() {
+                assert!(!one.place.near(&other.place, AIR), "{at} touches {old}");
+                assert!(
+                    !crossed(&after, at, old) || crossed(&before, at, old),
+                    "{at} now crosses {old}"
+                );
+            }
+        }
+        before.into_iter().zip(after).collect()
+    }
+
+    /// A box whose line has little to say stands as near to what it hangs
+    /// from as that asks for, one whose line has enough stays, and nothing
+    /// comes to touch or to cross. With two petals of two arms, some lines run
+    /// exactly level.
+    #[test]
+    fn test_nearer_brings_in_what_has_little_to_say() {
+        for (count, leaves, little, least) in [(5, 2, 400.0, 14), (5, 4, 300.0, 1), (2, 2, 150.0, 0)] {
+            let leaf = |at: usize| Leaf {
+                size: (200.0, 100.0),
+                most: if at == 0 { (little, little) } else { ENDLESS },
+            };
+            let arm = |_| Arm {
+                size: Some((240.0, 140.0)),
+                most: ENDLESS,
+                leaves: (0..leaves).map(leaf).collect(),
+            };
+            let petals: Vec<Petal> = (0..count)
+                .map(|_| Petal {
+                    size: Some((400.0, 200.0)),
+                    least: (0.0, 0.0),
+                    most: ENDLESS,
+                    arms: (0..if count == 2 { 2 } else { 3 }).map(arm).collect(),
+                })
+                .collect();
+            let arms = petals[0].arms.len();
+            let way = |(from, to): &(Place, Hung)| {
+                let (a, b) = (from.at(to.from), to.place.at(to.to));
+                (b.0 - a.0).hypot(b.1 - a.1)
+            };
+            let mut came = 0;
+            for (at, (was, is)) in brought((500.0, 300.0), &petals).iter().enumerate() {
+                // A petal, then its arms, each before its leaves.
+                let within = at % (1 + arms * (1 + leaves));
+                if within > 0 && (within - 1) % (1 + leaves) == 1 {
+                    let (was, is) = (way(was), way(is));
+                    assert!(was > 600.0 && is >= little / BENT, "{was} to {is}");
+                    came += usize::from(is < 1.4 * little);
+                } else {
+                    assert_eq!(was.1.place.middle, is.1.place.middle);
+                }
+            }
+            assert!(came >= least, "only {came} came as near as they could");
+        }
+    }
+
+    /// The same of a round as uneven as a real crate's: a leaf that would come
+    /// nearer across another's line stays on its side of it.
+    #[test]
+    fn test_nearer_crosses_no_line_of_an_uneven_round() {
+        // Each petal's arms: whether the arm has a box, and its leaves, each by
+        // its width and how long its line is at the most, 0 for any length.
+        type Arms<'a> = &'a [(bool, &'a [(u16, u16)])];
+        let round: [Arms; 10] = [
+            &[
+                (true, &[(450, 0), (390, 2000), (480, 800), (670, 2400)]),
+                (false, &[(150, 0), (210, 1400), (270, 1500)]),
+                (true, &[(150, 3300), (140, 800), (170, 200)]),
+                (
+                    true,
+                    &[
+                        (230, 0),
+                        (300, 2500),
+                        (500, 1700),
+                        (310, 3600),
+                        (510, 1900),
+                        (420, 0),
+                    ],
+                ),
+            ],
+            &[
+                (true, &[(270, 1100), (300, 1800), (200, 7300)]),
+                (
+                    true,
+                    &[
+                        (190, 800),
+                        (140, 0),
+                        (240, 4300),
+                        (240, 4100),
+                        (320, 1200),
+                        (210, 4500),
+                    ],
+                ),
+                (
+                    true,
+                    &[
+                        (290, 2600),
+                        (180, 1000),
+                        (200, 700),
+                        (180, 1500),
+                        (220, 1700),
+                        (140, 0),
+                    ],
+                ),
+            ],
+            &[(
+                false,
+                &[
+                    (260, 7800),
+                    (280, 1700),
+                    (240, 0),
+                    (370, 2500),
+                    (370, 2400),
+                    (220, 2400),
+                ],
+            )],
+            &[(
+                false,
+                &[
+                    (290, 0),
+                    (340, 2800),
+                    (260, 0),
+                    (280, 2700),
+                    (340, 0),
+                    (440, 6500),
+                ],
+            )],
+            &[(
+                false,
+                &[(120, 0), (140, 0), (300, 0), (350, 6100), (100, 500), (190, 500)],
+            )],
+            &[
+                (
+                    false,
+                    &[
+                        (140, 0),
+                        (200, 600),
+                        (240, 2200),
+                        (180, 5300),
+                        (240, 7500),
+                        (200, 2200),
+                    ],
+                ),
+                (true, &[(170, 200)]),
+            ],
+            &[(
+                false,
+                &[
+                    (200, 8900),
+                    (60, 1400),
+                    (290, 900),
+                    (450, 1400),
+                    (460, 800),
+                    (580, 400),
+                ],
+            )],
+            &[(false, &[(140, 0), (220, 600), (240, 0), (250, 8500), (380, 1300)])],
+            &[(
+                false,
+                &[
+                    (250, 5000),
+                    (320, 2800),
+                    (490, 1800),
+                    (410, 1700),
+                    (540, 800),
+                    (600, 1000),
+                ],
+            )],
+            &[(false, &[(250, 400), (150, 3600)])],
+        ];
+        let leaf = |&(wide, most): &(u16, u16)| Leaf {
+            size: (f64::from(wide), 62.0),
+            most: match f64::from(most) {
+                0.0 => ENDLESS,
+                most => (most / 2.7, most),
+            },
+        };
+        let petals: Vec<Petal> = (round.iter())
+            .map(|arms| Petal {
+                size: Some((550.0, 424.0)),
+                least: (250.0, 760.0),
+                most: ENDLESS,
+                arms: (arms.iter())
+                    .map(|(boxed, leaves)| Arm {
+                        size: boxed.then_some((282.0, 212.0)),
+                        most: ENDLESS,
+                        leaves: leaves.iter().map(leaf).collect(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let brought = brought((1700.0, 1190.0), &petals);
+        let came =
+            |((_, was), (_, is)): &&((Place, Hung), (Place, Hung))| was.place.middle != is.place.middle;
+        assert!(brought.iter().filter(came).count() > 10);
     }
 }

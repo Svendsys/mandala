@@ -5,13 +5,18 @@
 //! How much of a text a path holds depends on every bend of it and on the
 //! face of its letters, so nothing is guessed: the map is laid out as the
 //! app lays it out, each line is asked how far its text came, and the text
-//! is cut there, at a whole token. A text too short for its path stands in
-//! the middle of it, once, and the rest of the path is air.
+//! is cut there, at a whole token. Where no cut of it fills its path, its
+//! letters are set a little larger or smaller, and a text too short even so
+//! is set between spaces, which leave its path no room to say it again.
 
-use baumhard::document::element::DocElement;
+use baumhard::arena::NodeId;
+use baumhard::document::element::{DocElement, SpanData};
 use baumhard::document::format::file;
 use baumhard::document::ids::{Document, NodeIdent};
-use baumhard::flow::{chain_point, Curve, LINE_HEIGHT_FACTOR};
+use baumhard::document::mutation::compose::replace_spans;
+use baumhard::document::values::FontSize;
+use baumhard::document::writer::{ChangeSource, EditRequest};
+use baumhard::flow::{chain_point, Curve, PlacedGlyph, LINE_HEIGHT_FACTOR};
 use baumhard::font::fonts::{init, FontSystemLease};
 use baumhard::gfx_structs::run::RunShape;
 use baumhard::glam::Vec2;
@@ -21,10 +26,20 @@ use std::collections::BTreeSet;
 
 use super::compose::{advance, FONT};
 
-/// How often the lines are laid out at the most.
-const ROUNDS: usize = 16;
-/// The most of a source that is tried, in bytes: no line holds as much.
-const MOST: usize = 500;
+/// How often a line is laid out at the most.
+const ROUNDS: usize = 40;
+
+/// How much of its path a line has to cover, from its first letter to its
+/// last, to be a full one: of what words have room on, for a frame at an
+/// end of it keeps its rings clear of them.
+pub const FULL: f64 = 0.9;
+
+/// The steps that the letters of a line grow and shrink by where no end of
+/// its source fills its path, how far they may, and how near to each other
+/// a size too small and one too large are left.
+const STEP: f64 = 1.08;
+const SCALES: (f64, f64) = (0.78, 1.27);
+const NEAR: f64 = 1.012;
 
 /// A line of the map being written.
 pub struct Line {
@@ -33,24 +48,29 @@ pub struct Line {
     /// The node it hangs from or leaves, and whether it is that node's link.
     pub node: u32,
     pub link: bool,
-    /// The source it is made of: as much of it as the line has room for is
-    /// what it says.
-    pub source: String,
+    /// The pieces of source it is made of, in their order: as much of them
+    /// as the line has room for is what it says. The first is never left
+    /// out for the next but where it is `spare`.
+    pub source: Vec<String>,
+    pub spare: bool,
     /// The size of its letters.
     pub size: f64,
 }
 
-/// What of a line was laid out.
+impl Line {
+    /// The size of its letters set `scale` times as large, as a map says it.
+    fn sized(&self, scale: f64) -> f64 {
+        (self.size * scale * 10.0).round() / 10.0
+    }
+}
+
+/// How the text of a line came out where it was laid.
 struct Laid {
     /// How far into its text it came, in bytes.
     reach: usize,
-    /// How its text came out.
+    /// How far along its path its last letter lies from its first.
+    covers: f64,
     came: Came,
-    /// How much of the path its text takes, as far as can be told before
-    /// it is laid.
-    full: f64,
-    /// How many spaces the path would hold.
-    spaces: f64,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -63,39 +83,104 @@ enum Came {
     Part,
     /// From some other word on: it is a little too long.
     Turned,
-    /// Once and again: it is too short.
-    Again,
+    /// So often: it is too short.
+    Again(usize),
 }
 
 /// What has been found out about a line so far.
 struct Cut {
+    /// What its source is made of, and that as one text.
+    pieces: Vec<String>,
+    source: String,
+    /// Whether its first piece may be left out.
+    spare: bool,
     /// Where its source may end, and how good an end each is.
     ends: Vec<(usize, usize)>,
+    /// How many bytes of the source, and how many spaces, its path holds,
+    /// as far as can be told before they are laid.
+    room: f64,
+    spaces: f64,
+    /// How much of its path words cover that are repeated along all of it,
+    /// or the most that was seen covered.
+    most: f64,
     /// How much of the source it says.
     says: usize,
     /// The most of the source that was found too short, and the least that
     /// was found too long.
     short: usize,
     long: usize,
+    /// The longest text found too short with any of its pieces, and the
+    /// shortest found too long.
+    under: String,
+    over: String,
+    way: Way,
+    /// How many times as large as asked for its letters are, and the
+    /// largest found too small and the least found too large for what it
+    /// says.
+    scale: f64,
+    small: f64,
+    large: f64,
     /// How many spaces stand at either end.
     air: usize,
+    /// What came out once and whole and covered the most of its path: how
+    /// much, in letters how many times as large, and the text.
+    best: Option<(f64, f64, String)>,
+    /// How much of its path it covers, if it says once and whole what it
+    /// says.
+    covers: Option<f64>,
     done: bool,
 }
 
+/// What is being tried for a line.
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    /// Other ends of its source.
+    Ends,
+    /// The longest text found too short, in larger letters.
+    Larger,
+    /// The shortest found too long, in smaller ones.
+    Smaller,
+    /// Air about the longest found too short.
+    Air,
+}
+
 impl Cut {
-    fn new(source: &str) -> Cut {
-        let ends = ends(source);
-        let most = MOST.min(source.len());
+    fn new(line: &Line, room: f64, spaces: f64, most: f64) -> Cut {
         let mut cut = Cut {
-            ends,
+            pieces: line.source.clone(),
+            source: String::new(),
+            spare: line.spare,
+            ends: Vec::new(),
+            room,
+            spaces,
+            most,
             says: 0,
             short: 0,
-            long: most + 1,
+            long: 0,
+            under: String::new(),
+            over: String::new(),
+            way: Way::Ends,
+            scale: 1.0,
+            small: 1.0,
+            large: 1.0,
             air: 0,
+            best: None,
+            covers: None,
             done: false,
         };
-        cut.says = cut.end(most).unwrap_or(0);
+        cut.begin(room);
         cut
+    }
+
+    /// Begin with its pieces as they are now, and with as much of them as
+    /// its path may have `room` for.
+    fn begin(&mut self, room: f64) {
+        self.source = self.pieces.join(" ");
+        self.ends = ends(&self.source);
+        (self.short, self.long) = (0, self.source.len() + 1);
+        let says = self.end(room as usize).or(self.end(self.source.len()));
+        self.says = says.unwrap_or(0);
+        self.done = self.says == 0;
     }
 
     /// The best end of a text of no more than `most` bytes, of those not
@@ -111,147 +196,361 @@ impl Cut {
         };
         let near = |end: &usize, share: f64| *end as f64 >= share * most as f64;
         last(3)
-            .filter(|end| near(end, 0.86))
+            .filter(|end| near(end, 0.8))
             .or(last(2).filter(|end| near(end, 0.75)))
             .or(last(1))
             .or(last(0).filter(|_| self.short == 0))
     }
 
-    /// Say less, or what was too short with air about it, or be done.
-    fn less(&mut self, most: usize) {
-        self.long = self.says;
-        match self.end(most).or(self.end(self.long)) {
+    /// Take the next end between what was too short and what was too long,
+    /// one of at most `most` bytes where there is one.
+    fn next(&mut self, most: usize) {
+        let middle = (self.short + self.long) / 2;
+        let least = || {
+            let mut ends = self
+                .ends
+                .iter()
+                .filter(|(_, good)| *good > 0)
+                .map(|(end, _)| *end);
+            ends.find(|end| (self.short + 1..self.long).contains(end))
+        };
+        match self.end(most).or_else(|| self.end(middle)).or_else(least) {
             Some(end) => self.says = end,
-            None if self.short > 0 => (self.says, self.air) = (self.short, 1),
-            None => self.done = true,
+            None => self.stuck(),
+        }
+    }
+
+    /// No end of its source fills its path: go on without the piece that is
+    /// too long for what is left of it, or else with larger letters.
+    fn stuck(&mut self) {
+        if self.short > self.under.len() {
+            self.under = self.source[..self.short].to_string();
+        }
+        if let Some(over) = self.source.get(..self.long) {
+            if self.over.is_empty() || over.len() < self.over.len() {
+                self.over = over.to_string();
+            }
+        }
+        let mut until = 0;
+        let long = self.pieces.iter().position(|piece| {
+            until += piece.len() + 1;
+            until > self.short + 1
+        });
+        // Of a piece of more than one statement, those that fit stay.
+        let begun = long.and_then(|at| {
+            let before: usize = self.pieces[..at].iter().map(|piece| piece.len() + 1).sum();
+            let piece = &self.pieces[at];
+            let whole = |end: &usize| piece[..*end].ends_with(';') && before + end <= self.short;
+            let most = ends(piece).into_iter().map(|(end, _)| end).filter(whole).max();
+            most.filter(|end| *end < piece.len()).map(|end| (at, end))
+        });
+        if let Some((at, end)) = begun {
+            let rest = self.pieces[at].split_off(end);
+            self.pieces.insert(at + 1, rest.trim_start().to_string());
+        }
+        let long = begun.map(|(at, _)| at + 1).or(long);
+        let Some(at) = long.filter(|at| *at > 0 || self.spare) else {
+            return self.turn(Way::Larger);
+        };
+        // And without those after it whose first end lies as far.
+        let before: usize = self.pieces[..at].iter().map(|piece| piece.len() + 1).sum();
+        let (long, mut first) = (self.long, true);
+        let fits = |piece: &String| {
+            let end = ends(piece).into_iter().find(|(_, good)| *good > 0);
+            end.is_some_and(|(end, _)| before + end < long)
+        };
+        let rest = self.pieces.split_off(at).into_iter();
+        let rest = rest.skip_while(|piece| std::mem::take(&mut first) || !fits(piece));
+        self.pieces.extend(rest);
+        if self.pieces.len() > at {
+            let room = 1.3 * self.under.len() as f64;
+            self.begin(room.max(self.room));
+        } else {
+            self.turn(Way::Larger);
+        }
+    }
+
+    /// Go over to `way`, or to the next one that there is a text for.
+    fn turn(&mut self, way: Way) {
+        if let Some((covers, scale, text)) = self.best.take_if(|_| way == Way::Air) {
+            (self.says, self.source) = (text.len(), text);
+            (self.covers, self.scale, self.done) = (Some(covers), scale, true);
+            return;
+        }
+        let text = if way == Way::Smaller {
+            &self.over
+        } else {
+            &self.under
+        };
+        self.way = way;
+        match way {
+            _ if !text.is_empty() => {
+                self.source = text.clone();
+                self.says = self.source.len();
+                (self.scale, self.small, self.large, self.air) = match way {
+                    Way::Smaller => (1.0 / STEP, 0.0, 1.0, 0),
+                    Way::Air => (self.scale, 0.0, 0.0, 1),
+                    _ => (STEP, 1.0, f64::MAX, 0),
+                };
+            }
+            Way::Larger => self.turn(Way::Smaller),
+            Way::Smaller => self.turn(Way::Air),
+            _ => self.done = true,
+        }
+    }
+
+    /// Try the next size between those too small and those too large.
+    fn resize(&mut self) {
+        let next = match (self.small, self.large) {
+            (0.0, large) => large / STEP,
+            (small, f64::MAX) if small < SCALES.1 => (small * STEP).min(SCALES.1),
+            (small, large) if large < f64::MAX && large / small > NEAR => (small * large).sqrt(),
+            _ => 0.0,
+        };
+        match self.way {
+            _ if next > SCALES.0 => self.scale = next,
+            Way::Larger => self.turn(Way::Smaller),
+            _ => {
+                self.scale = if self.under.is_empty() { 1.0 } else { SCALES.1 };
+                self.turn(Way::Air);
+            }
         }
     }
 
     /// Take in how the line came out.
     fn learn(&mut self, laid: &Laid) {
-        match (laid.came, self.air) {
-            (Came::Once, _) => self.done = true,
-            (Came::Part, 0) => self.less(laid.reach),
-            (Came::Turned, 0) => self.less(self.says - 1),
-            (Came::Not, 0) => {
-                let room = (1.3 * self.says as f64 / laid.full) as usize;
-                self.less(room.min(self.says * 9 / 10));
-            }
-            (Came::Again, 0) => {
-                self.short = self.says;
-                match self.end((self.says as f64 / laid.full) as usize) {
-                    Some(end) => self.says = end,
-                    None => self.air = (0.45 * laid.spaces * (1.0 - laid.full)).max(1.0) as usize,
+        self.most = self.most.max(laid.covers);
+        let covers = laid.covers / self.most.max(1.0);
+        let short = match laid.came {
+            Came::Once if self.way == Way::Air => {
+                // Twice as much air where that too leaves every word its
+                // place, for a path a little longer to hold none twice.
+                self.done = self.covers.replace(covers).is_some();
+                if !self.done {
+                    (self.small, self.air) = (self.air as f64, 2 * self.air);
                 }
+                return;
             }
-            // The air stands between it and its next words, so more of it
-            // leaves them no place, but where the path runs back.
-            (_, air) if air as f64 > 4.0 * laid.spaces => self.done = true,
-            (_, air) => self.air = 2 * air,
+            Came::Once if covers >= FULL => {
+                (self.covers, self.done) = (Some(covers), true);
+                return;
+            }
+            Came::Once => {
+                if self.best.as_ref().is_none_or(|(most, ..)| covers > *most) {
+                    self.best = Some((covers, self.scale, self.source[..self.says].to_string()));
+                }
+                true
+            }
+            Came::Again(_) => true,
+            _ => false,
+        };
+        match self.way {
+            Way::Ends if short => {
+                let times = if let Came::Again(times) = laid.came {
+                    times
+                } else {
+                    1
+                };
+                self.short = self.says;
+                self.next(self.says * (times + 1) / 2 + 1);
+            }
+            Way::Ends => {
+                self.long = self.says;
+                self.next(match laid.came {
+                    Came::Part => laid.reach,
+                    Came::Turned => self.says - 1,
+                    _ => (1.3 * self.room) as usize,
+                });
+            }
+            // The air stands between it and its next words: enough of it
+            // leaves them no place, and too much some of its own.
+            Way::Air if self.covers.is_some() => (self.air, self.done) = (self.small as usize, true),
+            Way::Air => {
+                let bound = if short { &mut self.small } else { &mut self.large };
+                *bound = self.air as f64;
+                self.air = match (self.small, self.large) {
+                    (small, 0.0) => 2 * small as usize,
+                    (small, large) => ((small + large) / 2.0) as usize,
+                };
+                self.done = self.air as f64 <= self.small || self.air as f64 > 4.0 * self.spaces;
+            }
+            Way::Larger | Way::Smaller => {
+                let bound = if short { &mut self.small } else { &mut self.large };
+                *bound = self.scale;
+                self.resize();
+            }
         }
+    }
+
+    /// What it says, with its air.
+    fn text(&self) -> String {
+        let air = " ".repeat(self.air);
+        format!("{air}{}{air}", &self.source[..self.says])
     }
 }
 
 /// Write the texts of `lines` into `map`, a file's tree, and return the
-/// document of it and which lines do not say all of their source.
-pub fn write(map: &mut Value, lines: &[Line]) -> Result<(Document, Vec<bool>), String> {
-    let mut cuts: Vec<Cut> = lines.iter().map(|line| Cut::new(&line.source)).collect();
-    for _ in 0..ROUNDS {
-        for (line, cut) in lines.iter().zip(&cuts) {
-            set(map, line, &line.source[..cut.says], cut.air);
-        }
-        let (_, laid) = lay(map, lines)?;
-        for (cut, laid) in cuts.iter_mut().zip(&laid) {
-            match laid {
-                Some(laid) if !cut.done => cut.learn(laid),
-                _ => cut.done = true,
-            }
-        }
-        if cuts.iter().all(|cut| cut.done) {
-            break;
-        }
+/// document of it and how much of its path each line covers, none where it
+/// did not come out whole.
+///
+/// Cost: the whole map is laid out once, for the course of each line, and
+/// after that each line alone, as often as its text has to be cut again:
+/// [`ROUNDS`] times at the most. So it grows with the map and with the
+/// letters on its lines, and not with the one times the other.
+pub fn write(map: &mut Value, lines: &[Line]) -> Result<(Document, Vec<f64>), String> {
+    for line in lines {
+        let source = line.source.first().map_or("", |piece| piece.as_str());
+        set(map, line, &source[..token(source).unwrap_or(0)], 1.0);
     }
-    let (document, laid) = lay(map, lines)?;
-    let broken = |at: usize| {
-        let all = laid[at].as_ref().is_some_and(|laid| laid.came == Came::Once);
-        !all || cuts[at].says < lines[at].source.len()
-    };
-    Ok((document, (0..lines.len()).map(broken).collect()))
-}
-
-/// Give `line` its `text`, with so much `air` at either end.
-fn set(map: &mut Value, line: &Line, text: &str, air: usize) {
-    if let Some(path) = map.pointer_mut(&line.at) {
-        path["fit"] = json!("repeat");
-        path["size"] = json!(line.size);
-        path["spans"] = json!([{ "text": format!("{air}{text}{air}", air = " ".repeat(air)), "font": FONT }]);
-    }
-}
-
-/// Lay `map` out as the app does, and say how far the text of each line
-/// came.
-fn lay(map: &Value, lines: &[Line]) -> Result<(Document, Vec<Option<Laid>>), String> {
-    let document = file::load("the map drawn", map.to_string().as_bytes())?;
+    let load = |map: &Value| file::load("the map drawn", map.to_string().as_bytes());
+    let mut document = load(map)?;
+    document.set_history_limit(0);
     init();
     let mut layers = GlyphLayers::new();
     let mut fonts = FontSystemLease::new("maptool::from_source");
-    let projector = Projector::project_full(&document, &mut layers, &mut fonts);
-    #[cfg(test)]
-    baumhard::util::test_faces::hold_layers(&layers, &mut fonts);
+    let mut projector = Projector::project_full(&document, &mut layers, &mut fonts);
     drop(fonts);
-    let laid = lines.iter().map(|line| {
-        let node = document.node_by_ident(NodeIdent(line.node))?;
-        let path = document.children(node).find(|child| {
-            matches!(
-                (document.get(*child), line.link),
-                (Some(DocElement::Connector(_)), false) | (Some(DocElement::Link(_)), true)
-            )
-        })?;
-        let RunShape::Path { run, placed } = projector.laid(path)?.shaped() else {
-            return None;
+    let paths: Vec<Option<NodeId>> = lines.iter().map(|line| path(&document, line)).collect();
+    let start = |(line, path): (&Line, &Option<NodeId>)| {
+        let course = path.and_then(|path| projector.curve(path)).map(course);
+        let held = |wide: f64| {
+            course
+                .as_ref()
+                .map_or(0.0, |course| held(course, wide, line.size))
         };
-        let course = course(projector.curve(path)?);
-        let held = |wide: f64| held(&course, wide, line.size);
-        let some: String = line.source.chars().take(120).collect();
+        let some: String = line.source.join(" ").chars().take(120).collect();
         let long = some.chars().count().max(1) as f64;
-        let room = held(advance(&some, line.size) / long);
-        // Each letter of the text that is drawn, and where in it it ends.
-        let text = run.buffer.layout_runs().next().map_or("", |line| line.text);
-        let ends: Vec<Option<usize>> = run
-            .layout_glyphs()
-            .map(|glyph| {
-                text.get(glyph.start..glyph.end)
-                    .filter(|letter| !letter.trim().is_empty())
-                    .map(|_| glyph.end)
-            })
-            .collect();
-        let came: Vec<usize> = placed
-            .glyphs
-            .iter()
-            .filter_map(|glyph| *ends.get(glyph.glyph as usize)?)
-            .collect();
-        let (all, each) = (
-            ends.iter().flatten().count(),
-            came.iter().collect::<BTreeSet<_>>().len(),
-        );
-        Some(Laid {
-            reach: came.iter().copied().max().unwrap_or(0),
-            came: match came.first() {
-                None => Came::Not,
-                Some(_) if each < came.len() => Came::Again,
-                first if first != ends.iter().flatten().next() || !came.is_sorted() => Came::Turned,
-                _ if each < all => Came::Part,
-                _ => Came::Once,
-            },
-            full: match each < came.len() {
-                true => each as f64 / came.len() as f64,
-                false => all as f64 / room.max(1.0),
-            },
-            spaces: held(advance(" ", line.size)),
+        let bytes = some.len() as f64 / long;
+        let room = held(advance(&some, line.size) / long) * bytes;
+        let most = path.and_then(|path| came(&projector, path, line.size));
+        let most = most.map_or(0.0, |laid| laid.covers);
+        Cut::new(line, room, held(advance(" ", line.size)), most)
+    };
+    let mut cuts: Vec<Cut> = lines.iter().zip(&paths).map(start).collect();
+    for _ in 0..ROUNDS {
+        let mut steps = Vec::new();
+        for ((line, cut), path) in lines.iter().zip(&cuts).zip(&paths) {
+            if let (false, Some(path)) = (cut.done, path) {
+                let mut spans = document.children(*path);
+                let span = spans.find_map(|child| match document.get(child) {
+                    Some(DocElement::Span(span)) => Some(span.clone()),
+                    _ => None,
+                });
+                let Some(span) = span else { continue };
+                let mut span = SpanData {
+                    text: cut.text(),
+                    ..span
+                };
+                span.style.size = Some(FontSize::Pt(line.sized(cut.scale) as f32));
+                let spans = [span];
+                steps.extend(replace_spans(&document, &[*path], &spans).map_err(|e| e.to_string())?);
+            }
+        }
+        if steps.is_empty() {
+            break;
+        }
+        let request = EditRequest::new(steps, "cut the lines");
+        document
+            .apply(request, ChangeSource::Action)
+            .map_err(|e| e.to_string())?;
+        let changes = document.take_changes();
+        let mut fonts = FontSystemLease::new("maptool::from_source");
+        projector.update(&document, &changes, &mut layers, &mut fonts);
+        #[cfg(test)]
+        baumhard::util::test_faces::hold_layers(&layers, &mut fonts);
+        drop(fonts);
+        for ((line, cut), path) in lines.iter().zip(&mut cuts).zip(&paths) {
+            if cut.done {
+                continue;
+            }
+            match path.and_then(|path| came(&projector, path, line.sized(cut.scale))) {
+                Some(laid) => cut.learn(&laid),
+                None => cut.done = true,
+            }
+        }
+    }
+    for (line, cut) in lines.iter().zip(&cuts) {
+        set(map, line, &cut.text(), cut.scale);
+    }
+    Ok((
+        load(map)?,
+        cuts.iter().map(|cut| cut.covers.unwrap_or(0.0)).collect(),
+    ))
+}
+
+/// Give `line` its `text`, in letters `scale` times its size.
+fn set(map: &mut Value, line: &Line, text: &str, scale: f64) {
+    if let Some(path) = map.pointer_mut(&line.at) {
+        path["fit"] = json!("repeat");
+        path["size"] = json!(line.sized(scale));
+        path["spans"] = json!([{ "text": text, "font": FONT }]);
+    }
+}
+
+/// The connector or the link that `line` is.
+fn path(document: &Document, line: &Line) -> Option<NodeId> {
+    let node = document.node_by_ident(NodeIdent(line.node))?;
+    document.children(node).find(|child| {
+        matches!(
+            (document.get(*child), line.link),
+            (Some(DocElement::Connector(_)), false) | (Some(DocElement::Link(_)), true)
+        )
+    })
+}
+
+/// How far the text on `path`, in letters of `size`, came. O(its letters).
+fn came(projector: &Projector, path: NodeId, size: f64) -> Option<Laid> {
+    let RunShape::Path { run, placed } = projector.laid(path)?.shaped() else {
+        return None;
+    };
+    // Each letter of the text that is drawn, and where in it it ends.
+    let text = run.buffer.layout_runs().next().map_or("", |line| line.text);
+    let ends: Vec<Option<usize>> = run
+        .layout_glyphs()
+        .map(|glyph| {
+            text.get(glyph.start..glyph.end)
+                .filter(|letter| !letter.trim().is_empty())
+                .map(|_| glyph.end)
         })
-    });
-    let laid = laid.collect();
-    Ok((document, laid))
+        .collect();
+    let came: Vec<usize> = placed
+        .glyphs
+        .iter()
+        .filter_map(|glyph| *ends.get(glyph.glyph as usize)?)
+        .collect();
+    let (all, each) = (
+        ends.iter().flatten().count(),
+        came.iter().collect::<BTreeSet<_>>().len(),
+    );
+    let course = course(projector.curve(path)?);
+    let glyphs: Vec<_> = run.layout_glyphs().collect();
+    let stands = |place: &PlacedGlyph| {
+        let wide = glyphs.get(place.glyph as usize).map_or(0.0, |glyph| glyph.w);
+        let middle = place.pos + Vec2::new(wide, size as f32 * LINE_HEIGHT_FACTOR) / 2.0;
+        let apart = |point: &&(Vec2, f64)| point.0.distance_squared(middle);
+        let near = course.iter().min_by(|a, b| apart(a).total_cmp(&apart(b)));
+        near.map_or(0.0, |(_, far)| *far)
+    };
+    let drawn: Vec<_> = placed
+        .glyphs
+        .iter()
+        .filter(|glyph| matches!(ends.get(glyph.glyph as usize), Some(Some(_))))
+        .collect();
+    let covers = match (drawn.first(), drawn.last()) {
+        (Some(first), Some(last)) => (stands(last) - stands(first)).abs() + 0.6 * size,
+        _ => 0.0,
+    };
+    Some(Laid {
+        covers,
+        reach: came.iter().copied().max().unwrap_or(0),
+        came: match came.first() {
+            None => Came::Not,
+            Some(_) if each < came.len() => Came::Again(came.len().div_ceil(each)),
+            first if first != ends.iter().flatten().next() || !came.is_sorted() => Came::Turned,
+            _ if each < all => Came::Part,
+            _ => Came::Once,
+        },
+    })
 }
 
 /// The course of `path`: its points, and how far along it each lies.
@@ -281,8 +580,10 @@ fn held(course: &[(Vec2, f64)], wide: f64, size: f64) -> f64 {
 }
 
 /// Where `text` may be cut, and how good an end each token of it makes: 3
-/// where it closes a clause, 2 where it is a word, 1 for any other, and 0
-/// where it only begins something.
+/// where it closes a clause, 2 where it is a word, 1 for any other and for
+/// a word that goes on, and 0 where it only begins something. None is at a
+/// mark that stands alone: a line takes one at the end of its text for what
+/// parts two copies of it, and sets it before the first word.
 fn ends(text: &str) -> Vec<(usize, usize)> {
     let mut ends = Vec::new();
     let mut at = 0;
@@ -290,10 +591,20 @@ fn ends(text: &str) -> Vec<(usize, usize)> {
         let rest = &text[at..];
         let Some(long) = token(rest) else { break };
         at += long;
+        let next = text[at..].trim_start().chars().next();
         let level = match first {
             _ if first.is_whitespace() => continue,
+            _ if !text[..at]
+                .rsplit(char::is_whitespace)
+                .next()
+                .is_some_and(|last| last.contains(char::is_alphanumeric)) =>
+            {
+                continue;
+            }
             ',' | ';' | ')' | '}' | '>' | ']' => 3,
-            _ if OPENERS.contains(&&rest[..long]) => 0,
+            _ if next == Some('=') || OPENERS.contains(&&rest[..long]) => 0,
+            // What follows belongs to it.
+            _ if matches!(next, Some(':' | '(' | '<' | '!' | '.')) => 1,
             '"' | '\'' | '_' => 2,
             _ if first.is_alphanumeric() => 2,
             _ => 1,
@@ -341,7 +652,8 @@ fn token(text: &str) -> Option<usize> {
         let mut letters = text.char_indices().skip(1);
         let (_, letter) = letters.next()?;
         if letter == '\\' {
-            return text[3.min(text.len())..].find('\'').map(|end| 3 + end + 1);
+            let past = 2 + letters.next()?.1.len_utf8();
+            return text[past..].find('\'').map(|end| past + end + 1);
         }
         return match letters.next() {
             Some((at, '\'')) => Some(at + 1),

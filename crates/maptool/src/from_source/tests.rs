@@ -189,6 +189,7 @@ fn test_from_source_draws_what_any_reader_reads() {
                     parent,
                     signature,
                     body: String::new(),
+                    more: Vec::new(),
                     lines: 9,
                     public: true,
                 })
@@ -307,7 +308,7 @@ fn test_from_source_lines_say_what_binds_two() {
     let mut files = package("seed", "pub(crate) mod inner;\npub mod bark;\nmod root;\n");
     files.push(file(
         "seed/src/inner.rs",
-        "pub struct Leaf { pub stem: std::collections::BTreeMap<String, Vec<Box<Stem>>> }\npub struct Stem { width: u8 }\nimpl Stem { pub fn grow(&mut self) {} }\n",
+        "pub struct Leaf { pub stem: std::collections::BTreeMap<String, Vec<Rc<Box<Stem>>>> }\npub struct Stem { width: u8 }\nimpl Stem { pub fn grow(&mut self) {} }\n",
     ));
     files.push(file(
         "seed/src/bark.rs",
@@ -324,7 +325,7 @@ fn test_from_source_lines_say_what_binds_two() {
     files.push(file("src/lib.rs", "use seed::Leaf;\nuse std::fmt;\n"));
     files.push(file(
         "Cargo.toml",
-        "[package]\nname = \"plot\"\n[dependencies]\nseed = \"1\"\ntool = \"*\" # dig\n",
+        "[package]\nname = \"plot\"\n[dependencies]\nseed = \"1\"\ntool = \"2\" # dig\n",
     ));
     let (nodes, _) = drawn(&files, NODES);
     let [held, links] = lines(&nodes);
@@ -341,15 +342,16 @@ fn test_from_source_lines_say_what_binds_two() {
             "{says} is not in {held:?}"
         );
     }
-    assert!(held.contains(&"tool = \"*\""), "no comment is said: {held:?}");
+    assert!(held.contains(&"tool = \"2\""), "no comment is said: {held:?}");
     assert_eq!(
         links.iter().map(|link| link.trim()).collect::<Vec<_>>(),
-        ["stem: std::collections::BTreeMap<String, Vec<Box<Stem>>>"]
+        ["stem: std::collections::BTreeMap<String, Vec<Rc<Box<Stem>>>>"]
     );
 }
 
 /// No line stands empty or is filled up with ornaments, each ends with a
-/// whole word, and the app draws each letter of it once, in order.
+/// whole word, and the app draws each letter of it once, in order, from the
+/// one end of its way to the other.
 #[test]
 fn test_from_source_lines_are_cut_to_their_way() {
     let files = workspace(4, 4);
@@ -389,7 +391,32 @@ fn test_from_source_lines_are_cut_to_their_way() {
             .collect();
         let drawn = placed.glyphs.iter().map(|glyph| all[glyph.glyph as usize]);
         let letters = |text: String| text.replace(' ', "");
-        assert_eq!(letters(drawn.collect()), letters(text.to_string()));
+        let drawn: String = drawn.collect();
+        assert_eq!(letters(drawn), letters(text.to_string()));
+        // What a frame's rings hold clear at its end is not the line's.
+        let way = projector.curve(id).unwrap();
+        let points: Vec<Vec2> = (0..=200)
+            .map(|at| chain_point(way, at as f32 / 200.0).unwrap())
+            .collect();
+        let stands = |at: usize| {
+            let place = placed.glyphs[at].pos;
+            let far = |at: &usize| points[*at].distance_squared(place + Vec2::new(8.0, 20.0));
+            (0..=200).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap()
+        };
+        let long = |from: usize, to: usize| -> f32 {
+            let steps = points[from..=to].windows(2);
+            steps.map(|step| step[0].distance(step[1])).sum()
+        };
+        let (from, to) = (stands(0), stands(placed.glyphs.len() - 1));
+        let covers = long(from.min(to), from.max(to)) / long(0, 200);
+        assert!(covers > 0.65, "{text:?} leaves its way bare: {covers}");
+        // A relation that could say no more is not drawn.
+        if matches!(document.get(id), Some(DocElement::Link(_))) {
+            assert!(
+                covers > 0.85,
+                "{text:?} is drawn on a way it does not fill: {covers}"
+            );
+        }
         seen += 1;
     }
     assert_eq!(seen, held.len() + links.len());
@@ -399,7 +426,7 @@ fn test_from_source_lines_are_cut_to_their_way() {
 /// round, nor in one at its top.
 #[test]
 fn test_from_source_lines_do_not_cross() {
-    for (packages, modules) in [(1, 3), (1, 5), (2, 3), (3, 4), (5, 4), (8, 3)] {
+    for (packages, modules) in [(1, 3), (1, 5), (1, 9), (2, 3), (3, 4), (5, 4), (8, 3)] {
         let dir = checkout(&workspace(packages, modules));
         let (map, _) = from_source(&dir.join("plot"), NODES).unwrap();
         let (document, projector) = projected(&map);

@@ -38,6 +38,10 @@ pub struct Item {
     /// What follows the signature of a function: its body, or the first
     /// [`MOST_BODY`] tokens of it, worded the same way. Empty for the rest.
     pub body: String,
+    /// What else the source says of it, each on one line and worded the
+    /// same way: what a module takes from elsewhere, and what a type
+    /// implements, each as it is declared.
+    pub more: Vec<String>,
     /// How many lines of source are its own, those of the items it holds
     /// not counted.
     pub lines: usize,

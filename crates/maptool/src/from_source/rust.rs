@@ -180,9 +180,10 @@ fn named_in(manifest: &str, name: &str, folder: &str) -> Option<String> {
         rest.is_some_and(|rest| rest.starts_with(['=', '.']))
     });
     let most = depends.rev().max_by_key(|line| line.len());
-    let member = format!("\"{}\"", folder.trim_end_matches('/'));
-    let listed = lines.iter().any(|line| line.contains(&member));
-    most.cloned().or(listed.then_some(member))
+    let member = folder.trim_end_matches('/');
+    let entry = format!("\"{member}\"");
+    let listed = lines.iter().any(|line| line.contains(&entry));
+    most.cloned().or(listed.then(|| member.to_string()))
 }
 
 /// Whether a file says of itself, near its top, that a tool wrote it.
@@ -394,6 +395,7 @@ impl Scan {
             parent,
             signature: String::new(),
             body: String::new(),
+            more: Vec::new(),
             lines: 0,
             public: true,
         });
@@ -410,8 +412,8 @@ impl Scan {
     }
 
     /// Say of each of `packages`, by its folder, how the repository takes
-    /// it in: in the `use` lines of its own package, or else in
-    /// `manifest`, its `Cargo.toml`. One that neither names keeps the line
+    /// it in: in the `use` lines of its own package, and in `manifest`, its
+    /// `Cargo.toml`. One that neither names keeps the line
     /// that it names itself by.
     fn take_in(&mut self, packages: &BTreeMap<&str, usize>, manifest: &str) {
         let own = packages.get("").copied();
@@ -430,10 +432,11 @@ impl Scan {
         for (folder, place) in packages.iter().filter(|(_, place)| Some(**place) != own) {
             let name = &self.items[*place].name;
             let uses = uses.get(name.replace('-', "_").as_str());
-            let line = uses
-                .map(|lines| lines.join(" "))
-                .or_else(|| named_in(manifest, name, folder));
-            taken.extend(line.map(|line| (*place, line)));
+            let lines = uses.into_iter().flatten().map(|line| line.to_string());
+            let lines: Vec<String> = lines.chain(named_in(manifest, name, folder)).collect();
+            if !lines.is_empty() {
+                taken.push((*place, lines.join(" ")));
+            }
         }
         for (place, line) in taken {
             self.items[place].signature = line;
@@ -610,6 +613,7 @@ impl Scan {
                 parent: None,
                 signature: tokens.line(&(bytes.start..end)),
                 body: tokens.start(&(end..bytes.end), MOST_BODY),
+                more: Vec::new(),
                 lines: tokens.lines(&bytes),
                 public,
             },
@@ -662,6 +666,9 @@ impl Scan {
     /// The model of what was read: every `impl` given to its type, every
     /// name to the item it means, and the modules of tests left out.
     fn settle(mut self) -> Model {
+        for (module, _, line) in std::mem::take(&mut self.uses) {
+            self.items[module].more.push(line);
+        }
         let named = Named::of(&self.items);
         let mut implements = Vec::new();
         for block in std::mem::take(&mut self.impls) {
@@ -670,6 +677,7 @@ impl Scan {
             self.items[holder].lines += block.lines;
             self.names.push((holder, block.names));
             if let (Some(of), Some(name)) = (of, block.implements) {
+                self.items[of].more.push(block.header.clone());
                 implements.push((of, block.module, name, block.header));
             }
             for function in block.functions {
