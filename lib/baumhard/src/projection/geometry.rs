@@ -171,9 +171,8 @@ pub(crate) fn spread(gap: f32, size: f32) -> f32 {
 /// (`range`, [`range`]) and the one it asks for (`lean`, [`lean`]); how far
 /// along the normal it can be held out between two facing sides (`room`,
 /// [`hold_room`]); the band it is in (`band`, #438), whose paths stand
-/// side by side in the order, and whether that opens for its caps (`opens`,
-/// [`Opening`]); and the spread, the clear and the mark it has with its cap
-/// (`cap`).
+/// side by side in the order; and the spread, the clear and the mark it has
+/// with its cap (`cap`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FanMember {
     pub(crate) spread: f32,
@@ -186,7 +185,6 @@ pub(crate) struct FanMember {
     pub(crate) room: Option<f32>,
     pub(crate) band: Option<usize>,
     pub(crate) cap: Option<(f32, f32, Option<Mark>)>,
-    pub(crate) opens: bool,
 }
 
 /// What a path of marks lays along itself: the gap between two of them, and
@@ -446,7 +444,6 @@ pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, [f32; 2])> {
             fixed(rank).unwrap_or(place.clamp(least, most.max(least)))
         })
         .collect();
-    let mates = |a: usize, b: usize| members[a].band.is_some() && members[a].band == members[b].band;
     // Each held out as far as the neighbor needs that needs more.
     let need = |rank: usize, other: usize, caps: bool| {
         let gap = (turns[other] - turns[rank]).abs();
@@ -467,9 +464,7 @@ pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, [f32; 2])> {
             let before = rank.checked_sub(1);
             let after = (rank + 1 < members.len()).then_some(rank + 1);
             let beside = [before, after].into_iter().flatten();
-            let first = (beside.clone())
-                .filter(|&other| !(members[rank].opens && mates(rank, other)))
-                .fold(0.0, |most: f32, other| most.max(need(rank, other, true)));
+            let first = (beside.clone()).fold(0.0, |most: f32, other| most.max(need(rank, other, true)));
             let hold = match members[rank].band {
                 Some(_) => beside.fold(0.0, |most: f32, other| most.max(need(rank, other, false))),
                 None => first,
@@ -590,7 +585,7 @@ fn smoothstep((from, to): (f32, f32), at: f32) -> f32 {
 /// How much of a step along a direction goes ahead, `along` the cosine of its
 /// turn from the normal, but no less than at the flattest a path leaves
 /// ([`LEAN_CAP`]). O(1).
-fn slant(along: f32) -> f32 {
+pub(crate) fn slant(along: f32) -> f32 {
     along.abs().max(LEAN_CAP.cos())
 }
 
@@ -970,185 +965,44 @@ pub(crate) struct Opening {
     /// [`perp`](Vec2::perp) of the way out of the node: with the least air
     /// between the lines, and with all of it.
     pub(crate) aside: [f32; 2],
-    /// How far along the middle from the node it is that far beside it.
+    /// How far along the middle from the node it is that far beside it;
+    /// below 0 for the outer line of a wide band that leaves aslant.
     pub(crate) at: f32,
     /// How far the line of the band that moves the most moves over for that,
     /// as `aside` has it.
     pub(crate) over: [f32; 2],
+    /// How far before the side its first glyph's center is held: its row.
+    pub(crate) row: f32,
+    /// How much of `aside` is the whole row moved along the side, clear of
+    /// the other paths there.
+    pub(crate) moved: f32,
+}
+
+/// What a line of a band runs by between its two nodes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Course {
+    /// Beside the band's middle, with this share of the air between the lines.
+    Beside { air: f32 },
+    /// Woven with the others, so many eyes along the band.
+    Woven { eyes: f32 },
 }
 
 /// How long the stretch is over which a band opens for a cap, against how
 /// far its lines move over for it: so long that none is seen to bend.
 const OPENING_REACH: f32 = 30.0;
 
-/// The `way` of a line of a band, and which of its curves lie in openings of
-/// it for lines that cross it, as [`path_beside`] and [`Weave::curves`] draw
-/// it about `middle`, but opened at each end that `opens` says (ruling
-/// V1-B49.5): it leaves the band's course by one even bend, which never turns
-/// back, over a stretch [`OPENING_REACH`] times as long as the band's lines
-/// move over, or over what length there is; the rest of it stays as it was,
-/// point for point. `air` is the share the lines have of the air between
-/// them; `None` for a woven line, which goes from the cap to its first peak
-/// in one arc (`open_woven`).
-///
-/// Cost: O(its curves), and the middle's table for a line that opens.
-pub(crate) fn opened(
-    way: (Vec<Curve>, Vec<Range<usize>>),
-    middle: &[Curve],
-    opens: [Option<Opening>; 2],
-    air: Option<f32>,
-) -> (Vec<Curve>, Vec<Range<usize>>) {
-    if opens == [None, None] {
-        return way;
-    }
-    let straight = |curve: Option<&Curve>| usize::from(matches!(curve, Some(Curve::Line(..))));
-    // What lies between the curves that bring it to its course.
-    let ease = [way.0.first(), way.0.last()].map(|end| 1 + straight(end));
-    let course = way.0.len().saturating_sub(ease[0] + ease[1]);
-    let course = if opens.iter().all(Option::is_some) {
-        course / 2
-    } else {
-        course
-    };
-    let mut way = way;
-    for (k, open) in opens.iter().enumerate() {
-        if let Some(open) = open {
-            let (back, middle) = match k {
-                0 => (way, middle.to_vec()),
-                _ => (run_back(&way.0, &way.1), run_back(middle, &[]).0),
-            };
-            let count = ease[k]..ease[k] + course;
-            let done = match air {
-                Some(air) => {
-                    let [aside, over] = [open.aside, open.over].map(|of| of[0] + (of[1] - of[0]) * air);
-                    let reach = open.at + OPENING_REACH * over;
-                    open_start(back, &middle, (aside, open.at), count, reach)
-                }
-                None => open_woven(back, &middle, (open.aside[0], open.at), ease[k]),
-            };
-            way = if k == 0 { done } else { run_back(&done.0, &done.1) };
-        }
-    }
-    way
-}
+/// How far a whole row of caps is moved along the side, against how far its
+/// lines go straight on from the node, where each line of it leaves in one
+/// arc to its course: the band bends over there, and a line that ran beside
+/// the middle first would bend twice. Less than that, a share of it.
+const OPENING_MOVED: f32 = 0.5;
 
-/// [`opened`] at the start of `way`, to be `aside` of the middle `at` from
-/// there: as many of its first curves drawn anew as are `reach` long, within
-/// `count`.
-fn open_start(
-    way: (Vec<Curve>, Vec<Range<usize>>),
-    middle: &[Curve],
-    (aside, at): (f32, f32),
-    count: Range<usize>,
-    reach: f32,
-) -> (Vec<Curve>, Vec<Range<usize>>) {
-    let (curves, openings) = way;
-    let mut drawn = count.start.min(curves.len());
-    let mut length = path_length(&curves[..drawn]);
-    while drawn < count.end.min(curves.len()) && length < reach {
-        length += path_length(&curves[drawn..=drawn]);
-        drawn += 1;
-    }
-    let Some(last) = drawn.checked_sub(1).map(|last| &curves[last]) else {
-        return (curves, openings);
-    };
-    let (to, into) = (last.point(1.0), last.derivative(1.0).normalize_or_zero());
-    // Where along the middle it comes to its course, and how far beside it.
-    let arc = ArcPath::open(middle, (path_length(middle) / BESIDE_READS).max(1e-2));
-    let end = (0..8).fold(length, |s, _| {
-        let (point, along) = arc.at(s);
-        (s + (to - point).dot(along)).clamp(0.0, arc.length())
-    });
-    let (point, along) = arc.at(end);
-    let course = (to - point).dot(along.perp());
-    // Beside the course by the square of what is left of the stretch, so that
-    // it is as far over as the cap needs where that stands.
-    let left = 1.0 - (at / end.max(1e-3)).min(1.0 / 3.0);
-    let over = (aside - course) / (left * left);
-    let pieces = drawn.max(2);
-    let beside = |k: usize| {
-        let left = 1.0 - k as f32 / pieces as f32;
-        let (point, way) = arc.at(end * (1.0 - left));
-        let slope = -2.0 * over * left / end.max(1e-3);
-        (
-            point + way.perp() * (course + over * left * left),
-            (way + way.perp() * slope).normalize_or_zero(),
-        )
-    };
-    let mut out = Vec::with_capacity(curves.len() + 2);
-    let mut here = beside(0);
-    for k in 1..=pieces {
-        let there = if k == pieces { (to, into) } else { beside(k) };
-        out.push(bend(here, there));
-        here = there;
-    }
-    out.extend_from_slice(&curves[drawn..]);
-    let moved = |at: usize| at + pieces - drawn;
-    (
-        out,
-        openings.iter().map(|o| moved(o.start)..moved(o.end)).collect(),
-    )
-}
+/// How many curves a line that runs beside the middle there is drawn with.
+const OPENING_PIECES: usize = 2;
 
-/// [`opened`] at the start of a woven line's `way`, to be `aside` of the
-/// middle `at` from there: one arc from that place to its wave, which it
-/// comes to where it does without a cap, at the end of its first `ease`
-/// curves, or as little further on, within half an eye, as it takes to bend
-/// no more than [`OPENING_BEND`] times as sharp as the wave goes on to.
-/// O(one eye).
-fn open_woven(
-    (curves, openings): (Vec<Curve>, Vec<Range<usize>>),
-    middle: &[Curve],
-    (aside, at): (f32, f32),
-    ease: usize,
-) -> (Vec<Curve>, Vec<Range<usize>>) {
-    let Some(first) = middle.first() else {
-        return (curves, openings);
-    };
-    let (node, way) = (first.point(0.0), first.derivative(0.0).normalize_or_zero());
-    let arc = |drawn: usize| {
-        let last = &curves[drawn - 1];
-        let (to, into) = (last.point(1.0), last.derivative(1.0).normalize_or_zero());
-        let at = at.min(0.5 * node.distance(to));
-        let from = node + way * at + way.perp() * aside;
-        // An arc leaves its chord as it comes to it.
-        let chord = (to - from).normalize_or_zero();
-        let out = 2.0 * into.dot(chord) * chord - into;
-        let lean = way.angle_to(out).clamp(-OPENING_LEAN, OPENING_LEAN);
-        let out = Vec2::from_angle(lean).rotate(way);
-        let curve = arch((from, out), (to, into), EVEN);
-        let sharp = sharpest(&curve, out, into);
-        (drawn, [Curve::Line(from - out * at, from), curve], sharp)
-    };
-    let eye = curves.len().min(ease + EYE_KNOTS as usize);
-    let ends = |curve: &Curve| [0.0, 1.0].map(|t| curve.derivative(t).normalize_or_zero());
-    let own = curves[ease.min(eye)..eye].iter().map(|curve| {
-        let [out, into] = ends(curve);
-        sharpest(curve, out, into)
-    });
-    let own = own.fold(0.0, f32::max);
-    let (mut best, last) = (
-        None::<(usize, [Curve; 2], f32)>,
-        eye.min(ease + EYE_KNOTS as usize / 2),
-    );
-    for drawn in ease.max(1)..=last {
-        if best.as_ref().is_some_and(|best| best.2 <= OPENING_BEND * own) {
-            break;
-        }
-        let one = arc(drawn);
-        if best.as_ref().is_none_or(|best| one.2 < best.2) {
-            best = Some(one);
-        }
-    }
-    let Some((drawn, bent, _)) = best else {
-        return (curves, openings);
-    };
-    let mut out = bent.to_vec();
-    out.extend_from_slice(&curves[drawn..]);
-    let before = |at: usize| (at + 2).saturating_sub(drawn).max(1);
-    let openings = openings.iter().map(|o| before(o.start)..before(o.end));
-    (out, openings.collect())
-}
+/// How much of the way to where a line comes to its course it goes straight
+/// on from the node at the most, where the two are near.
+const OPENING_STRAIGHT: f32 = 0.7;
 
 /// How far a woven line leans from the middle of its band at the most where
 /// it leaves a cap, in radians.
@@ -1157,7 +1011,376 @@ const OPENING_LEAN: f32 = 1.0;
 /// How sharp the last arc of a woven line may be where its band opens for a
 /// cap, against the eye it comes from: no sharper than is taken for a part
 /// of the wave, with the last eye left as open as it can be.
-const OPENING_BEND: f32 = 1.3;
+const OPENING_BEND: f32 = 1.18;
+
+/// How far it leans out of the cap, in radians, before it goes on further to
+/// its wave: as little as is not seen as a kink below the cap.
+const OPENING_SLANT: f32 = 0.3;
+
+/// How many places along the wave are tried for that arc: as near one another
+/// as a place moves evenly with a dragged node.
+const OPENING_TRIES: usize = 16;
+
+/// The `way` of a line of a band, and which of its curves lie in openings of
+/// it for lines that cross it, as [`path_beside`] and [`Weave::curves`] draw
+/// it about `middle`, but opened at each end that `opens` says (ruling
+/// V1-B49.5): beside the others it leaves the band's course over a stretch
+/// [`OPENING_REACH`] times as long as the band's lines move over (`open_start`),
+/// and a woven line goes from the cap to its wave in one arc (`woven_start`),
+/// each within its half of the way where both ends may open. The rest of it
+/// stays as it was, point for point.
+///
+/// Cost: O(its curves), and the middle's table for a line that opens.
+pub(crate) fn opened(
+    way: (Vec<Curve>, Vec<Range<usize>>),
+    middle: &[Curve],
+    opens: [Option<Opening>; 2],
+    course: Course,
+) -> (Vec<Curve>, Vec<Range<usize>>) {
+    if opens == [None, None] {
+        return way;
+    }
+    let straight = |curve: Option<&Curve>| usize::from(matches!(curve, Some(Curve::Line(..))));
+    // What lies between the curves that bring it to its course.
+    let ease = [way.0.first(), way.0.last()].map(|end| 1 + straight(end));
+    // How sharp a wave bends in the eye after that.
+    let bends = |k: usize| {
+        let eye = (ease[k]..way.0.len()).take(EYE_KNOTS as usize);
+        let bend = |i: usize| {
+            let curve = &way.0[if k == 0 { i } else { way.0.len() - 1 - i }];
+            let [out, into] = [0.0, 1.0].map(|t| curve.derivative(t).normalize_or_zero());
+            sharpest(curve, out, into)
+        };
+        eye.map(bend).fold(0.0, f32::max)
+    };
+    let bends = match course {
+        Course::Beside { .. } => [0.0; 2],
+        Course::Woven { .. } => [0, 1].map(bends),
+    };
+    let (mut way, mut counts) = (way, ease.map(|_| 0));
+    if opens.iter().all(Option::is_some) || matches!(course, Course::Beside { .. }) {
+        // Each has its half, and no curve is in both.
+        let ends = lengths(&way.0);
+        let (k, t) = on(&ends, 0.5 * ends.last().copied().unwrap_or_default());
+        if let Some(rest) = way.0.get(k).and_then(|curve| after(curve, t)) {
+            way.0[k] = before(&way.0[k], t);
+            way.0.insert(k + 1, rest);
+            let moved = |at: usize| at + usize::from(at > k);
+            way.1 = way.1.iter().map(|o| moved(o.start)..moved(o.end)).collect();
+        }
+        counts = [k + 1, way.0.len() - (k + 1)];
+    } else {
+        for k in [0, 1] {
+            counts[k] = way.0.len().saturating_sub(ease[1 - k]);
+        }
+    }
+    // Before the first that it opens for.
+    if let (Some(first), Some(last)) = (way.1.first(), way.1.last()) {
+        counts = [counts[0].min(first.start), counts[1].min(way.0.len() - last.end)];
+    }
+    // Each end is drawn by the way as it was, whatever the other one does.
+    let drawn = [0, 1].map(|k| {
+        let open = opens[k]?;
+        let (way, middle) = match k {
+            0 => (way.0.clone(), middle.to_vec()),
+            _ => (run_back(&way.0, &[]).0, run_back(middle, &[]).0),
+        };
+        match course {
+            Course::Beside { air } => {
+                let [aside, over] = [open.aside, open.over].map(|of| of[0] + (of[1] - of[0]) * air);
+                open_start(&way[..counts[k]], &middle, Opens::of(&open, aside), ease[k], over)
+            }
+            Course::Woven { eyes } => {
+                let eye = path_length(&middle) / eyes;
+                let stand = Opens::of(&open, open.aside[0]);
+                woven_start(&way, &middle, stand, ease[k]..counts[k], (eye, bends[k]))
+            }
+        }
+    });
+    for (k, drawn) in drawn.into_iter().enumerate() {
+        let Some((new, old)) = drawn else { continue };
+        let (mut curves, mut openings) = if k == 0 { way } else { run_back(&way.0, &way.1) };
+        let moved = |at: usize| (at + new.len()).saturating_sub(old).max(1);
+        openings = openings.iter().map(|o| moved(o.start)..moved(o.end)).collect();
+        curves.splice(..old, new);
+        way = if k == 0 {
+            (curves, openings)
+        } else {
+            run_back(&curves, &openings)
+        };
+    }
+    way
+}
+
+/// Where a line stands before a node that its band opens at, about the
+/// middle.
+#[derive(Clone, Copy)]
+struct Opens {
+    aside: f32,
+    at: f32,
+    /// How far back from there it goes straight on to the node, at the least.
+    back: f32,
+    moved: f32,
+}
+
+impl Opens {
+    fn of(open: &Opening, aside: f32) -> Self {
+        Self {
+            aside,
+            at: open.at,
+            back: open.at.max(open.row),
+            moved: open.moved,
+        }
+    }
+
+    /// No further out than that share of the way `to` where it comes to its
+    /// course.
+    fn before(self, middle: &[Curve], to: Vec2) -> Option<Self> {
+        let most = OPENING_STRAIGHT * middle.first()?.point(0.0).distance(to);
+        Some(Self {
+            at: self.at.min(most),
+            ..self
+        })
+    }
+}
+
+/// The curves that a line beside others opens with at its start, and how many
+/// of its first ones they take the place of: from where it stands before the
+/// node it comes evenly to its course, [`OPENING_REACH`] times as far along
+/// it as the lines move `over`, within its `curves`, and at the least where
+/// it comes to its place without a cap, at the end of the first `ease` of
+/// them. On the way it runs beside the middle, ever less far from its course;
+/// where the whole row is moved along the side, it goes there in one arc
+/// instead ([`OPENING_MOVED`]). `None` for a way without any. O(1) beside
+/// measuring the curves and the middle.
+fn open_start(
+    curves: &[Curve],
+    middle: &[Curve],
+    stand: Opens,
+    ease: usize,
+    over: f32,
+) -> Option<(Vec<Curve>, usize)> {
+    let ends = lengths(curves);
+    let whole = *ends.last()?;
+    let nearest = ends.get(ease.saturating_sub(1)).copied().unwrap_or(whole);
+    let reach = (stand.at + OPENING_REACH * over).clamp(nearest, whole);
+    let (last, t) = on(&ends, reach);
+    let curve = &curves[last];
+    let (to, into) = (curve.point(t), curve.derivative(t).normalize_or_zero());
+    let stand = stand.before(middle, to)?;
+    // Where along the middle it comes to its course, and how far beside it.
+    let table = ArcPath::open(middle, (path_length(middle) / BESIDE_READS).max(1e-2));
+    let end = (0..OPENING_TRIES).fold(reach, |s, _| {
+        let (point, along) = table.at(s);
+        let s = s + 0.5 * (to - point).dot(along);
+        s.min(table.length()).max(2.0 * stand.at)
+    });
+    let (point, along) = table.at(end);
+    let course = (to - point).dot(along.perp());
+    let arc = arc_to(curves, &ends, middle, stand, reach, false)?.curves[1];
+    let share = (stand.moved.abs() / (OPENING_MOVED * stand.back).max(1e-3)).min(1.0);
+    let share = share * share * (3.0 - 2.0 * share);
+    let run = end - stand.at;
+    let beside = |k: usize| {
+        let u = k as f32 / OPENING_PIECES as f32;
+        let (point, along) = table.at(stand.at + run * u);
+        let left = (stand.aside - course) * (1.0 - u);
+        let out = along - along.perp() * (2.0 * left / run.max(1e-3));
+        let there = point + along.perp() * (course + left * (1.0 - u));
+        let [out, arcs] = [out, arc.derivative(u)].map(Vec2::normalize_or_zero);
+        (
+            there.lerp(arc.point(u), share),
+            out.lerp(arcs, share).normalize_or_zero(),
+        )
+    };
+    let mut here = beside(0);
+    let mut out = vec![Curve::Line(here.0 - here.1 * stand.back, here.0)];
+    for k in 1..=OPENING_PIECES {
+        let there = if k < OPENING_PIECES { beside(k) } else { (to, into) };
+        out.push(bend(here, there));
+        here = there;
+    }
+    out.extend(after(curve, t));
+    Some((out, last + 1))
+}
+
+/// The same for a woven line's `way`: one arc to its wave. It comes to the
+/// wave where it does without a cap, at the end of its first `count.start`
+/// curves, or as little further on, within half an `eye` and its first
+/// `count.end` curves, as it takes to bend hardly more than the wave goes on
+/// to, as sharply as `own` ([`OPENING_BEND`]), and to leave the cap hardly
+/// aslant ([`OPENING_SLANT`]).
+///
+/// How much further is the sum of how much each place before is too sharp or
+/// too slanted, not the first place that will do, so that it moves on evenly
+/// as a node is dragged. O(one eye).
+fn woven_start(
+    curves: &[Curve],
+    middle: &[Curve],
+    stand: Opens,
+    count: Range<usize>,
+    (eye, own): (f32, f32),
+) -> Option<(Vec<Curve>, usize)> {
+    let ends = lengths(&curves[..count.end]);
+    let nearest = *ends.get(count.start.checked_sub(1)?)?;
+    let furthest = (nearest + 0.5 * eye).min(ends[ends.len() - 1]);
+    let (k, t) = on(&ends, furthest);
+    // The same for every place, or the arcs to them would not go evenly over
+    // into one another.
+    let stand = stand.before(middle, curves[k].point(t))?;
+    let arc = |s: f32| arc_to(curves, &ends, middle, stand, s, true);
+    let step = (furthest - nearest) / OPENING_TRIES as f32;
+    let tries = (0..=OPENING_TRIES).map(|k| arc(nearest + k as f32 * step).map(|arc| [arc.sharp, arc.lean]));
+    let tries: Vec<[f32; 2]> = tries.collect::<Option<_>>()?;
+    let least = tries
+        .iter()
+        .map(|[sharp, _]| *sharp)
+        .fold(f32::INFINITY, f32::min);
+    let good = own.max(least).max(1e-6);
+    let mut so_far = f32::INFINITY;
+    let over = tries.iter().map(|[sharp, lean]| {
+        let bend = (sharp / good - 1.0) / (OPENING_BEND - 1.0);
+        so_far = so_far.min(bend.max(lean / OPENING_SLANT).clamp(0.0, 1.0));
+        so_far
+    });
+    let over: Vec<f32> = over.collect();
+    let over: f32 = over.windows(2).map(|two| 0.5 * (two[0] + two[1])).sum();
+    arc(nearest + step * over).map(|arc| (arc.curves, arc.old))
+}
+
+/// How a line opens at its start for a cap: [`arc_to`].
+struct Arc {
+    /// From the node, and on to the end of the curve it comes to.
+    curves: Vec<Curve>,
+    /// How many of the way's first curves they take the place of.
+    old: usize,
+    /// How sharply it bends at the most, and how far it leans, as it leaves
+    /// the cap, from the way the band leaves in, in radians.
+    sharp: f32,
+    lean: f32,
+}
+
+/// The arc that opens a way of `curves` that `ends` are the [`lengths`] of:
+/// from its place before the node (`stand`) to the place `s` along the way,
+/// and what is left of the curve that lies on. It leaves as an arc does that
+/// comes there as the way runs on, but leans out against the way it goes on
+/// to turn by no more than that leaves of it, a `woven` line as far as it
+/// does in an unmoved row; the same line goes on straight back to the node.
+/// `None` for a way without curves. O(log curves).
+fn arc_to(
+    curves: &[Curve],
+    ends: &[f32],
+    middle: &[Curve],
+    stand: Opens,
+    s: f32,
+    woven: bool,
+) -> Option<Arc> {
+    let Opens {
+        aside,
+        at,
+        back,
+        moved,
+    } = stand;
+    let first = middle.first()?;
+    let (node, way) = (first.point(0.0), first.derivative(0.0).normalize_or_zero());
+    let (last, t) = on(ends, s);
+    let curve = curves.get(last)?;
+    let (to, into) = (curve.point(t), curve.derivative(t).normalize_or_zero());
+    let turn = way.angle_to(into);
+    // An arc leaves its chord as it comes to it.
+    let lean = |aside: f32| {
+        let chord = (to - (node + way * at + way.perp() * aside)).normalize_or_zero();
+        way.angle_to(2.0 * into.dot(chord) * chord - into)
+    };
+    let (lean, own) = (lean(aside), lean(aside - moved));
+    let kept = if woven {
+        (own * lean.signum()).max(0.0)
+    } else {
+        0.0
+    };
+    let lean = match lean * turn < 0.0 {
+        true => lean.signum() * (lean.abs() - turn.abs()).max(lean.abs().min(kept)),
+        false => lean,
+    };
+    let lean = lean.clamp(-OPENING_LEAN, OPENING_LEAN);
+    let from = node + way * at + way.perp() * aside;
+    let out = Vec2::from_angle(lean).rotate(way);
+    let arc = arch((from, out), (to, into), EVEN);
+    let sharp = sharpest(&arc, out, into);
+    let mut new = vec![Curve::Line(from - out * back, from), arc];
+    new.extend(after(curve, t));
+    Some(Arc {
+        curves: new,
+        old: last + 1,
+        sharp,
+        lean: lean.abs() - own.abs().max(OPENING_SLANT),
+    })
+}
+
+/// How long the way `curves` is, or the way `back` along it, to the first
+/// place that is `there`, as every later one on the same curve is taken to be;
+/// all of it where none is. O(the curves before it).
+pub(crate) fn length_to(curves: &[Curve], back: bool, there: impl Fn(Vec2) -> bool) -> f32 {
+    let mut so_far = 0.0;
+    for k in 0..curves.len() {
+        let curve = &curves[if back { curves.len() - 1 - k } else { k }];
+        let t = |along: f32| if back { 1.0 - along } else { along };
+        if there(curve.point(t(1.0))) {
+            let halve = |[before, at]: [f32; 2], _| {
+                let half = 0.5 * (before + at);
+                if there(curve.point(t(half))) {
+                    [before, half]
+                } else {
+                    [half, at]
+                }
+            };
+            let [_, at] = (0..f32::MANTISSA_DIGITS).fold([0.0, 1.0], halve);
+            let way = if back { [t(at), 1.0] } else { [0.0, at] };
+            return so_far + path_length(&[part(curve, way)]);
+        }
+        so_far += path_length(std::slice::from_ref(curve));
+    }
+    so_far
+}
+
+/// How long the way is to the end of each of `curves`. O(curves).
+fn lengths(curves: &[Curve]) -> Vec<f32> {
+    let mut so_far = 0.0;
+    let add = |curve: &Curve| {
+        so_far += path_length(std::slice::from_ref(curve));
+        so_far
+    };
+    curves.iter().map(add).collect()
+}
+
+/// Which curve of a way is that far along it, and how far along that curve, by
+/// the [`lengths`] of them. O(log curves).
+fn on(ends: &[f32], along: f32) -> (usize, f32) {
+    let k = ends
+        .partition_point(|end| *end < along)
+        .min(ends.len().saturating_sub(1));
+    let start = k.checked_sub(1).map_or(0.0, |k| ends[k]);
+    let length = ends.get(k).map_or(0.0, |end| end - start);
+    (k, ((along - start) / length.max(1e-3)).clamp(0.0, 1.0))
+}
+
+/// The part of `curve` before `t`, the very same points.
+fn before(curve: &Curve, t: f32) -> Curve {
+    part(curve, [0.0, t])
+}
+
+/// The part of it after `t`; `None` where hardly any is left.
+fn after(curve: &Curve, t: f32) -> Option<Curve> {
+    (t < 1.0 - 1e-3).then(|| part(curve, [t, 1.0]))
+}
+
+/// The part of `curve` between two places on it, the very same points.
+fn part(curve: &Curve, [from, to]: [f32; 2]) -> Curve {
+    let third = (to - from) / 3.0;
+    let [start, end] = [from, to].map(|t| curve.point(t));
+    let [a, b] = [(start, from, third), (end, to, -third)].map(|(at, t, by)| at + curve.derivative(t) * by);
+    Curve::Cubic(start, a, b, end)
+}
 
 /// The most lines of one band that are woven (#443): more run side by side.
 pub(crate) const MAX_WOVEN: usize = 8;
@@ -1271,7 +1494,7 @@ impl Weave {
     /// How many eyes long a weave of `of` lines that cross `n` times is,
     /// from node to node: its [`lead`](Self::lead) at each, and a half
     /// between one crossing and the next.
-    fn eyes(of: usize, n: usize) -> f32 {
+    pub(crate) fn eyes(of: usize, n: usize) -> f32 {
         let between = if of == 2 {
             (n - 1) as f32
         } else {

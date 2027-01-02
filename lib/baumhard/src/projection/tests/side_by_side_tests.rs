@@ -533,7 +533,7 @@ fn test_projection_a_band_edited_in_place_equals_a_full_projection() {
 }
 
 /// How far each way moved, at the most, from one lay to the next.
-fn moved(before: &[Vec<Vec2>], after: &[Vec<Vec2>]) -> f32 {
+pub(super) fn moved(before: &[Vec<Vec2>], after: &[Vec<Vec2>]) -> f32 {
     let far = |a: &Vec<Vec2>, b: &Vec<Vec2>| a.iter().map(|&p| p.distance(nearest(b, p))).fold(0.0, f32::max);
     before
         .iter()
