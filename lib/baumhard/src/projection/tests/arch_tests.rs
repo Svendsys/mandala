@@ -13,7 +13,7 @@ use crate::document::tests::writer_support::{request, single};
 use crate::flow::Rect;
 use crate::projection::state::LineState;
 use crate::projection::tests::fade_tests::evenly;
-use crate::projection::tests::hide_tests::{drawn, inks};
+use crate::projection::tests::hide_tests::{drawn, inks, left_out};
 use crate::projection::tests::maps::{ident, kid, kids, load_map, node};
 use crate::projection::tests::side_by_side_tests::state;
 use crate::projection::tests::support::Projected;
@@ -290,7 +290,7 @@ fn test_projection_a_nest_moves_by_little_as_a_step_of_it_is_dragged() {
                     p.apply(request(single(DocKind::Node, op), step, "a step"))
                         .unwrap();
                     let now: Vec<_> = links(&p).iter().map(|line| evenly(&way(&line.path))).collect();
-                    let here = (now, order(&p));
+                    let here = (now, order(&p, &[2]));
                     let Some(then) = was.replace(here.clone()) else {
                         continue;
                     };
@@ -312,10 +312,10 @@ fn test_projection_a_nest_moves_by_little_as_a_step_of_it_is_dragged() {
 }
 
 /// The lines that leave the first step for the later ones, from the topmost
-/// down: its links by their place, and the line to the second step last.
-fn order(p: &Projected) -> Vec<usize> {
+/// down: its links by their place, and then those to its children `steps`.
+fn order(p: &Projected, steps: &[u32]) -> Vec<usize> {
     let mut lines = links(p);
-    lines.push(level(p, 2));
+    lines.extend(steps.iter().map(|k| level(p, *k)));
     let down = lines.iter().map(|line| {
         let way = way(&line.path);
         (way[1] - way[0]).normalize_or_zero().y
@@ -625,6 +625,199 @@ fn test_projection_an_arch_moves_by_little_as_a_step_comes_near() {
                         assert!(by < 4.0, "column {column}, {pad} framed, {to:?}, {half}: {by}");
                     }
                     was = Some(now);
+                }
+            }
+        }
+    }
+}
+
+/// Steps of a row, `apart` from one another, each with its text, and the links
+/// `to` between them, from and to which, that read `text` and cross those beside
+/// them `crossings` times.
+fn banded(steps: u32, apart: f32, to: &[(u32, u32)], text: &str, crossings: u8) -> Projected {
+    let nodes = (1..=steps).map(|k| {
+        let links = to
+            .iter()
+            .filter(|(from, _)| *from == k)
+            .map(|(_, to)| json!({"to": to, "content": text, "size": 16.0, "crossings": crossings}));
+        let own = json!({
+            "sections": [{"spans": [{"text": format!("step {k}")}]}], "min_size": [140.0, 52.0],
+            "position": [(k - 1) as f32 * apart, 0.0], "links": links.collect::<Vec<_>>(),
+        });
+        node(k, (k > 1).then(|| k - 1), own)
+    });
+    Projected::new(load_map(json!({ "nodes": nodes.collect::<Vec<_>>() })))
+}
+
+/// Links between the same two steps, past one or two others, arch as one: each
+/// is the same arch beside its neighbor, bends one way but for three degrees,
+/// crosses none of the others, stays clear of every step it passes, all of its
+/// glyphs in view where the steps do not stand close, and starts and ends near its own two, whichever of them it
+/// is from. One that is to cross its neighbor does so along the arch, as clear
+/// of the steps.
+///
+/// Controls: the lines beside the middle as those of any band (`path_beside`
+/// in `projection/geometry.rs`); a middle that arches as one alone does
+/// (`Past::raised` and `Arch::raised` there); a band that leaves as wide as any
+/// (`BAND_ARCHED` there); the outer lines held to the cap of an arch
+/// ([`fan`](crate::projection::geometry::fan)), or leaving steeper than their
+/// fan has them (`arch_beside` there); no more height for the flanks (`FLANK`
+/// there); an innermost line as near the steps as a single one (`INNERMOST` in
+/// `projection/stages.rs`); a braid whose middle arches as one alone
+/// (`Weave::swings`), or that keeps the air of a level one (`band_middle` in
+/// `projection/stages.rs`); each line of a band taking a place of its own in
+/// the order of its side, so that in a tight row the next line there takes one
+/// of the band's (`placed` there).
+#[test]
+fn test_projection_links_between_the_same_steps_arch_as_one() {
+    let marks = "\u{2726} \u{b7} ";
+    for apart in [200.0, 234.0, 250.0, 286.0] {
+        for (text, crossings) in [(marks, 0), ("then it follows ", 0), (marks, 1)] {
+            // Three lines have no room to cross on so short a way.
+            if apart < 234.0 && crossings > 0 {
+                continue;
+            }
+            for to in [
+                &[(1, 3), (3, 1)][..],
+                &[(1, 3), (1, 3)],
+                &[(3, 1), (1, 3), (3, 1)],
+                &[(1, 4), (4, 1)],
+                &[(1, 4), (1, 4)],
+                &[(4, 1), (1, 4), (4, 1)],
+                &[(1, 3), (3, 1), (1, 4)],
+            ] {
+                together(
+                    &format!("{apart} {text:?} {crossings} {to:?}"),
+                    apart,
+                    to,
+                    (text, crossings),
+                );
+            }
+        }
+    }
+}
+
+/// Hold each of the links `to` of [`banded`] to one arch, clear of the steps it
+/// passes, in view from end to end, and across the others of its band as often
+/// as they are to cross, and no others.
+fn together(case: &str, apart: f32, to: &[(u32, u32)], (text, crossings): (&str, u8)) {
+    let steps = to.iter().map(|(from, to)| *from.max(to)).max().expect("a link");
+    let p = banded(steps, apart, to, text, crossings);
+    // One over a band starts as far out as over a single line.
+    let one = to.iter().all(|(a, b)| a.min(b) == &1 && *a.max(b) == steps);
+    let most = if one { 80.0 } else { 135.0 };
+    let mut ways: Vec<([u32; 2], Vec<Vec2>)> = Vec::new();
+    for k in 1..=steps {
+        let to = to.iter().filter(|(from, _)| *from == k).map(|(_, to)| *to);
+        for (id, to) in kids(&p.doc, ident(&p.doc, k), DocKind::Link).into_iter().zip(to) {
+            let line = state(&p, id);
+            let case = format!("{case}, {k} to {to}");
+            // Between steps this close one glyph may come too near to show.
+            let hidden = usize::from(apart < 234.0);
+            let out = left_out(&p, id);
+            assert!(out <= hidden, "{case}: {out} glyphs out of view");
+            let held = line.fans[0].hold.max(line.fans[1].hold);
+            assert!(held <= most, "{case}: it starts {held} out");
+            let (way, ends) = (way(&line.path), [k.min(to), k.max(to)]);
+            let passed = (ends[0]..ends[1] - 1).flat_map(|k| {
+                let middle = Vec2::new(k as f32 * apart + 70.0, 26.0);
+                let off = move |at: &Vec2| (*at - middle).abs() - Vec2::new(70.0, 26.0);
+                way.iter().map(move |at| off(at).max(Vec2::ZERO).length())
+            });
+            let near = passed.fold(f32::MAX, f32::min);
+            assert!(near >= 0.5 * LINE, "{case}: {near} from a step");
+            let back = back(&way);
+            assert!(crossings > 0 || back <= 3.0, "{case}: {back} back");
+            for (others, other) in &ways {
+                let meet = crosses(&other[4..other.len() - 4], &way[4..way.len() - 4]);
+                let times = if *others == ends {
+                    usize::from(crossings)
+                } else {
+                    0
+                };
+                assert_eq!(meet.len(), times, "{case} and {others:?}: {meet:?}");
+            }
+            ways.push((ends, way));
+        }
+    }
+}
+
+/// Two links between the same two steps stay one arch, clear of the step they
+/// pass, where the first has a further child beside them, which its line to
+/// them shares a side with.
+///
+/// Control: a band's room not opened as it arches (`Room::opened` in
+/// `projection/geometry.rs`).
+#[test]
+fn test_projection_a_band_arches_beside_a_child_off_the_row() {
+    let size = Vec2::new(140.0, 52.0);
+    let places = [[0.0, 0.0], [250.0, 12.0], [500.0, 0.0], [450.0, -100.0]].map(Vec2::from);
+    let nodes = (1..=4).map(|k: u32| {
+        let link = |to: u32| json!([{"to": to, "content": "\u{2726} \u{b7} ", "size": 16.0}]);
+        let links = match k {
+            1 => link(3),
+            3 => link(1),
+            _ => json!([]),
+        };
+        let own =
+            json!({"sections": [], "position": places[k as usize - 1], "min_size": size, "links": links});
+        node(k, (k > 1).then(|| if k < 4 { k - 1 } else { 1 }), own)
+    });
+    let p = Projected::new(load_map(json!({ "nodes": nodes.collect::<Vec<_>>() })));
+    for k in [1, 3] {
+        let &[link] = &kids(&p.doc, ident(&p.doc, k), DocKind::Link)[..] else {
+            panic!("one link of step {k}");
+        };
+        let way = way(&state(&p, link).path);
+        let middle = places[1] + 0.5 * size;
+        let off = way
+            .iter()
+            .map(|at| ((*at - middle).abs() - 0.5 * size).max(Vec2::ZERO).length());
+        let near = off.fold(f32::MAX, f32::min);
+        assert!(near >= 0.5 * LINE, "from {k}: {near} from the step");
+        assert!(back(&way) <= 3.0, "from {k}: {} back", back(&way));
+    }
+}
+
+/// So little do the links move past a step that is dragged where the first has
+/// a further child off the row (5120214240 on #459): its line, which an arch
+/// comes near, turns sooner for the arch and not the arch for it.
+///
+/// Control: an arch whose handles are halved for a line that could turn sooner
+/// itself (`untangle_holding` in `projection/geometry.rs`).
+#[test]
+fn test_projection_an_arch_moves_by_little_beside_a_line_off_the_row() {
+    let across = [0.0, 224.0, 504.0, 749.0, 1012.0];
+    for text in ["\u{2726} \u{b7} ", "then it follows "] {
+        for (off, to) in [([401.0, -140.0], [4, 5]), ([350.0, -120.0], [3, 5])] {
+            let nodes = (1..=6).map(|k: u32| {
+                let links = to
+                    .iter()
+                    .filter(|_| k == 1)
+                    .map(|to| json!({"to": to, "content": text, "size": 16.0}));
+                let at = across.get(k as usize - 1).map_or(off, |x| [*x, 0.0]);
+                let parent = (k > 1).then(|| if k < 6 { k - 1 } else { 1 });
+                let links: Vec<_> = links.collect();
+                let own = json!({"sections": [], "position": at, "min_size": [140.0, 52.0], "links": links});
+                node(k, parent, own)
+            });
+            let mut p = Projected::new(load_map(json!({ "nodes": nodes.collect::<Vec<_>>() })));
+            let mut was: Option<(Vec<Vec<Vec2>>, _)> = None;
+            for half in -50..=50 {
+                let at = Vec2::new(across[1], 0.5 * half as f32);
+                let op = DocMutation::Node(NodeOp::SetPosition(at));
+                let step = vec![ident(&p.doc, 2)];
+                p.apply(request(single(DocKind::Node, op), step, "a step"))
+                    .unwrap();
+                let ways: Vec<_> = links(&p).iter().map(|line| evenly(&way(&line.path))).collect();
+                let halves: Vec<bool> = ways.iter().map(|way| side(way)).collect();
+                let here = (ways, (halves, order(&p, &[2, 6])));
+                let Some(then) = was.replace(here.clone()).filter(|then| then.1 == here.1) else {
+                    continue;
+                };
+                for (link, (was, now)) in then.0.iter().zip(&here.0).enumerate() {
+                    let by = moved(was, now);
+                    assert!(by <= 6.0, "{off:?}, {to:?}, {text:?} at {half}: {link} by {by}");
                 }
             }
         }

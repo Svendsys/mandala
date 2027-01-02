@@ -229,7 +229,12 @@ node to the node it leads to.
   other, so it rises and falls in one gesture. What keeps the paths of
   a nest apart is how far each goes out and nothing else: none turns
   toward its other end sooner for another of them, as paths that come
-  too near each other do. They may still cross where they leave the
+  too near each other do. Two or more paths between the same two nodes
+  arch as one: each is an arch of its own beside its neighbor's, up to
+  15° from it where it leaves, and the band stands as much higher as it
+  is wide, so that its innermost passes the node as a path alone does;
+  a band that braids does so along the arch. The paths of a nest may
+  still cross where they leave the
   node by different sides, and where three or more skip ahead at once
   in a row whose steps stand on both hands of it. A way more than 20°
   from the normal asks for less of it, and one of 35° for none, as its

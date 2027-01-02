@@ -1741,6 +1741,10 @@ impl Projector {
             *most = most.max(*opacity);
         }
         let air = ways.iter().map(|way| way.3[0].tall).fold(0.0, f32::max);
+        let beside = half_bands(ways.iter().map(|way| {
+            let crossings = self.line(way.1).map_or(0, |line| line.crossings);
+            (way.3, if way.5 { way.4 } else { 0.0 }, crossings)
+        }));
         let gap_of = |mark: Option<geometry::Mark>| mark.map_or(0.0, |mark| mark.gap);
         for (node, opacity) in ends {
             let (Some(rect), Some(way)) = (self.reach(node), ways.first()) else {
@@ -1765,9 +1769,12 @@ impl Projector {
             }
         }
         let mut changed = Vec::new();
-        for ((_, id, k, [here, there], ..), (past, opens)) in ways.into_iter().zip(asked) {
+        for (((_, id, k, [here, there], ..), (past, opens)), beside) in
+            ways.into_iter().zip(asked).zip(beside)
+        {
             let (long, lead) = (here.point.distance(there.point), here.lead.min(there.lead));
             let past = past.risen(long, lead, opens, here.tall, gap_of(here.mark));
+            let past = past.raised(beside, long, lead);
             if let Some(UnitBody::Line(line)) = self.units.get_mut(&id).map(|u| &mut u.body) {
                 let held = line.past[k].held;
                 let over = line.past[k].over;
@@ -1824,13 +1831,22 @@ impl Projector {
     /// and a shorter one that arches).
     fn nest(&mut self, key: JunctionKey) -> Vec<JunctionKey> {
         let ways = self.ways(key);
-        let mut shorter: Vec<(f32, geometry::Arch, f32)> = Vec::new();
+        let beside = half_bands(ways.iter().map(|way| {
+            let crossings = self.line(way.id).map_or(0, |line| line.crossings);
+            ([way.here, way.there], self.opacity(way.id), crossings)
+        }));
+        let mut shorter: Vec<(f32, geometry::Arch, f32, f32, f32)> = Vec::new();
         let mut changed = Vec::new();
-        for one in ways {
+        for (one, beside) in ways.into_iter().zip(beside) {
             let over = Default::default();
             let own = one.arch(geometry::Past { over, ..one.past });
             let within = shorter.iter().filter(|other| other.0 < one.long());
-            let over = own.over(within.map(|&(_, arch, opacity)| (arch, opacity)));
+            // Of two bands the innermost line of the one goes over the outermost
+            // of the other.
+            let over =
+                own.over(within.map(|&(long, arch, opacity, lead, half)| {
+                    (arch.raised(half + beside, long, lead), opacity)
+                }));
             let over = if one.k == 0 { over } else { over.turned() };
             let Some(UnitBody::Line(line)) = self.units.get_mut(&one.id).map(|u| &mut u.body) else {
                 continue;
@@ -1841,7 +1857,8 @@ impl Projector {
             }
             let arch = one.arch(line.past[0].and(line.past[1]));
             if arch.open > 0.0 {
-                shorter.push((one.long(), arch, self.opacity(one.id)));
+                let lead = one.here.lead.min(one.there.lead);
+                shorter.push((one.long(), arch, self.opacity(one.id), lead, beside));
             }
         }
         changed
@@ -2150,18 +2167,19 @@ impl Projector {
             let to = top(m, m.3.point - m.2.point);
             geometry::turn_to(m.2.normal, to + m.2.normal * back)
         };
-        let mut places: Vec<f32> = facing.iter().map(|m| reached(m)).collect();
-        places.sort_by(f32::total_cmp);
         let group = |m: &FanEnd| mates[&far_side(&m.3)].0;
         facing.sort_by(|a, b| {
             let between = || group(a).cmp(&group(b));
             seen(a).total_cmp(&seen(b)).then_with(between)
         });
-        // The lines between the same two sides share the first's place.
+        // The lines between the same two sides share one place, and take no
+        // more: the set after them would stand in the same one otherwise.
+        let alike = || facing.chunk_by(|a, b| group(a) == group(b) && seen(a) == seen(b));
+        let mut places: Vec<f32> = alike().map(|set| reached(set[0])).collect();
+        places.sort_by(f32::total_cmp);
         let mut placed: BTreeMap<(NodeId, usize), f32> = BTreeMap::new();
-        for alike in facing.chunk_by(|a, b| group(a) == group(b) && seen(a) == seen(b)) {
-            let place = places[placed.len()];
-            placed.extend(alike.iter().map(|m| ((m.0, m.1), place)));
+        for (set, place) in alike().zip(places) {
+            placed.extend(set.iter().map(|m| ((m.0, m.1), place)));
         }
         let order = |m: &FanEnd| placed.get(&(m.0, m.1)).copied().unwrap_or_else(|| reached(m));
         // One with control points of its own goes to the side of them
@@ -2242,6 +2260,7 @@ impl Projector {
                     },
                     way: Vec2::from_angle(middle(b)).rotate(m.2.normal),
                     lead: bands[b].lead,
+                    arches: arch(m).map_or(0.0, |arch| arch.aligned()),
                 }),
             })
             .collect();
@@ -2277,6 +2296,7 @@ impl Projector {
                         room: geometry::Room::ALL,
                         turn: middle(b),
                         lead: bands[b].lead,
+                        arches: arch(m).map_or(0.0, |arch| arch.aligned()),
                         weave: bands[b].weave(m),
                     }),
                 };
@@ -3865,7 +3885,7 @@ fn line_way(
         let [least, most] = a.aside;
         let aside = least + (most - least) * room.air;
         let aside = if start.ident > end.ident { -aside } else { aside };
-        return (geometry::path_beside(&middle, aside, ends), Vec::new());
+        return (geometry::path_beside(&middle, aside, ends, a.arches), Vec::new());
     }
     let curves = geometry::path_through(
         (start.point, ways[0], start.lead + fans[0].hold),
@@ -3912,8 +3932,22 @@ fn band_middle(
     fans: [Fanned; 2],
 ) -> Option<(Banded, Vec<Curve>, geometry::Room)> {
     let (a, b) = (fans[0].band?, fans[1].band?);
-    let room = a.room.least(b.room);
-    let bend = a.weave.map_or(1.0, |_| geometry::WOVEN_BEND);
+    let a = Banded {
+        arches: a.arches.min(b.arches),
+        ..a
+    };
+    // One that arches does not draw in for the line beneath it, nor lower its
+    // arch: it stands clear of the nodes it passes only as it is.
+    let room = a.room.least(b.room).opened(a.arches);
+    let room = geometry::Room {
+        // Its lines cross in small eyes, or they would swing down to those nodes.
+        air: room.air * a.weave.map_or(1.0, |_| 1.0 - a.arches),
+        ..room
+    };
+    let bend = a.weave.map_or(1.0, |_| {
+        // A band that arches does so as high as one line alone.
+        geometry::WOVEN_BEND + (1.0 - geometry::WOVEN_BEND) * a.arches
+    });
     // As far as the lines beside it are not drawn, its own way alone.
     let own = 1.0 - a.share.min(b.share);
     let way = |k: usize, band: Banded, here: &Attach, there: &Attach| {
@@ -4131,6 +4165,62 @@ const BAND_AIR: f32 = 2.0;
 /// band no more room ([`geometry::band_room`]): its lines are still told
 /// apart.
 const LEAST_BAND_AIR: f32 = 0.5;
+
+/// How much further up the middle of a band that arches stands than half the
+/// band is wide, in the steps between its lines: its innermost line leaves
+/// flatter than one alone, and so passes the corner of a node beneath it lower.
+const INNERMOST: f32 = 0.05;
+
+/// How much higher than a line alone the middle of its band arches, for the
+/// innermost to stand as clear as that one, for each of the paths `ways` that
+/// leave one side, each its two ends, how far it is drawn, 0 for one that no
+/// band takes, and how often it is to cross those beside it: with all the air
+/// that [`bands_of`] leaves them, or the least that [`geometry::Weave`] does, and
+/// as far as the others are drawn. O(the paths, log them).
+fn half_bands(ways: impl Iterator<Item = ([Attach; 2], f32, u8)> + Clone) -> Vec<f32> {
+    /// What the lines of one band come to.
+    #[derive(Default)]
+    struct Band {
+        /// How far they are drawn, all together.
+        all: f32,
+        of: usize,
+        /// The widest step between two.
+        wide: f32,
+        /// The tallest line.
+        unit: f32,
+        /// The most crossings that one asks for.
+        crossings: u8,
+    }
+    let mut bands: BTreeMap<_, Band> = BTreeMap::new();
+    for ([here, there], drawn, crossings) in ways.clone().filter(|way| way.1 > 0.0) {
+        let band = bands.entry(far_side(&there)).or_default();
+        let clear = here.clear.max(there.clear);
+        band.all += drawn;
+        band.of += 1;
+        band.wide = band.wide.max(clear).max((1.0 + BAND_AIR) * here.tall);
+        band.unit = band.unit.max(clear).max(here.tall);
+        band.crossings = band.crossings.max(crossings);
+    }
+    ways.map(|([here, there], drawn, _)| {
+        let Some(band) = bands.get(&far_side(&there)) else {
+            return 0.0;
+        };
+        let weave = geometry::Weave {
+            line: 0,
+            of: band.of,
+            crossings: usize::from(band.crossings),
+            unit: band.unit,
+            strands: Default::default(),
+        };
+        let others = (band.all - drawn).max(0.0);
+        let points = [here.point, there.point];
+        match weave.fitting(points) {
+            Some(weave) => others.min(1.0) * weave.swings(points[0].distance(points[1])),
+            None => (0.5 + INNERMOST) * others * band.wide,
+        }
+    })
+    .collect()
+}
 
 /// The bands among the paths `fan` that leave one side of `node`: every two
 /// or more of them that go to the same side of the same other node, and are

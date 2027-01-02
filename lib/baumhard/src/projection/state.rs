@@ -445,6 +445,9 @@ pub(crate) struct Banded {
     /// how far it runs straight.
     pub(crate) turn: f32,
     pub(crate) lead: f32,
+    /// How far the band arches as one past a node in its way
+    /// ([`Arch`](super::geometry::Arch)).
+    pub(crate) arches: f32,
     /// How it winds about the middle, where the band's lines cross (#443):
     /// it runs side by side with them otherwise.
     pub(crate) weave: Option<super::geometry::Weave>,
@@ -494,6 +497,7 @@ impl Fanned {
                 share,
                 turn: within(|band| band.turn),
                 lead: within(|band| band.lead),
+                arches: within(|band| band.arches),
                 ..band
             }),
         }
