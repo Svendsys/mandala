@@ -1,0 +1,1106 @@
+{
+  "format": 1,
+  "name": "mandala",
+  "background": "#07070e",
+  "nodes": [
+    {
+      "id": 1,
+      "position": [-600.0, -345.0],
+      "min_size": [1200.0, 690.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 210.0], "min_size": [1200.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 225.0, "color": "#fff1d0", "spans": [{"text": "mandala"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "✦", "color": "#f2d08a90"}, "font": "Galatia SIL", "size": 0.085, "color": "#f2d08a", "spans": [{"text": "resolve_text_in · strip_comments · drawn\nplace_pitched_capped · clusters_of · pitch"}]}, {"channel": 1, "fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#c9a86a90"}, "font": "Galatia SIL", "size": 0.068, "color": "#c9a86a", "spans": [{"text": "MindMapDocument · GlyphMatrix · GlyphModel · GlyphAreaField\nCamera2D · DocKind · Subtree · EditDef · ShapedRun · Curve"}]}, {"channel": 2, "fit": "repeat", "spacing": 7.0, "font": "Galatia SIL", "size": 0.055, "color": "#8f86c8b8", "spans": [{"text": "✦ "}]}]}
+    },
+    {
+      "id": 2,
+      "parent": 1,
+      "position": [2039.0, -185.0],
+      "min_size": [544.0, 260.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 75.0], "min_size": [544.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 92.0, "color": "#78cfc6", "spans": [{"text": "baumhard"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "✦", "color": "#78cfc690"}, "font": "Galatia SIL", "size": 0.15, "color": "#78cfc6d0", "spans": [{"text": "path_through · replace_spans\nplace_directional · run_phases"}]}, {"channel": 1, "fit": "repeat", "spacing": 7.0, "font": "Galatia SIL", "size": 0.1, "color": "#78cfc690", "spans": [{"text": "✦ "}]}]},
+      "connector": {"fit": "repeat", "size": 44.2, "color": "#78cfc6", "anchors": ["right", "left"], "spans": [{"text": "use baumhard::gfx_structs::camera::Camera2D; use baumhard", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 3,
+      "parent": 2,
+      "position": [1236.0, -2573.0],
+      "min_size": [210.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [210.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#78cfc6", "spans": [{"text": "arena"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#78cfc690"}, "font": "Galatia SIL", "size": 0.165, "color": "#78cfc6b0", "spans": [{"text": "checked_insert_after\ninsert_after_value · node"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#78cfc6f0", "anchors": ["top", "bottom"], "spans": [{"text": "pub mod arena; fn checked_insert_after<T>(self, sibling: NodeId, arena: &mut Arena<T>) ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 4,
+      "parent": 3,
+      "position": [1658.0, -4108.0],
+      "min_size": [186.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [186.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "NodeId"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["top", "bottom"], "spans": [{"text": "struct NodeId { slot: Link, generation: u32, } fn is_removed<T>( ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 5,
+      "parent": 3,
+      "position": [1951.0, -4039.0],
+      "min_size": [141.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [141.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Node"}]}],
+      "connector": {"fit": "repeat", "size": 28.7, "color": "#78cfc6e0", "anchors": ["top", "bottom"], "spans": [{"text": "struct Node<T> { generation: u32, parent: Option<Link>, previous_sibling", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 6,
+      "parent": 3,
+      "position": [2211.0, -3959.0],
+      "min_size": [156.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [156.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Arena"}]}],
+      "connector": {"fit": "repeat", "size": 32.2, "color": "#78cfc6e0", "anchors": ["top", "bottom"], "spans": [{"text": "struct Arena<T> { slots: Vec<Slot<T>>, first_free: Option<Link>, last_free: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 7,
+      "parent": 2,
+      "position": [1761.0, -2402.0],
+      "min_size": [210.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [210.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#78cfc6", "spans": [{"text": "core"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#78cfc690"}, "font": "Galatia SIL", "size": 0.165, "color": "#78cfc6b0", "spans": [{"text": "split_and_separate\nsubmit_region · apply_ref"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#78cfc6f0", "anchors": ["top", "bottom"], "spans": [{"text": "pub mod core; fn split_and_separate(&mut self, range: Range) fn apply_ref", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 8,
+      "parent": 7,
+      "position": [2472.0, -3819.0],
+      "min_size": [424.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [424.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "ColorFontRegions"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["top", "bottom"], "spans": [{"text": "struct ColorFontRegions { regions: BTreeSet<ColorFontRegion>, } fn new_empty() ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 9,
+      "parent": 7,
+      "position": [2860.0, -3712.0],
+      "min_size": [162.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [162.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Range"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["top", "bottom"], "spans": [{"text": "struct Range { start: usize, end: usize, } fn tup(range: (usize, usize)) -> Self fn new(start: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 10,
+      "parent": 2,
+      "position": [2446.0, -2027.0],
+      "min_size": [306.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [306.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#78cfc6", "spans": [{"text": "document"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#78cfc690"}, "font": "Galatia SIL", "size": 0.165, "color": "#78cfc6b0", "spans": [{"text": "validate_applied\nresolve_frame · of_tier"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#78cfc6f0", "anchors": ["top", "bottom"], "spans": [{"text": "pub mod document; fn replace_spans( doc: &Document, owners: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 11,
+      "parent": 10,
+      "position": [3319.0, -3499.0],
+      "min_size": [294.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [294.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "DocElement"}]}],
+      "connector": {"fit": "repeat", "size": 29.8, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "enum DocElement { Map(MapData), Theme(ThemeData), Palette(PaletteData", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 12,
+      "parent": 10,
+      "position": [3564.0, -3364.0],
+      "min_size": [359.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [359.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "LoadErrorKind"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "enum LoadErrorKind { TooLarge { bytes: u64, max: u64, }, OverBudget", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 13,
+      "parent": 10,
+      "position": [3801.0, -3218.0],
+      "min_size": [186.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [186.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Builder"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct Builder { tree: Tree<DocElement>, path: Vec<Seg>, current: Option", "font": "Galatia SIL"}]},
+      "links": [{"to": 11, "fit": "repeat", "size": 36.3, "color": "#8f86c8b0", "anchors": ["right", "right"], "control_points": [[83.0, -110.0]], "spans": [{"text": "tree: Tree<DocElement> ", "font": "Galatia SIL"}]}]
+    },
+    {
+      "id": 14,
+      "parent": 10,
+      "position": [4031.0, -3060.0],
+      "min_size": [249.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [249.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Document"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct Document { tree: Tree<DocElement>, ident_index: IdentIndex, next_ident: u32", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 15,
+      "parent": 10,
+      "position": [4253.0, -2890.0],
+      "min_size": [338.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [338.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "MutationError"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "enum MutationError { PayloadKind { at: MutatorPath, kind: DocKind, payload: &'static str", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 16,
+      "parent": 10,
+      "position": [4465.0, -2708.0],
+      "min_size": [312.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [312.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "DocMutation"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "enum DocMutation { Map(MapOp), Theme(ThemeOp), Palette(PaletteOp), Defaults(DefaultsOp), Node( ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 17,
+      "parent": 2,
+      "position": [3009.0, -1523.0],
+      "min_size": [386.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [386.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#78cfc6", "spans": [{"text": "edit_handlers"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#78cfc690"}, "font": "Galatia SIL", "size": 0.165, "color": "#78cfc6b0", "spans": [{"text": "regular_flower · cascade\nkeep_segment · flower"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#78cfc6f0", "anchors": ["top", "bottom"], "spans": [{"text": "pub mod edit_handlers; fn keep_segment(&mut self, a: Vec2", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 18,
+      "parent": 17,
+      "position": [4827.0, -2339.0],
+      "min_size": [142.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [142.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Clear"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct Clear<'g> { geometry: &'g dyn Geometry, moved: FxHashSet<NodeId>, cells: FxHashMap<(i32", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 19,
+      "parent": 2,
+      "position": [3518.0, -882.0],
+      "min_size": [234.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [234.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#78cfc6", "spans": [{"text": "engine"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#78cfc690"}, "font": "Galatia SIL", "size": 0.165, "color": "#78cfc6b0", "spans": [{"text": "in_tree_order · run_walk\nwrite_interpolated · prev"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#78cfc6f0", "anchors": ["right", "left"], "spans": [{"text": "pub mod engine; fn in_tree_order<E: TreeElement", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 20,
+      "parent": 19,
+      "position": [5143.0, -1931.0],
+      "min_size": [304.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [304.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "TreeElement"}]}],
+      "connector": {"fit": "repeat", "size": 32.2, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "trait TreeElement: Clone + Debug + Inspect { type Kind: Copy + Ord + Eq + Hash", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 21,
+      "parent": 19,
+      "position": [5291.0, -1694.0],
+      "min_size": [346.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [346.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "JournalBuilder"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct JournalBuilder<E: TreeElement> { recorded: Vec<Recorded<E>>, index: FxHashMap", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 22,
+      "parent": 19,
+      "position": [5421.0, -1447.0],
+      "min_size": [184.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [184.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Journal"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct Journal<E: TreeElement> { entries: Vec<Entry<E>>, index: FxHashMap<NodeId, usize> ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 23,
+      "parent": 19,
+      "position": [5531.0, -1191.0],
+      "min_size": [199.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [199.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Mutator"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "enum Mutator<E: TreeElement, M: Mutation<E>> { Void { key: BranchKey<E::Kind>, }, Single { key: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 24,
+      "parent": 19,
+      "position": [5621.0, -926.0],
+      "min_size": [123.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [123.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Tree"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct Tree<E: TreeElement> { arena: Arena<E>, root: NodeId, layer: usize, cache: E::Cache, detached: FxHashSet", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 25,
+      "parent": 19,
+      "position": [5687.0, -655.0],
+      "min_size": [298.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [298.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "MutatorTree"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct MutatorTree<E: TreeElement, M: Mutation<E>> { arena: Arena<Mutator<E, M>>, root: NodeId, structural: bool", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 26,
+      "parent": 2,
+      "position": [3697.0, 149.0],
+      "min_size": [210.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [210.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#78cfc6", "spans": [{"text": "flow"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#78cfc690"}, "font": "Galatia SIL", "size": 0.165, "color": "#78cfc6b0", "spans": [{"text": "place_letter_line · from\nplace_trail · clears_at"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#78cfc6f0", "anchors": ["right", "left"], "spans": [{"text": "pub mod flow; fn place_pitched_capped( run: &ShapedRun", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 27,
+      "parent": 26,
+      "position": [5743.0, -240.0],
+      "min_size": [123.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [123.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Rect"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct Rect { origin: Vec2, size: Vec2, } const fn new(origin: Vec2, size: Vec2) -> Self fn center(&self) -> Vec2", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 28,
+      "parent": 26,
+      "position": [5749.0, 39.0],
+      "min_size": [202.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [202.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "ArcPath"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct ArcPath { stretches: Vec<Stretch>, starts: Vec<f32>, length: f32, origin: Vec2, winding: f32, table_samples: usize", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 29,
+      "parent": 26,
+      "position": [5730.0, 317.0],
+      "min_size": [237.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [237.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "PathWalk"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct PathWalk<'p> { path: &'p ArcPath, memo: Option<&'p StepMemo>, work: Option<&'p RingWork>, line_height: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 30,
+      "parent": 26,
+      "position": [5687.0, 593.0],
+      "min_size": [177.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [177.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Layout"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct Layout<'a> { halves: &'a Halves, outward: bool, stacked: f32, work: Work, offset: Cell<f32>, offset_bound: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 31,
+      "parent": 26,
+      "position": [5621.0, 864.0],
+      "min_size": [148.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [148.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Work"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct Work { spent: Cell<usize>, tables: Cell<usize>, reads: Cell<usize>, track_reads: Cell<usize>, glyphs: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 32,
+      "parent": 2,
+      "position": [3503.0, 798.0],
+      "min_size": [210.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [210.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#78cfc6", "spans": [{"text": "font"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#78cfc690"}, "font": "Galatia SIL", "size": 0.165, "color": "#78cfc6b0", "spans": [{"text": "rich_text_spans_into\nglyph_outline_ink · ranks"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#78cfc6f0", "anchors": ["right", "top"], "spans": [{"text": "pub mod font; fn clamp_font_metric(value: f32, fallback: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 33,
+      "parent": 32,
+      "position": [5439.0, 1347.0],
+      "min_size": [409.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [409.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "FontSystemLease"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct FontSystemLease { site: &'static str, held: Option<FontSystemWriteGuard>, } fn new(site: &'static str) -> Self", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 34,
+      "parent": 2,
+      "position": [3054.0, 1363.0],
+      "min_size": [333.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [333.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#78cfc6", "spans": [{"text": "gfx_structs"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#78cfc690"}, "font": "Galatia SIL", "size": 0.165, "color": "#78cfc6b0", "spans": [{"text": "place_in · glyph_area\nperform_op · unique_id"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#78cfc6f0", "anchors": ["bottom", "top"], "spans": [{"text": "pub mod gfx_structs; fn glyph_area(&self) -> Option<&GlyphArea", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 35,
+      "parent": 34,
+      "position": [5189.0, 1799.0],
+      "min_size": [265.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [265.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "GlyphArea"}]}],
+      "connector": {"fit": "repeat", "size": 29.8, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct GlyphArea { text: String, scale: OrderedFloat<f32>, line_height: OrderedFloat<f32>, position: OrderedVec2", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 36,
+      "parent": 34,
+      "position": [5029.0, 2028.0],
+      "min_size": [288.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [288.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "GfxElement"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "enum GfxElement { GlyphArea { glyph_area: Box<GlyphArea>, flags: FxHashSet<Flag>, channel: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 37,
+      "parent": 34,
+      "position": [4854.0, 2245.0],
+      "min_size": [258.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [258.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "GlyphLine"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct GlyphLine { line: Vec<GlyphComponent>, ignore_initial_space: bool, } fn new_with", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 38,
+      "parent": 34,
+      "position": [4665.0, 2451.0],
+      "min_size": [306.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [306.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "GfxMutation"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "enum GfxMutation { AreaDelta(Box<DeltaGlyphArea>), AreaCommand(Box< ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 39,
+      "parent": 34,
+      "position": [4465.0, 2645.0],
+      "min_size": [351.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [351.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "GlyphRunData"}]}],
+      "connector": {"fit": "repeat", "size": 32.2, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct GlyphRunData { shaped: RunShape, origin: Vec2, overrides: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 40,
+      "parent": 2,
+      "position": [2208.0, 2028.0],
+      "min_size": [312.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [312.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#78cfc6", "spans": [{"text": "projection"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#78cfc690"}, "font": "Galatia SIL", "size": 0.165, "color": "#78cfc6b0", "spans": [{"text": "path_beside · queue\nfixed_samples · band_room"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#78cfc6f0", "anchors": ["bottom", "top"], "spans": [{"text": "pub mod projection; fn path_through( start: (Vec2, Vec2, f32), end: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 41,
+      "parent": 40,
+      "position": [4143.0, 2914.0],
+      "min_size": [174.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [174.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Weave"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct Weave { line: usize, of: usize, crossings: usize, unit: f32, strands: [Strand; fn fitting(self, points: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 42,
+      "parent": 40,
+      "position": [3917.0, 3078.0],
+      "min_size": [361.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [361.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "ProjectionInput"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "enum ProjectionInput { Doc(DocInput), Geometry(NodeId), Visibility(NodeId), Opacity", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 43,
+      "parent": 40,
+      "position": [3683.0, 3230.0],
+      "min_size": [223.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [223.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Projector"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct Projector { nodes: FxHashMap<NodeId, NodeState>, units: FxHashMap", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 44,
+      "parent": 40,
+      "position": [3442.0, 3371.0],
+      "min_size": [274.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [274.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "PhaseWork"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct PhaseWork { queued: FxHashSet<Dependent>, carry: BinaryHeap< ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 45,
+      "parent": 40,
+      "position": [3195.0, 3500.0],
+      "min_size": [231.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [231.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "LineState"}]}],
+      "connector": {"fit": "repeat", "size": 32.2, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct LineState { ends: Option<(NodeId, NodeId)>, drawn: bool", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 46,
+      "parent": 40,
+      "position": [2942.0, 3618.0],
+      "min_size": [236.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [236.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "UnitBody"}]}],
+      "connector": {"fit": "repeat", "size": 31.6, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "enum UnitBody { Section(SectionState), Ring(Box<RingState>) ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 47,
+      "parent": 2,
+      "position": [1413.0, 2383.0],
+      "min_size": [210.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [210.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#78cfc6", "spans": [{"text": "util"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#78cfc690"}, "font": "Galatia SIL", "size": 0.165, "color": "#78cfc6b0", "spans": [{"text": "matching_delimiter\naabb_contains · repo_path"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#78cfc6f0", "anchors": ["bottom", "top"], "spans": [{"text": "pub mod util; fn strip_comments(src: &str) -> String fn matching_delimiter(src: &str, from: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 48,
+      "parent": 47,
+      "position": [2479.0, 3806.0],
+      "min_size": [148.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [148.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Color"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["bottom", "top"], "spans": [{"text": "struct Color { rgba: Rgba, } fn black() -> Self fn invisible() -> Self fn white() ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 49,
+      "parent": 47,
+      "position": [2093.0, 3896.0],
+      "min_size": [391.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [391.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "WorkspaceIndex"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["bottom", "top"], "spans": [{"text": "struct WorkspaceIndex { declared: BTreeSet<String>, types: BTreeSet", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 50,
+      "parent": 47,
+      "position": [1863.0, 4040.0],
+      "min_size": [316.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [316.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "OrderedVec2"}]}],
+      "connector": {"fit": "repeat", "size": 32.2, "color": "#78cfc6e0", "anchors": ["bottom", "top"], "spans": [{"text": "struct OrderedVec2 { x: OrderedFloat<f32>, y: OrderedFloat<f32> ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 51,
+      "parent": 1,
+      "position": [-2604.0, -185.0],
+      "min_size": [585.0, 260.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 75.0], "min_size": [585.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 92.0, "color": "#ee90ac", "spans": [{"text": "application"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "✦", "color": "#ee90ac90"}, "font": "Galatia SIL", "size": 0.15, "color": "#ee90acd0", "spans": [{"text": "one_shot · decode_line\nload_desktop_layered · emit_run"}]}, {"channel": 1, "fit": "repeat", "spacing": 7.0, "font": "Galatia SIL", "size": 0.1, "color": "#ee90ac90", "spans": [{"text": "✦ "}]}]},
+      "connector": {"fit": "repeat", "size": 46.0, "color": "#ee90ac", "anchors": ["left", "right"], "spans": [{"text": "mod application; fn load_desktop_layered<T>( label: &str", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 52,
+      "parent": 51,
+      "position": [-2832.0, 1800.0],
+      "min_size": [210.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [210.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#ee90ac", "spans": [{"text": "app"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#ee90ac90"}, "font": "Galatia SIL", "size": 0.165, "color": "#ee90acb0", "spans": [{"text": "dispatch_compatible\nhandle_console_key"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#ee90acf0", "anchors": ["bottom", "top"], "spans": [{"text": "pub(crate) mod app; fn one_shot(init: &mut InitState, shot: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 53,
+      "parent": 52,
+      "position": [-3654.0, 3323.0],
+      "min_size": [126.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [126.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Host"}]}],
+      "connector": {"fit": "repeat", "size": 29.8, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct Host<'h> { doc: &'h mut MindMapDocument, drawn: &'h mut dyn Drawn", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 54,
+      "parent": 52,
+      "position": [-4250.0, 3178.0],
+      "min_size": [484.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [484.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "InputHandlerContext"}]}],
+      "connector": {"fit": "repeat", "size": 28.7, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct InputHandlerContext<'a> { document: &'a mut Option<MindMapDocument", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 55,
+      "parent": 52,
+      "position": [-4382.0, 3022.0],
+      "min_size": [385.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [385.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "InteractionMode"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "enum InteractionMode { Default, Reparent { sources: Vec<NodeId>, }, Connect", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 56,
+      "parent": 52,
+      "position": [-4413.0, 2854.0],
+      "min_size": [193.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [193.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Gesture"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "enum Gesture { MoveNodes { nodes: Vec<(NodeId, Vec2)>, }, MoveSection { section: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 57,
+      "parent": 52,
+      "position": [-4641.0, 2673.0],
+      "min_size": [207.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [207.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "InitState"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct InitState { shell: Shell, renderer: Renderer, document: Option<MindMapDocument>, view: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 58,
+      "parent": 52,
+      "position": [-4876.0, 2481.0],
+      "min_size": [240.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [240.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Borrowed"}]}],
+      "connector": {"fit": "repeat", "size": 28.7, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct Borrowed<'a> { input: &'a mut WasmInputState, renderer: &'a mut Renderer, keybinds: &'a ResolvedKeybinds", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 59,
+      "parent": 51,
+      "position": [-3444.0, 1247.0],
+      "min_size": [250.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [250.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#ee90ac", "spans": [{"text": "capture"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#ee90ac90"}, "font": "Galatia SIL", "size": 0.165, "color": "#ee90acb0", "spans": [{"text": "from_console_view · flush\nencode_in_idle · wait_ms"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#ee90acf0", "anchors": ["bottom", "top"], "spans": [{"text": "pub(crate) mod capture; fn from_console_view(view: &ConsoleView", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 60,
+      "parent": 59,
+      "position": [-5130.0, 2171.0],
+      "min_size": [214.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [214.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Artifacts"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct Artifacts { root: PathBuf, dir: Option<PathBuf>, captures: VecDeque<Capture>, total: u64", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 61,
+      "parent": 59,
+      "position": [-5337.0, 1949.0],
+      "min_size": [250.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [250.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Recording"}]}],
+      "connector": {"fit": "repeat", "size": 32.2, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct Recording { config: RecordConfig, dir: PathBuf, started_ms: f64, timeline: Timeline, frames: Vec< ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 62,
+      "parent": 51,
+      "position": [-3736.0, 798.0],
+      "min_size": [256.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [256.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#ee90ac", "spans": [{"text": "console"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#ee90ac90"}, "font": "Galatia SIL", "size": 0.165, "color": "#ee90acb0", "spans": [{"text": "read_strict · read_view\ndescend_at · sample_face"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#ee90acf0", "anchors": ["left", "right"], "spans": [{"text": "pub(crate) mod console; fn descend_at<'a>(root: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 63,
+      "parent": 62,
+      "position": [-5741.0, 1596.0],
+      "min_size": [430.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [430.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "ConsoleSideEffect"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "enum ConsoleSideEffect { SetFpsDisplay(FpsDisplayMode), ReplaceDocument(Box<MindMapDocument>) ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 64,
+      "parent": 62,
+      "position": [-5748.0, 1347.0],
+      "min_size": [309.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [309.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "ConsoleState"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "enum ConsoleState { Closed, Open { input: String, cursor: usize, history: Vec<String>, history_idx: Option< ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 65,
+      "parent": 62,
+      "position": [-5751.0, 1089.0],
+      "min_size": [205.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [205.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Subverb"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct Subverb { name: &'static str, group: &'static str, hint: &'static str, forms: &'static [Form], child: Option<&'static", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 66,
+      "parent": 51,
+      "position": [-3878.0, 323.0],
+      "min_size": [210.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [210.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#ee90ac", "spans": [{"text": "fields"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#ee90ac90"}, "font": "Galatia SIL", "size": 0.165, "color": "#ee90acb0", "spans": [{"text": "or_reset · min_size\nset_default · set_ring"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#ee90acf0", "anchors": ["left", "right"], "spans": [{"text": "pub(crate) mod fields; fn or_reset<T>( text: &str", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 67,
+      "parent": 66,
+      "position": [-5871.0, 593.0],
+      "min_size": [184.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [184.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Groups"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct Groups<K> { index: FxHashMap<(DocKind, K), usize>, groups: Vec<(DocKind, K, Vec<DocMutation>, Vec<NodeId", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 68,
+      "parent": 51,
+      "position": [-3916.0, -175.0],
+      "min_size": [210.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [210.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#ee90ac", "spans": [{"text": "ipc"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#ee90ac90"}, "font": "Galatia SIL", "size": 0.165, "color": "#ee90acb0", "spans": [{"text": "parse_point · encode_into\nread_capped_line · drive"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#ee90acf0", "anchors": ["left", "right"], "spans": [{"text": "pub(crate) mod ipc; fn parse_point( call: &Call<'_> ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 69,
+      "parent": 68,
+      "position": [-5862.0, 80.0],
+      "min_size": [114.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [114.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Call"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct Call<'a> { request: &'a IpcRequest, target: Option<&'a mut dyn CommandTarget>, session: &'a mut Session", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 70,
+      "parent": 68,
+      "position": [-6136.0, -199.0],
+      "min_size": [391.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [391.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "CommandTarget"}]}],
+      "connector": {"fit": "repeat", "size": 32.2, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "trait CommandTarget { fn dispatch_action(&mut self, action: Action, pointer: Option<Point>) -> ActionOutcome; ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 71,
+      "parent": 68,
+      "position": [-5953.0, -477.0],
+      "min_size": [235.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [235.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "IpcServer"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct IpcServer { link: Arc<Link>, inbound: Receiver<Inbound>, controller: Option<Controller>, stalled: Option< ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 72,
+      "parent": 51,
+      "position": [-3789.0, -857.0],
+      "min_size": [287.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [287.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#ee90ac", "spans": [{"text": "keybinds"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#ee90ac90"}, "font": "Galatia SIL", "size": 0.165, "color": "#ee90acb0", "spans": [{"text": "action_for_gesture\naction_for_context"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#ee90acf0", "anchors": ["left", "right"], "spans": [{"text": "pub(crate) mod keybinds; fn action_for_gesture", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 73,
+      "parent": 72,
+      "position": [-5803.0, -886.0],
+      "min_size": [171.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [171.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Action"}]}],
+      "connector": {"fit": "repeat", "size": 29.8, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "enum Action { Undo, Redo, EnterReparentMode, EnterConnectMode, ReparentToTarget(Option<u32>), ConnectToTarget", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 74,
+      "parent": 72,
+      "position": [-5886.0, -1152.0],
+      "min_size": [340.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [340.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "MouseGesture"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "enum MouseGesture { LeftDrag, DoubleClick, MiddleClick, WheelUp, WheelDown, RightClick, RightDrag", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 75,
+      "parent": 72,
+      "position": [-5748.0, -1409.0],
+      "min_size": [309.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [309.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "InputContext"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "enum InputContext { Document, Console, ColorPicker, LabelEdit, TextEdit, NodeEdit, } fn falls_through", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 76,
+      "parent": 72,
+      "position": [-5744.0, -1658.0],
+      "min_size": [433.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [433.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "ResolvedKeybinds"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct ResolvedKeybinds { binds: Vec<(Action, KeyBind)>, edit_binds: Vec<(KeyBind, String)> ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 77,
+      "parent": 51,
+      "position": [-3276.0, -1588.0],
+      "min_size": [273.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [273.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#ee90ac", "spans": [{"text": "renderer"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#ee90ac90"}, "font": "Galatia SIL", "size": 0.165, "color": "#ee90acb0", "spans": [{"text": "capture_frame · process\nencode_frame · instance"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#ee90acf0", "anchors": ["top", "bottom"], "spans": [{"text": "pub mod renderer; fn emit_run<'a>( run: &'a GlyphRunData", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 78,
+      "parent": 77,
+      "position": [-5602.0, -2011.0],
+      "min_size": [516.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [516.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f1bdbf", "spans": [{"text": "console_overlay_areas"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "fn console_overlay_areas( geometry: &ConsoleOverlayGeometry, layout: &ConsoleFrameLayout, font_system: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 79,
+      "parent": 77,
+      "position": [-5190.0, -2233.0],
+      "min_size": [273.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [273.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "GlyphAtlas"}]}],
+      "connector": {"fit": "repeat", "size": 29.8, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct GlyphAtlas { color: AtlasPage, mask: AtlasPage, encoding: TargetEncoding, entries: FxHashMap", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 80,
+      "parent": 77,
+      "position": [-4903.0, -2443.0],
+      "min_size": [170.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [170.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Mirror"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct Mirror { slots: Vec<Slot>, free: Vec<SlotId>, index: FxHashMap<NodeId, SlotId", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 81,
+      "parent": 77,
+      "position": [-4886.0, -2641.0],
+      "min_size": [350.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [350.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "LayerRenderer"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct LayerRenderer { mirrors: [Mirror; 5], chrome: Mirror, stamp: u64, scratch", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 82,
+      "parent": 77,
+      "position": [-4551.0, -2827.0],
+      "min_size": [223.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [223.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Renderer"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct Renderer { sink: Sink, format: TextureFormat, surface_size: (u32, u32) ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 83,
+      "parent": 51,
+      "position": [-2525.0, -2137.0],
+      "min_size": [210.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [210.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#ee90ac", "spans": [{"text": "view"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#ee90ac90"}, "font": "Galatia SIL", "size": 0.165, "color": "#ee90acb0", "spans": [{"text": "element_ref · runs_of\nelement_visibility · lift"}]}]},
+      "connector": {"fit": "repeat", "size": 39.5, "color": "#ee90acf0", "anchors": ["top", "bottom"], "spans": [{"text": "pub(crate) mod view; fn element_text(doc: &Document, element: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 84,
+      "parent": 83,
+      "position": [-4262.0, -3084.0],
+      "min_size": [264.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [264.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "ResizeSide"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "enum ResizeSide { NW, N, NE, E, SE, S, SW, W, } fn axis_factors(self) -> (i8, i8) fn resolve(self", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 85,
+      "parent": 83,
+      "position": [-3944.0, -3241.0],
+      "min_size": [178.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [178.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f1bdbf", "spans": [{"text": "centers"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "fn centers( set: HandleSet, target: Option<NodeId>, doc: &Document, projector: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 86,
+      "parent": 83,
+      "position": [-3768.0, -3385.0],
+      "min_size": [240.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [240.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "MapView"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct MapView { projector: Projector, layers: GlyphLayers, chrome: GfxTree", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 87,
+      "parent": 83,
+      "position": [-3589.0, -3519.0],
+      "min_size": [307.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [307.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "StrokeModel"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#ee90ace0", "anchors": ["left", "right"], "spans": [{"text": "struct StrokeModel { advance: f32, pitch: f32, h_center: f32, h_half: f32", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 88,
+      "parent": 1,
+      "position": [-282.0, 1533.0],
+      "min_size": [580.0, 260.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 75.0], "min_size": [580.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 92.0, "color": "#7fb2ee", "spans": [{"text": "mandalactl"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "✦", "color": "#7fb2ee90"}, "font": "Galatia SIL", "size": 0.15, "color": "#7fb2eed0", "spans": [{"text": "build_params · command_help\nbase64_decode · from_describe"}]}, {"channel": 1, "fit": "repeat", "spacing": 7.0, "font": "Galatia SIL", "size": 0.1, "color": "#7fb2ee90", "spans": [{"text": "✦ "}]}]},
+      "connector": {"fit": "repeat", "size": 46.0, "color": "#7fb2ee", "anchors": ["bottom", "top"], "spans": [{"text": "fn base64_decode(text: &str", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 89,
+      "parent": 88,
+      "position": [470.0, 2569.0],
+      "min_size": [290.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [290.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#7fb2ee", "spans": [{"text": "assemble"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#7fb2ee90"}, "font": "Galatia SIL", "size": 0.165, "color": "#7fb2eeb0", "spans": [{"text": "parse_args · shrink\nffmpeg_list · assemble"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#7fb2eef0", "anchors": ["bottom", "top"], "spans": [{"text": "mod assemble; fn ffmpeg_list(dir: &Path", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 90,
+      "parent": 89,
+      "position": [1027.0, 4153.0],
+      "min_size": [351.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [351.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#b9cee0", "spans": [{"text": "parse_manifest"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#7fb2eee0", "anchors": ["bottom", "top"], "spans": [{"text": "fn parse_manifest(text: &str) -> Result<Manifest, String> { let value: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 91,
+      "parent": 89,
+      "position": [825.0, 4256.0],
+      "min_size": [203.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [203.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#b9cee0", "spans": [{"text": "plan_gif"}]}],
+      "connector": {"fit": "repeat", "size": 32.2, "color": "#7fb2eee0", "anchors": ["bottom", "top"], "spans": [{"text": "fn plan_gif(times_ms: &[f64], end_ms: f64, spacing_cs: f64, cap: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 92,
+      "parent": 89,
+      "position": [500.0, 4220.0],
+      "min_size": [297.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [297.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#b9cee0", "spans": [{"text": "ffmpeg_args"}]}],
+      "connector": {"fit": "repeat", "size": 29.8, "color": "#7fb2eee0", "anchors": ["bottom", "top"], "spans": [{"text": "fn ffmpeg_args(list: &Path, out: &Path, fps: u32, scale_to: Option", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 93,
+      "parent": 88,
+      "position": [-415.0, 2595.0],
+      "min_size": [210.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [210.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#7fb2ee", "spans": [{"text": "client"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#7fb2ee90"}, "font": "Galatia SIL", "size": 0.165, "color": "#7fb2eeb0", "spans": [{"text": "next_id · frame_len\nexchange · watch_next"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#7fb2eef0", "anchors": ["bottom", "top"], "spans": [{"text": "mod client; fn set_read_timeout", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 94,
+      "parent": 93,
+      "position": [112.0, 4244.0],
+      "min_size": [236.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [236.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#b9cee0", "spans": [{"text": "pipe_path"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#7fb2eee0", "anchors": ["bottom", "top"], "spans": [{"text": "fn pipe_path(name: &str) -> Result<String, String> { const PREFIX: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 95,
+      "parent": 93,
+      "position": [-157.0, 4247.0],
+      "min_size": [216.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [216.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Watched"}]}],
+      "connector": {"fit": "repeat", "size": 32.2, "color": "#7fb2eee0", "anchors": ["bottom", "top"], "spans": [{"text": "enum Watched { Event { event: crate::wire::Event, line: String", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 96,
+      "parent": 93,
+      "position": [-447.0, 4241.0],
+      "min_size": [237.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [237.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Exchange"}]}],
+      "connector": {"fit": "repeat", "size": 38.8, "color": "#7fb2eee0", "anchors": ["bottom", "top"], "spans": [{"text": "struct Exchange { reply: Reply, line: String", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 97,
+      "parent": 93,
+      "position": [-743.0, 4352.0],
+      "min_size": [273.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [273.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Connection"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#7fb2eee0", "anchors": ["bottom", "top"], "spans": [{"text": "struct Connection { link: Box<dyn Link>, next_id: u64, } fn next_id", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 98,
+      "parent": 93,
+      "position": [-999.0, 4197.0],
+      "min_size": [229.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [229.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "PipeWire"}]}],
+      "connector": {"fit": "repeat", "size": 33.5, "color": "#7fb2eee0", "anchors": ["bottom", "top"], "spans": [{"text": "struct PipeWire { read_timeout: Cell<Option<Duration>> ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 99,
+      "parent": 93,
+      "position": [-1228.0, 4160.0],
+      "min_size": [133.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [133.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Wire"}]}],
+      "connector": {"fit": "repeat", "size": 38.8, "color": "#7fb2eee0", "anchors": ["bottom", "top"], "spans": [{"text": "trait Wire { fn in_flight(&self) -> usize { 0", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 100,
+      "parent": 1,
+      "position": [-787.0, -1745.0],
+      "min_size": [474.0, 260.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 75.0], "min_size": [474.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 92.0, "color": "#8fc97e", "spans": [{"text": "maptool"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "✦", "color": "#8fc97e90"}, "font": "Galatia SIL", "size": 0.15, "color": "#8fc97ed0", "spans": [{"text": "warnings · text_owners · choose\npush_children · run_commands"}]}, {"channel": 1, "fit": "repeat", "spacing": 7.0, "font": "Galatia SIL", "size": 0.1, "color": "#8fc97e90", "spans": [{"text": "✦ "}]}]},
+      "connector": {"fit": "repeat", "size": 46.0, "color": "#8fc97e", "anchors": ["top", "bottom"], "spans": [{"text": "crates/maptool fn warnings(doc: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 101,
+      "parent": 100,
+      "position": [-1408.0, -2602.0],
+      "min_size": [368.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [368.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#8fc97e", "spans": [{"text": "from_source"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#8fc97e90"}, "font": "Galatia SIL", "size": 0.165, "color": "#8fc97eb0", "spans": [{"text": "nearer · account · write\nrelate · opposite · reads"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#8fc97ef0", "anchors": ["top", "bottom"], "spans": [{"text": "mod from_source; fn choose(model: &Model", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 102,
+      "parent": 101,
+      "position": [-2574.0, -3882.0],
+      "min_size": [120.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [120.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Plan"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#8fc97ee0", "anchors": ["top", "bottom"], "spans": [{"text": "struct Plan { title: String, root: Option<usize>, names: Vec<usize>, others: Vec<usize> ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 103,
+      "parent": 101,
+      "position": [-2300.0, -3971.0],
+      "min_size": [102.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [102.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Cut"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#8fc97ee0", "anchors": ["top", "bottom"], "spans": [{"text": "struct Cut { pieces: Vec<String>, source: String, spare: bool, ends: Vec<( ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 104,
+      "parent": 101,
+      "position": [-2042.0, -4050.0],
+      "min_size": [123.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [123.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Map"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#8fc97ee0", "anchors": ["top", "bottom"], "spans": [{"text": "struct Map<'a> { model: &'a Model, nodes: Vec<Value>, lines: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 105,
+      "parent": 101,
+      "position": [-1818.0, -4118.0],
+      "min_size": [216.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [216.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#c1d9a8", "spans": [{"text": "compose"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#8fc97ee0", "anchors": ["top", "bottom"], "spans": [{"text": "fn compose(model: &Model, plan: &Plan) -> Result<String", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 106,
+      "parent": 101,
+      "position": [-1503.0, -4175.0],
+      "min_size": [132.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [132.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Kind"}]}],
+      "connector": {"fit": "repeat", "size": 38.8, "color": "#8fc97ee0", "anchors": ["top", "bottom"], "spans": [{"text": "enum Kind { Package, Module, Type, Function", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 107,
+      "parent": 101,
+      "position": [-1244.0, -4222.0],
+      "min_size": [165.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [165.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Model"}]}],
+      "connector": {"fit": "repeat", "size": 32.9, "color": "#8fc97ee0", "anchors": ["top", "bottom"], "spans": [{"text": "struct Model { name: Option<String>, items: Vec<Item> ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 108,
+      "parent": 100,
+      "position": [-415.0, -2735.0],
+      "min_size": [210.0, 140.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 38.0], "min_size": [210.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#8fc97e", "spans": [{"text": "map"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#8fc97e90"}, "font": "Galatia SIL", "size": 0.165, "color": "#8fc97eb0", "spans": [{"text": "walk · lines · walk_ring\nlink · walk_path · filler"}]}]},
+      "connector": {"fit": "repeat", "size": 38.0, "color": "#8fc97ef0", "anchors": ["top", "bottom"], "spans": [{"text": "mod map; fn push_children(doc", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 109,
+      "parent": 108,
+      "position": [-812.0, -4274.0],
+      "min_size": [132.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [132.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#c1d9a8", "spans": [{"text": "ident"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#8fc97ee0", "anchors": ["top", "bottom"], "spans": [{"text": "fn ident(doc: &Document, id: NodeId) -> u32 { doc.get(id) .and_then", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 110,
+      "parent": 108,
+      "position": [-575.0, -4296.0],
+      "min_size": [215.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [215.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#c1d9a8", "spans": [{"text": "text_into"}]}],
+      "connector": {"fit": "repeat", "size": 32.9, "color": "#8fc97ee0", "anchors": ["top", "bottom"], "spans": [{"text": "fn text_into(doc: &Document, owner: NodeId, out: &mut String) ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 111,
+      "parent": 108,
+      "position": [-288.0, -4308.0],
+      "min_size": [198.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [198.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#c1d9a8", "spans": [{"text": "sections"}]}],
+      "connector": {"fit": "repeat", "size": 33.5, "color": "#8fc97ee0", "anchors": ["top", "bottom"], "spans": [{"text": "fn sections(doc: &Document, node: NodeId) -> impl Iterator< ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 112,
+      "parent": 1,
+      "position": [-1279.0, 1384.0],
+      "min_size": [643.0, 260.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 75.0], "min_size": [643.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 92.0, "color": "#f0a080", "spans": [{"text": "guarded_file"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "✦", "color": "#f0a08090"}, "font": "Galatia SIL", "size": 0.15, "color": "#f0a080d0", "spans": [{"text": "no_parent · check · path\nsymlink · publish · beside"}]}, {"channel": 1, "fit": "repeat", "spacing": 7.0, "font": "Galatia SIL", "size": 0.1, "color": "#f0a08090", "spans": [{"text": "✦ "}]}]},
+      "connector": {"fit": "repeat", "size": 46.0, "color": "#f0a080", "anchors": ["bottom", "top"], "spans": [{"text": "fn publish( path: &Path, overwrite: bool, produce: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 113,
+      "parent": 112,
+      "position": [-2157.0, 3987.0],
+      "min_size": [352.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [352.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "PublishRefusal"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#f0a080e0", "anchors": ["bottom", "top"], "spans": [{"text": "enum PublishRefusal { Invalid(String), Internal(String), } fn message(self) -> String fn symlink(path: &Path) ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 114,
+      "parent": 112,
+      "position": [-2374.0, 4101.0],
+      "min_size": [250.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [250.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "PrivateDir"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#f0a080e0", "anchors": ["bottom", "top"], "spans": [{"text": "struct PrivateDir { path: PathBuf, } fn beside(destination: &Path) -> Result<Self, PublishRefusal> fn path(&self) ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 115,
+      "parent": 112,
+      "position": [-2615.0, 3820.0],
+      "min_size": [204.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [204.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f2c5a9", "spans": [{"text": "real_file"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#f0a080e0", "anchors": ["bottom", "top"], "spans": [{"text": "fn real_file(path: &Path) -> Result<std::path::PathBuf, PublishRefusal> { let is_link = std::fs::symlink_metadata(path).is_ok_and(| ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 116,
+      "parent": 112,
+      "position": [-2917.0, 3720.0],
+      "min_size": [284.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [284.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f2c5a9", "spans": [{"text": "shown_path"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#f0a080e0", "anchors": ["bottom", "top"], "spans": [{"text": "fn shown_path(path: &Path) -> String { let text = path.display().to_string(); if let Some(rest) = text.strip_prefix(r\"\\\\?\\UNC\\\") { return format!( ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 117,
+      "parent": 1,
+      "position": [-68.0, -1777.0],
+      "min_size": [770.0, 260.0],
+      "shape": "ellipse",
+      "sections": [{"offset": [0.0, 75.0], "min_size": [770.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 92.0, "color": "#bd9ff0", "spans": [{"text": "mandala_derive"}]}],
+      "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "✦", "color": "#bd9ff090"}, "font": "Galatia SIL", "size": 0.15, "color": "#bd9ff0d0", "spans": [{"text": "parse_action_attrs\ndiscriminant_name · snake_case"}]}, {"channel": 1, "fit": "repeat", "spacing": 7.0, "font": "Galatia SIL", "size": 0.1, "color": "#bd9ff090", "spans": [{"text": "✦ "}]}]},
+      "connector": {"fit": "repeat", "size": 47.8, "color": "#bd9ff0", "anchors": ["top", "bottom"], "spans": [{"text": "fn parse_action_attrs(variant: ", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 118,
+      "parent": 117,
+      "position": [394.0, -4283.0],
+      "min_size": [509.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [509.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#d8c4e1", "spans": [{"text": "derive_action_classify"}]}],
+      "connector": {"fit": "repeat", "size": 29.8, "color": "#bd9ff0e0", "anchors": ["top", "bottom"], "spans": [{"text": "fn derive_action_classify(input: TokenStream) -> TokenStream { let input = parse_macro_input!(input as DeriveInput", "font": "Galatia SIL"}]}
+    },
+    {
+      "id": 119,
+      "parent": 117,
+      "position": [603.0, -4382.0],
+      "min_size": [646.0, 62.0],
+      "shape": "ellipse",
+      "sections": [{"min_size": [646.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#d8c4e1", "spans": [{"text": "derive_payload_field_names"}]}],
+      "connector": {"fit": "repeat", "size": 31.0, "color": "#bd9ff0e0", "anchors": ["top", "bottom"], "spans": [{"text": "fn derive_payload_field_names(input: TokenStream) -> TokenStream { let input = parse_macro_input!(input as DeriveInput); ", "font": "Galatia SIL"}]}
+    }
+  ]
+}

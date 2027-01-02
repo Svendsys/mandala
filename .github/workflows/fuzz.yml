@@ -37,12 +37,15 @@ on:
     # lockfiles that pick its dependencies, the fuzzing itself, and the
     # repository's maps, which the loader targets read as seeds.
     # The ipc_* targets compile the app's module tree as well, which
-    # embeds the bundled assets and uses `lib/mandala_derive`.
+    # embeds the bundled assets and uses `lib/mandala_derive`; from_source
+    # compiles maptool's module.
     paths:
       - "lib/baumhard/src/**"
       - "lib/baumhard/build.rs"
       - "lib/baumhard/Cargo.toml"
       - "src/application/**"
+      - "crates/maptool/src/**"
+      - "crates/maptool/Cargo.toml"
       - "assets/**"
       - "lib/mandala_derive/**"
       - "lib/guarded_file/**"
@@ -106,6 +109,7 @@ jobs:
           - verbs_structured
           - ipc_frames
           - ipc_dispatch
+          - from_source
     steps:
       - uses: actions/checkout@v7
 
@@ -207,7 +211,9 @@ jobs:
         working-directory: fuzz
         env:
           TARGET: ${{ matrix.target }}
-        run: cargo fuzz cmin "$TARGET" "corpus/$TARGET"
+          # Built as scripts/fuzz.sh builds it.
+          BUILD: ${{ matrix.target == 'from_source' && '--no-cfg-fuzzing' || '' }}
+        run: cargo fuzz cmin $BUILD "$TARGET" "corpus/$TARGET"
 
       - name: Save the corpus
         if: success() && github.event_name != 'pull_request'

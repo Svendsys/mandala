@@ -1,0 +1,7 @@
+//// Cargo.toml
+[package]
+name = "marks"
+//// src/lib.rs
+#![allow(unused)]
+pub struct Kept;
+pub fn made(kept: &Kept) { #[inline] fn in_it() {} quote!(#kept #(#kept),* #[derive(Debug)] r#"a # b"#) }

@@ -1,0 +1,6 @@
+pub struct Plain;
+//// Cargo.toml
+[package]
+name = "twolines"
+//// src/more.rs
+pub struct More { plain: Plain }

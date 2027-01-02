@@ -103,12 +103,14 @@ const TARGETS: [(&str, &str, Check); 14] = [
     ),
 ];
 
-/// The targets whose properties are the app's, which baumhard cannot
-/// call: each with the call its file makes. The app's own tests replay
-/// their seeds (`src/application/app/ipc_fuzz/tests.rs`).
-const APP_TARGETS: [(&str, &str); 2] = [
+/// The targets whose properties are the app's or maptool's, which baumhard
+/// cannot call: each with the call its file makes. Their own tests replay
+/// their seeds (`src/application/app/ipc_fuzz/tests.rs`,
+/// `crates/maptool/src/from_source_fuzz.rs`).
+const APP_TARGETS: [(&str, &str); 3] = [
     ("ipc_frames", "ipc_fuzz::check_frames"),
     ("ipc_dispatch", "ipc_fuzz::check_dispatch"),
+    ("from_source", "from_source_fuzz::check_source"),
 ];
 
 /// Every target's name.

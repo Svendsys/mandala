@@ -752,6 +752,7 @@ mod tests {
                 "family.mandala.json",
                 "frames.mandala.json",
                 "genesis.mandala.json",
+                "mandala.mandala.json",
                 "orchard.mandala.json",
                 "palette_cascade.mandala.json",
                 "stress_long_edges.mandala.json",

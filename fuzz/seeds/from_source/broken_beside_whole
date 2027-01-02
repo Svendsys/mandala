@@ -1,0 +1,4 @@
+pub struct Kept;
+pub fn keep() {}
+//// src/broken.rs
+pub struct Broken {
