@@ -122,7 +122,7 @@
       "shape": "ellipse",
       "sections": [{"min_size": [186.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 52.0, "color": "#f4ead2", "spans": [{"text": "Builder"}]}],
       "connector": {"fit": "repeat", "size": 31.0, "color": "#78cfc6e0", "anchors": ["right", "left"], "spans": [{"text": "struct Builder { tree: Tree<DocElement>, path: Vec<Seg>, current: Option", "font": "Galatia SIL"}]},
-      "links": [{"to": 11, "fit": "repeat", "size": 36.3, "color": "#8f86c8b0", "anchors": ["right", "right"], "control_points": [[83.0, -110.0]], "spans": [{"text": "tree: Tree<DocElement> ", "font": "Galatia SIL"}]}]
+      "links": [{"to": 11, "fit": "repeat", "size": 36.3, "color": "#8f86c8b0", "anchors": ["right", "right"], "control_points": [[256.0, 52.0], [380.0, -52.0]], "spans": [{"text": "struct Builder { tree: Tree<DocElement> ", "font": "Galatia SIL"}]}]
     },
     {
       "id": 14,
@@ -242,7 +242,7 @@
       "shape": "ellipse",
       "sections": [{"offset": [0.0, 38.0], "min_size": [210.0, 0.0], "align": "center", "font": "Galatia SIL", "size": 54.0, "color": "#78cfc6", "spans": [{"text": "flow"}]}],
       "frame": {"rings": [{"fit": {"fit": {"min": 0.6, "max": 1.15}}, "sides": {"content": "·", "color": "#78cfc690"}, "font": "Galatia SIL", "size": 0.165, "color": "#78cfc6b0", "spans": [{"text": "place_letter_line · from\nplace_trail · clears_at"}]}]},
-      "connector": {"fit": "repeat", "size": 38.0, "color": "#78cfc6f0", "anchors": ["right", "left"], "spans": [{"text": "pub mod flow; fn place_pitched_capped( run: &ShapedRun", "font": "Galatia SIL"}]}
+      "connector": {"fit": "repeat", "size": 36.0, "color": "#78cfc6f0", "anchors": ["right", "left"], "spans": [{"text": "pub mod flow; fn place_pitched_capped( run: &ShapedRun", "font": "Galatia SIL"}]}
     },
     {
       "id": 27,

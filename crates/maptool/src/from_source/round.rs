@@ -803,7 +803,7 @@ fn cross(one: &Bow, other: &Bow) -> bool {
 /// A line by points along it, and the corners of the box they lie in.
 #[derive(Clone, Copy)]
 pub struct Bow {
-    points: [Pair; 21],
+    pub points: [Pair; 21],
     /// The same where the fan turns it twice as far, to a round arch.
     arched: [Pair; 21],
     low: Pair,
@@ -859,25 +859,41 @@ const SPLAY: f64 = 40.0 * std::f64::consts::PI / 180.0;
 /// for about half of how far the other lies ahead of it.
 pub fn line((a, out): (Pair, Pair), (b, back): (Pair, Pair)) -> Bow {
     let way = (b.0 - a.0, b.1 - a.1);
-    let handle = |from: Pair, out: Pair, way: Pair, turn: f64| {
-        let off = (out.0 * way.1 - out.1 * way.0).atan2(out.0 * way.0 + out.1 * way.1);
-        let (sin, cos) = (turn * off).clamp(-SPLAY, SPLAY).sin_cos();
-        let out = (out.0 * cos - out.1 * sin, out.0 * sin + out.1 * cos);
-        let ahead = (out.0 * way.0 + out.1 * way.1).abs();
-        let reach = 0.5523 * ahead.max(way.0.hypot(way.1) / 3.0);
-        (from.0 + out.0 * reach, from.1 + out.1 * reach)
+    let run = |turn: f64| {
+        [
+            a,
+            handle(a, out, way, turn),
+            handle(b, back, (-way.0, -way.1), 0.0),
+            b,
+        ]
     };
-    let run = |turn: f64| -> [Pair; 21] {
-        let (c, d) = (handle(a, out, way, turn), handle(b, back, (-way.0, -way.1), 0.0));
+    bow(run(1.0), run(2.0))
+}
+
+/// The handle of a line's end that goes `out` of its side, turned by `turn` of
+/// how far off that its `way` goes.
+fn handle(from: Pair, out: Pair, way: Pair, turn: f64) -> Pair {
+    let off = (out.0 * way.1 - out.1 * way.0).atan2(out.0 * way.0 + out.1 * way.1);
+    let (sin, cos) = (turn * off).clamp(-SPLAY, SPLAY).sin_cos();
+    let out = (out.0 * cos - out.1 * sin, out.0 * sin + out.1 * cos);
+    let ahead = (out.0 * way.0 + out.1 * way.1).abs();
+    let reach = 0.5523 * ahead.max(way.0.hypot(way.1) / 3.0);
+    (from.0 + out.0 * reach, from.1 + out.1 * reach)
+}
+
+/// The line of a cubic by its ends and handles, and of where its fan turns it
+/// twice as far.
+fn bow(points: [Pair; 4], arched: [Pair; 4]) -> Bow {
+    let run = |cubic: [Pair; 4]| -> [Pair; 21] {
         std::array::from_fn(|at| {
             let t = at as f64 / 20.0;
             let u = 1.0 - t;
             let parts = [u * u * u, 3.0 * t * u * u, 3.0 * t * t * u, t * t * t];
             let along = |way: [f64; 4]| way.iter().zip(parts).map(|(way, part)| way * part).sum::<f64>();
-            (along([a.0, c.0, d.0, b.0]), along([a.1, c.1, d.1, b.1]))
+            (along(cubic.map(|at| at.0)), along(cubic.map(|at| at.1)))
         })
     };
-    let points = run(1.0);
+    let points = run(points);
     let corner = |most: fn(f64, f64) -> f64| {
         let far = points.iter().copied();
         far.reduce(|a, b| (most(a.0, b.0), most(a.1, b.1)))
@@ -885,10 +901,25 @@ pub fn line((a, out): (Pair, Pair), (b, back): (Pair, Pair)) -> Bow {
     };
     Bow {
         points,
-        arched: run(2.0),
+        arched: run(arched),
         low: corner(f64::min),
         high: corner(f64::max),
     }
+}
+
+/// The parts of the line from one place to another through two points, as the
+/// map draws it: square to both sides, and by each point along the line
+/// through those on either side of it.
+pub fn arc((a, out): (Pair, Pair), [c, d]: [Pair; 2], (b, back): (Pair, Pair)) -> [Bow; 3] {
+    let to = |from: Pair, to: Pair| (to.0 - from.0, to.1 - from.1);
+    let by =
+        |at: Pair, last: Pair, next: Pair| (at.0 + (next.0 - last.0) / 6.0, at.1 + (next.1 - last.1) / 6.0);
+    [
+        [a, handle(a, out, to(a, c), 0.0), by(c, d, a), c],
+        [c, by(c, a, d), by(d, b, c), d],
+        [d, by(d, c, b), handle(b, back, to(b, d), 0.0), b],
+    ]
+    .map(|part| bow(part, part))
 }
 
 /// The names on the rim so far, and the last stretch of the line to each.

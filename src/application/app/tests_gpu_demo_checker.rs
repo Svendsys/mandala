@@ -837,12 +837,7 @@ fn side_of(reach: &Ink, point: Vec2) -> (Vec2, Vec2) {
 ///
 /// An end listed here that keeps its air is a fault too, and so is one that
 /// no line of words has, so the list only shrinks.
-const OPENED_SHORT: &[(&str, &str, usize)] = &[
-    ("mandala", "108>111", 1),
-    ("mandala", "13>11", 0),
-    ("mandala", "13>11", 1),
-    ("mandala", "93>96", 1),
-];
+const OPENED_SHORT: &[(&str, &str, usize)] = &[("mandala", "108>111", 1), ("mandala", "93>96", 1)];
 
 /// The least distance between an ink of `a` and an ink of `b`, of those
 /// nearer than `within`, and where it is; `within`, nowhere, where none

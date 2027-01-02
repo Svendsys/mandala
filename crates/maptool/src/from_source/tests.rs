@@ -154,7 +154,9 @@ fn reach(node: &Value) -> [f64; 4] {
 fn test_from_source_draws_what_any_reader_reads() {
     const TIE: &str =
         "Chive stands beside Damask from the first warm day of spring until the last of the roses is \
-                       cut, and the one keeps the greenfly off the leaves of the other";
+                       cut, and the one keeps the greenfly off the leaves of the other; come \
+                       autumn both are cut to the ground, and the bed is dug over and left under straw until \
+                       the first of them is up again";
     struct Beds;
     impl Reader for Beds {
         fn reads(&self, path: &str) -> bool {
@@ -289,7 +291,7 @@ fn test_from_source_lines_say_what_binds_two() {
     let mut files = package("seed", "pub(crate) mod inner;\npub mod bark;\nmod root;\n");
     files.push(file(
         "seed/src/inner.rs",
-        "pub struct Leaf { pub stem: std::collections::BTreeMap<String, Vec<Rc<Box<Stem>>>> }\npub struct Stem { width: u8 }\nimpl Stem { pub fn grow(&mut self) {} }\n",
+        "pub struct Leaf { pub stem: std::collections::BTreeMap<std::path::PathBuf, Vec<std::rc::Rc<std::cell::RefCell<Stem>>>> }\npub struct Stem { width: u8 }\nimpl Stem { pub fn grow(&mut self) {} }\n",
     ));
     files.push(file(
         "seed/src/bark.rs",
@@ -326,7 +328,7 @@ fn test_from_source_lines_say_what_binds_two() {
     assert!(held.contains(&"tool = \"2\""), "no comment is said: {held:?}");
     assert_eq!(
         links.iter().map(|link| link.trim()).collect::<Vec<_>>(),
-        ["stem: std::collections::BTreeMap<String, Vec<Rc<Box<Stem>>>>"]
+        ["stem: std::collections::BTreeMap<std::path::PathBuf, Vec<std::rc::Rc<std::cell::RefCell<Stem>>>>"]
     );
 }
 
@@ -528,6 +530,51 @@ fn test_from_source_lines_do_not_cross() {
             );
         }
     }
+}
+
+/// A relation's line leaves and arrives square to the sides it runs between,
+/// and stands away from them over all of its way, however far one of the two
+/// lies behind the other.
+#[test]
+fn test_from_source_relations_leave_square_to_their_sides() {
+    let (mut seen, mut behind) = (0, 0);
+    for (packages, modules) in [(4, 4), (5, 4)] {
+        let dir = checkout(&workspace(packages, modules));
+        for nodes in [60, 90] {
+            let (map, _) = from_source(&dir.join("plot"), nodes).unwrap();
+            let (document, projector) = projected(&map);
+            for node in nodes_of(&map).iter().filter(|node| node["links"].is_array()) {
+                let at = format!("{packages} of {modules}, {nodes} nodes: {}", said(node));
+                let held = NodeIdent(node["id"].as_u64().unwrap() as u32);
+                let mut drawn = document.children(document.node_by_ident(held).unwrap());
+                let id = drawn
+                    .find(|id| matches!(document.get(*id), Some(DocElement::Link(_))))
+                    .unwrap();
+                let way = projector.curve(id).unwrap();
+                let point = |share: f32| chain_point(way, share).unwrap();
+                let apart = (point(1.0) - point(0.0)).abs();
+                for (end, (from, to)) in [(0.0, 0.01), (1.0, 0.99)].into_iter().enumerate() {
+                    let out = match node["links"][0]["anchors"][end].as_str().unwrap() {
+                        "top" => -Vec2::Y,
+                        "right" => Vec2::X,
+                        "bottom" => Vec2::Y,
+                        _ => -Vec2::X,
+                    };
+                    let leaves = (point(to) - point(from)).normalize().dot(out);
+                    assert!(leaves > 0.99, "{at}: end {end} leaves aslant, {leaves}");
+                    let least = (1..100).map(|at| (point(at as f32 / 100.0) - point(from)).dot(out));
+                    let other = (point(1.0 - from) - point(from)).dot(out);
+                    assert!(
+                        least.fold(f32::MAX, f32::min) > other.min(0.0),
+                        "{at}: end {end} goes back behind its side"
+                    );
+                    behind += usize::from(other.abs() > 0.2 * apart.max_element());
+                }
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 4 && behind > 2, "{seen} relations, {behind} behind a side");
 }
 
 /// However many nodes there are, no line runs over a name or a frame that is
