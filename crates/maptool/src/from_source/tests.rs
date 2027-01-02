@@ -564,6 +564,30 @@ fn test_from_source_lines_reach_their_own_names_alone() {
     }
 }
 
+/// A leaf with little source gives its seat to another alone: where there is
+/// none to take it, all are drawn, and the line of each reaches its name.
+#[test]
+fn test_from_source_keeps_short_leaves_where_no_other_is() {
+    let names = ["Red", "Green", "Blue", "Yellow", "Pink", "Cyan"];
+    let dir = checkout(&package(
+        "hues",
+        &names.map(|name| format!("pub struct {name};\n")).concat(),
+    ));
+    let (map, _) = from_source(&dir.join("plot"), NODES).unwrap();
+    let nodes = nodes_of(&map);
+    let titles = titles(&nodes);
+    assert!(names.iter().all(|name| titles.contains(name)), "{titles:?}");
+    let (document, projector) = projected(&map);
+    for name in names {
+        let node = nodes.iter().find(|node| said(node) == name).unwrap();
+        let held = NodeIdent(node["id"].as_u64().unwrap() as u32);
+        let mut held = document.children(document.node_by_ident(held).unwrap());
+        let line = held.find(|child| matches!(document.get(*child), Some(DocElement::Connector(_))));
+        let covers = covered(&projector, line.unwrap());
+        assert!(covers > 0.85, "the line of {name} floats: {covers}");
+    }
+}
+
 /// On the largest round as on the usual one, a line says as much as its way
 /// holds: of a hundred at the most five stand drawn apart.
 #[test]
@@ -644,6 +668,7 @@ fn test_from_source_reads_the_repositorys_own_code_alone() {
         ("tests/all.rs", "Whole"),
         ("vendor/dep/lib.rs", "Foreign"),
         ("src/tests.rs", "Beside"),
+        ("src/target/mod.rs", "Aimed"),
         ("target/debug/out.rs", "Built"),
         ("made/CACHEDIR.TAG", ""),
         ("made/lib.rs", "Cached"),
@@ -661,7 +686,8 @@ fn test_from_source_reads_the_repositorys_own_code_alone() {
     ));
     let dir = checkout(&files);
     let (map, account) = from_source(&dir.join("plot"), NODES).unwrap();
-    assert!(map.contains("Kept"));
+    // `target` is a build's folder beside a `Cargo.toml` alone.
+    assert!(map.contains("Kept") && map.contains("Aimed"));
     for name in [
         "Inline", "Whole", "Foreign", "Beside", "Made", "Built", "Cached", "Hidden", "Nested", "Worktree",
     ] {
@@ -671,6 +697,7 @@ fn test_from_source_reads_the_repositorys_own_code_alone() {
         let says = format!("skipped seed/{folder}: another checkout\n");
         assert!(account.contains(&says), "{account}");
     }
+    assert_eq!(account.matches("skipped ").count(), 2, "{account}");
 }
 
 /// What git keeps of a repository is data as well, and none of it is read:
@@ -875,10 +902,10 @@ fn test_from_source_follows_no_link() {
     std::os::unix::fs::symlink(dir.join("outside"), source.join("deep")).unwrap();
     let (map, account) = from_source(&dir.join("plot"), NODES).unwrap();
     assert!(map.contains("Kept") && !map.contains("Secret"));
-    assert!(
-        account.contains("skipped seed/src/link.rs: a link; links are not followed\n"),
-        "{account}"
-    );
+    for link in ["deep", "link.rs"] {
+        let says = format!("skipped seed/src/{link}: a link; links are not followed\n");
+        assert!(account.contains(&says), "{account}");
+    }
 }
 
 /// What cannot be drawn at all is refused with the reason.

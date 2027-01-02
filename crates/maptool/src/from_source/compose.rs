@@ -77,9 +77,15 @@ struct Arc<'a> {
     size: f64,
 }
 
-/// The map of `plan`, in the saver's spelling, and the leaves whose source
-/// is too short for their lines.
-pub fn compose(model: &Model, plan: &Plan) -> Result<(String, Vec<usize>), String> {
+/// The map of `plan`, in the saver's spelling, and the leaves whose lines are
+/// not full, each with the part of its way that is covered. A leaf in `near`
+/// has its line that many times as long as its source would be, and is in no
+/// relation along the rim, which would hold it there.
+pub fn compose(
+    model: &Model,
+    plan: &Plan,
+    near: &BTreeMap<usize, f64>,
+) -> Result<(String, Vec<(usize, f64)>), String> {
     let arms = || plan.branches.iter().flat_map(|branch| &branch.arms);
     let leaves: Vec<usize> = arms().flat_map(|arm| arm.leaves.iter().copied()).collect();
     let mut map = Map {
@@ -152,9 +158,13 @@ pub fn compose(model: &Model, plan: &Plan) -> Result<(String, Vec<usize>), Strin
                     leaves: arm
                         .leaves
                         .iter()
-                        .map(|leaf| round::Leaf {
-                            size: leaf_size(&model.items[*leaf].name),
-                            most: long(&definition(model, plan, *leaf).join(" "), CODE[2]),
+                        .map(|leaf| {
+                            let source = long(&definition(model, plan, *leaf).join(" "), CODE[2]);
+                            let part = near.get(leaf).unwrap_or(&1.0);
+                            round::Leaf {
+                                size: leaf_size(&model.items[*leaf].name),
+                                most: (source.0 * part, source.1 * part),
+                            }
                         })
                         .collect(),
                 })
@@ -172,7 +182,7 @@ pub fn compose(model: &Model, plan: &Plan) -> Result<(String, Vec<usize>), Strin
         item: *item,
         hung: *hung,
     });
-    let arcs = arcs(plan, on_rim.collect());
+    let arcs = arcs(plan, near, on_rim.collect());
     // What an arc runs to stays on the rim.
     let items = ordered.iter().flatten().flat_map(|arm| &arm.leaves);
     let leaves = petals.iter_mut().flat_map(|petal| &mut petal.arms);
@@ -268,8 +278,8 @@ pub fn compose(model: &Model, plan: &Plan) -> Result<(String, Vec<usize>), Strin
         });
     }
     let (map, short) = map.finish(&plan.title)?;
-    let short = ids.into_iter().filter(|(_, id)| short.contains(id));
-    Ok((map, short.map(|(leaf, _)| leaf).collect()))
+    let short = ids.iter().filter_map(|(leaf, id)| Some((*leaf, *short.get(id)?)));
+    Ok((map, short.collect()))
 }
 
 /// The size of a box of `size` with its rings, which reach `past` it.
@@ -436,33 +446,35 @@ impl<'a> Map<'a> {
             .then(|| lines.join("\n").trim_end().to_string())
     }
 
-    /// The map's file, each line cut to its length. A relation its line has
-    /// no room for is not drawn.
-    fn finish(self, title: &str) -> Result<(String, Vec<usize>), String> {
+    /// The map's file, each line cut to its length, and the nodes whose lines
+    /// are not full, with what is covered. A relation its line has no room for
+    /// is not drawn.
+    fn finish(self, title: &str) -> Result<(String, BTreeMap<usize, f64>), String> {
         let mut map = json!({ "format": 1, "name": title, "background": NIGHT, "nodes": self.nodes });
         let (mut document, covers) = code::write(&mut map, &self.lines)?;
-        let least = |line: &Line| if line.link { code::FULL } else { code::LEAST };
         let short = self.lines.iter().zip(covers);
-        let short = short.filter(|(line, covers)| *covers < least(line));
-        let (broken, short): (Vec<&Line>, Vec<&Line>) =
-            short.map(|(line, _)| line).partition(|line| line.link);
+        let short = short.filter(|(_, covers)| *covers < code::FULL);
+        let (broken, short): (Vec<_>, Vec<_>) = short.partition(|(line, _)| line.link);
         if !broken.is_empty() {
-            for line in broken {
+            for (line, _) in broken {
                 if let Some(node) = map["nodes"][line.node as usize - 1].as_object_mut() {
                     node.remove("links");
                 }
             }
             document = baumhard::document::format::file::load("the map drawn", map.to_string().as_bytes())?;
         }
-        let short = short.iter().map(|line| line.node as usize).collect();
-        Ok((document.save_json().map_err(|e| e.to_string())?, short))
+        let short = short
+            .into_iter()
+            .map(|(line, covers)| (line.node as usize, covers));
+        Ok((document.save_json().map_err(|e| e.to_string())?, short.collect()))
     }
 }
 
 /// The strongest relations between leaves that stand near each
 /// other, each the words that make it, along an arc outside the rim. Of
-/// two that would cross the stronger is drawn, and one a leaf.
-fn arcs<'a>(plan: &'a Plan, mut leaves: Vec<Leaf>) -> Vec<Arc<'a>> {
+/// two that would cross the stronger is drawn, and one a leaf; none to a leaf
+/// in `near`.
+fn arcs<'a>(plan: &'a Plan, near: &BTreeMap<usize, f64>, mut leaves: Vec<Leaf>) -> Vec<Arc<'a>> {
     let angle = |leaf: &Leaf| {
         let (x, y) = leaf.hung.place.middle;
         (y / 0.75).atan2(x)
@@ -474,6 +486,9 @@ fn arcs<'a>(plan: &'a Plan, mut leaves: Vec<Leaf>) -> Vec<Arc<'a>> {
     for (from, to, text) in &plan.relations {
         if drawn.len() >= count / 7 {
             break;
+        }
+        if near.contains_key(from) || near.contains_key(to) {
+            continue;
         }
         let find = |item: &usize| leaves.iter().position(|leaf| leaf.item == *item);
         let (Some(from), Some(to)) = (find(from), find(to)) else { continue };

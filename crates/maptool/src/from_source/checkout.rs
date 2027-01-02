@@ -97,10 +97,10 @@ struct Walked {
 }
 
 /// Walk `root` and take the files that `wanted` asks for. Left out are a
-/// link, a folder whose name starts with a dot, one named `target` or
-/// holding a `CACHEDIR.TAG` (what a build wrote), and one below the root
-/// that holds a `.git` (another checkout). More than `most` entries are a
-/// refusal.
+/// link, a folder whose name starts with a dot, one that a build wrote (it
+/// holds a `CACHEDIR.TAG`, or is the `target` beside a `Cargo.toml`), and
+/// one below the root that holds a `.git` (another checkout). More than
+/// `most` entries are a refusal.
 ///
 /// The disk keeps the entries of a folder in any order, so the paths are
 /// sorted: the same source is the same map on every machine.
@@ -157,17 +157,19 @@ fn walk(root: &Path, wanted: impl Fn(&str) -> bool, most: usize) -> Result<Walke
                 continue;
             };
             let path = below(name);
+            // Only where a link leads is asked, and nothing there is read.
+            let linked = kind.is_symlink() && entry.path().is_dir();
+            if (kind.is_dir() || linked) && (name.starts_with('.') || name == "target" && has("Cargo.toml")) {
+                continue;
+            }
             if kind.is_dir() {
-                if name.starts_with('.') || name == "target" {
-                    continue;
-                }
                 if depth == MAX_DEPTH {
                     let why = format!("more than {MAX_DEPTH} folders deep");
                     found.skipped.push((path, why));
                     continue;
                 }
                 folders.push((entry.path(), path, depth + 1));
-            } else if wanted(&path) {
+            } else if linked || wanted(&path) {
                 match kind.is_file() {
                     true => found.paths.push(path),
                     false if kind.is_symlink() => {

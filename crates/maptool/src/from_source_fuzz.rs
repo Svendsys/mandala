@@ -139,7 +139,7 @@ pub fn check_source(bytes: &[u8]) -> Result<Reached, String> {
     }
     let plan = choose::choose(&model, FOLDER, MIN_NODES, &BTreeSet::new())
         .ok_or("fewer nodes, and nothing to draw")?;
-    let (map, _) = compose::compose(&model, &plan)?;
+    let (map, _) = compose::compose(&model, &plan, &BTreeMap::new())?;
     file::load("the map", map.as_bytes()).map_err(|refusal| format!("the map does not load: {refusal}"))?;
     let map: Value = serde_json::from_str(&map).map_err(|e| e.to_string())?;
     reached.nodes = map["nodes"].as_array().map_or(0, Vec::len);

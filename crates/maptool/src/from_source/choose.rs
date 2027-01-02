@@ -79,7 +79,7 @@ impl Plan {
     }
 
     /// Every item that has a node.
-    fn shown(&self, model: &Model) -> BTreeSet<usize> {
+    pub fn shown(&self, model: &Model) -> BTreeSet<usize> {
         let mut shown = BTreeSet::new();
         for branch in &self.branches {
             if self.root != Some(branch.item) || model.items[branch.item].kind == Kind::Package {

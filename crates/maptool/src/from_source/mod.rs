@@ -10,7 +10,7 @@
 //! The source is data: it is found by [`checkout`]'s own walk, read and
 //! parsed. Nothing of it is run, and no program is run over it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub(crate) mod checkout;
@@ -35,9 +35,11 @@ pub const MIN_NODES: usize = 10;
 /// further on many stand on ways several times as long as what they say.
 pub const MAX_NODES: usize = 130;
 
-/// How often items whose source is too short for their lines leave their
-/// seats to the next best, at the most.
-const CHOICES: usize = 8;
+/// How often a map is composed anew for its short lines, at the most: their
+/// leaves give their seats to the next best while one of these is refilled,
+/// then are brought in to what their lines cover, and those that still float
+/// are dropped.
+const ROUNDS: usize = 8;
 
 /// The skipped files named where there is nothing to draw.
 const MOST_NAMED: usize = 10;
@@ -81,19 +83,32 @@ fn draw(root: &Path, folder: &str, nodes: usize, reader: &dyn Reader) -> Result<
     skipped.sort();
     let found = !checkout.files.is_empty();
     let mut short = BTreeSet::new();
+    let mut near = BTreeMap::new();
     let choose = |short: &BTreeSet<usize>| choose::choose(&model, folder, nodes, short);
     let mut plan = choose(&short).ok_or_else(|| nothing(&model, found, &skipped))?;
-    let (mut map, mut left) = compose::compose(&model, &plan)?;
-    for _ in 0..CHOICES {
-        let before = short.len();
-        short.extend(&left);
-        if short.len() == before {
+    let (mut map, mut left) = compose::compose(&model, &plan, &near)?;
+    for _ in 0..ROUNDS {
+        let floats = |(leaf, covers): &&(usize, f64)| {
+            *covers < code::LEAST && (near.is_empty() || near.contains_key(leaf))
+        };
+        let floating: BTreeSet<usize> = left.iter().filter(floats).map(|(leaf, _)| *leaf).collect();
+        if left.is_empty() || (near.is_empty() && floating.is_empty()) {
             break;
         }
-        // Where nothing else can be drawn, they are.
-        let Some(next) = choose(&short) else { break };
-        plan = next;
-        (map, left) = compose::compose(&model, &plan)?;
+        let out = &short | &floating;
+        let seats = |plan: &choose::Plan| plan.shown(&model).len();
+        let next = choose(&out).filter(|next| {
+            !floating.is_empty() && (!near.is_empty() || seats(next) + floating.len() > seats(&plan))
+        });
+        if next.is_none() || !near.is_empty() {
+            for (leaf, covers) in &left {
+                *near.entry(*leaf).or_insert(1.0) *= covers;
+            }
+        }
+        if let Some(next) = next {
+            (plan, short) = (next, out);
+        }
+        (map, left) = compose::compose(&model, &plan, &near)?;
     }
     let mut account = plan.account(&model);
     for (path, why) in skipped {
