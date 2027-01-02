@@ -184,7 +184,7 @@ pub const COMMAND: Command = Command {
 ///
 /// Family names that contain whitespace are returned with the
 /// inserted `text` wrapped in double quotes — the tokenizer would
-/// otherwise split `Norse Bold` into two tokens, and the user would
+/// otherwise split `Public Pixel` into two tokens, and the user would
 /// hit "not a font a map can name" on the first chunk. Quoting at the
 /// completion source means tab-accept always produces a parseable
 /// command. The `display` row stays unquoted so the popup reads

@@ -382,7 +382,7 @@ fn test_the_structured_flow_face_list_keeps_the_faces_its_seeds_chose_from() {
 
 /// `faces()` as the flow_structured seeds and findings read it, each face
 /// by its `AppFont` name.
-const FACES_THE_SEEDS_CHOSE_FROM: [&str; 21] = [
+const FACES_THE_SEEDS_CHOSE_FROM: [&str; 19] = [
     "African",
     "DenseLetters",
     "EgyptienneZierinitialien",
@@ -390,8 +390,6 @@ const FACES_THE_SEEDS_CHOSE_FROM: [&str; 21] = [
     "GalatiaSIL",
     "GalatiaSILBold",
     "MexicanOrnaments",
-    "Norse",
-    "NorseBold",
     "NotoSansDevanagariRegular",
     "NotoSansEgyptianHieroglyphsRegular",
     "NotoSansHebrewRegular",

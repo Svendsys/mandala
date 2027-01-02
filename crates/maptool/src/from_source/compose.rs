@@ -67,13 +67,13 @@ struct Leaf {
 }
 
 /// A relation drawn: the items it binds, the sides of their boxes it runs
-/// between, how far its two points lie from a third and two thirds of the
-/// straight way, and its words and their size.
+/// between, how far its points lie from as many evenly along the straight way,
+/// and its words and their size.
 struct Arc<'a> {
     from: usize,
     to: usize,
     sides: (Side, Side),
-    points: [Pair; 2],
+    points: Vec<Pair>,
     text: &'a str,
     size: f64,
 }
@@ -268,7 +268,7 @@ pub fn compose(
         map.nodes[from - 1]["links"] = json!([{
             "to": to, "color": format!("{VIOLET}b0"),
             "anchors": [arc.sides.0.name(), arc.sides.1.name()],
-            "control_points": arc.points.map(|point| [point.0.round(), point.1.round()]),
+            "control_points": arc.points.iter().map(|point| [point.0.round(), point.1.round()]).collect::<Vec<_>>(),
         }]);
         map.lines.push(Line {
             at: format!("/nodes/{}/links/0", from - 1),
@@ -519,7 +519,7 @@ fn arcs<'a>(plan: &'a Plan, near: &BTreeMap<usize, f64>, mut leaves: Vec<Leaf>) 
     };
     leaves.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
     let count = leaves.len();
-    let mut drawn: Vec<(usize, usize, [Pair; 2])> = Vec::new();
+    let mut drawn: Vec<(usize, usize, Vec<Pair>)> = Vec::new();
     let mut arcs = Vec::new();
     for (from, to, text) in &plan.relations {
         if drawn.len() >= count / 7 {
@@ -537,12 +537,12 @@ fn arcs<'a>(plan: &'a Plan, near: &BTreeMap<usize, f64>, mut leaves: Vec<Leaf>) 
         } else {
             (to, count - way)
         };
-        let clear = |(other, long, _): &(usize, usize, [Pair; 2])| {
+        let clear = |(other, long, _): &(usize, usize, Vec<Pair>)| {
             let apart = (other + count - first) % count;
             let back = (first + count - other) % count;
             apart > far || back > *long || back + far < *long || apart + long < far
         };
-        let met = |(other, long, _): &(usize, usize, [Pair; 2])| {
+        let met = |(other, long, _): &(usize, usize, Vec<Pair>)| {
             let apart = (other + count - first) % count;
             let back = (first + count - other) % count;
             apart > far && back > *long || apart > 0 && apart + long < far || back > 0 && back + far < *long
@@ -558,7 +558,6 @@ fn arcs<'a>(plan: &'a Plan, near: &BTreeMap<usize, f64>, mut leaves: Vec<Leaf>) 
         if leave == arrive.opposite() {
             continue;
         }
-        let chord = (end.0 - start.0).hypot(end.1 - start.1);
         // Beyond every name it goes round, and every line that is inside.
         let names = (0..=far).flat_map(|step| {
             let place = &leaves[(first + step) % count].hung.place;
@@ -567,20 +566,17 @@ fn arcs<'a>(plan: &'a Plan, near: &BTreeMap<usize, f64>, mut leaves: Vec<Leaf>) 
         let inside = drawn
             .iter()
             .filter(|(other, long, _)| (other + count - first) % count + long < far)
-            .flat_map(|(_, _, points)| *points);
+            .flat_map(|(_, _, points)| points.iter().copied());
         let inside: Vec<Pair> = names.chain(inside).collect();
-        // So far ahead of an end, and so little toward the other, that the arc
-        // leaves square to the side.
-        let ahead = |at: Pair, (x, y): Pair, other: Pair| {
+        // At the largest its letters are set.
+        let largest = 1.3 * CODE[3] * code::SCALES.1;
+        let ends = round::led([(start, leave.out()), (end, arrive.out())], largest);
+        let least = ends.map(|(at, (x, y))| {
             let past = |to: &Pair| (to.0 - at.0) * x + (to.1 - at.1) * y;
-            let least = inside.iter().map(past).fold(0.0, f64::max) + 60.0;
-            let deep = least.max(past(&other).max(0.0) + 0.28 * chord);
-            let aside = (other.0 - at.0) * y + (other.1 - at.1) * x;
-            let aside = (0.15 * aside).clamp(-0.4 * deep, 0.4 * deep);
-            (at.0 + x * deep + y * aside, at.1 + y * deep + x * aside)
-        };
-        let points = [ahead(start, leave.out(), end), ahead(end, arrive.out(), start)];
-        let course = round::arc((start, leave.out()), points, (end, arrive.out()));
+            inside.iter().map(past).fold(0.0, f64::max) + 60.0
+        });
+        let points = round::about(ends, least);
+        let course = round::arc([start, end], ends, &points);
         // How many of its letters a step of it holds at the size of one.
         let holds = |step: &[Pair]| {
             let (across, down) = ((step[1].0 - step[0].0).abs(), (step[1].1 - step[0].1).abs());
@@ -600,19 +596,22 @@ fn arcs<'a>(plan: &'a Plan, near: &BTreeMap<usize, f64>, mut leaves: Vec<Leaf>) 
         if others.any(|leaf| course.iter().any(|part| part.over(&leaf.hung.place, size))) {
             continue;
         }
-        drawn.push((first, far, points));
-        let third = |from: f64, to: f64, at: usize| from + (to - from) * (at + 1) as f64 / 3.0;
+        // From points evenly along the straight way.
+        let legs = points.len() as f64 + 1.0;
+        let off = |(at, point): (usize, &Pair)| {
+            let share = (at + 1) as f64 / legs;
+            let on = |from: f64, to: f64| from + (to - from) * share;
+            (point.0 - on(start.0, end.0), point.1 - on(start.1, end.1))
+        };
         arcs.push(Arc {
             from: a.item,
             to: b.item,
             sides: (leave, arrive),
-            points: std::array::from_fn(|at| {
-                let on = (third(start.0, end.0, at), third(start.1, end.1, at));
-                (points[at].0 - on.0, points[at].1 - on.1)
-            }),
+            points: points.iter().enumerate().map(off).collect(),
             text,
             size,
         });
+        drawn.push((first, far, points));
     }
     arcs
 }

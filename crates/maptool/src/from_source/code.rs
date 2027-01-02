@@ -50,7 +50,7 @@ pub const LEAST: f64 = 0.75;
 /// than `GROWN`, the next longer text in letters a little smaller is tried as
 /// well, and the one whose letters are nearer to the size asked for is taken.
 const STEP: f64 = 1.04;
-const SCALES: (f64, f64) = (0.78, 1.25);
+pub const SCALES: (f64, f64) = (0.78, 1.25);
 const NEAR: f64 = 1.012;
 const GROWN: f64 = 1.08;
 

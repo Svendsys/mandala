@@ -40,7 +40,8 @@ leaves the artifacts you already had intact — at the cost of
 holding a second copy of the output tree for the duration, which
 roughly doubles peak disk usage. Native and WASM are always built
 together; drop to \`cargo build\` / \`trunk build\` directly if you
-need one alone.
+need one alone. The bundled fonts' license texts are copied into
+font-licenses/ beside the native binary and in dist/.
 
 Options:
   --debug    Build the dev profile (output in target/debug/ and
@@ -166,9 +167,26 @@ commit_stashed() {
     STASHED=()
 }
 
+# Copy each bundled face's license texts, and no font file, into
+# $1/font-licenses/<face>/: the faces are compiled into the app, and
+# several of their licenses ask that the text go along with the font.
+copy_font_licenses() {
+    local info face out text
+    find lib/baumhard/src/font/fonts -name info.txt | while IFS= read -r info; do
+        face=$(dirname "$info")
+        out="$1/font-licenses/$(basename "$face")"
+        mkdir -p "$out"
+        cp "$info" "$out/"
+        for text in "$face"/misc/*.txt; do
+            if [ -e "$text" ]; then cp "$text" "$out/"; fi
+        done
+    done
+}
+
 echo "Building native ($CARGO_PROFILE)..."
 stash_output "$OUTPUT_DIR"
 cargo build --profile "$CARGO_PROFILE"
+copy_font_licenses "$OUTPUT_DIR"
 commit_stashed
 
 echo "Building WASM (trunk $TRUNK_RELEASE)..."
@@ -176,6 +194,7 @@ stash_output dist
 # Intentional: $TRUNK_RELEASE is empty in debug mode and the empty
 # argument is exactly what trunk expects to select its default.
 trunk build $TRUNK_RELEASE
+copy_font_licenses dist
 commit_stashed
 
 echo
