@@ -3417,11 +3417,14 @@ pub(crate) struct NearGrid<'a> {
     cell: f32,
     /// Each coarse cell's points, by lane, the lanes of one band together: so
     /// that a lane passes over its own at once, however many they are.
-    cells: FxHashMap<CellKey, FxHashMap<Option<usize>, FxHashMap<usize, Vec<Vec2>>>>,
+    cells: FxHashMap<CellKey, FxHashMap<Option<usize>, LanePoints>>,
     /// Each lane's points in fine cells of its own, once a pair has
     /// needed them since its points last changed.
     fine: Vec<std::cell::OnceCell<FxHashMap<CellKey, Vec<Vec2>>>>,
 }
+
+/// Lanes' points in a coarse cell, by lane.
+type LanePoints = FxHashMap<usize, Vec<Vec2>>;
 
 impl<'a> NearGrid<'a> {
     /// An empty grid for lanes of `widths`. O(the lanes).
