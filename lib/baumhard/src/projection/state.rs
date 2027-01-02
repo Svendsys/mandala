@@ -408,7 +408,7 @@ pub(crate) struct Lean {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Fanned {
     /// How far from the middle of its side it starts
-    /// ([`places`](super::geometry::places)).
+    /// ([`places`](super::geometry::Shared)).
     pub(crate) at: Vec2,
     /// The turn from the side's normal.
     pub(crate) turn: f32,
