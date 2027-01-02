@@ -1888,7 +1888,8 @@ impl Projector {
     /// Phase C: [`Self::nest`] for each of `sides`, to which the other ends of
     /// those that changed are added. At both its ends a path goes out as far as
     /// either asks: so a side is done again where one of its paths has changed at
-    /// its other end, each time for what hangs on a longer path than the last.
+    /// its other end, each time for what hangs on a path that is longer than the
+    /// last, and so further on in [`Way::long`].
     fn nest_all(&mut self, sides: &mut FxHashSet<JunctionKey>, free: bool) {
         let mut left = sides.clone();
         while !left.is_empty() {
@@ -1917,7 +1918,7 @@ impl Projector {
                 over,
                 ..asks(one.past)
             });
-            let within = shorter.iter().filter(|other| other.0 < one.long());
+            let within = (shorter.iter()).filter(|other| sixteenths(other.0) < one.long());
             // Of two bands the innermost line of the one goes over the outermost
             // of the other.
             let over = own.over(within.map(|&(long, arch, opacity, lead, half)| {
@@ -1936,7 +1937,7 @@ impl Projector {
             let arch = one.arch(asks(line.past[0].and(line.past[1])));
             if arch.open > 0.0 {
                 let lead = one.here.lead.min(one.there.lead);
-                shorter.push((one.long(), arch, self.opacity(one.id), lead, one.half));
+                shorter.push((one.way.length(), arch, self.opacity(one.id), lead, one.half));
             }
         }
         changed
@@ -4303,22 +4304,24 @@ struct Way {
 }
 
 impl Way {
-    /// How long its straight way is.
-    fn long(&self) -> f32 {
-        self.way.length()
+    /// How long its straight way is, in [`sixteenths`]: the same from both its
+    /// ends.
+    fn long(&self) -> i64 {
+        sixteenths(self.way.length())
     }
 
     /// Which comes first from the shortest up. Of two as long, the one that
-    /// goes further down comes last, and of two that go as far down the one
-    /// further left: the last has the strongest say in the half that a longer
-    /// one takes, which is then over a row and to the right of a column, as
-    /// where nothing holds it. A [`NodeId`] alone would hang on the edits since
-    /// the map was opened. O(1).
+    /// goes further down from where it starts comes last, and of two that go as
+    /// far down the one that goes further left: the last has the strongest say
+    /// in the half that a longer one takes, which is then over a row and to the
+    /// right of a column, as where nothing holds it. Where they end on the
+    /// canvas would hang on where the branch stands, and a [`NodeId`] alone on
+    /// the edits since the map was opened. O(1).
     fn by_length(&self, other: &Way) -> Ordering {
-        let down = |way: &Way| way.there.point;
-        (self.long().total_cmp(&other.long()))
-            .then(down(self).y.total_cmp(&down(other).y))
-            .then(down(other).x.total_cmp(&down(self).x))
+        let [one, two] = [self, other].map(|way| way.way.to_array().map(sixteenths));
+        (self.long().cmp(&other.long()))
+            .then(one[1].cmp(&two[1]))
+            .then(two[0].cmp(&one[0]))
             .then(self.id.cmp(&other.id))
     }
 
@@ -4326,6 +4329,13 @@ impl Way {
     fn arch(&self, past: geometry::Past) -> geometry::Arch {
         arch_of(past, self.k, [&self.here, &self.there])
     }
+}
+
+/// `length` in whole sixteenths of a unit, in which lengths are compared: two
+/// that are laid out as long differ by a rounding, which changes as a branch is
+/// moved. Whole steps keep the order transitive.
+fn sixteenths(length: f32) -> i64 {
+    (length * 16.0).round() as i64
 }
 
 /// Where the map's file has each of `lines`. The lines at one node that are

@@ -1048,6 +1048,66 @@ fn test_projection_a_long_link_keeps_its_half_over_a_reload() {
     assert!(faults.is_empty(), "{faults:#?}");
 }
 
+/// A branch whose children are spread evenly keeps the arch of a long link as it
+/// is while the whole of it is dragged by fractions of a unit, in which the
+/// equal lengths of the two lines beside the link's way differ by a rounding: in
+/// a row, in a column, and in a column that grows upward, where the two end at
+/// one height and one of them is taller.
+///
+/// Controls: in `Way` of `projection/stages.rs`, lengths compared to the last
+/// bit, and ends as they lie on the canvas, in steps of a sixteenth.
+#[test]
+fn test_projection_a_long_link_keeps_its_half_while_its_branch_is_dragged() {
+    let mut faults = Vec::new();
+    let level = [(0.0, 70.0), (0.0, 90.0), (1.0, 70.0), (1.0, 90.0)];
+    for (up, off) in level.into_iter().chain([(-1.0, 80.0)]) {
+        for framed in [false, true] {
+            // A column's children stand apart by their width.
+            let at = |along: f32, off: f32| match up == 0.0 {
+                true => Vec2::new(along, off),
+                false => Vec2::new(off * 2.0, along * up),
+            };
+            let places = [
+                (None, at(0.0, 0.0)),
+                (Some(1), at(250.0, -off)),
+                (Some(1), at(250.0, off)),
+                (Some(1), at(250.0, 0.0)),
+                (Some(4), at(500.0, 0.0)),
+            ];
+            let mut p = around(framed, &places, &[(1, 5)]);
+            let mut by = Vec2::new(0.73, 0.37);
+            if up < 0.0 {
+                let more = Vec2::new(0.0, 9.3);
+                let size = Vec2::new(140.0, 52.0) + more;
+                edit(&mut p, 3, NodeOp::SetMinSize(Some(size)));
+                edit(&mut p, 3, NodeOp::SetPosition(places[2].1 - more));
+                // Where the two end falls between two sixteenths at every other
+                // step.
+                by.y = 13.0 / 32.0;
+            }
+            let all = [1, 2, 3, 4, 5].map(|k| ident(&p.doc, k));
+            let first = evenly(&way(&links(&p)[0].path));
+            let mut jumps = Vec::new();
+            for step in 1..=300 {
+                let drag = single(DocKind::Node, DocMutation::Node(NodeOp::Nudge(by)));
+                let drag = request(drag, all.to_vec(), "the branch");
+                p.apply(drag).unwrap();
+                let now = evenly(&way(&links(&p)[0].path));
+                let back: Vec<Vec2> = now.iter().map(|at| *at - by * step as f32).collect();
+                if moved(&first, &back) > 1.0 {
+                    jumps.push(step);
+                }
+            }
+            p.check().unwrap();
+            if let Some(at) = jumps.first() {
+                let times = jumps.len();
+                faults.push(format!("{up} {off} {framed}: {times} steps, from {at}"));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
 /// A link and its way back past a step keep their places beside each other, and
 /// do not cross, while the step that they join to the first is dragged off the
 /// row and their arch closes: neither changes places with the other at one end
