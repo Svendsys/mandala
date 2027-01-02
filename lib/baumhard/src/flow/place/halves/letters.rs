@@ -1975,10 +1975,10 @@ impl LetterLine<'_> {
     /// many as it holds at the gap wanted, opened out evenly to its end
     /// ([`room`](Self::room)); where that would set the letters further
     /// apart than [`MOST_OPENED`], as many whole words as it holds, and
-    /// where it holds none, as much of the first as it does. So few that
-    /// they would stand further apart, or a single ink, stand in its middle.
-    /// With it, the cluster the next stretch goes on from, where a word
-    /// begins.
+    /// where it holds none, or is all of its line and they leave more than half
+    /// of it bare, as much of the next as it does. So few that they would stand
+    /// further apart, or a single ink, stand in its middle. With it, the
+    /// cluster the next stretch goes on from, where a word begins.
     fn stretch(
         &self,
         walk: &PathWalk<'_>,
@@ -2075,8 +2075,11 @@ impl LetterLine<'_> {
                 return (whole(laid.glyphs), after(copies.0));
             }
         }
-        self.cut.set(self.cut.get() || held.word.is_none());
-        held.word.or(held.any).map_or_else(
+        // A long word is torn, not a whole line left bare before it.
+        let bare = |(_, short): &(usize, f32)| stretch.turns == [None; 2] && *short > 0.5 * (to - start);
+        let words = held.word.filter(|words| !bare(words));
+        self.cut.set(self.cut.get() || words.is_none());
+        words.or(held.any).map_or_else(
             || (LaidStretch::default(), next),
             |held| {
                 let line = self.copy.iter().cycle().skip(next).take(held.0);

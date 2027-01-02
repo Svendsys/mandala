@@ -893,7 +893,9 @@ Along a connector or a link such a pattern is set by the same rules,
 between a space's width left free at either end: whole copies, opened out
 evenly to the path's ends, where that opens the letters by no more than
 about a third of their size, or else as many whole words as fit. Words too
-few to reach from end to end so stand in the middle.
+few to reach from end to end so stand in the middle; where they would leave
+more than half of the line bare, because the next word is a long one, as much
+of that word follows as fits.
 
 Such a line is one thread, read from its left end to its right end, up
 every climb and down every fall, whatever their height (for a pattern that

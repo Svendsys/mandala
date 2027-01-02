@@ -580,6 +580,52 @@ fn reach(ink: &Ink, way: Vec2) -> f32 {
     (0.5 * (ink.at.1 - ink.at.0)).dot(way.abs())
 }
 
+/// A short word with a long one after it, along a line of every length from
+/// room for the short one alone to room for both: the text takes half of it at
+/// least, the long word torn where it has to be, and reads on in its order.
+///
+/// Control: whole words laid whatever they leave bare ("leaves bare").
+#[test]
+fn test_flow_letters_a_long_word_is_torn_rather_than_a_line_left_bare() {
+    let points = 12.0;
+    for text in [
+        "fn parse_action_attrs(variant",
+        "mod client; fn",
+        "mod map; fn warnings(doc:",
+    ] {
+        let letters: String = text.split_whitespace().collect();
+        let mut torn = 0;
+        for step in 8..80 {
+            let long = 0.25 * step as f32 * points;
+            let read = along(
+                text,
+                points,
+                &[Curve::Line(Vec2::ZERO, Vec2::new(long, 0.0))],
+                0.0,
+            );
+            let what = format!("{text:?} along {long}");
+            let (Some(first), Some(last)) = (read.inks.first(), read.inks.last()) else {
+                panic!("{what}: nothing is laid");
+            };
+            let laid = last.at.1.x - first.at.0.x;
+            assert!(
+                laid + points >= 0.5 * long,
+                "{what}: {laid} of text leaves bare the rest"
+            );
+            let words = words_of(&read.inks);
+            let reads = words.concat();
+            // From whichever word it starts.
+            assert!(
+                letters.repeat(2 + reads.len() / letters.len()).contains(&reads),
+                "{what}: reads {reads:?}"
+            );
+            let whole = |word: &String| text.split_whitespace().any(|w| w == word);
+            torn += usize::from(!words.iter().all(whole));
+        }
+        assert!(torn > 0, "{text:?}: no line tears a word");
+    }
+}
+
 /// Ruling B63.1, point 6, along random straight lines, level and steep,
 /// and drawn either way: every two letters the same distance apart, one
 /// above the other as in a ring; words whole; read rightward (leftward,

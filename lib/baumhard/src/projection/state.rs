@@ -463,6 +463,8 @@ pub(crate) struct Banded {
     /// how far it runs straight.
     pub(crate) turn: f32,
     pub(crate) lead: f32,
+    /// How far from the middle the line starts at this end.
+    pub(crate) off: Vec2,
     /// How far the band arches as one past a node in its way
     /// ([`Arch`](super::geometry::Arch)).
     pub(crate) arches: f32,
@@ -529,6 +531,10 @@ impl Fanned {
                 share,
                 turn: within(|band| band.turn),
                 lead: within(|band| band.lead),
+                off: Vec2::new(
+                    mix(|fan| fan.band.map_or(0.0, |band| band.off.x)),
+                    mix(|fan| fan.band.map_or(0.0, |band| band.off.y)),
+                ),
                 arches: within(|band| band.arches),
                 open: (open > 0.0).then(|| Opening {
                     aside: [opening(|o| o.aside[0]), opening(|o| o.aside[1])],

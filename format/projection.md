@@ -356,7 +356,8 @@ node to the node it leads to.
   back on itself, a gap between two inks may differ from the rest;
   the glyphs then lie as evenly as was found. A `repeat` path whose text
   holds a letter holds [whole words](./schema.md#rings-of-letters),
-  their letters evenly apart, a space's air left at either end; at an
+  their letters evenly apart, a space's air left at either end (a long word
+  is torn where the line would stand half bare without it); at an
   end where the path is held out they begin where the hold ends, as many
   whole words as fit after it. Any other path is walked by its fit mode
   from its start to its end; beside a line of words, from where its hold
