@@ -320,6 +320,18 @@ fn held(model: &Model, item: usize) -> impl Iterator<Item = usize> + '_ {
     (item + 1..model.items.len()).filter(move |other| model.items[*other].parent == Some(item))
 }
 
+/// All that stands in `item`, at any depth: a folder that nothing declares may
+/// hold but another.
+fn below(model: &Model, item: usize) -> Vec<usize> {
+    let mut within = vec![false; model.items.len()];
+    within[item] = true;
+    let inside = |at: &usize| {
+        within[*at] = model.items[*at].parent.is_some_and(|parent| within[parent]);
+        within[*at]
+    };
+    (item + 1..model.items.len()).filter(inside).collect()
+}
+
 /// A leaf's definition, a function's with its body, after it the signatures
 /// of the functions it holds, but for those it says already, and then what
 /// else the source says of it, but for what an arc of `plan` may.
@@ -423,8 +435,9 @@ impl<'a> Map<'a> {
         }
         pieces.retain(|piece| !piece.is_empty());
         if pieces.is_empty() {
-            let signatures = held(model, item).map(|at| &model.items[at].signature);
-            let again = own.more.iter().chain(signatures);
+            let below = below(model, item).into_iter().map(|at| &model.items[at]);
+            let again = below.flat_map(|item| std::iter::once(&item.signature).chain(&item.more));
+            let again = own.more.iter().chain(again);
             pieces.extend(again.filter(|piece| !piece.is_empty()).take(SAYS).cloned());
         }
         pieces

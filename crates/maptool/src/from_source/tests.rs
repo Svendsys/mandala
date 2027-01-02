@@ -588,6 +588,23 @@ fn test_from_source_keeps_short_leaves_where_no_other_is() {
     }
 }
 
+/// No `mod` line declares a folder that holds modules and no file of its own:
+/// its line says what stands below it.
+#[test]
+fn test_from_source_draws_a_line_to_a_folder_nothing_declares() {
+    let mut files = package("plot", "pub struct Bed;\n");
+    files.push(file(
+        "plot/build/deep/probe.rs",
+        "use core::fmt::Debug;\npub struct Rake {\n    pub teeth: usize,\n}\n",
+    ));
+    let (nodes, _) = drawn(&files, NODES);
+    let titles = titles(&nodes);
+    assert!(titles.contains(&"deep"), "{titles:?}");
+    let [held, links] = lines(&nodes);
+    let blank = |line: &&&str| line.trim().is_empty();
+    assert_eq!(held.iter().chain(&links).filter(blank).count(), 0, "{held:?}");
+}
+
 /// How much further apart than in running text each line's letters stand, in
 /// shares of their size: the middle one of its steps from a letter of a word
 /// to the next, where the line lies so level that a step is as long as the
