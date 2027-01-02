@@ -1853,7 +1853,9 @@ impl Projector {
             for other in shorter {
                 let by = geometry::Past::beside(one.ends[0], one.ends[1], other.to);
                 let turn = one.past.widest(by);
-                let near = geometry::Past::meets(one.ends, other.to, by, turn, room);
+                // As far open as it is, for one that closes is no higher.
+                let drawn = one.past.open * turn;
+                let near = geometry::Past::meets(one.ends, other.to, by, drawn, room);
                 let near = match other.here.side == one.here.side {
                     true => near.max(geometry::Past::reaches([one.way, other.way], turn)),
                     false => near,
