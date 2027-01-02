@@ -322,7 +322,8 @@ pub(crate) struct LineState {
     pub(crate) among: [Vec<(f32, Fanned)>; 2],
     /// What the nodes that stand in its straight way ask of it, at the other
     /// ends of the lines it leaves each of its nodes beside (V1-B74.11 on
-    /// #453).
+    /// #453), and what the shorter of those lines do that arch, to nest over
+    /// them (V1-B74.12).
     pub(crate) past: [super::geometry::Past; 2],
     /// Its control points, whether it is straight, and how often it is to
     /// cross the lines beside it, as its geometry stage read them: what its
@@ -405,6 +406,9 @@ pub(crate) struct Fanned {
     /// How much of the room ahead of it it leaves to the path's other end, as
     /// [`shorts`](super::geometry::shorts) says.
     pub(crate) short: f32,
+    /// How long its handles are at least, as times of its way, where it arches
+    /// ([`Arch`](super::geometry::Arch)).
+    pub(crate) reach: f32,
     /// How far the path is alone on its side, and one of marks: `1`, or as
     /// far as those beside it are not drawn. It answers the turn of its other
     /// end as far ([`answer`](super::geometry::answer)).
@@ -453,6 +457,7 @@ impl Default for Fanned {
             hold: 0.0,
             handles: 1.0,
             short: 0.0,
+            reach: 0.0,
             alone: 0.0,
             lean: 0.0,
             worded: 0.0,
@@ -480,6 +485,7 @@ impl Fanned {
             hold: mix(|fan| fan.hold),
             handles: mix(|fan| fan.handles),
             short: mix(|fan| fan.short),
+            reach: mix(|fan| fan.reach),
             alone: mix(|fan| fan.alone),
             lean: mix(|fan| fan.lean),
             worded: mix(|fan| fan.worded),

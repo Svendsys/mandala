@@ -172,27 +172,165 @@ fn test_projection_links_past_steps_of_a_row_nest() {
     }
 }
 
-/// So they do where the steps stand unevenly, each up to five units off the
-/// row and 210 to 300 from the one before.
+/// How far `way` turns toward the hand that it turns the least to, in degrees:
+/// nowhere in one gesture, and by half of an even S.
+fn back(way: &[Vec2]) -> f32 {
+    let turns = way.windows(3).filter_map(|at| {
+        let (a, b) = (at[1] - at[0], at[2] - at[1]);
+        (a.length().min(b.length()) > 0.01).then(|| a.angle_to(b).to_degrees())
+    });
+    let [left, right] = turns.fold([0.0_f32; 2], |[left, right], turn| {
+        [left + turn.max(0.0), right + (-turn).max(0.0)]
+    });
+    left.min(right)
+}
+
+/// Hold the links of `p` to one gesture each, where they arch at least half the
+/// way: nearer a level line they go over into the S of one. None crosses
+/// another.
+fn nest(case: &str, p: &Projected) {
+    let ways: Vec<_> = links(p)
+        .iter()
+        .map(|line| {
+            (
+                way(&line.path),
+                line.past.map(|past| past.open.max(past.over.open)),
+            )
+        })
+        .collect();
+    for (k, (way, [start, end])) in ways.iter().enumerate() {
+        let back = back(way);
+        assert!(start.max(*end) < 0.5 || back <= 3.0, "{case}, {k}: {back} back");
+        for (other, (nearer, _)) in ways[..k].iter().enumerate() {
+            let meet = crosses(&nearer[4..], &way[4..]);
+            assert!(meet.is_empty(), "{case}, {other} and {k}: {meet:?}");
+        }
+    }
+}
+
+/// So they do where the steps stand unevenly, each with its middle up to five
+/// or up to 25 units off the row and 80 to 170 from the one before, as large as
+/// each other or not, and each in one gesture, be it one link, two or three.
 ///
-/// Control: a further link that arches no further than a nearer one
-/// ([`Arch::over`](crate::projection::geometry::Arch::over)).
+/// Controls: a further link that arches no further than a nearer one
+/// ([`Arch::over`](crate::projection::geometry::Arch::over)); and one that goes
+/// further out over it at the end they share only.
 #[test]
 fn test_projection_links_past_steps_of_an_uneven_row_nest() {
     for uneven in 0..40 {
-        let mut x = 0;
-        let places = [0, 1, 2, 3, 4, 5].map(|k| {
-            let at = Vec2::new(x as f32, ((uneven * 7 + k * k * 5) % 11 - 5) as f32);
-            x += 210 + (uneven * 37 + k * 53) % 91;
-            at
-        });
-        let p = row(places, &[3, 4, 6]);
-        let ways: Vec<_> = links(&p).iter().map(|line| way(&line.path)).collect();
-        for (a, b) in [(0, 1), (0, 2), (1, 2)] {
-            let meet = crosses(&ways[a][4..], &ways[b][4..]);
-            assert!(meet.is_empty(), "{places:?}, {a} and {b}: {meet:?}");
+        for unlike in [false, true] {
+            let sizes = [0, 1, 2, 3, 4, 5].map(|k| match unlike {
+                false => STEP,
+                true => {
+                    STEP + Vec2::new(
+                        ((uneven * 31 + k * 47) % 101 - 50) as f32,
+                        ((uneven * 23 + k * 19) % 51 - 10) as f32,
+                    )
+                }
+            });
+            for off in [1.0, 5.0] {
+                let mut x = 0.0;
+                let places = [0, 1, 2, 3, 4, 5].map(|k| {
+                    let middle = off * ((uneven * 7 + k * k * 5) % 11 - 5) as f32;
+                    let size = sizes[k as usize];
+                    let at = Vec2::new(x, middle - 0.5 * size.y);
+                    x += size.x + (80 + (uneven * 37 + k * 53) % 91) as f32;
+                    at
+                });
+                for to in [&[3][..], &[5], &[3, 5], &[3, 4, 6]] {
+                    let p = boxes(&places, &sizes, false, to);
+                    nest(&format!("{places:?}, {sizes:?}, {to:?}"), &p);
+                }
+            }
         }
     }
+}
+
+/// As a step of a row, level or not, is carried up or down through its place,
+/// no link past it moves by more than six units at a time, but where one goes
+/// over to its other half, or changes places with a line beside it at the node
+/// they leave, which are changes at once. So a nest keeps its height whichever
+/// way its links come near each other.
+///
+/// A step of an uneven row goes half as far: further out, a tall arch that
+/// opens over it, steadily, rises by a little more than six units at a time.
+///
+/// Controls: a nest untangled as other lines are (`Lane::nest` in
+/// `projection/geometry.rs`); one that gives way to the level line it goes over
+/// (`untangle_holding` there); a fan that rises as a fountain for what
+/// arches; two arches closer than a nest's step held out as others are
+/// ([`fan`](crate::projection::geometry::fan)).
+#[test]
+fn test_projection_a_nest_moves_by_little_as_a_step_of_it_is_dragged() {
+    let equal = [Vec2::new(140.0, 52.0); 6];
+    let wide = [154.0, 118.0, 163.0, 137.0, 171.0, 92.0];
+    let high = [59.0, 82.0, 43.0, 37.0, 77.0, 53.0];
+    let unlike = [0, 1, 2, 3, 4, 5].map(|k| Vec2::new(wide[k], high[k]));
+    let across = [0.0, 242.0, 479.0, 751.0, 1015.0, 1236.0];
+    let apart = [0.0, 201.0, 427.0, 694.0, 953.0, 1242.0];
+    for (sizes, across, offs, reach) in [
+        (equal, across, [0.0; 6], 48),
+        (equal, across, [0.0, -9.0, 6.0, 11.0, -7.0, 4.0], 24),
+        (equal, across, [0.0, -19.0, 11.0, 23.0, -14.0, 9.0], 24),
+        (equal, across, [0.0, 15.0, -10.0, -18.0, 8.0, -5.0], 24),
+        (unlike, apart, [0.0; 6], 48),
+    ] {
+        let places = [0, 1, 2, 3, 4, 5].map(|k| {
+            let middle = 26.0 + offs[k];
+            Vec2::new(across[k], middle - 0.5 * sizes[k].y)
+        });
+        for to in [&[3, 4][..], &[4, 5, 6]] {
+            for (k, place) in places.iter().enumerate() {
+                let mut p = boxes(&places, &sizes, false, to);
+                let mut was: Option<(Vec<Vec<Vec2>>, _)> = None;
+                for half in -reach..=reach {
+                    let at = *place + Vec2::new(0.0, 0.5 * half as f32);
+                    let op = DocMutation::Node(NodeOp::SetPosition(at));
+                    let step = vec![ident(&p.doc, k as u32 + 1)];
+                    p.apply(request(single(DocKind::Node, op), step, "a step"))
+                        .unwrap();
+                    let now: Vec<_> = links(&p).iter().map(|line| evenly(&way(&line.path))).collect();
+                    let here = (now, order(&p));
+                    let Some(then) = was.replace(here.clone()) else {
+                        continue;
+                    };
+                    let halves = |ways: &[Vec<Vec2>]| ways.iter().map(|way| side(way)).collect::<Vec<_>>();
+                    if halves(&then.0) != halves(&here.0) || then.1 != here.1 {
+                        continue;
+                    }
+                    for (link, (was, now)) in then.0.iter().zip(&here.0).enumerate() {
+                        let by = moved(was, now);
+                        assert!(
+                            by <= 6.0,
+                            "{places:?}, {to:?}, step {k} at {half}: {link} by {by}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The lines that leave the first step for the later ones, from the topmost
+/// down: its links by their place, and the line to the second step last.
+fn order(p: &Projected) -> Vec<usize> {
+    let mut lines = links(p);
+    lines.push(level(p, 2));
+    let down = lines.iter().map(|line| {
+        let way = way(&line.path);
+        (way[1] - way[0]).normalize_or_zero().y
+    });
+    let down: Vec<f32> = down.collect();
+    let mut order: Vec<usize> = (0..down.len()).collect();
+    order.sort_by(|a, b| down[*a].total_cmp(&down[*b]));
+    order
+}
+
+/// Which half `way` lies in, where it lies furthest from straight.
+fn side(way: &[Vec2]) -> bool {
+    let (off, _) = seen(way, Vec2::ZERO);
+    let far = off.into_iter().max_by(|a, b| a.abs().total_cmp(&b.abs()));
+    far.is_some_and(|far| far > 0.0)
 }
 
 /// Apply `op` to step `k`, and hold what is drawn to a reload.
@@ -417,17 +555,21 @@ fn test_projection_an_arch_passes_boxes_of_any_size() {
     }
 }
 
-/// Two links that skip steps do not cross, however unevenly the steps stand:
-/// each of the later five a good half of a box above the first, level with it,
-/// or as far below it, of which every fifth of all the cases is held, and a few
-/// rows that stand further apart.
+/// Two links that skip steps do not cross, and each rises and falls in one
+/// gesture, however unevenly the steps stand: each of the later five a good
+/// half of a box above the first, level with it, or as far below it, of which
+/// every fifth of all the cases is held, and a few rows that stand further
+/// apart.
 ///
 /// Controls: each on the half where it has less to go round, whatever the
 /// shorter one does ([`Past::held`](crate::projection::geometry::Past)); a
 /// further link whose own way is free left as it is
-/// ([`Arch::over`](crate::projection::geometry::Arch::over)); and, in the rows
+/// ([`Arch::over`](crate::projection::geometry::Arch::over)); in the rows
 /// that stand further apart, a shorter link that holds a longer one alike
-/// whether it arches or not, or not at all where it does not.
+/// whether it arches or not, or not at all where it does not; and, for the
+/// one gesture, one that goes further out over a shorter one at the end they
+/// share only, one that goes over to its other half by degrees, and a fan that
+/// holds an arch off a line that barely opens by a whole step.
 #[test]
 fn test_projection_links_past_steps_far_off_a_row_do_not_cross() {
     let pairs = [[3, 4], [3, 5], [3, 6], [4, 5], [4, 6], [5, 6]];
@@ -451,10 +593,7 @@ fn test_projection_links_past_steps_far_off_a_row_do_not_cross() {
             let off = if k == 0 { 0.0 } else { offs[k - 1] };
             Vec2::new(250.0 * k as f32, off)
         });
-        let p = row(places, &to);
-        let ways: Vec<_> = links(&p).iter().map(|line| way(&line.path)).collect();
-        let meet = crosses(&ways[0][4..], &ways[1][4..]);
-        assert!(meet.is_empty(), "{places:?}, {to:?}: {meet:?}");
+        nest(&format!("{places:?}, {to:?}"), &row(places, &to));
     }
 }
 
