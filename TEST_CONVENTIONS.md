@@ -820,11 +820,17 @@ decoders and every regression test compile and run on stable, in every
 | `verbs_structured` | the same, verbs built from choices and held to a reference model's verdict, and span links of drawn schemes at load and at apply | `document::tests::verb_fuzz::check_verbs_structured` |
 | `ipc_frames` | the IPC line reader and protocol-2 frame decoder, any bytes as a connection's lines | `application::app::ipc_fuzz::check_frames` |
 | `ipc_dispatch` | those frames run against a loaded document, with slow-reading subscribers to every event class, virtual time and console effects | `application::app::ipc_fuzz::check_dispatch` |
+| `from_source` | `maptool from-source` (#463): any bytes as a repository's files, read and drawn | `from_source_fuzz::check_source`, in `crates/maptool/src` |
 
 The two `ipc_*` targets are the app's, not baumhard's: their properties
 are in `src/application/app/ipc_fuzz.rs`, their seeds are replayed by
 that module's tests, and since `mandala` is a binary crate each target
 compiles `src/application` itself, under the `fuzzing` cfg.
+`from_source` is maptool's in the same way: its properties and the test
+that replays its seeds are in `crates/maptool/src/from_source_fuzz.rs`.
+It alone is built without that cfg (`--no-cfg-fuzzing`, which
+`scripts/fuzz.sh` passes), because proc-macro2 drops the place of every
+token under it, and the reader quotes the source by those places.
 
 What they hold, in short (each module's docs are the full list):
 
@@ -1010,6 +1016,11 @@ What they hold, in short (each module's docs are the full list):
   naming a header outside RFC 6068's six (ruling D3.3); and a map that
   loads saves
   and reloads to the same bytes.
+- **A drawn repository** (#463). No panic, in the reader, the choice or
+  the composer; two readings give one model, each item after the one
+  that holds it; every text is one line; every word of the model and of
+  the map stands in the source; no map has more nodes than it was given,
+  and every map loads.
 
 **Where their tests live.** A property module is `pub`, in its
 surface's tests tree (`format_fuzz`, `edit_fuzz`, `presentation_fuzz`, `verb_fuzz`,
@@ -1020,7 +1031,8 @@ crate. The tests that hold those properties to account — sweeps, named
 seeds, findings and their controls — are not reused, and live in a
 `#[cfg(test)]` sibling of their module (`format_fuzz_tests`,
 `edit_fuzz_tests`, `presentation_fuzz_tests`, `verb_fuzz_tests`, `flow_fuzz_tests`,
-`glyph_layer_fuzz_tests`, `choices_tests`, `fuzz_seed_tests`). A
+`glyph_layer_fuzz_tests`, `choices_tests`, `fuzz_seed_tests`,
+`from_source_fuzz::tests`). A
 `cfg(test)` tree carries no bench obligation
 (`lib/baumhard/CONVENTIONS.md` §B8), so this is a stated rule, not an
 exemption from the census: a fuzz property's test is a sibling, never a

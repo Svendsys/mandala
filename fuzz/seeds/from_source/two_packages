@@ -1,0 +1,40 @@
+//// Cargo.toml
+[workspace]
+members = ["root", "leaf"]
+[workspace.dependencies]
+root = { path = "root", features = ["deep"] }
+//// root/Cargo.toml
+[package]
+name = "root"
+version = "0.1.0"
+[dependencies]
+leaf = { path = "../leaf" }
+//// root/src/lib.rs
+pub mod dig;
+mod water;
+pub use water::Water;
+pub fn start(count: usize) -> usize { count }
+//// root/src/dig.rs
+use leaf::blade::Blade;
+use super::water::{Water, Flow};
+pub struct Spade { pub water: Water, blade: Blade }
+pub struct Hole(pub u32);
+impl Spade { pub fn dig(&self, hole: &mut Hole) { hole.0 += 1; } }
+//// root/src/water.rs
+pub struct Water { level: f32 }
+pub trait Flow { fn flow(&self); }
+impl Flow for Water { fn flow(&self) {} }
+//// leaf/Cargo.toml
+[package]
+name = "leaf"
+//// leaf/src/lib.rs
+pub mod blade;
+pub enum Shape { Long, Round }
+pub fn shape_of(blade: &blade::Blade) -> Shape { Shape::Long }
+//// leaf/src/blade.rs
+use crate::Shape;
+pub struct Blade { pub shape: Shape, veins: [u8; 4] }
+impl Blade { pub fn cut(self) -> (Self, Self) { unimplemented!() } }
+impl Drop for Blade { fn drop(&mut self) {} }
+//// leaf/src/tests.rs
+pub struct NotRead;

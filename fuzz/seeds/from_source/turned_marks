@@ -1,0 +1,8 @@
+//// Cargo.toml
+[package]
+name = "turned"
+//// src/lib.rs
+pub struct Kept;
+pub fn first() { say("one‮two⁦three‏") }
+//// src/‮bad.rs
+pub struct Lost;

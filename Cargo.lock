@@ -1591,7 +1591,11 @@ name = "maptool"
 version = "0.1.0"
 dependencies = [
  "baumhard",
+ "proc-macro2",
  "regex",
+ "serde_json",
+ "syn 3.0.9",
+ "toml_edit",
  "workspace-hack",
 ]
 
@@ -3852,6 +3856,8 @@ dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
  "half",
+ "hashbrown 0.17.1",
+ "indexmap",
  "libc",
  "linux-raw-sys 0.12.1",
  "log",

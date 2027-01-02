@@ -1,0 +1,5 @@
+pub struct Стебель; pub struct Φύλλο { πλάτος: u8 }
+pub enum Дерево { Ветка }
+pub fn φύλλο(x: &Φύλλο) -> Стебель { /* ‮ */ "‮  \u{202e}"; loop {} }
+//// src/сад/mod.rs
+pub struct InAFolder;

@@ -28,7 +28,8 @@
 //! `apply` changes it the one way a document changes — an
 //! [`EditRequest`](baumhard::document::writer::EditRequest) handed to
 //! [`Document::apply`] — and writes it with [`Document::save_json`] and
-//! [`file::write`].
+//! [`file::write`]. `from-source` reads no map: it draws one from a
+//! checked-out repository's source, and writes it the same way.
 //!
 //! Exit status: `0` when the verb did its work, `1` when it could not (a
 //! map that does not load, no match, a command that failed, a write that
@@ -41,12 +42,15 @@ use std::path::Path;
 
 use baumhard::document::format::file;
 use baumhard::document::ids::Document;
-use baumhard::util::guarded_file::{publish, real_file, shown_path, PublishRefusal};
+use baumhard::util::guarded_file::{check, publish, real_file, shown_path, PublishRefusal, OVERWRITE_HINT};
 use baumhard::util::log::{collapse_home_in, tilde_path};
 use regex::{Regex, RegexBuilder};
 
 mod apply;
 mod export;
+mod from_source;
+#[cfg(test)]
+mod from_source_fuzz;
 mod grep;
 mod map;
 mod show;
@@ -55,9 +59,11 @@ mod verify;
 /// What `maptool --help` prints, and what follows a usage error.
 const USAGE: &str = "\
 Usage: maptool <command> <map.mandala.json> [args...]
+       maptool from-source <directory> -o <map.mandala.json>
 
-Every command reads the map the way the app does; a map the app would
-refuse is refused with the loader's message, naming its JSON path.
+Every command but from-source reads the map the way the app does; a map
+the app would refuse is refused with the loader's message, naming its
+JSON path.
 
 Commands:
   show <map>                    Print the node tree, one line per node,
@@ -153,7 +159,52 @@ Commands:
                                 limit; what it writes on stderr is
                                 passed on. No matching section exits 1,
                                 and so does a command that fails, before
-                                anything is written.";
+                                anything is written.
+  from-source <directory> -o <map> [--nodes <n>] [--overwrite]
+                                Draw the repository checked out at
+                                <directory> as a map, and write it to
+                                <map>. A file that is there already is
+                                refused and left as it is, unless
+                                --overwrite says to replace it. The root
+                                stands in the middle, the repository;
+                                about it its packages (of a repository
+                                that is one package, its modules), about
+                                those their modules, and on the rim its
+                                types and functions. Every line is source:
+                                to a package the `use` or the dependency
+                                that binds it, to a module its `mod` and
+                                the signatures of its functions, to a
+                                type or function its own definition, and
+                                from one type to another the field, the
+                                variant, the bound or the `impl` that
+                                makes the one need the other. One too
+                                short for its way goes on with the next
+                                signature or definition. Each ring is
+                                the names of functions and types. Rust is
+                                the one language read.
+                                The map has at most <n> nodes, from 10
+                                to 130, 120 unless told, spent on what
+                                weighs most: with more, lines would cross
+                                and grow longer than the source they
+                                carry. stdout says how much was
+                                drawn, how much was left out, and which
+                                files were skipped and why. Read are the
+                                files in <directory>, tracked by git or
+                                not; a directory in no git checkout is
+                                refused. Left out are a folder whose name
+                                starts with a dot, one named target or
+                                holding a CACHEDIR.TAG, one below
+                                <directory> with a .git of its own, and
+                                tests, benches, examples, build scripts,
+                                generated and vendored code. A link is
+                                not followed, and a file larger than 2
+                                MiB, one more than 64 folders deep and
+                                one that does not parse are skipped;
+                                more than 128 MiB of source, or more than
+                                1000000 files and folders, is refused.
+                                Nothing of the repository is run, and no
+                                program is run over it, git neither. The
+                                same source gives the same map.";
 
 /// Why a run did not succeed: the exit status and the message for it.
 #[derive(Debug)]
@@ -211,6 +262,7 @@ fn run(args: &[String]) -> Result<String, CliError> {
             Ok(out)
         }
         "export" => export(rest),
+        "from-source" => from_source(rest),
         "verify" => {
             let [map] = positional::<1>("verify", rest, &[])?.0;
             let doc = read(map)?;
@@ -320,6 +372,65 @@ fn export(args: &[String]) -> Result<String, CliError> {
         .map(|_| String::new())
         .map_err(|refusal| failed("export", refusal)),
     }
+}
+
+/// `from-source <directory> -o <map> [--nodes <n>] [--overwrite]`.
+fn from_source(args: &[String]) -> Result<String, CliError> {
+    let usage = |message: String| CliError::Usage(format!("from-source: {message}"));
+    let (mut directory, mut out, mut nodes) = (None, None, from_source::NODES);
+    let mut overwrite = false;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--overwrite" => overwrite = true,
+            "-o" => {
+                out = Some(
+                    args.next()
+                        .ok_or_else(|| usage("-o needs the <map> to write".into()))?,
+                )
+            }
+            "--nodes" => {
+                let range = from_source::MIN_NODES..=from_source::MAX_NODES;
+                let count = args
+                    .next()
+                    .and_then(|count| count.parse().ok())
+                    .filter(|count| range.contains(count));
+                nodes = count.ok_or_else(|| {
+                    usage(format!(
+                        "--nodes needs a number from {} to {}: with more nodes \
+                         lines would cross and grow longer than the source they carry",
+                        range.start(),
+                        range.end()
+                    ))
+                })?;
+            }
+            flag if flag.starts_with('-') => return Err(usage(format!("unknown flag: {flag}"))),
+            _ if directory.is_none() => directory = Some(arg),
+            _ => return Err(usage(format!("one <directory> at a time, found another: {arg}"))),
+        }
+    }
+    let directory =
+        Path::new(directory.ok_or_else(|| usage("expected the <directory> of a checkout".into()))?);
+    let out = out.ok_or_else(|| usage("expected -o <map>, the map to write".into()))?;
+    // Looked at before the work, and again by the writer, which does not
+    // replace a file that came to be there meanwhile.
+    let refused = |refusal: PublishRefusal| {
+        let message = refusal.message();
+        let message = match message.strip_suffix(OVERWRITE_HINT) {
+            Some(exists) => format!("{exists}--overwrite replaces it"),
+            None => message,
+        };
+        CliError::Failed(collapse_home_in(&format!("from-source: {message}")))
+    };
+    let real = file::write_target(out).map_err(CliError::Failed)?;
+    check(&real, overwrite).map_err(refused)?;
+    let (map, account) = from_source::from_source(directory, nodes)
+        .map_err(|why| CliError::Failed(format!("from-source: {}: {why}", tilde_path(directory))))?;
+    publish(&real, overwrite, |out| {
+        out.write_all(map.as_bytes()).map_err(|e| e.to_string())
+    })
+    .map_err(refused)?;
+    Ok(format!("{}: {account}", tilde_path(Path::new(out))))
 }
 
 /// A refusal of the guarded writer as `verb`'s failure, home folded.

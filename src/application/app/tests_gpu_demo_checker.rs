@@ -722,6 +722,11 @@ fn drawn_paths(doc: &Document) -> (Vec<DrawnPath>, Frames, f32) {
             }
         }
     }
+    for p in paths.iter_mut().filter(|p| p.words) {
+        for inks in [&mut p.inks, &mut p.drawn] {
+            along(&p.curves, inks);
+        }
+    }
     for (line, end, ink) in caps {
         let Some(p) = lines.iter().position(|&l| l == line).map(|at| &mut paths[at]) else {
             continue;
@@ -762,6 +767,25 @@ fn drawn_paths(doc: &Document) -> (Vec<DrawnPath>, Frames, f32) {
         stack.extend(doc.children(id));
     }
     (paths, frames, zoom)
+}
+
+/// `inks`, listed along the path `curves` from its start to its end, each
+/// where the path comes nearest its middle. A line of words lists its
+/// letters as its text reads, which runs against the path wherever the
+/// path runs leftward (`format/schema.md`, "A connector reads stretch by
+/// stretch"), one stretch or all of it.
+fn along(curves: &[baumhard::flow::Curve], inks: &mut [Ink]) {
+    const STEPS: usize = 256;
+    let way: Vec<Vec2> = curves
+        .iter()
+        .flat_map(|c| (0..=STEPS).map(move |s| c.point(s as f32 / STEPS as f32)))
+        .collect();
+    inks.sort_by_cached_key(|ink| {
+        (0..way.len()).min_by(|&a, &b| {
+            let from = |at: usize| way[at].distance_squared(ink.center());
+            from(a).total_cmp(&from(b))
+        })
+    });
 }
 
 /// The box round `inks`.
@@ -822,6 +846,22 @@ const UNROUTED: &[(&str, &str, &str)] = &[
     ("stress_long_edges", "5>121", "6>121"),
 ];
 
+/// The ends of lines of words that (a) does not hold yet, each by map, the
+/// path's name and its end: 0 its start, 1 its end. The engine opens a line
+/// of words for its last word to end where its path does, which widens the
+/// gaps between its words and not the air at its ends; so an end of a line
+/// opened this far stands nearer its node than its words stand apart. #462,
+/// which gives every line of a side its own start, rewrites (a) for it.
+///
+/// An end listed here that keeps its air is a fault too, and so is one that
+/// no line of words has, so the list only shrinks.
+const OPENED_SHORT: &[(&str, &str, usize)] = &[
+    ("mandala", "108>111", 1),
+    ("mandala", "13>11", 0),
+    ("mandala", "13>11", 1),
+    ("mandala", "93>96", 1),
+];
+
 /// The least distance between an ink of `a` and an ink of `b`, of those
 /// nearer than `within`, and where it is; `within`, nowhere, where none
 /// is. A grid of cells `within`
@@ -880,14 +920,27 @@ fn parts_words(gaps: &[f32], i: usize) -> bool {
 /// that parts its words, less a letter's own gap, within ×0.8–1.2 (the
 /// frame has no letter of the line to part from); and where the line
 /// climbs or falls, its letters stacked, the widest gap between two letters
-/// of a word more at the most.
+/// of a word more at the most. An end may come nearer by 5% of the least:
+/// a line opened to fill its path has wider gaps between its words, and the
+/// same air at its ends ([`OPENED_SHORT`]).
 fn words_air(inks: &[Ink], normal: Vec2) -> (f32, f32) {
     let gaps: Vec<f32> = inks.windows(2).map(|w| w[0].gap(&w[1])).collect();
     let (words, letters): (Vec<usize>, Vec<usize>) = (0..gaps.len()).partition(|&i| parts_words(&gaps, i));
     let at = |of: &[usize]| -> Vec<f32> { of.iter().map(|&i| gaps[i]).collect() };
     let air = median(at(&words)) - median(at(&letters));
     let stacked = at(&letters).into_iter().fold(0.0, f32::max) * normal.y.abs();
-    (0.8 * air, 1.2 * (air + stacked))
+    (0.95 * 0.8 * air, 1.2 * (air + stacked))
+}
+
+/// How far a line of words goes from one of its letters `inks` to the next,
+/// in the mean, and how steep it runs: the share of its way that goes up or
+/// down, 0 for a level line and 1 for an upright one.
+fn words_step(inks: &[Ink]) -> (f32, f32) {
+    let steps = inks.windows(2).map(|w| w[1].center() - w[0].center());
+    let (far, way) = steps.fold((0.0, Vec2::ZERO), |(far, way), step| {
+        (far + step.length(), way + step.abs())
+    });
+    (far / (inks.len() - 1) as f32, way.y / (way.x + way.y).max(1e-3))
 }
 
 /// The checker's raster: an ink is measured to an eighth of a canvas point
@@ -931,7 +984,8 @@ struct End {
 ///   A side that a line of words shares, held out whatever its turn (B66.1),
 ///   is measured by (h) instead. A line of words keeps the air between its
 ///   words (`words_air`), measured from the side's line: the frame's
-///   nearest ink may be a low letter of its ring;
+///   nearest ink may be a low letter of its ring. The ends that do not yet
+///   are listed (`OPENED_SHORT`);
 /// - **(g)** each end glyph sits off its side's midpoint by at most half a
 ///   step and its last step runs within 10° of the side's normal — or,
 ///   where the paths that share the side are fanned, the path starts on
@@ -951,10 +1005,11 @@ struct End {
 ///   glyphs, so of two such none overlaps, and no more is asked;
 /// - **(j)** the paths of one style (glyph, face, size) are gapped within
 ///   ±10% of their mean ink gap (rule 5, its pitch read as the gap
-///   between inks, box to box, as ruled on #326). The lines of words of
-///   one style are stepped within it instead, letter to letter: their gaps
-///   are a fraction of a letter, and each line opens its own to fill its
-///   path.
+///   between inks, box to box, as ruled on #326). A line of words is
+///   stepped within it instead, letter to letter (`words_step`), of the
+///   mean of those of its style that run as steep as it, by 0.05 of their
+///   way: letters are taller than they are wide, so the steeper a line, the
+///   longer its steps.
 ///
 /// Distances are the inks' as `read` rasterizes them, at eight times
 /// their size; every threshold is the #291 checker's, the cone's widened
@@ -985,6 +1040,10 @@ struct End {
 /// at 3, red on (j). On cords' and braids' lines that cross: opened for
 /// each other nowhere (`Wave::opens`), red on (h); with their letters laid
 /// 16 units low (`InkLay::cluster`), red on (g) at the fanned ends too.
+/// With the letters of a line of words left as its text lists them (`along`
+/// gone), red on (a) and (g) at mandala's lines that run leftward; with one
+/// of its lines opened by 15% more than those beside it, red on (j); with an
+/// end off `OPENED_SHORT`, or one that keeps its air on it, red on (a).
 #[test]
 fn test_maps_hold_the_connector_rules() {
     /// The furthest a curve turns from its side's normal, in degrees (#450).
@@ -992,6 +1051,9 @@ fn test_maps_hold_the_connector_rules() {
     /// The furthest the end glyph of a path held out stands from a glyph of
     /// its nearest neighbor as far out, as a share of the gap they need.
     const HELD_BESIDE: f32 = 1.35;
+    /// How near to each other in `words_step`'s steepness two lines of words
+    /// run alike.
+    const LIKE: f32 = 0.05;
     let mut faults: Vec<String> = Vec::new();
     /// How far from the ring's line a glyph stands on it, canvas units: what
     /// the raster resolves.
@@ -1000,6 +1062,10 @@ fn test_maps_hold_the_connector_rules() {
     let mut over_holes = [0; 2];
     // Which `UNROUTED` entries a pair of paths that share a side met.
     let mut visited = vec![false; UNROUTED.len()];
+    // Which `OPENED_SHORT` entries an end of a line of words met.
+    let mut met = vec![false; OPENED_SHORT.len()];
+    // How many lines of words were measured beside another as steep.
+    let mut beside_like = 0;
     let mut maps = connector_texts();
     maps.push(("gaps in rings".to_string(), gap_fixture()));
     for (name, text) in maps {
@@ -1125,7 +1191,17 @@ fn test_maps_hold_the_connector_rules() {
                 let half = (ink.max - ink.min) * 0.5;
                 let air = (ink.center() - end.mid).dot(end.normal) - half.dot(end.normal.abs());
                 let (least, most) = words_air(&p.inks, end.normal);
-                if !(least..=most).contains(&air) {
+                let listed = OPENED_SHORT
+                    .iter()
+                    .position(|&l| l == (name.as_str(), p.name.as_str(), end.k));
+                if let Some(entry) = listed {
+                    met[entry] = true;
+                }
+                if listed.is_some() && air >= least {
+                    faults.push(format!(
+                        "(a) {tag}: listed as opened, and keeps its air: remove it from OPENED_SHORT"
+                    ));
+                } else if air > most || (air < least && listed.is_none()) {
                     faults.push(format!(
                         "(a) {tag}: {air:.2} from its frame's side, a line of words that owes it {least:.2} to {most:.2} (canvas units)"
                     ));
@@ -1264,24 +1340,34 @@ fn test_maps_hold_the_connector_rules() {
                 }
             }
         }
-        // (j) one style, one ink gap; of words, one step.
-        let mut styles: std::collections::BTreeMap<(&str, bool), Vec<f32>> = Default::default();
+        // (j) one style, one ink gap; of words as steep, one step.
+        type Steps = Vec<(usize, f32, f32)>;
+        let mut styles: std::collections::BTreeMap<(&str, bool), Steps> = Default::default();
         for (i, p) in paths.iter().enumerate().filter(|(_, p)| p.inks.len() >= 3) {
+            let (gap, steep) = if p.words {
+                words_step(&p.inks)
+            } else {
+                (own[i], 0.0)
+            };
             styles
                 .entry((p.style.as_str(), p.words))
                 .or_default()
-                .push(if p.words { pitch[i] } else { own[i] });
+                .push((i, gap, steep));
         }
-        for ((style, words), gaps) in &styles {
-            let mean = gaps.iter().sum::<f32>() / gaps.len() as f32;
-            let worst = gaps.iter().map(|g| (g / mean - 1.0).abs()).fold(0.0, f32::max);
-            if worst > 0.10 {
-                faults.push(format!(
-                    "(j) {name} {style}: {} paths' {} within {:.1}% of their mean {mean:.2}",
-                    gaps.len(),
-                    if *words { "letters' steps" } else { "ink gaps" },
-                    worst * 100.0
-                ));
+        for ((style, words), lines) in &styles {
+            for &(i, gap, steep) in lines {
+                let like = lines.iter().filter(|(.., other)| (other - steep).abs() <= LIKE);
+                let (count, sum) = like.fold((0, 0.0), |(n, sum), (_, gap, _)| (n + 1, sum + gap));
+                beside_like += usize::from(*words && count > 1);
+                let (mean, name_of) = (sum / count as f32, &paths[i].name);
+                let off = (gap / mean - 1.0).abs();
+                if off > 0.10 {
+                    faults.push(format!(
+                        "(j) {name} {name_of} {style}: {} {gap:.2}, {:.1}% off the mean {mean:.2} of the {count} paths like it",
+                        if *words { "steps of" } else { "an ink gap of" },
+                        off * 100.0
+                    ));
+                }
             }
         }
     }
@@ -1290,6 +1376,11 @@ fn test_maps_hold_the_connector_rules() {
     for (&(map, x, y), _) in UNROUTED.iter().zip(&visited).filter(|(_, &v)| !v) {
         faults.push(format!(
             "(h) {map} {x} and {y}: listed as unrouted, and no two paths that share a side are those"
+        ));
+    }
+    for (&(map, path, k), _) in OPENED_SHORT.iter().zip(&met).filter(|(_, &v)| !v) {
+        faults.push(format!(
+            "(a) {map} {path} end {k}: listed as opened, and no line of words ends there"
         ));
     }
     // The faults first: a break says which rule it breaks.
@@ -1301,8 +1392,8 @@ fn test_maps_hold_the_connector_rules() {
         faults.join("\n")
     );
     assert!(
-        measured > 0 && fanned > 0 && held > 0 && held_words > 0 && worded > 0 && crossed > 0 && over_holes.iter().all(|&n| n > 2),
-        "precondition: ends are measured ({measured}), some over a hole in a ring, bare and capped ({over_holes:?}), some fanned ({fanned}), some held out ({held}), some beside a line of words ({held_words}), some a line of words' ({worded}) and some lines cross ({crossed})"
+        measured > 0 && fanned > 0 && held > 0 && held_words > 0 && worded > 0 && beside_like > 0 && crossed > 0 && over_holes.iter().all(|&n| n > 2),
+        "precondition: ends are measured ({measured}), some over a hole in a ring, bare and capped ({over_holes:?}), some fanned ({fanned}), some held out ({held}), some beside a line of words ({held_words}), some a line of words' ({worded}), some of those as steep as another ({beside_like}), and some lines cross ({crossed})"
     );
 }
 

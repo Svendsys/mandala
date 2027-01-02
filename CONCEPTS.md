@@ -3762,6 +3762,17 @@ its real file, which must itself be a `.mandala.json`, and that file
 is replaced atomically through `guarded_file`, re-exported as
 baumhard's `util::guarded_file`) or prints what `-i` would change in
 the file on disk as a diff (`--dry-run`). There is no `convert`: there
-is no older format to convert from. `maptool --help` is the reference.
+is no older format to convert from. `from-source` reads no map: it draws
+one from the repository checked out at a directory, in two halves with a
+plain model of packages, modules, types and functions between them
+(`from_source/model.rs`). A `Reader` knows one language and no maps, and
+Rust is the one there is; the composer knows maps and no language. It
+draws a mandala: packages on an ellipse about the root, modules on a
+second, types and functions on a rim that closes. Every word on such a
+map is in the source, and each of its lines is the piece of it that binds
+the two it joins. The source is data: the tool walks the folder itself, follows no
+link, and parses what it finds, tracked by git or not; nothing of it is
+run, and neither is git, whose configuration in the repository could name
+a command. `maptool --help` is the reference.
 
 ---
