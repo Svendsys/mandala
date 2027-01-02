@@ -307,7 +307,7 @@ fn test_from_source_lines_say_what_binds_two() {
     let mut files = package("seed", "pub(crate) mod inner;\npub mod bark;\nmod root;\n");
     files.push(file(
         "seed/src/inner.rs",
-        "pub struct Leaf { pub stem: std::collections::BTreeMap<String, Box<Stem>> }\npub struct Stem { width: u8 }\nimpl Stem { pub fn grow(&mut self) {} }\n",
+        "pub struct Leaf { pub stem: std::collections::BTreeMap<String, Vec<Box<Stem>>> }\npub struct Stem { width: u8 }\nimpl Stem { pub fn grow(&mut self) {} }\n",
     ));
     files.push(file(
         "seed/src/bark.rs",
@@ -344,7 +344,7 @@ fn test_from_source_lines_say_what_binds_two() {
     assert!(held.contains(&"tool = \"*\""), "no comment is said: {held:?}");
     assert_eq!(
         links.iter().map(|link| link.trim()).collect::<Vec<_>>(),
-        ["stem: std::collections::BTreeMap<String, Box<Stem>>"]
+        ["stem: std::collections::BTreeMap<String, Vec<Box<Stem>>>"]
     );
 }
 
@@ -399,7 +399,7 @@ fn test_from_source_lines_are_cut_to_their_way() {
 /// round, nor in one at its top.
 #[test]
 fn test_from_source_lines_do_not_cross() {
-    for (packages, modules) in [(1, 3), (1, 5), (2, 3), (3, 4), (5, 4)] {
+    for (packages, modules) in [(1, 3), (1, 5), (2, 3), (3, 4), (5, 4), (8, 3)] {
         let dir = checkout(&workspace(packages, modules));
         let (map, _) = from_source(&dir.join("plot"), NODES).unwrap();
         let (document, projector) = projected(&map);

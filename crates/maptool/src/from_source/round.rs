@@ -36,6 +36,8 @@ const ROWS: usize = 5;
 /// of the way its fan leaves by: about where another side of the arm faces
 /// it.
 const ASIDE: f64 = 0.8;
+/// How far ahead a leaf lies at the least for its line not to hook back to it.
+const HOOK: f64 = 0.2;
 
 /// A side of a box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -400,12 +402,14 @@ fn try_lay(root: Pair, petals: &[Petal], grown: f64) -> Option<Vec<LaidPetal>> {
                     let (from, line) = &fan[at];
                     let before = fan[..at].iter().map(|(_, line)| line);
                     let crossed = drawn.iter().chain(before).filter(|other| cross(line, other));
-                    crossed.count() + usize::from(Some(*from) == taken)
+                    let hooks = from == side && ahead(&points[at]) < HOOK;
+                    crossed.count() + usize::from(Some(*from) == taken) + usize::from(hooks)
                 };
                 (0..fan.len()).map(of).sum()
             };
             // None stands aside, or the furthest aside alone, or the two
-            // furthest, and so on: the first by which the fewest lines cross.
+            // furthest, and so on: the first by which the fewest lines cross
+            // or hook back to a leaf that hardly lies ahead of their side.
             let mut asides: Vec<f64> = points.iter().map(ahead).filter(|ahead| *ahead < ASIDE).collect();
             asides.push(-2.0);
             asides.sort_by(f64::total_cmp);
@@ -479,6 +483,16 @@ fn toward(from: &Place, to: Pair) -> Side {
     }
 }
 
+/// One way to lay a line: the sides it leaves and arrives by, the points it
+/// runs through, and how easy it is, the more the better.
+#[derive(Clone, Copy)]
+struct Way {
+    ease: f64,
+    leave: Side,
+    arrive: Side,
+    line: Bow,
+}
+
 /// The lines laid so far from one box, each by the points it runs
 /// through, and the boxes that no line may meet.
 struct Lines<'a> {
@@ -490,23 +504,61 @@ impl Lines<'_> {
     /// Hang `places` from `from`: each by the sides that bend its line the
     /// least, arriving not by the one its own leaves leave by, and clear of
     /// the other boxes and of the lines before it if it can. The line that
-    /// has the straightest way is the first to choose.
+    /// has the straightest way is the first to choose. Where that leaves one
+    /// without a clear way, each line in turn goes first, by each of its
+    /// easiest ways, and the easiest whole is the one taken.
     fn hang(mut self, from: &Place, places: &[(Place, Option<Side>)]) -> Vec<Hung> {
+        const WAYS: usize = 4;
+        let alone: Vec<Vec<Way>> = places.iter().map(|place| self.ways(from, place)).collect();
         let mut order: Vec<usize> = (0..places.len()).collect();
-        let ease = |at: &usize| self.ways(from, &places[*at])[0].0;
-        order.sort_by(|a, b| ease(b).total_cmp(&ease(a)).then(a.cmp(b)));
-        let mut hung = vec![None; places.len()];
-        for at in order {
-            let (_, from, to, line) = self.ways(from, &places[at])[0];
-            self.laid.push(line);
-            let place = places[at].0;
-            hung[at] = Some(Hung { place, from, to });
+        order.sort_by(|a, b| alone[*b][0].ease.total_cmp(&alone[*a][0].ease).then(a.cmp(b)));
+        let (mut best, clear) = self.hang_after(None, &order, from, places);
+        if !clear {
+            for (at, ways) in alone.iter().enumerate() {
+                for way in &ways[..WAYS] {
+                    let (hung, _) = self.hang_after(Some((at, way)), &order, from, places);
+                    if hung.0 > best.0 {
+                        best = hung;
+                    }
+                }
+            }
         }
-        hung.into_iter().flatten().collect()
+        best.1.into_iter().flatten().collect()
+    }
+
+    /// Hang `places` in `order`, but for the `first`, which has its way: how
+    /// easy the whole is, and whether no line meets anything.
+    fn hang_after(
+        &mut self,
+        first: Option<(usize, &Way)>,
+        order: &[usize],
+        from: &Place,
+        places: &[(Place, Option<Side>)],
+    ) -> ((f64, Vec<Option<Hung>>), bool) {
+        let mut hung = vec![None; places.len()];
+        let (mut whole, mut clear) = (0.0, true);
+        self.laid.clear();
+        let rest = order
+            .iter()
+            .filter(|at| first.is_none_or(|(first, _)| first != **at));
+        let rest = rest.map(|at| (*at, None));
+        for (at, way) in first.map(|(at, way)| (at, Some(*way))).into_iter().chain(rest) {
+            let (place, _) = places[at];
+            let way = way.unwrap_or_else(|| self.ways(from, &places[at])[0]);
+            clear &= self.meets(&way.line, &place) == 0.0;
+            whole += way.ease;
+            self.laid.push(way.line);
+            hung[at] = Some(Hung {
+                place,
+                from: way.leave,
+                to: way.arrive,
+            });
+        }
+        ((whole, hung), clear)
     }
 
     /// Every way from `from` to a place, the easiest first.
-    fn ways(&self, from: &Place, (to, taken): &(Place, Option<Side>)) -> Vec<(f64, Side, Side, Bow)> {
+    fn ways(&self, from: &Place, (to, taken): &(Place, Option<Side>)) -> Vec<Way> {
         const ALL: [Side; 4] = [Side::Right, Side::Left, Side::Top, Side::Bottom];
         let mut ways = Vec::new();
         for leave in ALL {
@@ -518,16 +570,22 @@ impl Lines<'_> {
                 let leaves = (across * out.0 + down * out.1) / long;
                 let arrives = -(across * back.0 + down * back.1) / long;
                 let line = line((a, out), (b, back));
-                let ease = leaves.min(arrives) + 0.2 * (leaves + arrives) - 2.0 * self.meets(&line, to);
-                ways.push((ease, leave, arrive, line));
+                let ease = leaves.min(arrives) + 0.2 * (leaves + arrives) - self.meets(&line, to);
+                ways.push(Way {
+                    ease,
+                    leave,
+                    arrive,
+                    line,
+                });
             }
         }
-        ways.sort_by(|a, b| b.0.total_cmp(&a.0));
+        ways.sort_by(|a, b| b.ease.total_cmp(&a.ease));
         ways
     }
 
-    /// Whether `line` to the box `to` meets another box, which counts
-    /// double, or runs along another line once both have parted.
+    /// What `line` to the box `to` meets: another box, which weighs the
+    /// most, another line that it crosses, or one that it runs along once
+    /// both have parted, which weighs more the longer it does.
     fn meets(&self, line: &Bow, to: &Place) -> f64 {
         let here = |point: &Pair| Place {
             middle: *point,
@@ -537,13 +595,26 @@ impl Lines<'_> {
         let boxed = line[1..20]
             .iter()
             .any(|point| others().any(|other| here(point).near(other, 0.0)));
-        let far = &line[8..];
-        let lined = far.iter().any(|point| {
-            let laid = self.laid.iter().flat_map(|laid| &laid[8..]);
-            laid.into_iter().any(|other| here(point).near(&here(other), 20.0))
+        let far = line[8..].iter().filter(|point| {
+            let laid = self.laid.iter().flat_map(|laid| laid[8..].windows(2));
+            laid.into_iter().any(|step| off(**point, step) < CLOSE)
         });
-        f64::from(u8::from(boxed)) * 2.0 + f64::from(u8::from(lined))
+        let crossed = self.laid.iter().any(|laid| cross(line, laid));
+        let weight = |met: bool, weight: f64| f64::from(u8::from(met)) * weight;
+        weight(boxed, 4.0) + weight(crossed, 2.0) + 0.3 * far.count() as f64
     }
+}
+
+/// How near two lines are that run along each other.
+const CLOSE: f64 = 55.0;
+
+/// How far a point is from a step of a line.
+fn off(point: Pair, step: &[Pair]) -> f64 {
+    let (a, b) = (step[0], step[1]);
+    let way = (b.0 - a.0, b.1 - a.1);
+    let along = (point.0 - a.0) * way.0 + (point.1 - a.1) * way.1;
+    let share = (along / (way.0 * way.0 + way.1 * way.1).max(1.0)).clamp(0.0, 1.0);
+    (point.0 - a.0 - share * way.0).hypot(point.1 - a.1 - share * way.1)
 }
 
 /// Whether two lines cross, but for where both leave one place.
@@ -562,12 +633,25 @@ fn cross(one: &Bow, other: &Bow) -> bool {
 /// A line by points along it.
 type Bow = [Pair; 21];
 
-/// Points along the line from one place to another that leaves and arrives
-/// square to their sides, each a point and the way out of it.
+/// How far from square to its side a line of a fan leaves toward its end: no
+/// further than the way there.
+const SPLAY: f64 = 40.0 * std::f64::consts::PI / 180.0;
+
+/// Points along the line from one place to another, each a point and the way
+/// out of it, near to how the map draws it: it leaves turned to where it goes,
+/// as one of a fan, and arrives square to the side, and each end holds its way
+/// for about half of how far the other lies ahead of it.
 fn line((a, out): (Pair, Pair), (b, back): (Pair, Pair)) -> Bow {
-    let reach = 0.5523 * (b.0 - a.0).hypot(b.1 - a.1).max(1.0);
-    let c = (a.0 + out.0 * reach, a.1 + out.1 * reach);
-    let d = (b.0 + back.0 * reach, b.1 + back.1 * reach);
+    let way = (b.0 - a.0, b.1 - a.1);
+    let handle = |from: Pair, out: Pair, way: Pair, splay: f64| {
+        let off = (out.0 * way.1 - out.1 * way.0).atan2(out.0 * way.0 + out.1 * way.1);
+        let (sin, cos) = off.clamp(-splay, splay).sin_cos();
+        let out = (out.0 * cos - out.1 * sin, out.0 * sin + out.1 * cos);
+        let ahead = (out.0 * way.0 + out.1 * way.1).abs();
+        let reach = 0.5523 * ahead.max(way.0.hypot(way.1) / 3.0);
+        (from.0 + out.0 * reach, from.1 + out.1 * reach)
+    };
+    let (c, d) = (handle(a, out, way, SPLAY), handle(b, back, (-way.0, -way.1), 0.0));
     std::array::from_fn(|at| {
         let t = at as f64 / 20.0;
         let u = 1.0 - t;
@@ -620,5 +704,82 @@ impl Names {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bow(from: &Place, to: &Hung) -> Bow {
+        let end = |place: &Place, side: Side| (place.at(side), side.out());
+        line(end(from, to.from), end(&to.place, to.to))
+    }
+
+    /// The lines from one box to those about it each go their own way: none
+    /// crosses another or runs along it. The first stand as the modules of a
+    /// large package do; of the second, each line's own easiest way is not
+    /// the easiest for all.
+    #[test]
+    fn test_hang_keeps_lines_apart() {
+        let large = [
+            (-344.0, 1945.0, 210.0),
+            (-946.0, 1434.0, 250.0),
+            (-1256.0, 1015.0, 256.0),
+            (-1456.0, 566.0, 210.0),
+            (-1548.0, 1.0, 210.0),
+            (-1408.0, -754.0, 287.0),
+            (-946.0, -1484.0, 273.0),
+            (-269.0, -2043.0, 210.0),
+        ];
+        let close = [
+            (1160.0, 210.0, 240.0),
+            (1100.0, 620.0, 240.0),
+            (720.0, 930.0, 240.0),
+            (210.0, 1240.0, 240.0),
+            (-590.0, 830.0, 240.0),
+            (-710.0, 490.0, 240.0),
+            (-640.0, 290.0, 240.0),
+        ];
+        for (about, wide, leaves) in [(&large[..], 472.0, Some(Side::Left)), (&close[..], 400.0, None)] {
+            let from = Place {
+                middle: (0.0, 0.0),
+                size: (wide, 210.0),
+            };
+            let taken = |to: Pair| leaves.unwrap_or_else(|| toward(&from, to));
+            let place = |(across, down, wide): &(f64, f64, f64)| Place {
+                middle: (*across, *down),
+                size: (*wide, 140.0),
+            };
+            let places: Vec<(Place, Option<Side>)> = (about.iter().map(place))
+                .map(|place| (place, Some(taken(place.middle))))
+                .collect();
+            let others: Vec<Place> = (places.iter().map(|(place, _)| *place)).chain([from]).collect();
+            let lines = Lines {
+                others: &others,
+                laid: Vec::new(),
+            };
+            let drawn: Vec<Bow> = (lines.hang(&from, &places).iter().map(|to| bow(&from, to))).collect();
+            assert_eq!(drawn.len(), about.len());
+            for (at, one) in drawn.iter().enumerate() {
+                for (before, other) in drawn[..at].iter().enumerate() {
+                    let beside = |point: &&Pair| other[8..].windows(2).any(|step| off(**point, step) < CLOSE);
+                    let along = one[8..].iter().filter(beside).count();
+                    assert!(!cross(one, other) && along == 0, "{before} and {at}: {along}");
+                }
+            }
+        }
+    }
+
+    /// A line leaves turned to where it goes, but by no more than the map
+    /// turns one of a fan, and arrives square to the side it arrives by.
+    #[test]
+    fn test_line_leaves_turned_and_arrives_square() {
+        for (down, turned) in [(500.0, 26.6), (1500.0, 40.0)] {
+            let line = line(((0.0, 0.0), (1.0, 0.0)), ((1000.0, down), (-1.0, 0.0)));
+            let way = |a: Pair, b: Pair| (b.1 - a.1).atan2(b.0 - a.0).to_degrees();
+            assert!((way(line[0], line[1]) - turned).abs() < 5.0, "{:?}", line[1]);
+            assert!(way(line[19], line[20]).abs() < 8.0, "{:?}", line[19]);
+        }
     }
 }
