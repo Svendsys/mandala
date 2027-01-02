@@ -43,7 +43,7 @@
       "reach": "self",
       "target": "node",
       "handler": "cascade",
-      "animate": { "ms": 400, "easing": "ease_in_out" }
+      "animate": { "ms": 400, "easing": "ease_in_out", "snap": "start" }
     }
   ]
 }

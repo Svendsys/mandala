@@ -1704,7 +1704,9 @@ on the console. "Persistent", "Toggle" and `target_scope` are gone.
   express (radial and cascade layouts). A handler is
   `fn(&Document, &Anchors) -> DocMutatorTree`: it **reads** the
   document and **returns a mutator**. It never writes. That is what
-  gives every handler undo, animation and IPC events for free.
+  gives every handler undo, animation and IPC events for free. A
+  cascade also sets both ends of the parent-to-child lines it lays to
+  `auto` (ruling V1-B74.13, #453).
 - **Animated edits** run as a transaction (§9): apply once to learn
   the journal's before/after values, then stage the interpolation at
   each frame (§4.6), then commit — one history entry, identical to

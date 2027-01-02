@@ -12,15 +12,21 @@ use rustc_hash::FxHashMap;
 use serde_json::{json, Value};
 
 use crate::arena::NodeId;
-use crate::document::element::DocKind;
+use crate::document::edit::{parse_edits, EditDef};
+use crate::document::element::{DocElement, DocKind};
 use crate::document::format::load;
 use crate::document::ids::Document;
 use crate::document::tests::format_support::node as element;
 use crate::document::tests::writer_support::saved;
+use crate::document::values::Anchor;
+use crate::document::writer::transaction::TransactionKind::Animated;
+use crate::document::writer::ChangeSource;
 use crate::edit_handlers::{
-    line_drop, CLEAR_STEP, FAMILY_GAP, FAMILY_RING_GAP, LINE_CHANNEL, PLAIN_ROW, REACHED, RING_GAP, ROW_GAP,
-    SIBLING_GAP,
+    line_drop, registry, CLEAR_STEP, FAMILY_GAP, FAMILY_RING_GAP, LINE_CHANNEL, PLAIN_ROW, REACHED, RING_GAP,
+    ROW_GAP, SIBLING_GAP,
 };
+use crate::engine::anchor::Anchors;
+use crate::engine::interpolate::Snap;
 use crate::flow::{Curve, Rect, ShapedBox};
 use crate::projection::tests::hide_tests::left_out;
 use crate::projection::tests::layout_tests::{asked, drawn, lay, sized, stars, verses, Given};
@@ -481,4 +487,163 @@ fn test_a_cascades_work_grows_with_its_nodes() {
         assert!(reached <= 24 * NODES as usize, "{name}: {reached} steps");
         assert!(asked < 2 * NODES as usize, "{name}: {asked} questions");
     }
+}
+
+/// Node 1 over 2 and 3, 5 under 3, and a hidden 4; another tree, 11 under
+/// 10, and a link from 2 to 10. The lines give sides, all but 5's.
+fn sided_map() -> Value {
+    let line = |from: &str, to: &str| json!({"connector": {"anchors": [from, to]}});
+    let mut two = line("bottom", "left");
+    two["connector"]["color"] = json!("#ff0000");
+    two["connector"]["control_points"] = json!([[12.0, -7.0]]);
+    two["connector"]["crossings"] = json!(2);
+    two["links"] = json!([{"to": 10, "anchors": ["top", "bottom"]}]);
+    let mut hidden = line("left", "right");
+    hidden["hidden"] = json!(true);
+    let made =
+        |i: u32, parent: Option<u32>, at: [f32; 2], more: Value| sized(i, parent, at, [120.0, 48.0], more);
+    json!({ "nodes": [
+        made(1, None, [0.0, 0.0], json!({})),
+        made(2, Some(1), [600.0, 0.0], two),
+        made(3, Some(1), [-600.0, 0.0], line("auto", "top")),
+        made(5, Some(3), [-900.0, 0.0], json!({})),
+        made(4, Some(1), [0.0, -600.0], hidden),
+        made(10, None, [3000.0, 0.0], json!({})),
+        made(11, Some(10), [3000.0, 300.0], line("right", "left")),
+    ]})
+}
+
+/// The line from node `i` to its parent, or its first link.
+fn line_of(doc: &Document, i: u32, kind: DocKind) -> DocElement {
+    let line = kid(doc, ident(doc, i), kind);
+    doc.get(line).expect("the line").clone()
+}
+
+/// The two sides `line` is given.
+fn sides(line: &DocElement) -> (Anchor, Anchor) {
+    line.as_path().expect("a path").anchors
+}
+
+/// The bundled `cascade`.
+fn bundled_cascade() -> EditDef {
+    parse_edits(include_str!("../../../../../assets/edits.json"))
+        .expect("the bundled edits read")
+        .into_iter()
+        .find(|def| def.id.as_str() == "cascade")
+        .expect("a cascade")
+}
+
+/// **A cascade frees the sides of the lines it lays, and of no other**
+/// (V1-B74.13 on #453): both ends, in the cascade's own entry, so one undo
+/// gives the map back as it was; the projection kept up to date draws what
+/// a full one draws.
+///
+/// Controls: with no walk for the lines, their sides stay; with the walk
+/// over every line of the map, the hidden node's, the other tree's and the
+/// link's are lost.
+#[test]
+fn test_a_cascade_frees_the_sides_of_the_lines_it_lays() {
+    let _faces = any_face();
+    let mut p = Projected::new(load_map(sided_map()));
+    let text = saved(&p.doc);
+    let of = |p: &Projected, i| line_of(&p.doc, i, DocKind::Connector);
+    let before: Vec<DocElement> = [2, 4, 11].map(|i| of(&p, i)).to_vec();
+    let link = line_of(&p.doc, 2, DocKind::Link);
+    let free = (Anchor::Auto, Anchor::Auto);
+
+    lay(&mut p, "cascade", 1, false);
+    for i in [2, 3, 5] {
+        assert_eq!(sides(&of(&p, i)), free, "the line of {i}");
+    }
+    let mut want = before[0].clone();
+    match &mut want {
+        DocElement::Connector(line) => line.path.anchors = free,
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(of(&p, 2), want, "nothing else of the line changes");
+    assert_eq!(of(&p, 4), before[1], "a node not laid");
+    assert_eq!(of(&p, 11), before[2], "another tree");
+    assert_eq!(line_of(&p.doc, 2, DocKind::Link), link, "a link");
+    p.check().unwrap();
+    let after = saved(&p.doc);
+
+    p.doc.undo();
+    p.sync_and_discard();
+    assert_eq!(saved(&p.doc), text, "one undo");
+    p.check().unwrap();
+    p.doc.redo();
+    p.sync_and_discard();
+    assert_eq!(saved(&p.doc), after, "redone");
+    p.check().unwrap();
+}
+
+/// **A line that is `auto` already is not written**: the cascade's walks
+/// name only the lines that give a side, and there is no such walk where
+/// none does.
+///
+/// Control: with every laid line named, the walk names 5's too, and one
+/// stands after a first cascade.
+#[test]
+fn test_a_cascade_writes_only_the_lines_that_give_a_side() {
+    let _faces = any_face();
+    let mut p = Projected::new(load_map(sided_map()));
+    let lines = |p: &Projected| {
+        let at = [ident(&p.doc, 1)];
+        let walks = bundled_cascade()
+            .walks(&p.doc, &p.projector, &registry(), &at)
+            .expect("it lays");
+        let connector = |id: &NodeId| p.doc.get(*id).is_some_and(|e| e.kind() == DocKind::Connector);
+        let mut lines = Vec::new();
+        for walk in walks {
+            let Anchors::Nodes(at) = walk.anchors else { panic!("a walk at nodes") };
+            lines.extend(at.into_iter().filter(connector));
+        }
+        lines
+    };
+    let line = |p: &Projected, i| kid(&p.doc, ident(&p.doc, i), DocKind::Connector);
+    assert_eq!(lines(&p), [line(&p, 2), line(&p, 3)]);
+    lay(&mut p, "cascade", 1, false);
+    assert_eq!(lines(&p), []);
+}
+
+/// **An animated cascade swings its lines round as the nodes go**: the
+/// bundled edit frees the sides from its first frame on; a save in the
+/// middle gives the map as it was, and an undo there leaves it so.
+///
+/// Control: with `"snap": "start"` taken from the bundled edit, the sides
+/// stand in the middle as before.
+#[test]
+fn test_an_animated_cascade_frees_the_sides_from_its_start() {
+    let _faces = any_face();
+    let def = bundled_cascade();
+    let snap = def.animate.expect("it animates").snap;
+    assert_eq!(snap, Snap::Start);
+    let mut p = Projected::new(load_map(sided_map()));
+    let text = saved(&p.doc);
+    let start = element(&p.doc, 2).1.position;
+    let request = def
+        .request(&p.doc, &p.projector, &registry(), &[ident(&p.doc, 1)])
+        .expect("it lays");
+    let tx = p.doc.begin(ChangeSource::Action, Animated).expect("it begins");
+    p.doc.stage(&tx, request).expect("it stages");
+    p.doc.stage_progress(&tx, 0.5, snap).expect("half way");
+    p.sync_and_discard();
+    let half = element(&p.doc, 2).1.position;
+    assert_ne!(half, start, "the node is on its way");
+    let line = line_of(&p.doc, 2, DocKind::Connector);
+    assert_eq!(sides(&line), (Anchor::Auto, Anchor::Auto), "half way");
+    p.check().unwrap();
+    assert_eq!(p.doc.save_json().expect("it saves"), text, "a save half way");
+    assert_eq!(element(&p.doc, 2).1.position, half, "and it goes on");
+
+    p.doc.undo();
+    p.sync_and_discard();
+    assert_eq!(saved(&p.doc), text, "undone half way");
+    p.check().unwrap();
+    p.doc.redo();
+    p.sync_and_discard();
+    let line = line_of(&p.doc, 2, DocKind::Connector);
+    assert_eq!(sides(&line), (Anchor::Auto, Anchor::Auto), "redone");
+    assert_ne!(element(&p.doc, 2).1.position, half, "redone to its end");
+    p.check().unwrap();
 }

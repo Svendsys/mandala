@@ -299,6 +299,10 @@ across all of them; then the node stays where it belongs.
   along its own ray, by those distances, until it is clear of drawn
   nodes, placed petals, its parent's connector and what the run keeps.
 - A cascade lays out the whole tree below its node as a family tree.
+  It also sets both ends of every line it lays, parent to child, to
+  `auto`, in the same change and the same undo: a side chosen for
+  another arrangement would send its line round about. Links, and the
+  lines of nodes it does not lay, keep their sides.
   Every family stands centered under its own parent, and the nodes of one
   generation, families in the order of their parents, have the tops of
   what they draw, rings included, on one line. Siblings are 40 units
@@ -372,7 +376,9 @@ every field's value before and after, then each frame writes the eased
 progress — numbers, positions, sizes and literal colors blend; every
 other field, and the structure, stands on the side `snap` picks — and
 at the end it commits as **one** history entry, identical to the
-instant edit's. The app's clock drives it, so under a virtual clock
+instant edit's. The bundled cascade sets `snap` to `start`, so its
+lines are on `auto` from the first frame and swing round as the nodes
+move. The app's clock drives it, so under a virtual clock
 (`--headless`, `clock.step`) a step lands it on exact instants.
 
 - Another change while it runs — another edit, an action, a console
