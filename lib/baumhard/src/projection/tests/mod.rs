@@ -3,6 +3,9 @@
 //! The projection's tests: the oracle, the dependency kinds, reshaping
 //! against re-placing, hit testing, depth, and the bench bodies.
 
+/// Lines that arch past the nodes in their way (#453).
+#[cfg(test)]
+mod arch_tests;
 /// A band opens for its caps (#386).
 #[cfg(test)]
 mod band_cap_tests;
@@ -28,6 +31,9 @@ mod dependency_tests;
 /// The oracle's comparison, and its controls.
 #[cfg(test)]
 mod equivalent_tests;
+/// Lines that fade in beside others (#453).
+#[cfg(test)]
+mod fade_tests;
 /// Far lines: drawn at their two ends alone (#316, #427).
 #[cfg(test)]
 mod far_line_tests;

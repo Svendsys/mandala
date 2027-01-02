@@ -828,24 +828,6 @@ fn side_of(reach: &Ink, point: Vec2) -> (Vec2, Vec2) {
     .unwrap_or((c, -Vec2::Y))
 }
 
-/// The pairs of paths that share a side which (h) does not hold yet, each
-/// by map and the two paths' names, and why (#326, put to the owner): no
-/// curve from the shared point keeps them apart without routing round a
-/// node, which #296 does not do.
-///
-/// - **On the way.** One path's far end lies on the other's way: its
-///   node sits between the junction and the other's node, its end on the
-///   line the other must cross, so the other meets it however it curves.
-///
-/// A pair listed here that keeps clear is a fault too, and so is one that
-/// no two paths sharing a side are, so the list only shrinks.
-const UNROUTED: &[(&str, &str, &str)] = &[
-    ("stress_long_edges", "5>120", "5>119"),
-    ("stress_long_edges", "5>121", "5>119"),
-    ("stress_long_edges", "5>121", "5>120"),
-    ("stress_long_edges", "5>121", "6>121"),
-];
-
 /// The ends of lines of words that (a) does not hold yet, each by map, the
 /// path's name and its end: 0 its start, 1 its end. The engine opens a line
 /// of words for its last word to end where its path does, which widens the
@@ -855,12 +837,7 @@ const UNROUTED: &[(&str, &str, &str)] = &[
 ///
 /// An end listed here that keeps its air is a fault too, and so is one that
 /// no line of words has, so the list only shrinks.
-const OPENED_SHORT: &[(&str, &str, usize)] = &[
-    ("mandala", "108>111", 1),
-    ("mandala", "13>11", 0),
-    ("mandala", "13>11", 1),
-    ("mandala", "93>96", 1),
-];
+const OPENED_SHORT: &[(&str, &str, usize)] = &[("mandala", "108>111", 1), ("mandala", "93>96", 1)];
 
 /// The least distance between an ink of `a` and an ink of `b`, of those
 /// nearer than `within`, and where it is; `within`, nowhere, where none
@@ -1060,8 +1037,6 @@ fn test_maps_hold_the_connector_rules() {
     const ON_LINE: f32 = 0.25;
     let (mut measured, mut fanned, mut held, mut held_words, mut worded, mut crossed) = (0, 0, 0, 0, 0, 0);
     let mut over_holes = [0; 2];
-    // Which `UNROUTED` entries a pair of paths that share a side met.
-    let mut visited = vec![false; UNROUTED.len()];
     // Which `OPENED_SHORT` entries an end of a line of words met.
     let mut met = vec![false; OPENED_SHORT.len()];
     // How many lines of words were measured beside another as steep.
@@ -1316,19 +1291,7 @@ fn test_maps_hold_the_connector_rules() {
                         }
                         continue;
                     }
-                    let listed = UNROUTED.iter().position(|&(map, x, y)| {
-                        map == name && ((x == pa.name && y == pb.name) || (x == pb.name && y == pa.name))
-                    });
-                    if let Some(entry) = listed {
-                        visited[entry] = true;
-                    }
-                    let listed = listed.is_some();
-                    if listed && nearest >= 0.8 * gap {
-                        faults.push(format!(
-                            "(h) {name} {} and {}: listed as unrouted, and keep clear: remove them from UNROUTED",
-                            pa.name, pb.name
-                        ));
-                    } else if !listed && nearest < 0.8 * gap {
+                    if nearest < 0.8 * gap {
                         faults.push(format!(
                             "(h) {name} {} and {}: their glyphs {nearest:.2} apart at {:.0?}, ×{:.2} their own gap {gap:.2} (canvas units)",
                             pa.name,
@@ -1370,13 +1333,6 @@ fn test_maps_hold_the_connector_rules() {
                 }
             }
         }
-    }
-    // An entry no two paths that share a side met — the map renumbered,
-    // a path moved to another side — is checked by nothing.
-    for (&(map, x, y), _) in UNROUTED.iter().zip(&visited).filter(|(_, &v)| !v) {
-        faults.push(format!(
-            "(h) {map} {x} and {y}: listed as unrouted, and no two paths that share a side are those"
-        ));
     }
     for (&(map, path, k), _) in OPENED_SHORT.iter().zip(&met).filter(|(_, &v)| !v) {
         faults.push(format!(

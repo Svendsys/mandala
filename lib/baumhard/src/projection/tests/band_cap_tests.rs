@@ -133,7 +133,7 @@ fn most(off: &[(f32, f32)], keep: impl Fn(f32) -> bool) -> f32 {
 
 /// How sharply `way` turns at the most, in radians per unit of its length,
 /// over steps of `STEP` units.
-fn sharpest(way: &[Vec2]) -> f32 {
+pub(super) fn sharpest(way: &[Vec2]) -> f32 {
     const STEP: f32 = 6.0;
     let mut points = vec![way[0]];
     for at in way {
@@ -149,13 +149,13 @@ fn sharpest(way: &[Vec2]) -> f32 {
 }
 
 /// The inks of every glyph of a line, its caps last.
-fn glyphs(p: &Projected, id: NodeId) -> Vec<Rect> {
+pub(super) fn glyphs(p: &Projected, id: NodeId) -> Vec<Rect> {
     let flow = |slot: usize| state(p, id).flows[slot].placed.as_ref();
     (0..3).filter_map(flow).flat_map(inks).collect()
 }
 
 /// The ink of the cap that the line `id` has at node `end`, if it has one.
-fn cap(p: &Projected, (id, onward): (NodeId, bool), end: usize) -> Option<Rect> {
+pub(super) fn cap(p: &Projected, (id, onward): (NodeId, bool), end: usize) -> Option<Rect> {
     let slot = if (end == 0) == onward { 1 } else { 2 };
     let placed = state(p, id).flows[slot].placed.as_ref()?;
     inks(placed).first().copied()

@@ -375,6 +375,10 @@ presentation:
 
 `begin` conceals every channel-1 node; each `next-*` stops the
 presentation on one node, which plays its `return`: shown at once, its
-opacity rising from 0 to 1 over 400 ms. The saved map always shows every
-node. `src/application/app/dispatch/families/fixtures/reveal.mandala.json`
+opacity rising from 0 to 1 over 400 ms. Without the `set_hidden` the nodes
+are as unseen and keep their place, so that no line beside them turns to
+another side as one is shown
+([`presentations.md`](./presentations.md#the-sequential-reveal)). The saved
+map always shows every node.
+`src/application/app/dispatch/families/fixtures/reveal.mandala.json`
 is this map, with three steps.

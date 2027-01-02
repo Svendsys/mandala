@@ -14,6 +14,8 @@ use crate::document::resolve::{CarriedBinding, ResolvedText};
 use crate::document::values::{Align, Anchor, Shape, ZoomWindow};
 use crate::flow::{Curve, EndAir, Outline, PlacedRun, Reading, Rect, ShapedBox, ShapedRun, TrailEnd};
 use crate::gfx_structs::run::GlyphRunData;
+use crate::projection::fade::mixed;
+use crate::projection::geometry::Opening;
 use crate::projection::layers::Layer;
 use crate::projection::voice::Cover;
 
@@ -326,6 +328,15 @@ pub(crate) struct LineState {
     /// How each end leaves its junction, as the junction was last fanned
     /// (#296).
     pub(crate) fans: [Fanned; 2],
+    /// What `fans` mixes, for each end that leaves beside lines of another
+    /// opacity (#453): how it leaves among those at least as opaque as each
+    /// number, from the highest down. None of an end among lines as opaque.
+    pub(crate) among: [Vec<(f32, Fanned)>; 2],
+    /// What the nodes that stand in its straight way ask of it, at the other
+    /// ends of the lines it leaves each of its nodes beside (V1-B74.11 on
+    /// #453), and what the shorter of those lines do that arch, to nest over
+    /// them (V1-B74.12).
+    pub(crate) past: [super::geometry::Past; 2],
     /// Its control points, whether it is straight, and how often it is to
     /// cross the lines beside it, as its geometry stage read them: what its
     /// junctions are untangled by.
@@ -370,6 +381,8 @@ pub(crate) struct Tag {
     /// middle it runs ([`Banded::aside`]).
     pub(crate) at: usize,
     pub(crate) aside: [f32; 2],
+    /// How opaque the line is drawn: it parts the labels beside its own as far.
+    pub(crate) opacity: f32,
     /// Its box.
     pub(crate) size: Vec2,
     /// How far beside its line it stands, positive as `aside` is, where the
@@ -389,7 +402,9 @@ pub(crate) struct Lean {
 }
 
 /// How one end of a path leaves its junction (#296), as the junction's
-/// fan and [`untangle`](super::geometry::untangle) set it.
+/// fan and [`untangle`](super::geometry::untangle) set it: where the paths
+/// there are not all as opaque, mixed of what it is among those of each
+/// opacity ([`Levels`](super::fade::Levels)).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Fanned {
     /// The turn from the side's normal.
@@ -406,9 +421,19 @@ pub(crate) struct Fanned {
     /// How much of the room ahead of it it leaves to the path's other end, as
     /// [`shorts`](super::geometry::shorts) says.
     pub(crate) short: f32,
-    /// Whether a line of words leaves the junction, this path or another:
-    /// what is not laid as whole glyphs is then held out as they are (#431).
-    pub(crate) worded: bool,
+    /// How long its handles are at least, as times of its way, where it arches
+    /// ([`Arch`](super::geometry::Arch)).
+    pub(crate) reach: f32,
+    /// How far the path is alone on its side, and one of marks: `1`, or as
+    /// far as those beside it are not drawn. It answers the turn of its other
+    /// end as far ([`answer`](super::geometry::answer)).
+    pub(crate) alone: f32,
+    /// What of `turn` is from as far as it is alone.
+    pub(crate) lean: f32,
+    /// How far a line of words leaves the junction, this path or another:
+    /// `1` beside one drawn whole, `0` beside none. What is not laid as whole
+    /// glyphs is held out as they are as far (#431).
+    pub(crate) worded: f32,
     /// Its place among the lines between the same two sides, where there
     /// are more than it (#438).
     pub(crate) band: Option<Banded>,
@@ -420,9 +445,13 @@ pub(crate) struct Fanned {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Banded {
     /// How far beside the middle it runs, positive to the right of the way
-    /// from the node of the lower id to the other, seen on the screen: with
+    /// from the node of the lower ident to the other, seen on the screen: with
     /// the least air between the band's lines, and with all of it.
     pub(crate) aside: [f32; 2],
+    /// How far there is a band: `1`, or as far as the lines beside it are
+    /// drawn. As far its middle is the band's, and the line's own way alone
+    /// for the rest.
+    pub(crate) share: f32,
     /// What the other paths at this end's node leave the band
     /// ([`band_room`](super::geometry::band_room)); the line keeps to the smaller
     /// of its two ends'.
@@ -431,12 +460,15 @@ pub(crate) struct Banded {
     /// how far it runs straight.
     pub(crate) turn: f32,
     pub(crate) lead: f32,
+    /// How far the band arches as one past a node in its way
+    /// ([`Arch`](super::geometry::Arch)).
+    pub(crate) arches: f32,
     /// How it winds about the middle, where the band's lines cross (#443):
     /// it runs side by side with them otherwise.
     pub(crate) weave: Option<super::geometry::Weave>,
     /// How the band opens at this end, where one of its lines has a cap here
     /// (ruling V1-B49.5); `None` where it ends as the fan has it.
-    pub(crate) open: Option<super::geometry::Opening>,
+    pub(crate) open: Option<Opening>,
 }
 
 impl Default for Fanned {
@@ -447,8 +479,59 @@ impl Default for Fanned {
             first: 0.0,
             handles: 1.0,
             short: 0.0,
-            worded: false,
+            reach: 0.0,
+            alone: 0.0,
+            lean: 0.0,
+            worded: 0.0,
             band: None,
+        }
+    }
+}
+
+impl Fanned {
+    /// What an end is that has its share of each of `parts`, in the order of
+    /// [`Levels::parts`](super::fade::Levels::parts). Nothing of none.
+    pub(crate) fn mixed(parts: &[(f32, Fanned)]) -> Fanned {
+        let last = parts.last().map_or_else(Fanned::default, |part| part.1);
+        let mix = |of: fn(&Fanned) -> f32| mixed(parts.iter().map(|(share, fan)| (*share, of(fan))));
+        let banded = || parts.iter().filter_map(|(share, fan)| Some((*share, fan.band?)));
+        // Lines alone in the other parts stand beside nothing there.
+        let share = mix(|fan| fan.band.map_or(0.0, |band| band.share));
+        let aside = [
+            mix(|fan| fan.band.map_or(0.0, |band| band.aside[0])),
+            mix(|fan| fan.band.map_or(0.0, |band| band.aside[1])),
+        ];
+        let within = |of: fn(&Banded) -> f32| mixed(banded().map(|(part, band)| (part / share, of(&band))));
+        // Where its band does not open it leaves the node at one point with
+        // the others, moved nowhere.
+        let opens = || (parts.iter()).map(|(share, fan)| (*share, fan.band.and_then(|band| band.open)));
+        let open: f32 = opens().filter(|part| part.1.is_some()).map(|part| part.0).sum();
+        let opening = |of: fn(&Opening) -> f32| {
+            mixed(opens().map(|(share, opening)| (share, opening.map_or(0.0, |opening| of(&opening)))))
+        };
+        Fanned {
+            turn: mix(|fan| fan.turn),
+            hold: mix(|fan| fan.hold),
+            first: mix(|fan| fan.first),
+            handles: mix(|fan| fan.handles),
+            short: mix(|fan| fan.short),
+            reach: mix(|fan| fan.reach),
+            alone: mix(|fan| fan.alone),
+            lean: mix(|fan| fan.lean),
+            worded: mix(|fan| fan.worded),
+            band: last.band.map(|band| Banded {
+                aside,
+                share,
+                turn: within(|band| band.turn),
+                lead: within(|band| band.lead),
+                arches: within(|band| band.arches),
+                open: (open > 0.0).then(|| Opening {
+                    aside: [opening(|o| o.aside[0]), opening(|o| o.aside[1])],
+                    at: mixed(opens().filter_map(|(share, opening)| Some((share / open, opening?.at)))),
+                    over: [opening(|o| o.over[0]), opening(|o| o.over[1])],
+                }),
+                ..band
+            }),
         }
     }
 }
@@ -465,6 +548,8 @@ pub(crate) type JunctionKey = (NodeId, Option<crate::document::values::Anchor>);
 pub(crate) struct Attach {
     /// The node.
     pub(crate) node: NodeId,
+    /// Its ident, which the map's file has: what the way of a band is told by.
+    pub(crate) ident: crate::document::ids::NodeIdent,
     /// The side, never [`Anchor::Auto`].
     pub(crate) side: crate::document::values::Anchor,
     /// Whether the side was found, not set: a far line's voice is bound to
@@ -494,6 +579,9 @@ pub(crate) struct Attach {
     /// How tall its glyphs stand, which the air between the lines of a band
     /// is measured by (#438).
     pub(crate) tall: f32,
+    /// How far from a node its middle line runs where the node hides none of
+    /// its glyphs: half as tall as they stand, and the gap it keeps.
+    pub(crate) clears: f32,
     /// What it is made of where the lines beside it cross it (#443); `None`
     /// for one whose text is not repeated, which none crosses.
     pub(crate) strand: Option<super::geometry::Strand>,
@@ -517,7 +605,7 @@ pub(crate) struct Capped {
 impl Attach {
     /// The end as its cap has it, if it has one: what a path in no band
     /// leaves by. The lines of a band run by their bodies, and only open for
-    /// a cap ([`Opening`](super::geometry::Opening)). O(1).
+    /// a cap ([`Opening`]). O(1).
     pub(crate) fn with_cap(self) -> Attach {
         let Some(cap) = self.cap else { return self };
         Attach {
@@ -608,17 +696,9 @@ pub(crate) struct FarState {
     /// alone of a line whose ends share one.
     /// `None` for one that draws nothing.
     pub(crate) voices: [Option<Voice>; 2],
-    /// How each end's trail leaves its node in the place it took as if no
-    /// voice were elsewhere (#453): where it goes but for those it gives way
-    /// to.
-    pub(crate) first: [Lean; 2],
-    /// What each end covers in that place, which the voices at other nodes
-    /// give way to, as [`Projector::places`](super::Projector) holds it.
-    /// That of the one mark of a line whose ends share one at its start.
-    pub(crate) places: [Vec<Cover>; 2],
-    /// Whether each end gives that place up to a voice at another node that
-    /// stays (#453).
-    pub(crate) gives: [bool; 2],
+    /// Where its voices stand in each round of giving way (#453), before
+    /// any gives way in it.
+    pub(crate) rounds: [Round; super::voice::ROUNDS],
     /// Whether its nodes nearly touch, so its ends share one mark in the
     /// middle between them, its start's (#427).
     pub(crate) shared: bool,
@@ -629,6 +709,30 @@ pub(crate) struct FarState {
     /// leaves its glyphs behind other nodes out of, as it does of
     /// [`LineState::laid`].
     pub(crate) laid: [Option<GlyphRunData>; 6],
+}
+
+/// Where the two voices of a far line stand in one round of giving way
+/// (#453), and whether they stay there.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Round {
+    /// How each end's trail leaves its node there.
+    pub(crate) lean: [Lean; 2],
+    /// What each end covers there, which the voices at other nodes give way
+    /// to, as [`Projector::places`](super::Projector) holds it. That of the
+    /// one mark of a line whose ends share one is at its start.
+    pub(crate) places: [Vec<Cover>; 2],
+    /// Whether each end gives that place up to a voice at another node that
+    /// stays, as each pass of settling it found
+    /// ([`SETTLED`](super::voice::SETTLED)).
+    pub(crate) settled: [[bool; super::voice::SETTLED]; 2],
+}
+
+impl Round {
+    /// Whether its end `k` gives its place up to a voice at another node.
+    /// O(1).
+    pub(crate) fn gives(&self, k: usize) -> bool {
+        self.settled[k][super::voice::SETTLED - 1]
+    }
 }
 
 impl FarState {

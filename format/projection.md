@@ -127,15 +127,31 @@ node to the node it leads to.
   a node is dragged until its path comes round into another side, that
   path takes a new place, and the others keep their order unless its
   end was the nearest. None leaves away from where it goes: it may turn
-  from the side's normal, over the way to its other end, to the turn
-  from which one arch would take it there. Each two neighbors are apart
-  by the turn at which their first glyphs clear each other by their own
-  gap — the widest any of them needs — and none turns more than 40° from
-  the side's normal: past that the fan is narrowed to hold it. It is
-  narrowed as well as far as gives every path a turn it may leave in, to
-  no less than half, and where even that finds none, each gives way
-  alike; every path stands as near its place in the even fan as this
-  lets it. Their first glyphs are held out until they clear. A straight
+  from the side's normal toward the half where its other end lies, and no
+  further out than the turn from which one arch would take it there. So of
+  two paths that both go down the outer leaves straight out and the other
+  leans from there (three or more make a fountain, below), and a path whose
+  two ends are level stays level, while its way is free (below). A path
+  that turns one corner, between two sides a quarter turned, turns out
+  half the way to its other end at most, so that it is one arc and never
+  flattens before its corner, except beside a path nearer the middle
+  that goes over to a facing side. Each two neighbors are apart by the
+  turn at which their first glyphs clear each other by their own gap —
+  the widest any of them needs — and none turns more than 40° from the
+  side's normal: past that the fan is narrowed to hold it. It is
+  narrowed as well as far as gives every path a turn it may leave in: to
+  half, or to 15° where that is less and the fan holds no line of words.
+  Where even that finds none, the paths turn out up to twice as far.
+  Three paths or more that go to one half then rise as a fountain does:
+  the outermost past the normal by up to 23°, the others spaced evenly
+  down from it, and marks wider than their gap come nearer each other by
+  what they are wider, until they only just clear. So the first glyph of
+  each stands about as near the node as in the even fan. A path whose
+  end is all but level rises less, and a level one not at all. Then the
+  fan is narrowed on, to 5°; and only where there is still no room does
+  a path step past the normal, each alike and by as little as finds it.
+  Every path stands as near its place in the even fan as this lets it.
+  Their first glyphs are held out until they clear. A straight
   path is not turned: it takes its place in the order by the direction
   it leaves in, and the others fan round it, as near the even fan as
   keeps them that far from it (between it and the normal they may turn
@@ -154,7 +170,13 @@ node to the node it leads to.
   two that would turn toward their other ends sooner, their curves'
   handles shortened until they keep clear. A path alone on its side
   leaves along the normal, unless its way is a shallow one or it has to
-  come round.
+  come round. One with
+  [control points](./schema.md#control-points) leaves along the normal where
+  the first of them lies ahead. The further aside that lies, the more the
+  path leans toward it, to 65° where it lies level with the side or behind
+  it, so it does not run out and turn on the spot. At its other end it comes
+  in from the last of them alike. Only where that point lies straight behind
+  the side does it leave along the normal again.
 
   A line of words clears its neighbors by its whole height, not by its
   first letter: where a path of the fan holds letters, each path of the
@@ -177,9 +199,64 @@ node to the node it leads to.
   toward its ends; for a line of words alone on its side from 70° to 84°,
   so that its words stay as level as they can. A fan opens as far as its
   outermost paths lean, and each of the others asks for the turn of its
-  own way.
+  own way. A path alone on its side leaves it in no less a turn than the
+  one the fan at its other end gives it, where it bends both ways: so both
+  bends of an S are equally full.
+- **Past a node in the way.** A path between two facing sides, neither
+  straight nor with control points, that leaves a side beside a path
+  to a nearer node does not run through that node where its own
+  straight way would: it arches past it, as a link from the first step
+  of a row to the third does, and the path to the step between stays
+  level. So it does too where that way would only pass so near the node
+  that one of its glyphs were left out, nearer than half their height and
+  the gap they keep from its frame, and by as little as shows them all.
+  It leaves and arrives on one half, the one where its way lies
+  nearer the node's edge, or where there is little between them, as in
+  an aligned row, over the row and to the right of a column, up to 55°
+  from the side's normal. Between boxes that stand close, where the
+  top of the arch would not clear the node from there, it leaves as
+  steep as it takes, up to 75°, and may pass behind a corner of the
+  node. Between two frames closer than a mark and its gap to either
+  side, which hide it, it shows beside the node alone. The arch opens
+  by degrees as the node comes into the way and closes as it leaves
+  it, and is as open as the nearer node's path is opaque. It goes over
+  to the other half at once, and only where the half with less to go
+  round changes: for one node where the way passes its middle, and for
+  more of them together where neither half asks for more than the
+  other, or a shorter one holds it to its own half: for as long as its
+  arch on the other would touch the node that the shorter one goes to,
+  whichever side that one leaves by, and whichever way it comes to that
+  node. Of shorter ones as long, to a sixteenth of a unit, the place
+  where they end, seen from where they start, says which comes first: so
+  the half stays while the whole branch is moved, and a map read back is
+  drawn as it was saved. A path that goes on past the end
+  of a shorter one that arches leaves 10° further out than that, also
+  where its own way is free or nearly so, and on the half where it
+  passes that end, so that the two nest; where 55° or 75° hold that
+  one back, it still leaves 6° further out, up to 84°. An arch has one
+  height: what raises it at one end raises it at the other, so it
+  rises and falls in one gesture. What keeps the paths of a nest apart
+  is how far each goes out and nothing else: none turns toward its
+  other end sooner for another of them, as paths that come too near
+  each other do. Two or more paths between the same two nodes arch as
+  one: each is an arch of its own beside its neighbor's, up to 15°
+  from it where it leaves, and the band stands as much higher as it is
+  wide, so that its innermost passes the node as a path alone does; a
+  band that braids does so along the arch, and stands a little higher.
+  One whose ends have caps takes the width that they need, and stands
+  higher still by what it opens for them, so that it hides no glyph.
+  The paths of a nest may still cross where they leave the node by
+  different sides, and where three or more skip ahead at once in a row
+  whose steps stand on both hands of it. A way more than 20° from the
+  normal asks for less of it, and one of 35° for none, as its bends
+  carry it past by themselves. Only the nodes that the paths of its
+  own two sides go to count: a path alone on both goes straight on,
+  behind what stands there.
 - **Coming round.** A path between a side and one turned a quarter from
-  it arrives square to it where it lies ahead, in one arch. Where the way
+  it arrives square to it where it lies ahead, in one arch. However
+  crowded its side is, its handles keep three quarters of their reach while
+  the way is less than 45° from the side's normal, so that no child of a
+  column below its parent is reached through a knee. Where the way
   to a path's other end lies beside or behind the side instead — from a
   node's foot into the left of a child further left — that end leans
   toward the other, alone on its side too: from 82° between the way and the
@@ -189,7 +266,9 @@ node to the node it leads to.
 - **Lines side by side.** Two or more paths between the same two sides of
   the same two nodes, whichever node each starts from, run as one band.
   They leave each node fanned as above, in one order at the one and its
-  reverse at the other, so none crosses another; then each eases over to
+  reverse at the other, so none crosses another: the order in which the
+  file has the nodes that hold them, by id, and each node's lines, its
+  connector first, whatever edits made them. Then each eases over to
   its place beside the way a path alone would take, and keeps to it until
   it nears the other node. The band lies evenly to both sides of that way.
   Between two neighbors in it there is air of twice the height of the
@@ -234,6 +313,24 @@ node to the node it leads to.
   ([`fit`](./schema.md#fit) `repeat`): beside a path of another fit they
   run side by side, as do more than eight. A path with control points of
   its own, a straight and a far one cross none.
+- **Lines that fade.** A path pushes the others of its fan and of its band
+  aside in proportion to the [opacity](#how) it is drawn at. At none it
+  leaves them as they are without it, itself where it will fade in from;
+  at 1 it counts in full; paths that are all as opaque stand as opaque ones
+  do. So the others make room as one fades in, and close up as it fades
+  away, and no curve jumps while no more than eight opacities stand at one
+  node. More count in eight even steps, and there the others move in small
+  steps too.
+
+  The sides do not ask for the opacity: a child counts among its siblings
+  at any, 0 included, so showing it turns no other path to another side. A
+  [`hidden`](./schema.md#node) child is not in the picture, and its
+  siblings' paths go as if it were deleted: one that had turned to clear it
+  turns back at once. A reveal in which nothing else turns sets the opacity
+  alone. What else is a choice and not a place does not fade either: lines
+  that cross one another come and go as a whole, a far line's name takes
+  its new place in one step, and a label among words goes from one gap
+  between two words to the next.
 - **Its glyphs.** A `repeat` path whose text has ink to measure — an
   ornament, `·` or `~` — holds a whole number of glyphs: as many as
   bring every gap between two inks, box to box, nearest the gap its font
@@ -400,7 +497,8 @@ of 6 degrees either way. Clear is:
   drawn along their paths that leave it, and of the voices placed before
   it round the node, a text by at least the air between the line's own
   glyphs;
-- its words and its label, of every other node, rings included;
+- its words and its label, of every other node, rings included, and its
+  trail, for the name past it would stand alone;
 - its trail, its words and its label, of those of the voices at other
   nodes that stay where they are, by the same air, as "Two voices at
   different nodes" below says;
@@ -409,13 +507,18 @@ of 6 degrees either way. Clear is:
   glyphs up to eight of the line's sizes apart, for words with a line
   through them read as struck out. A place that keeps half the size of
   its letters of air from every line comes before one a line runs close
-  by. No line bends for a voice.
+  by. No line bends for a voice;
+- its trail, of every line of a fan, one that leaves a side of a node
+  together with others. A line on its own it may cross between two of
+  its glyphs.
 
+Crossing a line of a fan counts for more than any shift or turn: a voice
+goes further round, or off at a steeper angle, before it goes through.
 Where no place is clear, it takes the one that meets the least of the
 first three, and of those the one with the fewest texts a line runs
-through: words cross a line before they touch a node or another voice's
-words, and are not left out for either. A trail may pass behind another
-node, and may cross a line that belongs elsewhere.
+through and the fewest beats on a fan's line: words cross a line before
+they touch a node or another voice's words, and are not left out for
+either.
 
 *Two voices at different nodes.* Every voice first takes its place as if
 there were none at any other node. Where two at different nodes then come
@@ -423,13 +526,17 @@ too near each other, trail, words and label alike, one stays and the
 other looks again. The one that starts nearer the middle of the other's
 place stays, for the other runs over where it starts; of two as near, the
 one further left, then the one higher. The one that looks again keeps
-clear of every voice at another node that stays. It goes behind no other
-node for that, and where it has the choice its trail crosses no line
-drawn along its path and takes no place that another voice has given up.
-So which one moves does not hang on the order of the nodes in the file,
-and a voice that moves makes none elsewhere move in turn. Two that both
-gave way may still meet where they went. A voice with more than 256
-others near it stays.
+clear of every voice at another node that stays, and its trail then
+crosses no line drawn along its path, not even between two glyphs, where
+it has the choice; nor does it take a place that another voice has given
+up. A voice that stands next to one that gives way may so keep its own:
+in a row of voices each over the next, every other one stays. Two that
+both gave way may meet where they went, and of those one gives way once
+more. So which one moves does not hang on the order of the nodes in the
+file, and a voice that moves may make some near it move in turn, and
+none far along: both steps are taken a fixed number of times. Where no
+place is left, trails may cross between their beats. A voice with more
+than 256 others near it stays.
 
 The voices round one node try 4,096 places between them at most, past
 the first of each (one less for every 128 boxes a place is held

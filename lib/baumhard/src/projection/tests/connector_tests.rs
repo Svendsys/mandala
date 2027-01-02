@@ -1379,7 +1379,7 @@ fn row_lanes(count: usize, wide: f32, straight: impl Fn(usize) -> bool) -> Vec<L
         .map(|k| Lane {
             start: (Vec2::ZERO, Vec2::Y, 4.0),
             hold: 0.0,
-            sides: Sides::Facing(Vec2::Y, [0.0; 2]),
+            sides: Sides::Facing(Vec2::Y, [0.0; 2], 0.0),
             end: (
                 Vec2::new(k as f32 * wide / count as f32 - 0.5 * wide, 400.0),
                 -Vec2::Y,
@@ -1389,6 +1389,8 @@ fn row_lanes(count: usize, wide: f32, straight: impl Fn(usize) -> bool) -> Vec<L
             width: 3.0,
             straight: straight(k),
             band: None,
+            nest: false,
+            keeps: 0.0,
         })
         .collect()
 }
@@ -1426,7 +1428,7 @@ fn test_projection_untangle_answers_as_measuring_every_pair_each_round() {
                 Lane {
                     start: (Vec2::ZERO, leaves, 4.0),
                     hold: 0.0,
-                    sides: Sides::Facing(Vec2::Y, [0.0; 2]),
+                    sides: Sides::Facing(Vec2::Y, [0.0; 2], 0.0),
                     end: (end, -Vec2::Y, 4.0),
                     via: if next() < 80.0 {
                         vec![Vec2::new((next() - 50.0) * 2.0, next() - 50.0)]
@@ -1436,6 +1438,8 @@ fn test_projection_untangle_answers_as_measuring_every_pair_each_round() {
                     width: 3.0,
                     straight: next() < 15.0,
                     band: None,
+                    nest: false,
+                    keeps: 0.0,
                 }
             })
             .collect();
@@ -1492,6 +1496,8 @@ fn fanned_lanes(count: usize, wide: f32, hold: f32) -> Vec<Lane> {
                 width: 3.0,
                 straight: false,
                 band: None,
+                nest: false,
+                keeps: 0.0,
             }
         })
         .collect()
@@ -1600,6 +1606,8 @@ fn test_projection_untangle_work_does_not_grow_with_how_thin_a_lane_is() {
                 width,
                 straight: true,
                 band: None,
+                nest: false,
+                keeps: 0.0,
             };
             let lanes = [lane(0.0, 3.0), lane(5.0, 3.0 / thinner), lane(6.0, 3.0 / thinner)];
             let (handles, [rounds, gridded, close, measured]) = untangle_counted(&lanes);
@@ -1647,6 +1655,8 @@ fn test_projection_untangle_measures_a_point_only_against_lanes_near_it() {
             width,
             straight: true,
             band: None,
+            nest: false,
+            keeps: 0.0,
         };
         let lanes: Vec<Lane> = std::iter::once(lane(-400.0, 3.0))
             .chain((0..count).map(|k| lane(k as f32 * 40.0, 0.1)))
@@ -1735,6 +1745,8 @@ fn coincident_lanes() -> Vec<Lane> {
         width,
         straight: false,
         band: None,
+        nest: false,
+        keeps: 0.0,
     };
     vec![lane(3.457, 6.914), lane(0.144, 0.288)]
 }
@@ -1767,6 +1779,8 @@ fn test_projection_untangle_stops_when_no_round_can_part_its_paths() {
         width: 3.457,
         straight: false,
         band: None,
+        nest: false,
+        keeps: 0.0,
     });
     for lanes in [pair, three] {
         let first: usize = lanes
@@ -1808,7 +1822,7 @@ fn test_projection_untangle_stops_when_no_round_can_part_its_paths() {
                 Lane {
                     start: (Vec2::ZERO, leaves, 4.0),
                     hold: 0.0,
-                    sides: Sides::Facing(Vec2::Y, [0.0; 2]),
+                    sides: Sides::Facing(Vec2::Y, [0.0; 2], 0.0),
                     end: (end, -Vec2::Y, 4.0),
                     via: if next() < 80.0 {
                         vec![Vec2::new((next() - 50.0) * 2.0, next() - 50.0)]
@@ -1818,6 +1832,8 @@ fn test_projection_untangle_stops_when_no_round_can_part_its_paths() {
                     width: 3.0,
                     straight: next() < 15.0,
                     band: None,
+                    nest: false,
+                    keeps: 0.0,
                 }
             })
             .collect();
@@ -2037,6 +2053,8 @@ fn test_projection_a_lanes_fixed_samples_are_in_every_round() {
             width,
             straight: false,
             band: None,
+            nest: false,
+            keeps: 0.0,
         };
         let fixed = fixed_points(&lane);
         let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.sides);
@@ -2125,6 +2143,8 @@ fn test_projection_fixed_samples_keeps_its_rounding_margin_back() {
             width,
             straight: false,
             band: None,
+            nest: false,
+            keeps: 0.0,
         };
         let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.sides);
         let [Curve::Cubic(a, b, c, d), last @ Curve::Line(..)] = curves[..] else {
@@ -2234,6 +2254,8 @@ fn test_projection_fixed_samples_keeps_a_margin_for_each_curve() {
         width,
         straight: false,
         band: None,
+        nest: false,
+        keeps: 0.0,
     };
     let curves = path_through(lane.start, lane.end, &lane.via, 1.0, lane.sides);
     let Some((last @ Curve::Line(..), before)) = curves.split_last() else {
@@ -2347,6 +2369,8 @@ fn overreaching_lane(across: f32, leaves: Vec2) -> Lane {
         width: 1.0,
         straight: false,
         band: None,
+        nest: false,
+        keeps: 0.0,
     }
 }
 
@@ -2459,6 +2483,8 @@ fn test_projection_fixed_samples_holds_its_bound_on_a_curves_polygon() {
         width: 1.0,
         straight: false,
         band: None,
+        nest: false,
+        keeps: 0.0,
     };
     // The polygon as the stop reckons it.
     let polygon = |lane: &Lane| {
@@ -2546,6 +2572,8 @@ fn test_projection_untangle_answers_as_its_rounds_beside_a_skipped_curve() {
         width: 3.0,
         straight: false,
         band: None,
+        nest: false,
+        keeps: 0.0,
     };
     let lanes = vec![
         near(-40.0, 1.2),
@@ -2634,6 +2662,8 @@ fn test_projection_untangle_takes_every_round_on_two_paths_that_meet_along_their
         width,
         straight: false,
         band: None,
+        nest: false,
+        keeps: 0.0,
     };
     let lanes = [lane(3.457, 5000.0), lane(0.144, 2500.0)];
     let curves: usize = lanes
@@ -2676,6 +2706,8 @@ fn test_projection_untangle_keeps_one_stamp_a_lane_on_a_very_wide_side() {
                 width: 3.0,
                 straight: false,
                 band: None,
+                nest: false,
+                keeps: 0.0,
             }
         })
         .collect();

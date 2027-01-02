@@ -47,6 +47,8 @@ struct Laid {
     /// the size of its glyphs.
     runs: Box<[GlyphRunData]>,
     points: f32,
+    /// Whether another line leaves a side it leaves.
+    fanned: bool,
     /// The cells it has anything in.
     cells: Box<[Cell]>,
 }
@@ -113,12 +115,22 @@ fn boxes_by_cell(runs: &[GlyphRunData], points: f32) -> Boxes {
 
 impl WholeLines {
     /// Set where the line `id` is: its `runs` as laid, its glyphs `points`
-    /// in size; no run for one not drawn whole. Adds to `changed` the box
+    /// in size; no run for one not drawn whole; and `fanned` where another
+    /// line leaves a side it leaves. Adds to `changed` the box
     /// round what it has in each cell where that is not what it had, and
     /// round what it had. O(its boxes, and its old and new cells).
-    pub(crate) fn set(&mut self, id: NodeId, runs: Vec<GlyphRunData>, points: f32, changed: &mut Vec<Rect>) {
+    pub(crate) fn set(
+        &mut self,
+        id: NodeId,
+        runs: Vec<GlyphRunData>,
+        points: f32,
+        fanned: bool,
+        changed: &mut Vec<Rect>,
+    ) {
+        let mut same = true;
         let mut had = match self.lines.remove(&id) {
             Some(was) => {
+                same = was.fanned == fanned;
                 for cell in was.cells {
                     if let Some(lines) = self.cells.get_mut(&cell) {
                         lines.remove(&id);
@@ -136,7 +148,7 @@ impl WholeLines {
         let at = has.keys().copied().flatten().collect();
         for (cell, (strip, boxes)) in has {
             let was = had.remove(&cell);
-            if was.as_ref().is_none_or(|(_, old)| *old != boxes) {
+            if !same || was.as_ref().is_none_or(|(_, old)| *old != boxes) {
                 changed.extend(was.map(|(was, _)| was.round));
                 changed.push(strip.round);
             }
@@ -150,6 +162,7 @@ impl WholeLines {
             let laid = Laid {
                 runs: runs.into(),
                 points,
+                fanned,
                 cells: at,
             };
             self.lines.insert(id, laid);
@@ -163,19 +176,24 @@ impl WholeLines {
     /// finds again); a text of more cells than hold a line scans those
     /// instead.
     pub(crate) fn through(&self, text: Rect) -> (bool, usize) {
-        self.meets(text, |_| true)
+        self.meets(text, |_, _, _| true)
     }
 
     /// Whether a glyph of a line, or a line's label, lies over `mark`, a
-    /// glyph's ink, where one that passes between two of them does not
-    /// (#450); and what asking costs, as for [`Self::through`].
-    pub(crate) fn over(&self, mark: Rect) -> (bool, usize) {
-        self.meets(mark, |[from, to]| from == to)
+    /// glyph's ink, or a line of a fan passes nearer than `air`. A line on
+    /// its own may pass `mark` between two of its glyphs (#450): among
+    /// several, what does so is lost (B74.7). And what asking costs, as for
+    /// [`Self::through`].
+    pub(crate) fn over(&self, mark: Rect, air: f32) -> (bool, usize) {
+        self.meets(mark.grown(air), |fanned, [from, to], b| {
+            fanned || from == to && meet(b, &mark)
+        })
     }
 
-    /// Whether `text` meets a box of a line whose glyphs are `of` those
-    /// asked for; and what asking costs. Cost: [`Self::through`].
-    fn meets(&self, text: Rect, of: impl Fn(Glyphs) -> bool) -> (bool, usize) {
+    /// Whether `text` meets a box of a line that is `of` those asked for,
+    /// given whether the line is of a fan, the box's glyphs and the box; and
+    /// what asking costs. Cost: [`Self::through`].
+    fn meets(&self, text: Rect, of: impl Fn(bool, Glyphs, &Rect) -> bool) -> (bool, usize) {
         let (mut met, mut held) = (false, 0);
         let mut ask = |(id, strip): (&NodeId, &Strip)| {
             #[cfg(test)]
@@ -193,7 +211,7 @@ impl WholeLines {
                 for part in &strip.of {
                     let run = &line.runs[part.run];
                     run_boxes(run, line.points, Some(part.glyphs), |g, b| {
-                        met |= of(g) && meet(&b, &text);
+                        met |= meet(&b, &text) && of(line.fanned, g, &b);
                     });
                 }
             }
@@ -248,6 +266,9 @@ impl WholeLines {
                 return Err(format!("{id:?} is laid elsewhere"));
             }
             let holds = |c: &Cell| self.cells.get(c).is_some_and(|l| l.contains_key(id));
+            if other.lines[id].fanned != line.fanned {
+                return Err(format!("{id:?} is in a fan in one of them"));
+            }
             if !line.cells.iter().all(holds) {
                 return Err(format!("{id:?} is not in every cell it is said to be in"));
             }

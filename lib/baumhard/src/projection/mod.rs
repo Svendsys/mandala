@@ -75,6 +75,8 @@
 
 /// Nodes hide the paths behind them (#332).
 mod behind;
+/// What the lines at a node ask of one another, by how opaque each is.
+mod fade;
 /// The geometry rules: drawn rectangles, anchors, curves, labels.
 pub(crate) mod geometry;
 /// The node bodies' hit index and the hit test.
@@ -167,19 +169,19 @@ pub struct Projector {
     /// Where each drawn connector's and link's glyphs and label are:
     /// what a node's region finds the paths it hides by (#332).
     pub(crate) path_cells: behind::PathCells,
-    /// The box round the place each far line's voice took as if no voice were
-    /// elsewhere ([`state::FarState::places`]), by the line, an index an end:
+    /// The box round the place of each far line's voice in each round of
+    /// giving way ([`state::Round::places`]), by the line, an index an end:
     /// what the voices at other nodes give way to (#453).
-    pub(crate) places: [hit::BodyIndex; 2],
+    pub(crate) places: [[hit::BodyIndex; 2]; voice::ROUNDS],
     /// By each node with voices, the box round every place they looked for
     /// other nodes and lines drawn whole in before they took their places:
     /// where a change of any has them take them again (#427).
     pub(crate) looks: hit::BodyIndex,
-    /// By each node with voices, the box round their places and every place
-    /// they looked in to give way to voices elsewhere: where a change of a
-    /// place, of a node or of a line drawn whole has them give way anew
-    /// (#453).
-    pub(crate) gives: hit::BodyIndex,
+    /// By each node with voices, the box round their places in each round and
+    /// every place they looked in to give way to voices elsewhere: where a
+    /// change of a place, of a node or of a line drawn whole has them give
+    /// way anew (#453).
+    pub(crate) gives: [hit::BodyIndex; voice::ROUNDS],
     /// By each node a child of which a sibling hides (#453), the box round
     /// the lines that were tried to it: where a node that comes, goes or
     /// moves has [`rows::hidden_sides`] asked again.

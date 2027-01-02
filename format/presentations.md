@@ -312,6 +312,12 @@ begins, and its opacity rises from 0 to 1 over the 400 ms. With
 in. The saved map always shows every node; the concealment exists only
 while it is performed.
 
+`hidden` takes a node out of the picture, so the lines of the children
+beside it go as if it were deleted, and may turn to another side of their
+nodes at the moment it is shown. For a reveal that leaves them where they
+are, leave `set_hidden` out: at opacity 0 a node is as unseen and keeps its
+place ([`projection.md`](./projection.md), "Lines that fade").
+
 ## Bounds
 
 A map-borne definition has at most **65,536 parts** (mutations, run

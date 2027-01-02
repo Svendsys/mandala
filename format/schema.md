@@ -445,8 +445,8 @@ of: the ring's, its frame's, `defaults.ring`'s, `defaults.frame`'s.
 | `palette` | string | no | none | The name of the palette that colors the node and its descendants by depth. |
 | `zoom` | [zoom](#zoom) | no | none | The zoom range the node renders in. |
 | `folded` | boolean | no | `false` | Whether its descendants are collapsed. |
-| `hidden` | boolean | no | `false` | Whether the node, its subtree, its connector and the links touching them are left out. |
-| `opacity` | number, `0` to `1` | no | `1.0` | Multiplies the alpha of everything the node and its subtree draw. |
+| `hidden` | boolean | no | `false` | Whether the node, its subtree, its connector and the links touching them are left out of the picture: its siblings' lines go as if it were deleted. To keep its place, use `opacity` `0` instead. |
+| `opacity` | number, `0` to `1` | no | `1.0` | Multiplies the alpha of everything the node and its subtree draw. At `0` the node is unseen and keeps its place: no sibling's line turns to another side as it is shown ([lines that fade](./projection.md)). |
 | `on` | [triggers](#triggers) | no | none | The verbs its click and hover run. |
 | `font` | string | no | unset | See [text style](#text-style). |
 | `size` | number | no | unset | Points. |
@@ -1089,7 +1089,8 @@ of `n` is that offset from the point `k / (n + 1)` of the way along the
 straight line from the path's start to its end. `[[0, -30], [0, 30]]`
 is a wave, up a third of the way along and down two thirds. The path is
 one curve through them, leaving its start and arriving at its end
-square to the side it attaches to ([projection](./projection.md#where)),
+square to the side it attaches to, or leaning toward the nearest of its
+points where that lies far aside ([projection](./projection.md#where)),
 so the points shape it and move with its two nodes. With none, the
 path is that curve between its two ends alone.
 
