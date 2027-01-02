@@ -5,16 +5,18 @@
 //! Two halves with one plain model ([`model`]) between them. A [`Reader`]
 //! knows a language and turns its files into items and relations
 //! ([`rust`] is the one there is). The other half knows maps: [`choose`]
-//! picks what a map has room for, [`compose`] places, colors and letters
-//! it. The source is data: it is read and parsed, and nothing of it is
-//! run.
+//! picks what a map has room for, [`round`] gives each its place, [`compose`]
+//! colors and letters it, and [`code`] cuts each line of source to its way.
+//! The source is data: it is read and parsed, and nothing of it is run.
 
 use std::path::Path;
 
 mod checkout;
 mod choose;
+mod code;
 mod compose;
 mod model;
+mod round;
 mod rust;
 #[cfg(test)]
 mod tests;

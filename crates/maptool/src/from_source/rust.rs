@@ -12,7 +12,7 @@ use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::spanned::Spanned as _;
 
 use super::checkout::SourceFile;
-use super::model::{Item, Kind, Model, Relation};
+use super::model::{Item, Kind, Model, Relation, MOST_BODY};
 use super::Reader;
 
 /// How far a file's nesting may reach, in tokens counted as
@@ -21,6 +21,10 @@ use super::Reader;
 const MAX_REACH: usize = 6000;
 /// The stack the parser recurses on, which holds [`MAX_REACH`].
 const PARSER_STACK: usize = 1 << 30;
+
+/// The `use` lines quoted of one package, which are more than a line has
+/// room for.
+const MOST_USES: usize = 20;
 
 /// Directories whose files are not the repository's own code, or not the
 /// code that it is there for.
@@ -86,10 +90,16 @@ fn read_all(files: &[SourceFile]) -> (Model, Vec<(String, String)>) {
     // Every package's folder and item, the deepest folder last of those
     // that hold a file, as a longer path sorts after its own start.
     let mut packages: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut manifest = "";
     for file in files {
         if let Some(folder) = file.path.strip_suffix("Cargo.toml") {
-            if let Some(name) = package_name(&file.text) {
-                packages.insert(folder, scan.add(Kind::Package, name, None));
+            if folder.is_empty() {
+                manifest = &file.text;
+            }
+            if let Some((name, line)) = package_name(&file.text) {
+                let package = scan.add(Kind::Package, name, None);
+                scan.items[package].signature = line;
+                packages.insert(folder, package);
             }
         }
     }
@@ -111,6 +121,7 @@ fn read_all(files: &[SourceFile]) -> (Model, Vec<(String, String)>) {
             skipped.push((file.path.clone(), why));
         }
     }
+    scan.take_in(&packages, manifest);
     let name = packages.get("").map(|root| scan.items[*root].name.clone());
     (
         Model {
@@ -122,8 +133,8 @@ fn read_all(files: &[SourceFile]) -> (Model, Vec<(String, String)>) {
 }
 
 /// The `name` in the `[package]` table of a `Cargo.toml`, which holds it
-/// as a plain string.
-fn package_name(manifest: &str) -> Option<String> {
+/// as a plain string, and the line that says it.
+fn package_name(manifest: &str) -> Option<(String, String)> {
     let mut lines = manifest
         .lines()
         .map(str::trim)
@@ -140,8 +151,38 @@ fn package_name(manifest: &str) -> Option<String> {
                 .trim_start();
             let quote = value.chars().next().filter(|c| ['"', '\''].contains(c))?;
             let name = value[1..].split(quote).next()?;
-            (!name.is_empty() && name.len() <= 64).then(|| name.to_string())
+            (!name.is_empty() && name.len() <= 64).then(|| (name.to_string(), manifest_line(line)))
         })
+}
+
+/// A line of a `Cargo.toml` without its comment.
+fn manifest_line(line: &str) -> String {
+    let mut quote = None;
+    let comment = line.char_indices().find(|(_, letter)| {
+        match quote {
+            Some(open) if open == *letter => quote = None,
+            None if ['"', '\''].contains(letter) => quote = Some(*letter),
+            _ => {}
+        }
+        quote.is_none() && *letter == '#'
+    });
+    let line = comment.map_or(line, |(at, _)| &line[..at]);
+    line.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The line of the repository's own `Cargo.toml` that names the package
+/// `name` in `folder`: where it says what it depends on, the line that
+/// says the most, or else the member's own entry.
+fn named_in(manifest: &str, name: &str, folder: &str) -> Option<String> {
+    let lines: Vec<String> = manifest.lines().map(manifest_line).collect();
+    let depends = lines.iter().filter(|line| {
+        let rest = line.strip_prefix(name).map(str::trim_start);
+        rest.is_some_and(|rest| rest.starts_with(['=', '.']))
+    });
+    let most = depends.rev().max_by_key(|line| line.len());
+    let member = format!("\"{}\"", folder.trim_end_matches('/'));
+    let listed = lines.iter().any(|line| line.contains(&member));
+    most.cloned().or(listed.then_some(member))
 }
 
 /// Whether a file says of itself, near its top, that a tool wrote it.
@@ -242,10 +283,25 @@ impl<'a> Tokens<'a> {
         &self.row[from..to.max(from)]
     }
 
-    /// The source between `bytes` on one line: its tokens as they are
-    /// spelled, one space where anything lies between two of them. Who may
-    /// see a thing (`pub`, `pub(in …)`) is left out.
+    /// The source between `bytes` on one line, but for who may see a
+    /// thing: `pub` and `pub(in …)` are left out.
     fn line(&self, bytes: &Range<usize>) -> String {
+        self.spelled(bytes, false)
+    }
+
+    /// The [`line`](Self::line) of the first `most` tokens between `bytes`.
+    fn start(&self, bytes: &Range<usize>, most: usize) -> String {
+        match self.within(bytes).get(most) {
+            Some(next) => self.line(&(bytes.start..next.bytes.start)),
+            None => self.line(bytes),
+        }
+    }
+
+    /// The source between `bytes` on one line: its tokens as they are
+    /// spelled, one space where anything lies between two of them and where
+    /// a literal goes on on its next line. `pub`
+    /// is left out unless `all` is asked for.
+    fn spelled(&self, bytes: &Range<usize>, all: bool) -> String {
         let row = self.within(bytes);
         let spelled = |at: usize| {
             row.get(at)
@@ -254,7 +310,7 @@ impl<'a> Tokens<'a> {
         };
         let (mut line, mut end, mut at) = (String::new(), None, 0);
         while at < row.len() {
-            if spelled(at) == "pub" {
+            if !all && spelled(at) == "pub" {
                 at += 1;
                 if spelled(at) == "(" && matches!(spelled(at + 1), "crate" | "super" | "self" | "in") {
                     at += 1 + (at..row.len()).take_while(|at| spelled(*at) != ")").count();
@@ -265,7 +321,8 @@ impl<'a> Tokens<'a> {
             if end.is_some_and(|end| end < bytes.start) {
                 line.push(' ');
             }
-            line.extend(spelled(at).split_whitespace());
+            let rows = spelled(at).split(char::is_control).map(str::trim);
+            line.push_str(&rows.filter(|row| !row.is_empty()).collect::<Vec<_>>().join(" "));
             end = Some(bytes.end);
             at += 1;
         }
@@ -303,6 +360,8 @@ struct Impl {
     module: usize,
     of: String,
     implements: Option<String>,
+    /// Its first line, which says what it implements and for what.
+    header: String,
     lines: usize,
     names: Names,
     functions: Vec<Function>,
@@ -316,6 +375,12 @@ struct Scan {
     modules: BTreeMap<(usize, String), usize>,
     /// The names an item's source holds.
     names: Vec<(usize, Names)>,
+    /// The fields, variants and bounds of each type, and the names there.
+    parts: Vec<(usize, String, Names)>,
+    /// The declaration of a module, by what holds it and its name.
+    declared: BTreeMap<(usize, String), String>,
+    /// Each `use` that starts at a name: where, that name, and its line.
+    uses: Vec<(usize, String, String)>,
     impls: Vec<Impl>,
     /// Modules compiled for tests alone.
     tests: BTreeSet<usize>,
@@ -328,6 +393,7 @@ impl Scan {
             name,
             parent,
             signature: String::new(),
+            body: String::new(),
             lines: 0,
             public: true,
         });
@@ -341,6 +407,37 @@ impl Scan {
         let module = self.add(Kind::Module, name.to_string(), Some(holder));
         self.modules.insert((holder, name.to_string()), module);
         module
+    }
+
+    /// Say of each of `packages`, by its folder, how the repository takes
+    /// it in: in the `use` lines of its own package, or else in
+    /// `manifest`, its `Cargo.toml`. One that neither names keeps the line
+    /// that it names itself by.
+    fn take_in(&mut self, packages: &BTreeMap<&str, usize>, manifest: &str) {
+        let own = packages.get("").copied();
+        let mut uses: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (module, first, line) in &self.uses {
+            let mut holders = std::iter::successors(Some(*module), |place| self.items[*place].parent);
+            let of_own = holders.clone().last() == own;
+            if of_own && !holders.any(|place| self.tests.contains(&place)) {
+                let lines = uses.entry(first).or_default();
+                if lines.len() < MOST_USES && !lines.contains(&line.as_str()) {
+                    lines.push(line);
+                }
+            }
+        }
+        let mut taken = Vec::new();
+        for (folder, place) in packages.iter().filter(|(_, place)| Some(**place) != own) {
+            let name = &self.items[*place].name;
+            let uses = uses.get(name.replace('-', "_").as_str());
+            let line = uses
+                .map(|lines| lines.join(" "))
+                .or_else(|| named_in(manifest, name, folder));
+            taken.extend(line.map(|line| (*place, line)));
+        }
+        for (place, line) in taken {
+            self.items[place].signature = line;
+        }
     }
 
     /// The module that the file at `path` in `package`'s folder is.
@@ -387,10 +484,23 @@ impl Scan {
     fn item(&mut self, module: usize, item: syn::Item, tokens: &Tokens) -> Option<(usize, Vec<syn::Item>)> {
         use syn::Item as Syn;
         let bytes = item.span().byte_range();
-        let (name, visible) = match item {
+        if let Syn::Use(used) = &item {
+            if let (syn::UseTree::Path(path), false) = (&used.tree, for_tests(&used.attrs)) {
+                self.uses
+                    .push((module, path.ident.to_string(), tokens.line(&bytes)));
+            }
+        }
+        let (name, visible, parts) = match item {
             Syn::Mod(inner) => {
                 let name = inner.ident.to_string();
                 let test = for_tests(&inner.attrs);
+                let end = inner
+                    .content
+                    .as_ref()
+                    .map_or(bytes.end, |(brace, _)| brace.span.open().byte_range().start);
+                self.declared
+                    .entry((module, name.clone()))
+                    .or_insert_with(|| tokens.spelled(&(bytes.start..end), true));
                 return match inner.content {
                     Some(_) if test => None,
                     Some((_, items)) => Some((self.module(module, &name), items)),
@@ -419,7 +529,11 @@ impl Scan {
             }
             Syn::Trait(item) if !for_tests(&item.attrs) => {
                 let public = public(&item.vis);
-                let of = self.types(module, item.ident.to_string(), public, &bytes, tokens);
+                let mut parts = bounds(&item.generics);
+                if !item.supertraits.is_empty() {
+                    parts.push(bytes.start..item.brace_token.span.open().byte_range().start);
+                }
+                let of = self.types(module, item.ident.to_string(), public, &bytes, tokens, &parts);
                 for part in item.items {
                     if let syn::TraitItem::Fn(function) = part {
                         let bytes = function.span().byte_range();
@@ -433,19 +547,32 @@ impl Scan {
                 }
                 return None;
             }
-            Syn::Struct(item) if !for_tests(&item.attrs) => (item.ident, item.vis),
-            Syn::Enum(item) if !for_tests(&item.attrs) => (item.ident, item.vis),
-            Syn::Union(item) if !for_tests(&item.attrs) => (item.ident, item.vis),
+            Syn::Struct(item) if !for_tests(&item.attrs) => {
+                let fields = item.fields.iter().map(|field| field.span().byte_range());
+                let parts = fields.chain(bounds(&item.generics)).collect();
+                (item.ident, item.vis, parts)
+            }
+            Syn::Enum(item) if !for_tests(&item.attrs) => {
+                let variants = item.variants.iter().map(|variant| variant.span().byte_range());
+                let parts: Vec<_> = variants.chain(bounds(&item.generics)).collect();
+                (item.ident, item.vis, parts)
+            }
+            Syn::Union(item) if !for_tests(&item.attrs) => {
+                let fields = item.fields.named.iter().map(|field| field.span().byte_range());
+                (item.ident, item.vis, fields.collect())
+            }
             _ => {
                 self.items[module].lines += tokens.lines(&bytes);
                 self.names.push((module, tokens.names(&bytes)));
                 return None;
             }
         };
-        self.types(module, name.to_string(), public(&visible), &bytes, tokens);
+        self.types(module, name.to_string(), public(&visible), &bytes, tokens, &parts);
         None
     }
 
+    /// Take in the type that stands at `bytes`, its fields, variants and
+    /// bounds at `parts`.
     fn types(
         &mut self,
         module: usize,
@@ -453,6 +580,7 @@ impl Scan {
         public: bool,
         bytes: &Range<usize>,
         tokens: &Tokens,
+        parts: &[Range<usize>],
     ) -> usize {
         let place = self.add(Kind::Type, name, Some(module));
         let item = &mut self.items[place];
@@ -460,6 +588,9 @@ impl Scan {
         item.signature = tokens.line(bytes);
         item.lines = tokens.lines(bytes);
         self.names.push((place, tokens.names(bytes)));
+        for part in parts {
+            self.parts.push((place, tokens.line(part), tokens.names(part)));
+        }
         place
     }
 
@@ -478,6 +609,7 @@ impl Scan {
                 name: signature.ident.to_string(),
                 parent: None,
                 signature: tokens.line(&(bytes.start..end)),
+                body: tokens.start(&(end..bytes.end), MOST_BODY),
                 lines: tokens.lines(&bytes),
                 public,
             },
@@ -515,10 +647,12 @@ impl Scan {
         }
         // What its functions hold is theirs to count.
         let own = functions.is_empty();
+        let brace = block.brace_token.span.open().byte_range().start;
         self.impls.push(Impl {
             module,
             of: of.ident.to_string(),
             implements: implements.map(|path| path.ident.to_string()),
+            header: tokens.line(&(bytes.start..brace)),
             lines: if own { tokens.lines(&bytes) } else { 0 },
             names: if own { tokens.names(&bytes) } else { Names::new() },
             functions,
@@ -536,7 +670,7 @@ impl Scan {
             self.items[holder].lines += block.lines;
             self.names.push((holder, block.names));
             if let (Some(of), Some(name)) = (of, block.implements) {
-                implements.push((of, block.module, name));
+                implements.push((of, block.module, name, block.header));
             }
             for function in block.functions {
                 self.take_function(holder, function);
@@ -548,16 +682,19 @@ impl Scan {
         for (place, item) in self.items.iter().enumerate() {
             let parent = item.parent.map(|parent| left[parent]);
             if parent != Some(None) && !self.tests.contains(&place) {
-                left[place] = Some(model.add(Item {
-                    parent: parent.flatten(),
-                    ..item.clone()
-                }));
+                let mut item = item.clone();
+                if let (Kind::Module, Some(holder)) = (item.kind, item.parent) {
+                    let declared = self.declared.remove(&(holder, item.name.clone()));
+                    item.signature = declared.unwrap_or_default();
+                }
+                item.parent = parent.flatten();
+                left[place] = Some(model.add(item));
             }
         }
-        for (of, module, name) in implements {
+        for (of, module, name, header) in implements {
             let to = named.find(&self.items, module, &name, Kind::Type);
             if let (Some(from), Some(to)) = (left[of], to.and_then(|to| left[to])) {
-                model.relate(from, to, Relation::Implements, 1);
+                model.relate(from, to, Relation::Implements, 1, &header);
             }
         }
         for (from, names) in &self.names {
@@ -565,8 +702,17 @@ impl Scan {
             for (name, times) in names {
                 for kind in [Kind::Type, Kind::Function] {
                     if let Some(to) = named.find(&self.items, *from, name, kind).and_then(|to| left[to]) {
-                        model.relate(place, to, Relation::Uses, *times);
+                        model.relate(place, to, Relation::Uses, *times, "");
                     }
+                }
+            }
+        }
+        for (from, text, names) in &self.parts {
+            let Some(place) = left[*from] else { continue };
+            for name in names.keys() {
+                let to = named.find(&self.items, *from, name, Kind::Type);
+                if let Some(to) = to.and_then(|to| left[to]) {
+                    model.relate(place, to, Relation::Uses, 0, text);
                 }
             }
         }
@@ -608,6 +754,15 @@ impl Named {
             })
             .or_else(|| only(&|place| self.package[place] == self.package[from]))
     }
+}
+
+/// Where the parameters that are bound, and the `where` clauses, stand.
+fn bounds(generics: &syn::Generics) -> Vec<Range<usize>> {
+    let params = generics.params.iter().map(|param| param.span().byte_range());
+    let clauses = generics.where_clause.iter().flat_map(|clause| &clause.predicates);
+    params
+        .chain(clauses.map(|clause| clause.span().byte_range()))
+        .collect()
 }
 
 fn public(visibility: &syn::Visibility) -> bool {

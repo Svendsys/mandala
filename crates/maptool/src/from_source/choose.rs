@@ -19,15 +19,15 @@ const RING_NAMES: usize = 60;
 pub struct Branch {
     pub item: usize,
     pub label: String,
-    /// Names of functions it holds, the most telling first.
-    pub names: Vec<String>,
+    /// Functions it holds, the most telling first.
+    pub names: Vec<usize>,
     pub arms: Vec<Arm>,
 }
 
 /// A part of a branch. One without a node of its own hangs its leaves
 /// from the branch.
 pub struct Arm {
-    pub node: Option<(usize, String, Vec<String>)>,
+    pub node: Option<(usize, String, Vec<usize>)>,
     /// Types and functions, in the order of the source.
     pub leaves: Vec<usize>,
 }
@@ -36,23 +36,24 @@ pub struct Arm {
 pub struct Plan {
     /// The repository's name.
     pub title: String,
-    /// The one package that is all of the repository, where one is. A
-    /// branch of this item hangs its leaves from the root.
+    /// The one item that is all of the map, where one is. A branch of this
+    /// item has no node: what it holds hangs from the root.
     pub root: Option<usize>,
-    /// Names of functions from all of it, the most telling first.
-    pub names: Vec<String>,
-    /// Names of types that got no node, the most telling first.
-    pub others: Vec<String>,
+    /// Functions from all of it, the most telling first.
+    pub names: Vec<usize>,
+    /// Types that got no node, the most telling first.
+    pub others: Vec<usize>,
     /// The heaviest first.
     pub branches: Vec<Branch>,
-    /// Leaves that stand in a relation, the strongest first.
-    pub relations: Vec<(usize, usize)>,
+    /// Leaves that stand in a relation, and the source that says so, the
+    /// strongest first.
+    pub relations: Vec<(usize, usize, String)>,
 }
 
 impl Plan {
     /// What was drawn and what was not, a line for each kind of item.
     pub fn account(&self, model: &Model) -> String {
-        let mut shown = self.shown();
+        let mut shown = self.shown(model);
         // The root wears the name of the repository's own package.
         let own = |item: &Item| item.kind == Kind::Package && item.name == self.title;
         shown.extend(model.items.iter().position(own));
@@ -78,10 +79,12 @@ impl Plan {
     }
 
     /// Every item that has a node.
-    fn shown(&self) -> BTreeSet<usize> {
+    fn shown(&self, model: &Model) -> BTreeSet<usize> {
         let mut shown = BTreeSet::new();
         for branch in &self.branches {
-            shown.insert(branch.item);
+            if self.root != Some(branch.item) || model.items[branch.item].kind == Kind::Package {
+                shown.insert(branch.item);
+            }
             for arm in &branch.arms {
                 shown.extend(arm.node.iter().map(|(item, _, _)| *item));
                 shown.extend(&arm.leaves);
@@ -180,9 +183,9 @@ impl<'a> Weighed<'a> {
         places.sort_by(|a, b| self.worth[*b].total_cmp(&self.worth[*a]).then(a.cmp(b)));
     }
 
-    /// The most telling names of the functions among `held`, the public
-    /// ones first.
-    fn names(&self, held: &[usize]) -> Vec<String> {
+    /// The functions among `held` of the most telling names, the public
+    /// ones first, and one of each name.
+    fn names(&self, held: &[usize]) -> Vec<usize> {
         let telling = |place: &usize| {
             let item = &self.model.items[*place];
             let length = item.name.chars().count();
@@ -202,11 +205,9 @@ impl<'a> Weighed<'a> {
                 .then(a.cmp(b))
         });
         let mut seen = BTreeSet::new();
-        let names = places.iter().map(|place| self.model.items[*place].name.clone());
-        names
-            .filter(|name| seen.insert(name.clone()))
-            .take(RING_NAMES)
-            .collect()
+        places.retain(|place| seen.insert(self.model.items[*place].name.as_str()));
+        places.truncate(RING_NAMES);
+        places
     }
 
     /// The module of `place` that is at least three quarters of it.
@@ -416,9 +417,12 @@ pub fn choose(model: &Model, folder: &str, nodes: usize) -> Option<Plan> {
         });
     }
     branches.retain(|branch| !branch.arms.is_empty());
-    if branches.is_empty() {
-        return None;
-    }
+    // The only branch there is is all of the repository that is drawn.
+    let root = match &branches[..] {
+        [] => return None,
+        [only] => Some(only.item),
+        _ => root,
+    };
     let everything: Vec<usize> = (0..model.items.len()).collect();
     let mut plan = Plan {
         title,
@@ -428,25 +432,23 @@ pub fn choose(model: &Model, folder: &str, nodes: usize) -> Option<Plan> {
         branches,
         relations: Vec::new(),
     };
-    let shown = plan.shown();
+    let shown = plan.shown(model);
     let mut others: Vec<usize> = everything;
     others.retain(|place| {
         let item = &model.items[*place];
         item.kind == Kind::Type && item.public && !shown.contains(place) && item.name.chars().count() <= 20
     });
     weighed.by_worth(&mut others);
-    plan.others = others
-        .iter()
-        .take(RING_NAMES)
-        .map(|place| model.items[*place].name.clone())
-        .collect();
+    others.truncate(RING_NAMES);
+    plan.others = others;
     plan.relations = relations(model, &plan);
     Some(plan)
 }
 
 /// How the types among the leaves stand to each other, the strongest first:
-/// what a type's functions do is the type's.
-fn relations(model: &Model, plan: &Plan) -> Vec<(usize, usize)> {
+/// what a type's functions do is the type's. One that no piece of the
+/// source says on its own is left out.
+fn relations(model: &Model, plan: &Plan) -> Vec<(usize, usize, String)> {
     let leaves: BTreeSet<usize> = plan
         .branches
         .iter()
@@ -457,22 +459,28 @@ fn relations(model: &Model, plan: &Plan) -> Vec<(usize, usize)> {
         Some(parent) if model.items[parent].kind == Kind::Type => parent,
         _ => place,
     };
-    let mut strength: BTreeMap<(usize, usize), usize> = BTreeMap::new();
-    for ((from, to, relation), times) in &model.relations {
+    let mut strength: BTreeMap<(usize, usize), (usize, &str)> = BTreeMap::new();
+    for ((from, to, relation), tie) in &model.relations {
         let (from, to) = (holder(*from), holder(*to));
         let types = [from, to]
             .iter()
             .all(|place| model.items[*place].kind == Kind::Type);
         if from != to && types && leaves.contains(&from) && leaves.contains(&to) {
             let times = if *relation == Relation::Implements {
-                times + 8
+                tie.times + 8
             } else {
-                *times
+                tie.times
             };
-            *strength.entry((from, to)).or_default() += times;
+            let (all, text) = strength.entry((from, to)).or_default();
+            *all += times;
+            if text.is_empty() {
+                *text = &tie.text;
+            }
         }
     }
     let mut strongest: Vec<_> = strength.into_iter().collect();
-    strongest.sort_by_key(|(pair, times)| (std::cmp::Reverse(*times), *pair));
-    strongest.into_iter().map(|(pair, _)| pair).collect()
+    strongest.retain(|(_, (_, text))| !text.is_empty());
+    strongest.sort_by_key(|(pair, (times, _))| (std::cmp::Reverse(*times), *pair));
+    let said = |((from, to), (_, text)): ((usize, usize), (usize, &str))| (from, to, text.to_string());
+    strongest.into_iter().map(said).collect()
 }

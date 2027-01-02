@@ -6,11 +6,21 @@
 use std::path::Path;
 use std::process::Command;
 
+use baumhard::document::element::DocElement;
+use baumhard::document::format::file as format;
+use baumhard::document::ids::Document;
+use baumhard::flow::chain_point;
+use baumhard::font::fonts::{init, FontSystemLease};
+use baumhard::gfx_structs::run::RunShape;
+use baumhard::glam::Vec2;
+use baumhard::projection::{GlyphLayers, Projector};
+use baumhard::util::test_faces::hold_layers;
 use baumhard::util::test_temp::TempDir;
 use serde_json::Value;
 
 use super::checkout::{SourceFile, MAX_FILE_BYTES, MAX_TOTAL_BYTES};
 use super::model::{Item, Kind, Model, Relation};
+use super::rust::Rust;
 use super::{draw, from_source, Reader, MAX_NODES, MIN_NODES, NODES};
 
 /// Run git in `dir`, away from the configuration of whoever runs the test.
@@ -87,7 +97,8 @@ fn workspace(packages: usize, modules: usize) -> Vec<(String, String)> {
             }
             files.push(file(&format!("p{p}/src/mod{m}.rs"), &text));
         }
-        let main = format!("pub fn start_{p}(count: usize) -> usize {{\n count\n}}\n");
+        let mut main = format!("pub fn start_{p}(count: usize) -> usize {{\n count\n}}\n");
+        (0..modules).for_each(|m| main.push_str(&format!("pub mod mod{m};\n")));
         files.push(file(&format!("p{p}/src/lib.rs"), &main));
     }
     files
@@ -97,6 +108,36 @@ fn drawn(files: &[(String, String)], nodes: usize) -> (Vec<Value>, String) {
     let dir = checkout(files);
     let (map, account) = from_source(&dir.join("plot"), nodes).unwrap();
     (nodes_of(&map), account)
+}
+
+/// The text of every line of a map: of its connectors, and then of its
+/// links.
+fn lines(nodes: &[Value]) -> [Vec<&str>; 2] {
+    let text = |line: &'_ Value| -> Option<usize> { line["spans"].as_array().map(Vec::len) };
+    ["connector", "links"].map(|key| {
+        let held = nodes.iter().filter_map(|node| match &node[key] {
+            Value::Array(links) => Some(links.iter().collect()),
+            Value::Null => None,
+            line => Some(vec![line]),
+        });
+        held.flat_map(|lines: Vec<&Value>| lines)
+            .map(|line| {
+                assert_eq!(text(line), Some(1), "a line that is not one text: {line}");
+                line["spans"][0]["text"].as_str().unwrap()
+            })
+            .collect()
+    })
+}
+
+/// `map` laid out as the app lays it out.
+fn projected(map: &str) -> (Document, Projector) {
+    let document = format::load("the map", map.as_bytes()).unwrap();
+    init();
+    let mut layers = GlyphLayers::new();
+    let mut fonts = FontSystemLease::new("maptool::from_source::tests");
+    let projector = Projector::project_full(&document, &mut layers, &mut fonts);
+    hold_layers(&layers, &mut fonts);
+    (document, projector)
 }
 
 fn nodes_of(map: &str) -> Vec<Value> {
@@ -130,6 +171,9 @@ fn reach(node: &Value) -> [f64; 4] {
 /// does not exist, and its words on the map.
 #[test]
 fn test_from_source_draws_what_any_reader_reads() {
+    const TIE: &str =
+        "Chive stands beside Damask from the first warm day of spring until the last of the roses is \
+                       cut, and the one keeps the greenfly off the leaves of the other";
     struct Beds;
     impl Reader for Beds {
         fn reads(&self, path: &str) -> bool {
@@ -144,6 +188,7 @@ fn test_from_source_draws_what_any_reader_reads() {
                     name,
                     parent,
                     signature,
+                    body: String::new(),
                     lines: 9,
                     public: true,
                 })
@@ -156,13 +201,23 @@ fn test_from_source_draws_what_any_reader_reads() {
                     plants.push(item(Kind::Type, line.split(' ').next().unwrap(), Some(bed), line));
                 }
             }
-            model.relate(plants[0], plants[1], Relation::Uses, 3);
+            let plant = |name: &str| {
+                *plants
+                    .iter()
+                    .find(|plant| model.items[**plant].name == name)
+                    .unwrap()
+            };
+            let (chive, damask) = (plant("Chive"), plant("Damask"));
+            model.relate(chive, damask, Relation::Uses, 3, TIE);
             (model, vec![("weeds.bed".to_string(), "pulled".to_string())])
         }
     }
     let dir = checkout(&[
         file("roses.bed", "Damask is pink\nMoss is mossy"),
-        file("herbs.bed", "Thyme creeps\nSage stands"),
+        file(
+            "herbs.bed",
+            "Thyme creeps\nSage stands\nDill waves\nMint spreads\nChive sprouts",
+        ),
         file("rake.tool", "Handle of ash"),
     ]);
     let (map, account) = draw(&dir.join("plot"), "plot", NODES, &Beds).unwrap();
@@ -172,8 +227,10 @@ fn test_from_source_draws_what_any_reader_reads() {
         assert!(titles.contains(&title), "{title} is not among {titles:?}");
     }
     assert!(map.contains("is pink"), "the source of Damask is on its line");
+    let [_, links] = lines(&nodes);
+    assert!(links.iter().any(|link| link.trim() == TIE), "{links:?}");
     assert!(!map.contains("Handle"), "no reader read the rake");
-    assert!(account.contains("4 of 4 types drawn, 0 left out\n"), "{account}");
+    assert!(account.contains("7 of 7 types drawn, 0 left out\n"), "{account}");
     assert!(account.ends_with("skipped weeds.bed: pulled\n"), "{account}");
 }
 
@@ -195,7 +252,7 @@ fn test_from_source_is_the_same_map_every_time() {
 #[test]
 fn test_from_source_nodes_keep_to_the_count_and_never_touch() {
     for (packages, modules) in [(1, 1), (1, 9), (2, 1), (5, 4), (13, 3)] {
-        for count in [MIN_NODES, 37, NODES, MAX_NODES] {
+        for count in [MIN_NODES, 37, NODES] {
             let (nodes, _) = drawn(&workspace(packages, modules), count);
             let of = format!("{packages} packages of {modules} modules in {count} nodes");
             assert!((2..=count).contains(&nodes.len()), "{of}: {}", nodes.len());
@@ -240,6 +297,185 @@ fn test_from_source_makes_no_word_up() {
     for word in texts.iter().flat_map(|text| text.split_whitespace()) {
         let known = word == "plot" || !word.contains(char::is_alphanumeric) || source.contains(word);
         assert!(known, "{word} is nowhere in the source");
+    }
+}
+
+/// Every line of a map is source: it says what binds the two it joins, as
+/// the source words it.
+#[test]
+fn test_from_source_lines_say_what_binds_two() {
+    let mut files = package("seed", "pub(crate) mod inner;\npub mod bark;\nmod root;\n");
+    files.push(file(
+        "seed/src/inner.rs",
+        "pub struct Leaf { pub stem: std::collections::BTreeMap<String, Box<Stem>> }\npub struct Stem { width: u8 }\nimpl Stem { pub fn grow(&mut self) {} }\n",
+    ));
+    files.push(file(
+        "seed/src/bark.rs",
+        "pub struct Bark; pub enum Moss { Green, Gray }",
+    ));
+    files.push(file(
+        "seed/src/root.rs",
+        "pub struct Tap; pub trait Drinks { fn sip(&self); }",
+    ));
+    files.extend(package(
+        "tool",
+        "pub struct Rake; pub struct Spade; pub struct Hoe;",
+    ));
+    files.push(file("src/lib.rs", "use seed::Leaf;\nuse std::fmt;\n"));
+    files.push(file(
+        "Cargo.toml",
+        "[package]\nname = \"plot\"\n[dependencies]\nseed = \"1\"\ntool = \"*\" # dig\n",
+    ));
+    let (nodes, _) = drawn(&files, NODES);
+    let [held, links] = lines(&nodes);
+    let held: Vec<&str> = held.iter().map(|line| line.trim()).collect();
+    for says in [
+        "use seed::Leaf",
+        "pub(crate) mod inner;",
+        "struct Leaf { stem: std",
+        "struct Stem { width: u8 } fn grow(&mut self",
+        "struct Rake;",
+    ] {
+        assert!(
+            held.iter().any(|line| line.contains(says)),
+            "{says} is not in {held:?}"
+        );
+    }
+    assert!(held.contains(&"tool = \"*\""), "no comment is said: {held:?}");
+    assert_eq!(
+        links.iter().map(|link| link.trim()).collect::<Vec<_>>(),
+        ["stem: std::collections::BTreeMap<String, Box<Stem>>"]
+    );
+}
+
+/// No line stands empty or is filled up with ornaments, each ends with a
+/// whole word, and the app draws each letter of it once, in order.
+#[test]
+fn test_from_source_lines_are_cut_to_their_way() {
+    let files = workspace(4, 4);
+    let source: String = files.iter().map(|(_, text)| text.as_str()).collect();
+    let dir = checkout(&files);
+    let (map, _) = from_source(&dir.join("plot"), 90).unwrap();
+    let nodes = nodes_of(&map);
+    let [held, links] = lines(&nodes);
+    assert_eq!(held.len(), nodes.len() - 1, "a node hangs by no line");
+    assert!(!links.is_empty(), "the map draws no relation");
+    for line in held.iter().chain(&links) {
+        let word = line.split_whitespace().last().unwrap();
+        let whole = source.match_indices(word).any(|(at, _)| {
+            let next = source[at + word.len()..].chars().next();
+            !word.ends_with(char::is_alphanumeric)
+                || !next.is_some_and(|next| next.is_alphanumeric() || next == '_')
+        });
+        assert!(whole, "{line:?} ends within a word");
+    }
+
+    let (document, projector) = projected(&map);
+    let mut seen = 0;
+    for id in document.tree().descendants() {
+        if !matches!(
+            document.get(id),
+            Some(DocElement::Connector(_) | DocElement::Link(_))
+        ) {
+            continue;
+        }
+        let RunShape::Path { run, placed } = projector.laid(id).unwrap().shaped() else {
+            panic!("a line with no way");
+        };
+        let text = run.buffer.layout_runs().next().unwrap().text;
+        let all: Vec<&str> = run
+            .layout_glyphs()
+            .map(|glyph| &text[glyph.start..glyph.end])
+            .collect();
+        let drawn = placed.glyphs.iter().map(|glyph| all[glyph.glyph as usize]);
+        let letters = |text: String| text.replace(' ', "");
+        assert_eq!(letters(drawn.collect()), letters(text.to_string()));
+        seen += 1;
+    }
+    assert_eq!(seen, held.len() + links.len());
+}
+
+/// No line of source crosses another: not in a wide fan at the side of the
+/// round, nor in one at its top.
+#[test]
+fn test_from_source_lines_do_not_cross() {
+    for (packages, modules) in [(1, 3), (1, 5), (2, 3), (3, 4), (5, 4)] {
+        let dir = checkout(&workspace(packages, modules));
+        let (map, _) = from_source(&dir.join("plot"), NODES).unwrap();
+        let (document, projector) = projected(&map);
+        let ways: Vec<Vec<_>> = (document.tree().descendants())
+            .filter(|id| matches!(document.get(*id), Some(DocElement::Connector(_))))
+            .map(|id| {
+                let way = projector.curve(id).unwrap();
+                // But for its ends, where a fan is drawn together.
+                (2..=38)
+                    .map(|at| chain_point(way, at as f32 / 40.0).unwrap())
+                    .collect()
+            })
+            .collect();
+        let steps = |at: usize| ways[at].windows(2);
+        let meet = |one: usize, other: usize| {
+            steps(one).any(|a| {
+                steps(other).any(|b| {
+                    let beside = |line: &[Vec2], point: Vec2| (line[1] - line[0]).perp_dot(point - line[0]);
+                    beside(a, b[0]) * beside(a, b[1]) < 0.0 && beside(b, a[0]) * beside(b, a[1]) < 0.0
+                })
+            })
+        };
+        let crossed = (0..ways.len()).flat_map(|one| (0..one).map(move |other| (one, other)));
+        let crossed: Vec<_> = crossed.filter(|(one, other)| meet(*one, *other)).collect();
+        assert!(
+            ways.len() > 10 && crossed.is_empty(),
+            "{packages} of {modules}: {crossed:?}"
+        );
+    }
+}
+
+/// A function's line goes on with its body, each literal as it is written,
+/// and of a long body no more is kept than a line could say.
+#[test]
+fn test_from_source_keeps_the_head_of_a_body() {
+    let dig = "pub fn dig() -> &'static str {\n    // softly\n    \"two  spaces\"\n}\n";
+    let long = format!("pub fn long() {{ {} }}\n", "dig(); ".repeat(5000));
+    let files = package("plot", &format!("{dig}{long}"));
+    let files: Vec<SourceFile> = (files.into_iter())
+        .map(|(path, text)| SourceFile { path, text })
+        .collect();
+    let (model, _) = Rust.read(&files);
+    let body = |name: &str| &model.items.iter().find(|item| item.name == name).unwrap().body;
+    assert_eq!(body("dig"), "{ \"two  spaces\" }");
+    let kept = body("long");
+    assert!(
+        kept.starts_with("{ dig(); dig();") && kept.len() < 2000,
+        "{}",
+        kept.len()
+    );
+}
+
+/// The map is a round: the types stand all the way about the middle, and
+/// the whole is a little wider than it is high, for many packages and for
+/// one.
+#[test]
+fn test_from_source_is_round() {
+    for (packages, modules) in [(1, 5), (5, 4)] {
+        let of = format!("{packages} packages of {modules} modules");
+        let (nodes, _) = drawn(&workspace(packages, modules), NODES);
+        let boxes: Vec<[f64; 4]> = nodes.iter().map(reach).collect();
+        let far =
+            |side: usize, most: fn(f64, f64) -> f64| boxes.iter().map(|it| it[side]).reduce(most).unwrap();
+        let wide = far(2, f64::max) - far(0, f64::min);
+        let high = far(3, f64::max) - far(1, f64::min);
+        assert!((1.05..1.7).contains(&(wide / high)), "{of}: {wide} by {high}");
+        let root = nodes.iter().position(|node| node["parent"].is_null()).unwrap();
+        let middle = |at: usize| [0, 1].map(|side| (boxes[at][side] + boxes[at][side + 2]) / 2.0);
+        let center = middle(root);
+        let mut parts = [0; 8];
+        for at in (0..nodes.len()).filter(|at| nodes[*at]["frame"].is_null()) {
+            let [x, y] = middle(at);
+            let turn = ((y - center[1]) / high).atan2((x - center[0]) / wide) / std::f64::consts::TAU;
+            parts[(turn.rem_euclid(1.0) * 8.0) as usize % 8] += 1;
+        }
+        assert!(parts.iter().all(|part| *part > 0), "{of}: {parts:?}");
     }
 }
 

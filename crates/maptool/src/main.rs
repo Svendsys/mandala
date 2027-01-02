@@ -162,15 +162,20 @@ Commands:
                                 Draw the repository checked out at
                                 <directory> as a map, and write it to
                                 <map>, replacing what is there. The root
-                                is the repository; around it stand its
-                                packages (of a repository that is one
-                                package, its modules), around those their
-                                modules, and outermost its types and
-                                functions. Each line to one of those is
-                                its own source, each ring the names of
-                                functions and types, and a dotted line
-                                says that one type uses or implements
-                                another. Rust is the one language read.
+                                stands in the middle, the repository;
+                                about it its packages (of a repository
+                                that is one package, its modules), about
+                                those their modules, and on the rim its
+                                types and functions. Every line is source:
+                                to a package the `use` or the dependency
+                                that binds it, to a module its `mod` and
+                                the signatures of its functions, to a
+                                type or function its own definition, and
+                                from one type to another the field, the
+                                variant, the bound or the `impl` that
+                                makes the one need the other. Each ring is
+                                the names of functions and types. Rust is
+                                the one language read.
                                 The map has at most <n> nodes, from 10
                                 to 400, 120 unless told, spent on what
                                 weighs most; stdout says how much was

@@ -19,6 +19,9 @@ pub enum Kind {
     Function,
 }
 
+/// How many tokens of a function's body a model keeps.
+pub const MOST_BODY: usize = 120;
+
 /// One named thing of the source.
 #[derive(Clone, Debug)]
 pub struct Item {
@@ -27,10 +30,14 @@ pub struct Item {
     pub name: String,
     /// The item that holds it. Always earlier in [`Model::items`].
     pub parent: Option<usize>,
-    /// Its definition as the source words it, on one line: a type's whole
-    /// definition, a function's without its body. Empty where there is
-    /// none to quote.
+    /// What the source says it is, as the source words it, on one line: a
+    /// type's whole definition, a function's without its body, a module's
+    /// declaration, and for a package the words by which the repository
+    /// takes it in. Empty where there is none to quote.
     pub signature: String,
+    /// What follows the signature of a function: its body, or the first
+    /// [`MOST_BODY`] tokens of it, worded the same way. Empty for the rest.
+    pub body: String,
     /// How many lines of source are its own, those of the items it holds
     /// not counted.
     pub lines: usize,
@@ -47,6 +54,15 @@ pub enum Relation {
     Uses,
 }
 
+/// How often a [`Relation`] is found, and the words that make it.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct Tie {
+    pub times: usize,
+    /// The shortest piece of the source that says it on its own. Empty
+    /// where there is none to quote.
+    pub text: String,
+}
+
 /// The items of a repository and how they stand to each other. That one
 /// item holds another is its [`Item::parent`].
 #[derive(Default, Debug)]
@@ -55,8 +71,8 @@ pub struct Model {
     pub name: Option<String>,
     /// Every item, each after the one that holds it.
     pub items: Vec<Item>,
-    /// How often each relation is found, by from, to and kind.
-    pub relations: BTreeMap<(usize, usize, Relation), usize>,
+    /// Every relation, by from, to and kind.
+    pub relations: BTreeMap<(usize, usize, Relation), Tie>,
 }
 
 impl Model {
@@ -67,11 +83,16 @@ impl Model {
         self.items.len() - 1
     }
 
-    /// Count `times` more of `from` standing in `relation` to `to`. An
-    /// item has no relation to itself. O(log relations).
-    pub fn relate(&mut self, from: usize, to: usize, relation: Relation, times: usize) {
+    /// Count `times` more of `from` standing in `relation` to `to`, said
+    /// by `text` if that is not empty. An item has no relation to itself.
+    /// O(log relations).
+    pub fn relate(&mut self, from: usize, to: usize, relation: Relation, times: usize, text: &str) {
         if from != to {
-            *self.relations.entry((from, to, relation)).or_default() += times;
+            let tie = self.relations.entry((from, to, relation)).or_default();
+            tie.times += times;
+            if !text.is_empty() && (tie.text.is_empty() || text.len() < tie.text.len()) {
+                tie.text = text.to_string();
+            }
         }
     }
 }
