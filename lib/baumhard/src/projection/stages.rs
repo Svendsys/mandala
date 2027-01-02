@@ -488,11 +488,10 @@ impl Projector {
         sides.extend(others);
         // And by the halves that these hold the longer ones to, once what
         // every side asks is known.
-        let mut others = Vec::new();
-        for &key in &sides {
-            others.extend(self.hold_aside(key));
+        let asked: BTreeSet<NodeId> = sides.iter().map(|key| key.0).collect();
+        for node in asked {
+            sides.extend(self.hold_aside(node));
         }
-        sides.extend(others);
         // And then how far the longer ones go out to nest over the shorter
         // ones, which at both its ends is what either asks: so a side is done
         // again where one of its paths has changed at its other end, each time
@@ -1829,25 +1828,39 @@ impl Projector {
     }
 
     /// Phase C, once every side has been asked ([`Self::pass`]): to which half
-    /// the shorter paths that leave the side `key` hold the longer ones that
-    /// arch ([`geometry::Past::held`]): the longest that holds one to any, as
-    /// far as it is opaque and in the reach of that one's arch
-    /// ([`geometry::Past::reaches`]), and then the next. Returns the other ends
-    /// of those for which that changed. O(the members, and each pair of one
-    /// that arches and a shorter one): where all of a side stand in one line,
-    /// its square.
-    fn hold_aside(&mut self, key: JunctionKey) -> Vec<JunctionKey> {
-        let ways = self.ways(key);
+    /// the shorter paths that leave `node` hold the longer ones that arch
+    /// ([`geometry::Past::held`]): the longest that holds one to any, as far as
+    /// it is opaque and in the reach of that one's arch, which either the node
+    /// it goes to is ([`geometry::Past::meets`]) or, where the two leave one
+    /// side, its own way ([`geometry::Past::reaches`]), and then the next.
+    /// Returns the sides at both ends of those for which that changed. O(the
+    /// paths that leave it, log them, and each pair of one that arches and a
+    /// shorter one): where all of them stand in one line, their square.
+    fn hold_aside(&mut self, node: NodeId) -> Vec<JunctionKey> {
+        let sides = [Anchor::Top, Anchor::Right, Anchor::Bottom, Anchor::Left];
+        let mut ways: Vec<Way> = sides
+            .iter()
+            .flat_map(|&side| self.ways((node, Some(side))))
+            .collect();
+        ways.sort_by(|a, b| a.long().total_cmp(&b.long()).then(a.id.cmp(&b.id)));
         let mut changed = Vec::new();
         for (at, one) in ways.iter().enumerate() {
             let mut held = [0.0_f32; 2];
             let shorter = ways[..at]
                 .iter()
                 .filter(|other| one.past.open > 0.0 && other.long() < one.long());
+            let room = [one.here.lead.min(one.there.lead), one.half + one.here.clears];
             for other in shorter {
                 let by = geometry::Past::beside(one.ends[0], one.ends[1], other.to);
-                let near = geometry::Past::reaches([one.way, other.way], one.past.widest(by));
-                let counts = self.opacity(other.id) * near;
+                let turn = one.past.widest(by);
+                let near = geometry::Past::meets(one.ends, other.to, by, turn, room);
+                let near = match other.here.side == one.here.side {
+                    true => near.max(geometry::Past::reaches([one.way, other.way], turn)),
+                    false => near,
+                };
+                // One straight ahead holds it to neither half, and lets a shorter
+                // one that does.
+                let counts = self.opacity(other.id) * near * by[0].max(by[1]);
                 // All the way by the time a quarter of its own arch is open.
                 let weight = 0.5 + 0.5 * (4.0 * other.past.open).min(1.0);
                 held = [0, 1].map(|half| (1.0 - counts) * held[half] + counts * weight * by[half]);
@@ -1855,7 +1868,7 @@ impl Projector {
             if let Some(UnitBody::Line(line)) = self.units.get_mut(&one.id).map(|u| &mut u.body) {
                 if line.past[one.k].held != held {
                     line.past[one.k].held = held;
-                    changed.push((one.there.node, Some(one.there.side)));
+                    changed.extend([&one.here, &one.there].map(|end| (end.node, Some(end.side))));
                 }
             }
         }
@@ -1871,22 +1884,17 @@ impl Projector {
     /// and a shorter one that arches).
     fn nest(&mut self, key: JunctionKey) -> Vec<JunctionKey> {
         let ways = self.ways(key);
-        let beside = half_bands(ways.iter().map(|way| {
-            let crossings = self.line(way.id).map_or(0, |line| line.crossings);
-            ([way.here, way.there], self.opacity(way.id), crossings)
-        }));
         let mut shorter: Vec<(f32, geometry::Arch, f32, f32, f32)> = Vec::new();
         let mut changed = Vec::new();
-        for (one, beside) in ways.into_iter().zip(beside) {
+        for one in ways {
             let over = Default::default();
             let own = one.arch(geometry::Past { over, ..one.past });
             let within = shorter.iter().filter(|other| other.0 < one.long());
             // Of two bands the innermost line of the one goes over the outermost
             // of the other.
-            let over =
-                own.over(within.map(|&(long, arch, opacity, lead, half)| {
-                    (arch.raised(half + beside, long, lead), opacity)
-                }));
+            let over = own.over(within.map(|&(long, arch, opacity, lead, half)| {
+                (arch.raised(half + one.half, long, lead), opacity)
+            }));
             let over = if one.k == 0 { over } else { over.turned() };
             let Some(UnitBody::Line(line)) = self.units.get_mut(&one.id).map(|u| &mut u.body) else {
                 continue;
@@ -1898,7 +1906,7 @@ impl Projector {
             let arch = one.arch(line.past[0].and(line.past[1]));
             if arch.open > 0.0 {
                 let lead = one.here.lead.min(one.there.lead);
-                shorter.push((one.long(), arch, self.opacity(one.id), lead, beside));
+                shorter.push((one.long(), arch, self.opacity(one.id), lead, one.half));
             }
         }
         changed
@@ -1932,9 +1940,17 @@ impl Projector {
                     here,
                     there,
                     to,
+                    half: 0.0,
                 })
             })
             .collect();
+        let halves = half_bands(ways.iter().map(|way| {
+            let crossings = self.line(way.id).map_or(0, |line| line.crossings);
+            ([way.here, way.there], self.opacity(way.id), crossings)
+        }));
+        for (way, half) in ways.iter_mut().zip(halves) {
+            way.half = half;
+        }
         ways.sort_by(|a, b| a.long().total_cmp(&b.long()).then(a.id.cmp(&b.id)));
         ways
     }
@@ -4234,6 +4250,8 @@ struct Way {
     there: Attach,
     /// The reach of the node it goes to.
     to: Rect,
+    /// How much higher its band's outermost line arches ([`half_bands`]).
+    half: f32,
 }
 
 impl Way {

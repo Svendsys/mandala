@@ -223,29 +223,31 @@ node to the node it leads to.
   to the other half at once, and only where the half with less to go
   round changes: for one node where the way passes its middle, and for
   more of them together where neither half asks for more than the
-  other, or a shorter one holds it to its own half. A path that goes
-  on past the end of a shorter one that arches leaves 10° further out
-  than that, also where its own way is free or nearly so, and on the
-  half where it passes that end, so that the two nest; where 55° or
-  75° hold that one back, it still leaves 6° further out, up to 84°.
-  An arch has one height: what raises it at one end raises it at the
-  other, so it rises and falls in one gesture. What keeps the paths of
-  a nest apart is how far each goes out and nothing else: none turns
-  toward its other end sooner for another of them, as paths that come
-  too near each other do. Two or more paths between the same two nodes
-  arch as one: each is an arch of its own beside its neighbor's, up to
-  15° from it where it leaves, and the band stands as much higher as it
-  is wide, so that its innermost passes the node as a path alone does;
-  a band that braids does so along the arch, and stands a little higher.
+  other, or a shorter one holds it to its own half: for as long as its
+  arch on the other would touch the node that the shorter one goes to,
+  whichever side that one leaves by. A path that goes on past the end
+  of a shorter one that arches leaves 10° further out than that, also
+  where its own way is free or nearly so, and on the half where it
+  passes that end, so that the two nest; where 55° or 75° hold that
+  one back, it still leaves 6° further out, up to 84°. An arch has one
+  height: what raises it at one end raises it at the other, so it
+  rises and falls in one gesture. What keeps the paths of a nest apart
+  is how far each goes out and nothing else: none turns toward its
+  other end sooner for another of them, as paths that come too near
+  each other do. Two or more paths between the same two nodes arch as
+  one: each is an arch of its own beside its neighbor's, up to 15°
+  from it where it leaves, and the band stands as much higher as it is
+  wide, so that its innermost passes the node as a path alone does; a
+  band that braids does so along the arch, and stands a little higher.
   One whose ends have caps takes the width that they need, and stands
-  higher still by what it opens for them, so that it hides no glyph. The paths of a nest may
-  still cross where they leave the
-  node by different sides, and where three or more skip ahead at once
-  in a row whose steps stand on both hands of it. A way more than 20°
-  from the normal asks for less of it, and one of 35° for none, as its
-  bends carry it past by themselves. Only the nodes that the paths of
-  its own two sides go to count: a path alone on both goes straight
-  on, behind what stands there.
+  higher still by what it opens for them, so that it hides no glyph.
+  The paths of a nest may still cross where they leave the node by
+  different sides, and where three or more skip ahead at once in a row
+  whose steps stand on both hands of it. A way more than 20° from the
+  normal asks for less of it, and one of 35° for none, as its bends
+  carry it past by themselves. Only the nodes that the paths of its
+  own two sides go to count: a path alone on both goes straight on,
+  behind what stands there.
 - **Coming round.** A path between a side and one turned a quarter from
   it arrives square to it where it lies ahead, in one arch. However
   crowded its side is, its handles keep three quarters of their reach while

@@ -7,6 +7,7 @@
 use glam::Vec2;
 use serde_json::{json, Value};
 
+use crate::arena::NodeId;
 use crate::document::element::DocKind;
 use crate::document::mutation::ops::{DocMutation, NodeOp};
 use crate::document::tests::writer_support::{request, single};
@@ -866,6 +867,91 @@ fn test_projection_a_link_past_a_step_off_the_row_shows_all_its_glyphs() {
                 }
                 let one = matches!(jumps[..], [(y, _)] if y.abs() <= 2.0);
                 assert!(to.len() > 1 || one, "{case}: {jumps:?}");
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// A link past two steps, one of which stands off the row, shows all its glyphs
+/// too: it goes round that one on the far side for as long as its arch on the
+/// near one would touch it. So it changes its half at most twice as the step is
+/// dragged from above the row to below it: once where the half above the step
+/// comes free, and once at the row, over which it goes past an even one. A map
+/// and its mirror image draw it alike, whichever way it runs. Past two steps
+/// off to the same side it shows all too, but for a woven pair between frames,
+/// whose lines swing wider than they arch.
+///
+/// Controls, in `projection/stages.rs`: a link held to a half only within the
+/// angle of its arch (`Past::reaches` for `Past::meets` in `hold_aside`), or
+/// only by the lines that leave its own side (`sides` there), or by one
+/// straight ahead to neither (`counts` there).
+#[test]
+fn test_projection_a_link_past_a_step_goes_round_it_on_the_free_half() {
+    let long = [(1, 4)];
+    let band = [(1, 4), (1, 4), (4, 1)];
+    let cases: [(&[(u32, u32)], u8); 4] = [(&long, 0), (&band, 0), (&band[1..], 1), (&[(1, 4), (1, 3)], 0)];
+    let mut faults = Vec::new();
+    for framed in [false, true] {
+        for (to, crossings) in cases {
+            let case = format!("{to:?} {crossings}, framed {framed}");
+            let link = json!({"content": "\u{2726} \u{b7} ", "size": 16.0, "crossings": crossings});
+            // The second is the first's mirror image, each link from its other end.
+            let back: Vec<_> = to.iter().map(|(from, to)| (5 - from, 5 - to)).collect();
+            let mut maps = [to, &back].map(|to| banded(4, 250.0, framed, to, &link));
+            let mut both = banded(4, 250.0, framed, to, &link);
+            let ids = |p: &Projected| -> Vec<NodeId> {
+                let of = |k| kids(&p.doc, ident(&p.doc, k), DocKind::Link);
+                (1..=4).flat_map(of).collect()
+            };
+            let out = |p: &Projected| ids(p).iter().map(|id| left_out(p, *id)).sum::<usize>();
+            let mut halves: Vec<(i32, bool)> = Vec::new();
+            for y in (-160..=160).step_by(5) {
+                let at = |k: u32| NodeOp::SetPosition(Vec2::new((k - 1) as f32 * 250.0, y as f32));
+                for (p, k) in maps.iter_mut().zip([2, 3]) {
+                    edit(p, k, at(k));
+                }
+                edit(&mut both, 2, at(2));
+                edit(&mut both, 3, at(3));
+                let apart = framed && crossings > 0;
+                let lost = [out(&maps[0]), out(&maps[1]), if apart { 0 } else { out(&both) }];
+                if lost != [0; 3] {
+                    faults.push(format!("{case}, {y} off: {lost:?} glyphs out of view"));
+                }
+                // Each from left to right: which line of a band is which goes by
+                // their place in the map.
+                let [lines, images] = [false, true].map(|image| {
+                    let p = &maps[usize::from(image)];
+                    let ways = ids(p).into_iter().map(|id| {
+                        let mut way = evenly(&way(&state(p, id).path));
+                        if image {
+                            way.iter_mut().for_each(|at| at.x = 890.0 - at.x);
+                        }
+                        if way[0].x > way[way.len() - 1].x {
+                            way.reverse();
+                        }
+                        way
+                    });
+                    ways.collect::<Vec<_>>()
+                });
+                for (at, line) in lines.iter().enumerate() {
+                    let by = images.iter().map(|image| moved(line, image));
+                    let by = by.fold(f32::MAX, f32::min);
+                    if by > 1.0 {
+                        faults.push(format!("{case}, {y} off: {at} by {by} from its mirror image"));
+                    }
+                }
+                let off = lines[0].iter().map(|at| at.y - 26.0);
+                let below = off.max_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap();
+                if halves.last().is_none_or(|last| last.1 != (below > 0.0)) {
+                    halves.push((y, below > 0.0));
+                }
+            }
+            // From above the row: it goes over once that is free, else under,
+            // and over again from the row on.
+            let free = halves.iter().skip_while(|half| !half.1).collect::<Vec<_>>();
+            if halves.len() > 3 || !matches!(free[..], [_, (0, false)]) {
+                faults.push(format!("{case}: below the row or not from {halves:?}"));
             }
         }
     }

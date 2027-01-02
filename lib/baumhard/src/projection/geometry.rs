@@ -478,7 +478,7 @@ pub(crate) struct Past {
     /// so that it does not cross them: to the one on which its way passes
     /// their ends ([`Past::beside`]), fully where the longest of them arches,
     /// and half as far where that one runs straight. Those whose ends lie out
-    /// of its reach ([`Past::reaches`]) do not.
+    /// of its reach ([`Past::reaches`], [`Past::meets`]) do not.
     pub(crate) held: [f32; 2],
     /// What the shorter ones that arch ask of it, to nest over them.
     pub(crate) over: Over,
@@ -575,6 +575,34 @@ impl Past {
     /// between the two, and by degrees nothing at four fifths of it. O(1).
     pub(crate) fn reaches([way, other]: [Vec2; 2], turn: f32) -> f32 {
         1.0 - smoothstep((turn, 1.25 * turn), way.angle_to(other).abs())
+    }
+
+    /// Whether an arch over the way from `start` to `end` that leaves it in
+    /// `turn`, `lead` as in [`Past::risen`], on the half that it is not `held`
+    /// to, meets `node` there: `1` where its top, and by `air` more the glyphs
+    /// of its outermost line, stands as high as an arch does that just touches
+    /// the node where that comes nearest its middle, and by degrees nothing at
+    /// four fifths of that. O(1).
+    pub(crate) fn meets(
+        [start, end]: [Vec2; 2],
+        node: Rect,
+        held: [f32; 2],
+        turn: f32,
+        [lead, air]: [f32; 2],
+    ) -> f32 {
+        let long = start.distance(end);
+        let along = (end - start) / long;
+        let (middle, half) = (node.center() - start, 0.5 * node.size);
+        let (at, wide) = (along.dot(middle) / long, half.dot(along.abs()) / long);
+        if turn <= 0.0 || at + wide <= 0.0 || at - wide >= 1.0 {
+            return 0.0;
+        }
+        let aside = along.perp_dot(middle) * if held[0] > 0.0 { 1.0 } else { -1.0 };
+        let edge = (aside - half.dot(along.perp().abs()) - air).max(0.0);
+        // As high there, of its top, as a parabola is.
+        let at = 0.5_f32.clamp(at - wide, at + wide).clamp(0.01, 0.99);
+        let top: f32 = rises(turn, handle_share(turn), long, lead).iter().sum();
+        1.0 - smoothstep((top, 1.25 * top), edge / (4.0 * at * (1.0 - at)))
     }
 
     /// What `self` and `other` ask for together. O(1).
