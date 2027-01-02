@@ -2287,6 +2287,12 @@ fn criterion_benchmark(c: &mut Criterion) {
         "flow_outline_corner_radius_is_a_share_of_half_the_shorter_side",
         |b| b.iter(do_flow_outline_corner_radius_is_a_share_of_half_the_shorter_side),
     );
+    c.bench_function("flow_outline_a_line_crosses_it_where_it_goes_in_and_out", |b| {
+        b.iter(do_flow_outline_a_line_crosses_it_where_it_goes_in_and_out)
+    });
+    c.bench_function("flow_outline_grown_moves_each_side_out_by_its_own", |b| {
+        b.iter(do_flow_outline_grown_moves_each_side_out_by_its_own)
+    });
     c.bench_function("flow_offset_grows_the_rect_and_the_radius", |b| {
         b.iter(do_flow_offset_grows_the_rect_and_the_radius)
     });
@@ -2436,6 +2442,12 @@ fn criterion_benchmark(c: &mut Criterion) {
     );
     c.bench_function("flow_pitched_sets_a_lone_ink_midway_whatever_its_gap", |b| {
         b.iter(do_flow_pitched_sets_a_lone_ink_midway_whatever_its_gap)
+    });
+    c.bench_function("flow_what_is_left_of_a_path_is_the_same_path", |b| {
+        b.iter(do_flow_what_is_left_of_a_path_is_the_same_path)
+    });
+    c.bench_function("flow_caps_share_a_line_too_short_for_both", |b| {
+        b.iter(do_flow_caps_share_a_line_too_short_for_both)
     });
     c.bench_function(
         "flow_halves_lays_a_frame_as_long_as_placement_lays_as_it_lays_a_smaller",

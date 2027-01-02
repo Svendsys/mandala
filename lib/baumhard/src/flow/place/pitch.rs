@@ -37,14 +37,18 @@
 //!   the end gap, the mean of the pattern's natural gaps plus the slack:
 //!   the path starts where its end sits, and where the boxes lie further
 //!   back or further on than the path's start, the glyph moves back or on
-//!   to keep the gap — back at most [`PathEnd::back`], along the path's
-//!   first direction. Likewise at the far end. An end held out
+//!   to keep the gap — back at most until its middle stands at
+//!   [`PathEnd::stop`], along the path's first direction. Likewise at the
+//!   far end. An end held out
 //!   ([`PathEnd::hold`]) keeps its first ink that far out instead. Where
 //!   the pattern's inks touch, an end's gap has air on top: none where the
 //!   path leaves along the inks' own reading direction and so meets the
 //!   boxes, up to half of the beat it is laid at where it leaves across it
 //!   ([`Track::stand_off`], #421). The inks are as many as with none: a
 //!   short path presses them together for it, and drops none.
+//!   A line's cap is placed first, by the same rule ([`place_caps`]), and
+//!   is then what the body ends at: one glyph more of it
+//!   ([`PathEnd::joined`]).
 //!
 //! Nothing is reversed: an ornament has no reading direction (ruling
 //! R29).
@@ -69,7 +73,7 @@
 //!
 //! - each end gap is the slack's to [`SLACK_TOLERANCE`] and
 //!   [`END_TOLERANCE`] together, 0.0011 of a point ([`end_within`]) — but
-//!   where the end's `back` or `hold` holds its ink, the gap being no less
+//!   where the end's `stop` or `hold` holds its ink, the gap being no less
 //!   there — and each gap between two inks to [`EVEN_WITHIN`], a hundredth
 //!   of a point; each of the three being two float steps of the largest
 //!   position the gap is read from, where those are wider ([`resolved`]):
@@ -380,16 +384,39 @@ pub struct PathEnd<'a> {
     /// its gap is laid from the path's end. Of more than a thousand, the
     /// glyph's place is found among those nearest the path's end.
     pub inks: &'a [Rect],
-    /// How far off the path, along its direction at the end — back from
-    /// its start, on past its end — the end glyph's ink may reach to keep
-    /// its gap: into a frame whose inks lie back from where the path ends,
-    /// never into the node. Read as `0` when not positive.
-    pub back: f32,
+    /// How near the path's end the end glyph's center may come to keep its
+    /// gap, along the path's direction there, in from its end and below `0`
+    /// out past it: where the path crosses the line through the middles of a
+    /// frame's ring's largest beads, so that over a hole in the ring the
+    /// glyph stands in it as one more of them and never goes through (#386,
+    /// rulings V1-B49.2 and V1-B49.3). `None` beside no ring: its ink then
+    /// comes no nearer than the path's end.
+    pub stop: Option<f32>,
     /// How far from the path's end the end glyph's ink is held at the
     /// least, its center along the path, whatever its gap: where the paths
     /// that leave one point clear each other (#296). Read as `0` when not
     /// positive.
     pub hold: f32,
+    /// Whether what it keeps clear of is its own line's cap, which the line
+    /// runs up to as to one glyph more of itself (ruling V1-B49.5): marks
+    /// that show no gap along a row (`unbroken`) then stand off it by what
+    /// shows between two of them on the way the path runs, not by the half
+    /// of a step they stand off a border.
+    pub joined: bool,
+}
+
+impl PathEnd<'_> {
+    /// The nearest the path's end the center of an end glyph whose ink
+    /// reaches `reach` along the path may come, its `hold` aside.
+    fn limit(&self, reach: f32) -> f32 {
+        self.stop.unwrap_or(reach)
+    }
+}
+
+/// The width of the widest of `marks` and the height of the tallest, `0`
+/// of none. O(the marks).
+pub(super) fn largest(marks: &[Mark]) -> Vec2 {
+    marks.iter().map(Mark::size).fold(Vec2::ZERO, Vec2::max)
 }
 
 /// One inked cluster of the pattern: which cluster, its ink in its box's
@@ -589,6 +616,37 @@ struct Open {
     /// The gaps between two boxes measured along it ([`Track::gap`]),
     /// each a unit of a placement's work past its path's reads (#313).
     gaps: Cell<usize>,
+}
+
+impl Open {
+    /// `path`, its tables sampled `spacing` apart, at the least
+    /// [`MIN_TABLE_SPACING`]; `None` for one of no length, or too long to
+    /// lay along. Cost: its tables.
+    fn along(path: &[Curve], spacing: f32) -> Option<Self> {
+        let arc = ArcPath::open(path, spacing.max(MIN_TABLE_SPACING));
+        let length = arc.length();
+        if arc.too_long() || length.is_nan() || length <= 0.0 {
+            return None;
+        }
+        Some(Self::of(arc, path))
+    }
+
+    /// `arc`, opened from `path`. O(1).
+    fn of(arc: ArcPath, path: &[Curve]) -> Self {
+        let direction = |curve: Option<&Curve>, t: f32| {
+            curve
+                .map_or(Vec2::X, |c| c.derivative(t))
+                .try_normalize()
+                .unwrap_or(Vec2::X)
+        };
+        Open {
+            length: arc.length(),
+            arc,
+            start_dir: direction(path.first(), 0.0),
+            end_dir: direction(path.last(), 1.0),
+            gaps: Cell::new(0),
+        }
+    }
 }
 
 impl Track for Open {
@@ -906,13 +964,6 @@ pub(crate) fn place_pitched_capped(
     if length <= 0.0 {
         return PlacedRun::default();
     }
-    let curves = path.as_ref();
-    let direction = |curve: Option<&Curve>, t: f32| {
-        curve
-            .map_or(Vec2::X, |c| c.derivative(t))
-            .try_normalize()
-            .unwrap_or(Vec2::X)
-    };
     // Its budget, scaled by the glyphs a round of its pattern's pitch along
     // the path holds (#313).
     let cap = cap.min(MAX_PLACED_GLYPHS);
@@ -924,13 +975,7 @@ pub(crate) fn place_pitched_capped(
     let estimate = ring_glyphs(round, pitch_of, length, cap);
     let work = RingWork::new(&arc, round, false, run.line_height, estimate, cap);
     let (budget, glyphs, _) = work.budget();
-    let track = Open {
-        arc,
-        length,
-        start_dir: direction(curves.first(), 0.0),
-        end_dir: direction(curves.last(), 1.0),
-        gaps: Cell::new(0),
-    };
+    let track = Open::of(arc, path.as_ref());
     let boxes = ends.map(|e| e.inks.len().min(NEAR_BOXES));
     let boxes = boxes[0].max(boxes[1]);
     // The boxes of the ends beside more than are searched among: each
@@ -1045,6 +1090,7 @@ pub(crate) fn place_pitched_capped(
             glyphs: glyphs_at(run, &clusters, &marks, &centers),
             truncated: pitched.truncated,
             pushed: 0.0,
+            beads: Vec2::ZERO,
         }
     });
     work.set(placed.glyphs.len());
@@ -1096,6 +1142,116 @@ thread_local! {
     /// found spent and held back for: never above none, the hold being
     /// what it takes after. `None` before any.
     pub(crate) static PITCH_EDGE: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+}
+
+/// A cap of a line, as it is placed ([`place_caps`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CapLay<'a> {
+    /// How large the box round its ink is.
+    pub(crate) size: Vec2,
+    /// What it keeps its gap from, and how near it may come: what the
+    /// line's end glyph keeps where it has no cap.
+    pub(crate) end: PathEnd<'a>,
+    /// The gap it keeps: the line's own, as its text is set, whatever the
+    /// lay between the caps makes of it.
+    pub(crate) gap: f32,
+    /// How far apart the line's marks are set, where they show no gap
+    /// between them ([`pattern_beat`]), and `0` otherwise.
+    pub(crate) beat: f32,
+}
+
+/// Where a cap of a line stands ([`place_caps`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CapAt {
+    /// The box round its ink.
+    pub(crate) ink: Rect,
+    /// How far its center is from its end of the path, in along it, below
+    /// `0` out past it.
+    pub(crate) place: f32,
+    /// How far its ink reaches from there along the path.
+    pub(crate) reach: f32,
+}
+
+/// The step from one of `run`'s marks to the next, set `spacing` apart,
+/// where they show no gap between them ([`unbroken`]); `0` for any others.
+/// O(its clusters).
+pub(crate) fn pattern_beat(run: &ShapedRun, spacing: f32) -> f32 {
+    let marks = marks_of(run, &clusters_of(&run.glyphs, 0..run.glyphs.len()), spacing);
+    if !unbroken(&marks) {
+        return 0.0;
+    }
+    marks.iter().map(|m| m.size().x + m.gap).sum::<f32>() / marks.len() as f32
+}
+
+/// Where the caps of a line stand at the start and at the end of `path`
+/// (ruling V1-B49.5): each where the line's last glyph would without it, by
+/// its own ink — in from outside until that keeps its gap to the nearest of
+/// its end's boxes, or its center is at the end's limit ([`PathEnd`]) — and
+/// on the line, whichever way that runs there.
+///
+/// On a path with no room for that, one cap goes in no further than halfway,
+/// and of two each goes no further than leaves as much between them as
+/// before them; where two do not fit along it at all, each is centered on
+/// its end of it. `None` for a cap that is not, and for both on a path of no
+/// length.
+///
+/// Cost: `path`'s tables, sampled `spacing` apart; for each cap O(its end's
+/// boxes) a gap measure, at most [`END_ROUNDS`] of them.
+pub(crate) fn place_caps(path: &[Curve], spacing: f32, caps: [Option<CapLay<'_>>; 2]) -> [Option<CapAt>; 2] {
+    let Some(track) = Open::along(path, spacing) else {
+        return [None, None];
+    };
+    let (length, ends) = (track.length, [track.start_dir, track.end_dir]);
+    let on = |at: usize, s: f32| track.at(if at == 0 { s } else { length - s }).0;
+    let boxed = |at: usize, size: Vec2, s: f32| Rect::new(on(at, s) - size * 0.5, size);
+    let wanted = [0, 1].map(|at| {
+        caps[at].map(|cap| {
+            let reach = track.reach(cap.size, ends[at]);
+            let hold = if cap.end.hold > 0.0 {
+                cap.end.hold
+            } else {
+                f32::NEG_INFINITY
+            };
+            let limit = cap.end.limit(reach).max(hold);
+            let want = cap.gap.max(0.0) + stand_off(&track, true, cap.beat, ends[at]);
+            let near = nearest_boxes(&cap.end, on(at, 0.0));
+            let inks = near.as_ref().map_or(cap.end.inks, |[near, _]| near);
+            if inks.is_empty() {
+                return (reach, (reach + want).max(limit));
+            }
+            let gap = |s: f32| {
+                let ink = boxed(at, cap.size, s);
+                let gaps = inks.iter().map(|i| gap_between(i, &ink));
+                gaps.fold(f32::INFINITY, f32::min)
+            };
+            let far = |b: &Rect| b.origin.abs().max(b.max().abs()).max_element();
+            let scale = inks.iter().map(far).fold(length.max(want), f32::max);
+            let tolerance = resolved(END_TOLERANCE, scale);
+            let ink = cap.size.min_element();
+            let place = end_place(&gap, want, reach + want, limit, ink, tolerance);
+            (reach, place)
+        })
+    });
+    let placed = match wanted {
+        [Some((a, _)), Some((b, _))] => {
+            let between = (length - 2.0 * (a + b)) / 3.0;
+            wanted.map(|cap| {
+                cap.map(|(reach, place)| {
+                    let most = if between > 0.0 { between + reach } else { 0.0 };
+                    (reach, place.min(most))
+                })
+            })
+        }
+        one => one.map(|cap| cap.map(|(reach, place)| (reach, place.min(0.5 * length)))),
+    };
+    [0, 1].map(|at| {
+        let (cap, (reach, place)) = (caps[at]?, placed[at]?);
+        Some(CapAt {
+            ink: boxed(at, cap.size, place),
+            place,
+            reach,
+        })
+    })
 }
 
 /// How a trail is laid ([`place_trail`]).
@@ -1161,24 +1317,8 @@ pub(crate) fn place_trail(
         }
         marks.reverse();
     }
-    let arc = ArcPath::open(path, (0.25 * run.line_height).max(MIN_TABLE_SPACING));
-    let length = arc.length();
-    if arc.too_long() || length.is_nan() || length <= 0.0 {
-        return None;
-    }
-    let direction = |curve: Option<&Curve>, t: f32| {
-        curve
-            .map_or(Vec2::X, |c| c.derivative(t))
-            .try_normalize()
-            .unwrap_or(Vec2::X)
-    };
-    let track = Open {
-        arc,
-        length,
-        start_dir: direction(path.first(), 0.0),
-        end_dir: direction(path.last(), 1.0),
-        gaps: Cell::new(0),
-    };
+    let track = Open::along(path, 0.25 * run.line_height)?;
+    let length = track.length;
     if marks.is_empty() {
         let start = lay.first.max(lay.start.hold);
         let (on, dir) = track.at(start + lay.blank);
@@ -1201,7 +1341,7 @@ pub(crate) fn place_trail(
     } else {
         f32::NEG_INFINITY
     };
-    let limit = (reach - lay.start.back.max(0.0)).max(hold);
+    let limit = lay.start.limit(reach).max(hold);
     let first = lay.first
         + stand_off(
             &track,
@@ -1254,6 +1394,7 @@ pub(crate) fn place_trail(
             glyphs,
             truncated: false,
             pushed: 0.0,
+            beads: Vec2::ZERO,
         },
         TrailEnd {
             ink: ink_box(last, s),
@@ -1373,6 +1514,11 @@ pub(super) fn pitch(
     let beat = marks.iter().map(|m| m.size().x + m.gap).sum::<f32>() / count as f32;
     let aired = |at: usize, slack: f32| -> f32 {
         let (dir, drawn) = ([start_dir, end_dir][at], beat + slack - natural);
+        if unbroken && ends[at].joined {
+            let size = Rect::new(Vec2::ZERO, largest(marks));
+            let next = Rect::new(dir.abs() * drawn.max(0.0), size.size);
+            return end_want(slack).max(gap_between(&size, &next));
+        }
         end_want(slack) + stand_off(track, unbroken, drawn, dir)
     };
     let size_of = |k: usize| mark_of(k).size();
@@ -1445,18 +1591,16 @@ pub(super) fn pitch(
             refine(gap, want, guess).0
         }
     };
-    let backs = ends.map(|e| if e.back > 0.0 { e.back } else { 0.0 });
     let holds = ends.map(|e| if e.hold > 0.0 { e.hold } else { f32::NEG_INFINITY });
     // How large the coordinates of each end's boxes are, whose float steps
     // a gap to them is measured in.
     let far = |b: &Rect| b.origin.abs().max(b.max().abs()).max_element();
     let ends_at = ends.map(|e| e.inks.iter().map(&far).fold(0.0, f32::max));
     // The nearest to end `at` ink `k`'s center lies, along the track from
-    // there: its ink back from the end at most its `back`, its center at
-    // least its `hold` on.
+    // there: no nearer than its `stop`, and at least its `hold` on.
     let limit = |at: usize, k: usize| -> f32 {
         let reach = edge(k, if at == 0 { start_dir } else { end_dir });
-        (reach - backs[at]).max(holds[at])
+        ends[at].limit(reach).max(holds[at])
     };
     // Where ink `k` sits along the track from end `at`, for an end gap of
     // `want` to what lies beside it.
@@ -2001,8 +2145,9 @@ mod tests {
         };
         let no_end = PathEnd {
             inks: &[],
-            back: 0.0,
+            stop: None,
             hold: 0.0,
+            joined: false,
         };
         let track = Turning {
             length: 20.0,
@@ -2040,8 +2185,9 @@ mod tests {
         };
         let no_end = PathEnd {
             inks: &[],
-            back: 0.0,
+            stop: None,
             hold: 0.0,
+            joined: false,
         };
         let mut said = [0; 2];
         for k in 0..52_i32 {
@@ -2205,8 +2351,9 @@ mod tests {
     fn test_flow_pitch_says_where_its_track_has_no_place_for_a_gap() {
         let no_end = PathEnd {
             inks: &[],
-            back: 0.0,
+            stop: None,
             hold: 0.0,
+            joined: false,
         };
         for (gap, most, cap, tight, inks, uneven) in [
             (2.9, 3.0, 2, false, 2, true),

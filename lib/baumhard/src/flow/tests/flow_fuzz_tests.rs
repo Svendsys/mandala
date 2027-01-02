@@ -507,6 +507,7 @@ fn test_the_placement_property_finds_a_position_that_is_not_finite() {
         glyphs: vec![PlacedGlyph { glyph, pos }],
         truncated: false,
         pushed: 0.0,
+        beads: Vec2::ZERO,
     };
     assert_eq!(
         check_placement(&run, &placed(Vec2::ONE, 1), false, "p"),
@@ -4261,6 +4262,7 @@ fn test_the_flow_properties_find_a_ring_past_its_work() {
         glyphs: vec![glyph; glyphs],
         truncated,
         pushed: 0.0,
+        beads: Vec2::ZERO,
     };
     let whole = laid(cap, false);
     let mut trace = Trace {
@@ -4327,6 +4329,7 @@ fn test_the_flow_properties_find_a_ring_past_its_work() {
             glyphs: glyphs.collect(),
             truncated: true,
             pushed: 0.0,
+            beads: Vec2::ZERO,
         };
         InputWork::default().ring(&run, cap, 0, 0, &placed, &trace, "a ring")
     };
@@ -4535,6 +4538,7 @@ fn test_the_flow_properties_find_an_open_placement_past_its_work() {
         glyphs: vec![glyph; glyphs],
         truncated,
         pushed: 0.0,
+        beads: Vec2::ZERO,
     };
     let whole = laid(cap, false);
     let base = Trace {

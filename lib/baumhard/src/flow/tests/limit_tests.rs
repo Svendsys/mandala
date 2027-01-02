@@ -32,8 +32,9 @@ const CAP: usize = 160;
 /// An end of a pitched path with nothing beside it.
 const NO_END: PathEnd<'static> = PathEnd {
     inks: &[],
-    back: 0.0,
+    stop: None,
     hold: 0.0,
+    joined: false,
 };
 
 /// A kind of placement round a closed outline: its name, its text, its
@@ -224,13 +225,15 @@ fn lay_open_kinds(path: &[Curve], spacing: f32) -> Vec<(String, bool, PlacedRun,
     let beside = [
         PathEnd {
             inks: &boxes[0],
-            back: 6.0,
+            stop: Some(-3.0),
             hold: 0.0,
+            joined: false,
         },
         PathEnd {
             inks: &boxes[1],
-            back: 6.0,
+            stop: Some(-3.0),
             hold: 0.0,
+            joined: false,
         },
     ];
     for (name, ends) in [

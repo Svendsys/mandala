@@ -8,7 +8,7 @@
 //! of half the rectangle's shorter side, or the inscribed ellipse.
 //! Ring *k* runs around the outline grown outward by [`ring_offset`].
 
-use glam::Vec2;
+use glam::{DVec2, Vec2};
 
 use crate::document::values::Shape;
 
@@ -309,6 +309,96 @@ impl Outline {
                     center
                 }
             }
+        }
+    }
+}
+
+impl Outline {
+    /// The outline with its left and right sides `by.x` further out and its
+    /// top and bottom `by.y`, its corners rounder by the less of the two:
+    /// the line through the middles of the largest ornaments of a ring that
+    /// stand on it ([`PlacedRun::beads`](crate::flow::PlacedRun::beads)),
+    /// on a side exactly and round a corner nearly. O(1).
+    pub(crate) fn grown(&self, by: Vec2) -> Outline {
+        let rect = self.rect();
+        let rect = Rect::new(rect.origin - by, rect.size + 2.0 * by);
+        match self {
+            Outline::RoundedRect { .. } => Outline::RoundedRect {
+                rect,
+                radius: self.corner_radius() + by.min_element(),
+            },
+            Outline::Ellipse { .. } => Outline::Ellipse { rect },
+        }
+    }
+
+    /// How far along the straight line through `from` in the direction
+    /// `dir`, a unit vector, from `from` and below `0` behind it, the line
+    /// crosses the outline: where it comes out of it, or, `entering`, where
+    /// it goes in; where it misses it, how far along it passes nearest, which
+    /// is what both come to as it slides off. What a path's end that
+    /// arrives over a hole in a frame's ring stops at (#386). `0` where a
+    /// coordinate is not a number, or past `f32`. O(1).
+    pub(crate) fn crossing(&self, from: Vec2, dir: Vec2, entering: bool) -> f32 {
+        let rect = self.rect();
+        let (at, dir) = ((from - rect.center()).as_dvec2(), dir.as_dvec2());
+        let half = (rect.size * 0.5).as_dvec2().max(DVec2::ZERO);
+        // The places along the line within `radii` of `center`, on the
+        // ellipse's own scale; of one it misses, the nearest, twice.
+        let round = |center: DVec2, radii: DVec2| -> (bool, [f64; 2]) {
+            let (p, d) = ((at - center) / radii, dir / radii);
+            let (squares, along) = (d.length_squared(), -p.dot(d));
+            let nearest = along / squares;
+            let inside = 1.0 - (p + d * nearest).length_squared();
+            let reach = (inside.max(0.0) / squares).sqrt();
+            (inside >= 0.0, [nearest - reach, nearest + reach])
+        };
+        let places = match *self {
+            Outline::Ellipse { .. } => round(DVec2::ZERO, half.max(DVec2::splat(1e-6))).1,
+            Outline::RoundedRect { .. } => {
+                let r = f64::from(self.corner_radius());
+                let core = (half - r).max(DVec2::ZERO);
+                // The places along the line within a box of half extents
+                // `half` about the center.
+                let slab = |half: DVec2| -> Option<[f64; 2]> {
+                    let mut places = [f64::NEG_INFINITY, f64::INFINITY];
+                    for (at, dir, half) in [(at.x, dir.x, half.x), (at.y, dir.y, half.y)] {
+                        if dir == 0.0 {
+                            if at.abs() > half {
+                                return None;
+                            }
+                        } else {
+                            let (a, b) = ((-half - at) / dir, (half - at) / dir);
+                            places = [places[0].max(a.min(b)), places[1].min(a.max(b))];
+                        }
+                    }
+                    (places[0] <= places[1]).then_some(places)
+                };
+                // It is two boxes crossed and a disk at each corner.
+                let boxes = [slab(DVec2::new(half.x, core.y)), slab(DVec2::new(core.x, half.y))];
+                let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                    .map(|(x, y)| core * DVec2::new(x, y));
+                let disks = corners.map(|c| {
+                    if r > 0.0 {
+                        let (met, places) = round(c, DVec2::splat(r));
+                        return met.then_some(places);
+                    }
+                    None
+                });
+                let met = boxes.into_iter().chain(disks).flatten();
+                met.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
+                    .unwrap_or_else(|| {
+                        // Missed: it passes nearest at a corner.
+                        let off = |c: &DVec2| (*c - at).perp_dot(dir).abs();
+                        let near = corners.into_iter().min_by(|a, b| off(a).total_cmp(&off(b)));
+                        [near.map_or(0.0, |c| (c - at).dot(dir)); 2]
+                    })
+            }
+        };
+        let place = places[usize::from(!entering)] as f32;
+        if place.is_finite() {
+            place
+        } else {
+            0.0
         }
     }
 }

@@ -1089,13 +1089,15 @@ fn check_pitched(
     let ends = [
         PathEnd {
             inks: &boxes[0],
-            back: 0.5 * run.line_height,
+            stop: Some(-0.5 * run.line_height),
             hold: 0.0,
+            joined: false,
         },
         PathEnd {
             inks: &boxes[1],
-            back: spacing,
+            stop: Some(-spacing),
             hold: run.line_height,
+            joined: false,
         },
     ];
     let tables = open_tables(&chain);

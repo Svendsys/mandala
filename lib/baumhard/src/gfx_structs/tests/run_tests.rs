@@ -47,6 +47,7 @@ pub fn path_shape(advances: &[f32], line_height: f32, placed: &[(u32, Vec2)]) ->
                 .collect(),
             truncated: false,
             pushed: 0.0,
+            beads: Vec2::ZERO,
         }),
     }
 }
@@ -780,6 +781,7 @@ pub fn do_run_override_ops_skip_filler_glyphs() {
             glyphs: placed,
             truncated: false,
             pushed: 0.0,
+            beads: Vec2::ZERO,
         }),
     };
     let target = Vec2::new(3.0, 3.0);
@@ -889,6 +891,7 @@ pub fn do_run_own_colors_follow_the_glyphs_the_run_draws() {
             glyphs: placed,
             truncated: false,
             pushed: 0.0,
+            beads: Vec2::ZERO,
         }),
     };
     assert_eq!(

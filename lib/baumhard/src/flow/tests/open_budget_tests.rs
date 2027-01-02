@@ -627,8 +627,9 @@ fn pitched(pattern: &str, curve: &Curve, boxes: usize, budget: Option<usize>, ca
             let run = real_run(pattern, &style(POINTS), fs);
             let ends = [&first, &last].map(|inks| PathEnd {
                 inks,
-                back: 0.0,
+                stop: None,
                 hold: 0.0,
+                joined: false,
             });
             PAST_BUDGET.with(|past| past.set(0));
             LAST_PITCHED.with(|last| last.set(None));
@@ -871,8 +872,9 @@ fn test_flow_open_budget_a_pitched_end_near_a_box_not_searched_says_so() {
     let laid = |boxes: &[Rect]| {
         let end = PathEnd {
             inks: boxes,
-            back: 0.0,
+            stop: None,
             hold: 0.0,
+            joined: false,
         };
         let none = PathEnd { inks: &[], ..end };
         let mut trace = Trace::default();

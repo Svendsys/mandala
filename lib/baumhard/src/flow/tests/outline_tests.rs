@@ -1482,3 +1482,108 @@ pub fn do_flow_offset_curve_holds_its_distance_round_a_corner_its_seam_splits_a_
         }
     }
 }
+
+/// Whether `at` is inside `outline`, by its definition and no walk of it.
+fn holds(outline: &Outline, at: Vec2) -> bool {
+    match *outline {
+        Outline::Ellipse { rect } => ((at - rect.center()) / (0.5 * rect.size)).length_squared() <= 1.0,
+        Outline::RoundedRect { rect, radius } => {
+            let corner = (at - rect.center()).abs() - (0.5 * rect.size - radius);
+            corner.max_element() <= radius && corner.max(Vec2::ZERO).length() <= radius
+        }
+    }
+}
+
+#[test]
+fn test_flow_outline_a_line_crosses_it_where_it_goes_in_and_out() {
+    do_flow_outline_a_line_crosses_it_where_it_goes_in_and_out();
+}
+
+/// A straight line through any place in an outline, at any slant, goes in
+/// and comes out where the points a hair to either side of the answer lie on
+/// either side of the outline; one that misses it is told where it passes
+/// nearest, which the crossings come to without a jump as it slides off; and
+/// one that is no number is told `0`.
+pub fn do_flow_outline_a_line_crosses_it_where_it_goes_in_and_out() {
+    let r = rect(-30.0, 10.0, 200.0, 80.0);
+    for shape in [rounded(0), rounded(50), rounded(100), Shape::Ellipse] {
+        let outline = outline(r, shape);
+        for turn in 0..48_u8 {
+            let dir = Vec2::from_angle(f32::from(turn) * PI / 24.0 + 0.01);
+            for (x, y) in [
+                (0.0, 0.0),
+                (0.31, -0.2),
+                (-0.38, 0.3),
+                (0.1, 0.42),
+                (-0.45, -0.05),
+            ] {
+                let inside = r.center() + Vec2::new(x, y) * r.size;
+                assert!(holds(&outline, inside), "precondition: {shape:?} {inside}");
+                for back in [0.0, 300.0] {
+                    let from = inside - back * dir;
+                    for (entering, hair) in [(true, 0.01), (false, -0.01)] {
+                        let at = outline.crossing(from, dir, entering);
+                        let [within, without] =
+                            [at + hair, at - hair].map(|at| holds(&outline, from + at * dir));
+                        assert!(
+                            within && !without,
+                            "{shape:?} from {from} along {dir}, entering {entering}: {at}"
+                        );
+                    }
+                }
+            }
+        }
+        // Slid down past its bottom corner: both come to where it passes
+        // nearest, by no more than a round end opens.
+        let dir = Vec2::from_angle(0.05);
+        let (mut last, mut missed) = (None::<[f32; 2]>, None);
+        for step in 0..400_u16 {
+            let from = Vec2::new(-130.0, 80.0 + 0.05 * f32::from(step));
+            let at = [true, false].map(|entering| outline.crossing(from, dir, entering));
+            let jump = last.map_or(0.0, |was| (at[0] - was[0]).abs().max((at[1] - was[1]).abs()));
+            assert!(jump <= 9.0, "{shape:?} {from}: {at:?} after {last:?}");
+            if at[0] == at[1] {
+                missed.get_or_insert(from + at[0] * dir);
+            }
+            last = Some(at);
+        }
+        let missed = missed.expect("precondition: it slides off");
+        assert!(
+            holds(&outline.grown(Vec2::splat(0.2)), missed),
+            "{shape:?}: passes nearest at {missed}"
+        );
+        for (from, dir) in [
+            (Vec2::NAN, Vec2::X),
+            (Vec2::ZERO, Vec2::NAN),
+            (Vec2::INFINITY, Vec2::X),
+        ] {
+            assert_eq!(outline.crossing(from, dir, true), 0.0, "{shape:?} {from} {dir}");
+        }
+    }
+}
+
+#[test]
+fn test_flow_outline_grown_moves_each_side_out_by_its_own() {
+    do_flow_outline_grown_moves_each_side_out_by_its_own();
+}
+
+/// The left and right sides of a grown outline are as much further out as
+/// asked of them, its top and bottom as asked of them, its corners round
+/// about the same centers where the two agree; grown by nothing it is
+/// itself.
+pub fn do_flow_outline_grown_moves_each_side_out_by_its_own() {
+    let r = rect(-30.0, 10.0, 200.0, 80.0);
+    for shape in [rounded(0), rounded(50), Shape::Ellipse] {
+        let outline = outline(r, shape);
+        assert_eq!(outline.grown(Vec2::ZERO), outline, "{shape:?}");
+        let grown = outline.grown(Vec2::new(3.0, 7.0));
+        for (dir, by) in [(Vec2::X, 3.0), (-Vec2::X, 3.0), (Vec2::Y, 7.0), (-Vec2::Y, 7.0)] {
+            let [was, is] = [&outline, &grown].map(|o| o.crossing(r.center(), dir, false));
+            close(is - was, by, 1e-3, &format!("{shape:?} {dir}"));
+        }
+        if let Outline::RoundedRect { radius, .. } = outline {
+            let even = outline.grown(Vec2::splat(5.0));
+            close(even.corner_radius(), radius + 5.0, 1e-4, "the corner's radius");
+        }
+    }
+}
