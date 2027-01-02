@@ -802,21 +802,6 @@ impl Mark {
     }
 }
 
-/// How far a fan of `members` holds its first glyphs out when none of
-/// them is straight ([`fan`]): the hold its turns' order is read from,
-/// which needs no order. No fan is laid. O(members); no allocation.
-pub(crate) fn fan_hold(members: &[FanMember]) -> f32 {
-    if members.len() < 2 {
-        return 0.0;
-    }
-    let (widest, clear) = widest_spread_and_clear(members);
-    held_out(
-        widest.min(2.0 * SPLAY_CAP / (members.len() - 1) as f32),
-        widest,
-        clear,
-    )
-}
-
 /// The widest spread and the widest clear of `members`. O(members).
 fn widest_spread_and_clear(members: &[FanMember]) -> (f32, f32) {
     members.iter().fold((0.0_f32, 0.0_f32), |(spread, clear), m| {
@@ -1158,34 +1143,35 @@ pub(crate) fn fan(members: &[FanMember], words: bool) -> Vec<(f32, [f32; 2])> {
 
 /// What one path, or a band as one, takes of a side it shares ([`Shared`]):
 /// how far beside its middle it reaches (`half`), which only a band does; its
-/// mark, or for a line of words how much it clears by; and the turn from the
-/// side's normal it would leave the side's middle in.
+/// mark, or for a line of words how much it clears by.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Start {
     pub(crate) half: f32,
     pub(crate) clear: f32,
     pub(crate) mark: Option<Mark>,
-    pub(crate) turn: f32,
 }
 
 impl Start {
-    /// How far apart this one and `other` start to clear each other, straight
-    /// across the way they leave.
-    fn apart(&self, other: &Start) -> f32 {
+    /// How far apart this one and `other` start to clear each other, and how
+    /// far apart they run, straight across the way they leave: words by their
+    /// whole height, marks by [`AMONG`] of the gap between two.
+    fn apart(&self, other: &Start) -> [f32; 2] {
         let clear = match (&self.mark, &other.mark) {
-            (Some(own), Some(beside)) => own.clear(beside, 0.0, 0.0),
-            _ => self.clear.max(other.clear),
+            (Some(own), Some(beside)) => {
+                let clear = own.clear(beside, 0.0, 0.0);
+                [clear, clear - (1.0 - AMONG) * own.gap.max(beside.gap)]
+            }
+            _ => [self.clear.max(other.clear); 2],
         };
-        self.half + clear + other.half
+        clear.map(|clear| self.half + clear + other.half)
     }
 
-    /// How much further apart along their side that is, which they leave at a
-    /// slant.
-    fn slant(&self, other: &Start) -> f32 {
-        (0.5 * (self.turn + other.turn))
-            .clamp(-SPLAY_CAP, SPLAY_CAP)
-            .cos()
-            .recip()
+    /// How much further off an outline it starts that it leaves in `turn` from
+    /// its normal: its first glyph stands as far from it as one that leaves
+    /// along that does.
+    fn off(&self, turn: f32) -> f32 {
+        let high = self.mark.map_or(self.clear, |mark| mark.across);
+        (self.half + 0.5 * high) * turn.sin().abs()
     }
 }
 
@@ -1203,6 +1189,14 @@ const AIRY: f32 = 1.5;
 /// How far past a line's own way, or the normal, a side too short for its
 /// lines may turn it to part them.
 const PAST_WAY: f32 = 15.0 * std::f32::consts::PI / 180.0;
+/// How much of the gap between two marks of a path others keep from it.
+const AMONG: f32 = 0.5;
+/// How much further apart along an outline paths start that leave it aslant, as
+/// times of what they need straight across their way, at most.
+const ASLANT: f32 = 2.0;
+/// How many times the places of a side are found anew from how its paths leave
+/// the outline at the last ones.
+const PLACED: usize = 4;
 /// How short of room a side is, as a share, whose lines part evenly.
 const EVENLY: f32 = 0.5;
 
@@ -1211,46 +1205,75 @@ const EVENLY: f32 = 0.5;
 pub(crate) struct Shared {
     /// Their places, in order.
     pub(crate) places: Vec<Place>,
-    /// How far each clears the one before.
-    apart: Vec<f32>,
+    /// How far each starts and runs from the one before ([`Start::apart`]).
+    apart: Vec<[f32; 2]>,
     /// What share of the room they need the side is too short by.
     short: f32,
 }
 
 impl Shared {
     /// The side of `rim` whose middle is `point` and whose normal is `normal`,
-    /// for paths of `starts`, in order. They start evenly about its middle:
-    /// [`AIRY`] apart where the side holds that between its corners, closer
-    /// where it does not, and where not even that fits as close as it leaves
-    /// them. O(the starts).
-    pub(crate) fn new(starts: &[Start], rim: &Rim, point: Vec2, normal: Vec2) -> Self {
-        let pairs = || starts.windows(2).map(|two| (&two[0], &two[1]));
-        let apart: Vec<f32> = pairs().map(|(a, b)| a.apart(b)).collect();
-        let least: Vec<f32> = pairs().zip(&apart).map(|((a, b), apart)| apart * a.slant(b)).collect();
-        let (need, airy): (f32, f32) = (least.iter().sum(), AIRY * apart.iter().sum::<f32>());
+    /// for paths of `starts`, in order, each of which leaves in the turn
+    /// `leaves` says where the outline turns so. They start evenly about its
+    /// middle: [`AIRY`] apart where the side holds that between its corners,
+    /// closer where it does not, and where not even that fits as close as it
+    /// leaves them. O(the starts).
+    pub(crate) fn new(
+        starts: &[Start],
+        rim: &Rim,
+        (point, normal): (Vec2, Vec2),
+        leaves: impl Fn(usize, f32) -> f32,
+    ) -> Self {
+        let apart: Vec<[f32; 2]> = starts.windows(2).map(|two| two[0].apart(&two[1])).collect();
+        let widest = apart.iter().map(|apart| apart[0]).fold(0.0, f32::max);
         let run = rim.run(point, normal);
-        let widest = apart.iter().copied().fold(0.0, f32::max);
-        let air = ((run.room[0] - widest - need) / (airy - need)).clamp(0.0, 1.0);
-        let air = if air.is_finite() { air } else { 0.0 };
-        let takes = need + air * (airy - need);
-        let fits = if takes > run.room[1] { run.room[1] / takes } else { 1.0 };
-        let mut along = -0.5 * fits * takes;
-        let mut places = Vec::with_capacity(starts.len());
-        for k in 0..starts.len() {
-            if k > 0 {
-                along += fits * (least[k - 1] + air * (AIRY * apart[k - 1] - least[k - 1]));
-            }
-            let stand = rim.stand(run.at(along));
-            places.push(Place {
-                at: stand.point - run.from,
-                normal: turn_to(normal, stand.normal),
-            });
-        }
-        Shared {
-            places,
+        let off = (point - run.from).dot(normal);
+        let mut side = Shared {
+            places: vec![Place::default(); starts.len()],
             apart,
-            short: 1.0 - fits,
+            short: 0.0,
+        };
+        for _ in 0..PLACED {
+            // How far apart two start to clear each other across their way.
+            let aslant = |k: usize| {
+                let turn = |k: usize| leaves(k, side.places[k].normal) - side.places[k].normal;
+                let across = (0.5 * (turn(k) + turn(k + 1))).cos();
+                across.max(ASLANT.recip()).recip()
+            };
+            let pairs = side.apart.iter().enumerate();
+            let least: Vec<f32> = pairs
+                .map(|(k, apart)| apart[0].max(apart[1] * aslant(k)))
+                .collect();
+            let airy = least
+                .iter()
+                .zip(&side.apart)
+                .map(|(least, apart)| least.max(AIRY * apart[0]));
+            let airy: Vec<f32> = airy.collect();
+            let [need, wants] = [&least, &airy].map(|all| all.iter().sum::<f32>());
+            let air = ((run.room[0] - widest - need) / (wants - need)).clamp(0.0, 1.0);
+            let air = if air.is_finite() { air } else { 0.0 };
+            let takes = need + air * (wants - need);
+            let fits = if takes > run.room[1] {
+                run.room[1] / takes
+            } else {
+                1.0
+            };
+            side.short = 1.0 - fits;
+            let mut along = -0.5 * fits * takes;
+            for (k, place) in side.places.iter_mut().enumerate() {
+                if k > 0 {
+                    along += fits * (least[k - 1] + air * (airy[k - 1] - least[k - 1]));
+                }
+                let stand = rim.stand(run.at(along));
+                let turned = turn_to(normal, stand.normal);
+                let off = off + starts[k].off(leaves(k, turned) - turned);
+                *place = Place {
+                    at: stand.point + stand.normal * off - point,
+                    normal: turned,
+                };
+            }
         }
+        side
     }
 
     /// Puts the turns of the paths from the side's `normal` in order, each of
@@ -1275,10 +1298,13 @@ impl Shared {
         in_order(turns);
         let pairs = turns.windows(2).zip(self.places.windows(2)).zip(&self.apart);
         pairs.fold(0.0, |most: f32, ((turns, places), apart)| {
-            let across = Vec2::from_angle(0.5 * (turns[0] + turns[1])).rotate(normal).perp();
-            let lacks = apart - (places[1].at - places[0].at).dot(across);
+            let across = Vec2::from_angle(0.5 * (turns[0] + turns[1]))
+                .rotate(normal)
+                .perp();
+            let by = places[1].at - places[0].at;
+            let lacks = (apart[0] - by.length()).max(apart[1] - by.dot(across));
             let parts = 2.0 * (0.5 * (turns[1] - turns[0])).sin();
-            most.max(lacks.clamp(0.0, 2.0 * self.short * apart) / parts.max(0.01))
+            most.max(lacks.clamp(0.0, 2.0 * self.short * apart[0]) / parts.max(0.01))
         })
     }
 }
@@ -4697,7 +4723,10 @@ impl<'a> Rim<'a> {
             at.1 -= half_way;
         }
         let corners = [-near, near].map(|along| read_at(&run.ran, along, |at| (at.0, at.1)).abs());
-        run.room = [2.0 * corners[0].min(corners[1]), 2.0 * half_way.min(whole - half_way)];
+        run.room = [
+            2.0 * corners[0].min(corners[1]),
+            2.0 * half_way.min(whole - half_way),
+        ];
         run
     }
 
@@ -4749,7 +4778,9 @@ impl Run {
 
 /// What `ran` says at `at`, each of it read as a place and a value there.
 fn read_at(ran: &[(f32, f32)], at: f32, read: impl Fn(&(f32, f32)) -> (f32, f32)) -> f32 {
-    let after = ran.partition_point(|one| read(one).0 < at).clamp(1, ran.len() - 1);
+    let after = ran
+        .partition_point(|one| read(one).0 < at)
+        .clamp(1, ran.len() - 1);
     let [(a, from), (b, to)] = [&ran[after - 1], &ran[after]].map(read);
     let share = ((at - a) / (b - a)).clamp(0.0, 1.0);
     from + if share.is_finite() { share } else { 0.0 } * (to - from)

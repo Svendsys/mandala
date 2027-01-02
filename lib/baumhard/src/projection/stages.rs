@@ -2186,9 +2186,7 @@ impl Projector {
             }
         };
         // The turn it leaves in beside others, where the outline turns so.
-        let ray = |m: &FanEnd, normal: f32| {
-            geometry::ray(normal, toward(m), arrives(m), lean(m))
-        };
+        let ray = |m: &FanEnd, normal: f32| geometry::ray(normal, toward(m), arrives(m), lean(m));
         let arches = self.arches(&fan);
         let arch = |m: &FanEnd| arches.get(&(m.0, m.1)).copied();
         let member = |(m, &short): (&FanEnd, &f32)| geometry::FanMember {
@@ -2217,11 +2215,7 @@ impl Projector {
                 .iter()
                 .map(|m| m.2.point.distance(m.3.point))
                 .fold(f32::INFINITY, f32::min);
-        let reach = if worded {
-            lead.min(quarter)
-        } else {
-            lead
-        };
+        let reach = if worded { lead.min(quarter) } else { lead };
         // Nor from past where a path between facing sides is held to.
         let held = |m: &FanEnd| Some(lead + room(m, 0.0)?);
         let reach = fan.iter().filter_map(held).fold(reach, f32::min);
@@ -2338,7 +2332,6 @@ impl Projector {
                 let of = &fan[group.clone()];
                 let marks = of.iter().map(|m| m.2.mark);
                 geometry::Start {
-                    turn: ray(&of[0], 0.0),
                     half: of.iter().map(aside).fold(0.0, f32::max),
                     clear: of.iter().map(|m| m.2.clear).fold(0.0, f32::max),
                     mark: marks.reduce(|a, b| Some(a?.widest(&b?))).flatten(),
@@ -2347,7 +2340,13 @@ impl Projector {
             .collect();
         let shared = match (self.rim(node), fan.first()) {
             (Some(rim), Some(m)) if groups.len() > 1 => {
-                Some(geometry::Shared::new(&starts, &rim, m.2.point, m.2.normal))
+                let leaves = |k: usize, normal: f32| ray(&fan[groups[k].start], normal);
+                Some(geometry::Shared::new(
+                    &starts,
+                    &rim,
+                    (m.2.point, m.2.normal),
+                    leaves,
+                ))
             }
             _ => None,
         };
